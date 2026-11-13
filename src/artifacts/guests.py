@@ -425,6 +425,22 @@ def revoke_guest(guest_id: str, *, actor_user_id: str) -> dict | None:
     return row
 
 
+def end_guest_session(guest_id: str, generation: int) -> None:
+    _repo().end_session(guest_id, int(generation))
+
+
+def rotate_challenge_key(*, actor_user_id: str | None) -> None:
+    from src.repositories import system_secrets_repo
+
+    system_secrets_repo().upsert(VAULT_KEY_NAME, secrets.token_urlsafe(48))
+    _audit(
+        "artifact.guest.challenge_key_rotate",
+        actor_user_id=actor_user_id,
+        resource=f"system_secret:{VAULT_KEY_NAME}",
+        params={},
+    )
+
+
 def invalidate_all_guest_sessions(*, actor_user_id: str | None, reason: str) -> int:
     epoch = int(_repo().bump_epoch())
     _audit(

@@ -4385,6 +4385,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A guest was removed from an artifact; their sessions and codes end at once and the record stays for "
         "attribution.",
     ),
+    "artifact.guest.challenge_key_rotate": AuditEvent(
+        "artifact.guest.challenge_key_rotate",
+        "mutation",
+        "An admin replaced the secret guest sign-in codes and links are checked with; every unused code and link "
+        "stopped working. The row never holds the secret.",
+    ),
     "artifact.guest.sessions_invalidated": AuditEvent(
         "artifact.guest.sessions_invalidated",
         "auth",

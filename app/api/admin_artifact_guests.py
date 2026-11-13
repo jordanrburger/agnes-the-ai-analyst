@@ -15,10 +15,26 @@ class EndGuestSessionsResponse(BaseModel):
 @router.post("/end-sessions", response_model=EndGuestSessionsResponse)
 def end_guest_sessions(user: dict = Depends(require_admin)) -> EndGuestSessionsResponse:
     """End every artifact guest session and every unused guest sign-in code on this instance at once."""
-    from app.switches import switch_value
-    from src.artifacts.guests import ROLLOUT_SWITCH, invalidate_all_guest_sessions
+    from src.artifacts.guests import invalidate_all_guest_sessions
 
-    if not switch_value(ROLLOUT_SWITCH):
-        raise HTTPException(status_code=404, detail={"error": "artifact_guests_disabled"})
     epoch = invalidate_all_guest_sessions(actor_user_id=str(user.get("id") or "") or None, reason="admin")
     return EndGuestSessionsResponse(epoch=epoch)
+
+
+class RotateChallengeKeyResponse(BaseModel):
+    rotated: bool
+
+
+@router.post("/challenge-key/rotate", response_model=RotateChallengeKeyResponse)
+def rotate_guest_challenge_key(user: dict = Depends(require_admin)) -> RotateChallengeKeyResponse:
+    """Replace the secret that guest sign-in codes and links are checked with; every unused code and link stops working. The new value is never returned."""
+    from src.artifacts.guests import rotate_challenge_key
+
+    try:
+        rotate_challenge_key(actor_user_id=str(user.get("id") or "") or None)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "vault_unavailable", "message": "the guest sign-in key could not be replaced; try again"},
+        ) from exc
+    return RotateChallengeKeyResponse(rotated=True)

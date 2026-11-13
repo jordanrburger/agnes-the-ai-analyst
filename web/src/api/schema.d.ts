@@ -1259,6 +1259,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifact-guests/challenge-key/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Guest Challenge Key
+         * @description Replace the secret that guest sign-in codes and links are checked with; every unused code and link stops working. The new value is never returned.
+         */
+        post: operations["rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifact-guests/end-sessions": {
         parameters: {
             query?: never;
@@ -78200,6 +78220,11 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** RotateChallengeKeyResponse */
+        RotateChallengeKeyResponse: {
+            /** Rotated */
+            rotated: boolean;
+        };
         /** RotateSecretRequest */
         RotateSecretRequest: {
             /** Secret */
@@ -94547,6 +94572,51 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotateChallengeKeyResponse"];
                 };
             };
             /** @description Not authenticated */

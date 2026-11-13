@@ -1470,13 +1470,13 @@ def _guest_path(share_id: str, tail: str = "") -> str:
     return "/p/" + quote(share_id, safe="") + "/guest" + tail
 
 
-def _guest_gate(title: str, rule: str, body: str) -> str:
+def _guest_gate(title: str, rule: str, body: str, *, state: str) -> str:
     return _page(
         title,
         _CONTROLS_CSS + _UNLOCK_CSS + _GUEST_CSS,
         f"""<div class="gate">
 <div class="rule">{html.escape(rule)}</div>
-<div class="card">
+<div class="card" data-guest-state="{html.escape(state, quote=True)}">
 <h1>{html.escape(title)}</h1>
 {body}
 </div>
@@ -1505,6 +1505,7 @@ def guest_email_page(
             "You are signed in",
             "guest sign-in",
             f"<p>This browser is signed in with an Agnes account, which is used instead of a guest sign-in.</p>{back}",
+            state="member",
         )
     if signed_in_as is not None:
         action = html.escape(_guest_path(share_id, "/signout"), quote=True)
@@ -1517,6 +1518,7 @@ def guest_email_page(
 {_csrf_field(csrf_token)}
 <button type="submit" class="btn btn-wide">Sign out as guest</button>
 </form>""",
+            state="guest",
         )
     if unavailable:
         return _guest_gate(
@@ -1524,6 +1526,7 @@ def guest_email_page(
             "guest sign-in",
             "<p>This site cannot send sign-in codes by email right now. Ask the person who invited you "
             "to share the document another way.</p>",
+            state="unavailable",
         )
     action = html.escape(_guest_path(share_id, "/code"), quote=True)
     error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
@@ -1540,6 +1543,7 @@ code to it.</p>
 <button type="submit" class="btn btn-primary btn-wide">Send me a code</button>
 {error_html}{status_html}
 </form>""",
+        state="email",
     )
 
 
@@ -1562,6 +1566,7 @@ code works once and for 15 minutes. You can also open the link in that email.</p
 {error_html}
 </form>
 <p class="hint">No email? <a href="{again}">Send a new code</a>.</p>""",
+        state="code",
     )
 
 
@@ -1573,6 +1578,7 @@ def guest_link_page(share_id: str, *, csrf_token: str, email: str | None, challe
             "guest sign-in",
             f"""<p>A sign-in link works once and for 15 minutes, and only the newest one you asked for.</p>
 <a class="btn btn-primary btn-wide" href="{again}">Send a new code</a>""",
+            state="dead-link",
         )
     action = html.escape(_guest_path(share_id, "/link"), quote=True)
     return _guest_gate(
@@ -1587,6 +1593,7 @@ def guest_link_page(share_id: str, *, csrf_token: str, email: str | None, challe
 <button type="submit" class="btn btn-primary btn-wide">Sign in as {html.escape(email)}</button>
 </form>
 <p class="hint">Did not ask to sign in? Close this page; nothing happens.</p>""",
+        state="confirm-link",
     )
 
 
@@ -1598,6 +1605,7 @@ def guest_signed_out_page(share_id: str) -> str:
         f"""<p>This browser no longer holds a guest session for this document. Any Agnes sign-in on
 this browser is not affected.</p>
 <a class="btn btn-wide" href="{document}">Back to the document</a>""",
+        state="signed-out",
     )
 
 

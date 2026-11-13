@@ -1562,6 +1562,10 @@ _COLLAB_SESSIONS_REASON = (
     "guard-rail question, is the lender's approval, which an agent must never give for its person"
 )
 _EXEMPT: dict[str, str] = {
+    "/api/admin/artifact-guests/challenge-key/rotate": (
+        "a write-only vault action that replaces the guest sign-in secret server-side and never returns it; vault "
+        "writes are never exposed as MCP tools, and it gets its button with the guest management page"
+    ),
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that ends every artifact guest session at once; it gets its button with the "
         "guest management page, and neither the CLI nor an agent's MCP tools should be able to sign out every guest"

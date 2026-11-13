@@ -181,6 +181,20 @@ class ArtifactGuestsPgRepository:
                 self._close_challenges(conn, guest_id)
             return row
 
+    def end_session(self, guest_id: str, generation: int) -> None:
+        with self._engine.begin() as conn:
+            row = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_guests AS g SET generation = g.generation + 1 "
+                        "WHERE g.id = :g AND g.generation = :gen RETURNING g.id"
+                    ),
+                    {"g": guest_id, "gen": int(generation)},
+                )
+            )
+            if row is not None:
+                self._close_challenges(conn, guest_id)
+
     def revoke(self, guest_id: str) -> dict | None:
         with self._engine.begin() as conn:
             row = _row(

@@ -4582,7 +4582,9 @@ response, only if the code is still live then, and a mail failure is logged,
 never shown. Each request makes one challenge with two secrets, a
 random link token and a six-digit code, stored only as HMAC-SHA256 verifiers
 bound to the challenge id under the vault secret
-`artifact_guests/challenge_key` (created on first use, read on every call). A
+`artifact_guests/challenge_key` (created on first use, read on every call,
+replaced by an Admin with `POST /api/admin/artifact-guests/challenge-key/rotate`,
+which ends every unused code and link and never returns the value). A
 challenge lives 15 minutes and allows 5 attempts of its own; every attempt is
 counted under a row lock, spending either secret uses the whole challenge,
 and a new request ends the previous challenge. At most five codes are made
@@ -4622,16 +4624,19 @@ edit, a fleet push), moves the epoch. So old cookies and unused codes never
 come back when the switch is turned on again, with one gap: a hand edit that
 turns guests off and on again with no guest request in between is not seen.
 `POST /api/admin/artifact-guests/end-sessions` (Admin) moves the epoch on
-demand. A code is issued and spent only under the epoch the request was
+demand, whatever the switches say. A code is issued and spent only under the epoch the request was
 admitted with. While an artifact has a live guest, switching it to live data
 is refused (`409 artifact_has_guests`); an invitation and that switch take the
 same per-artifact lock. A member session (the reader-host
 `pub_session` or a PAT) always wins over a guest cookie and the two never
-combine. `POST /p/{share}/guest/signout` ends the guest session server-side
-and clears only `pub_guest`. Audit actions: `artifact.guest.sign_in_requested`,
+combine. `POST /p/{share}/guest/signout` ends the guest's sessions server-side
+by moving the invitation's `generation` (every browser of that guest is signed
+out) and clears only `pub_guest`; if that cannot be recorded it answers 503 and
+keeps the cookie. Audit actions: `artifact.guest.sign_in_requested`,
 `artifact.guest.sign_in`, `artifact.guest.sign_in_failed`,
 `artifact.guest.sign_out`, `artifact.guest.invite`, `artifact.guest.update`,
-`artifact.guest.revoke` and `artifact.guest.sessions_invalidated`, with the
+`artifact.guest.revoke`, `artifact.guest.sessions_invalidated` and
+`artifact.guest.challenge_key_rotate`, with the
 guest id in `params` and `user_id` empty for the guest's own actions; no
 address, code or link is recorded.
 

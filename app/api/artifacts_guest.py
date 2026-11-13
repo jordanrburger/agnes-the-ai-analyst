@@ -22,7 +22,6 @@ from app.artifacts.reader_auth import (
     cookie_name,
     csrf_ok,
     delete_reader_cookie,
-    end_reader_session,
     mint_csrf,
     origin_allowed,
     set_csrf_cookie,
@@ -79,8 +78,12 @@ async def _uniform(started: float, work, *args) -> Response:
     if hold:
         remaining = _held_until(started)
         if remaining > 0:
-            await asyncio.sleep(remaining)
+            await _pad(remaining)
     return response
+
+
+async def _pad(seconds: float) -> None:
+    await asyncio.sleep(seconds)
 
 
 def _under_limits(scope: str, *limits: tuple[str, str]) -> bool:
@@ -367,7 +370,11 @@ def guest_sign_out(request: Request, share_id: str, csrf_token: str = Form("")) 
         return refused
     claims = guest_claims(request)
     if claims is not None:
-        end_reader_session(claims.session_id, claims.expires_s)
+        try:
+            guests.end_guest_session(claims.guest_id, claims.generation)
+        except Exception:
+            logger.exception("artifact guest sign-out could not end the session")
+            return _refused(request, 503, "You are not signed out yet. Try again in a moment.")
         _audit("artifact.guest.sign_out", artifact, {"guest_id": claims.guest_id})
     response = _page(request, pages.guest_signed_out_page(share_id), form=False)
     delete_reader_cookie(response, request, GUEST_COOKIE)
