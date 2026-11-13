@@ -212,7 +212,6 @@ class TestDefaultClientFactory:
         return captured
 
     def test_constructs_client_with_billing_project_as_quota(self, monkeypatch, fake_client):
-        """quota_project_id must be projects.billing, NOT projects.data."""
         import connectors.bigquery.auth as auth_mod
         from connectors.bigquery.access import BqProjects, _default_client_factory
 

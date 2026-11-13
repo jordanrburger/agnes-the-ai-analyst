@@ -132,15 +132,6 @@ def _adc_credentials():
 
 
 def _fetch_adc_token() -> Tuple[str, int]:
-    """Fall-back path using google-auth's Application Default Credentials.
-
-    Covers the laptop path (`gcloud auth application-default login` ADC
-    creds) and the `GOOGLE_APPLICATION_CREDENTIALS` service-account-key-file
-    path. Returns ``(token, expires_in_seconds)``.
-
-    Raises ``BQMetadataAuthError`` if google-auth isn't installed or no
-    credentials are discoverable.
-    """
     creds = _refresh(_adc_credentials(), "ADC")
     return creds.token, _expires_in(creds)
 
