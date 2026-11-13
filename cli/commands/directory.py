@@ -115,6 +115,7 @@ def search(
     unit_path: str | None = typer.Option(None, "--unit", help='Keep one unit and below, e.g. "Finance / Treasury"'),
     agents: bool = typer.Option(False, "--agents", help="Also list the agents you may run or own"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Find colleagues by name, title, unit or Responsibility.
@@ -125,6 +126,8 @@ def search(
         typer.echo("Error: --view is everyone, my-unit or leads", err=True)
         raise typer.Exit(2)
     params: dict = {"view": _VIEWS[view], "limit": limit}
+    if cursor:
+        params["cursor"] = cursor
     if query.strip():
         params["q"] = query.strip()
     if unit_path:
@@ -143,14 +146,14 @@ def search(
         return
     if body.get("directory_empty"):
         typer.echo("No directory has been imported yet; only accounts are listed.")
-    for row in body.get("items") or []:
+    for row in body.get("data") or []:
         typer.echo(_row_line(row))
         index = row.get("matched_responsibility")
         if index is not None and index < len(row.get("responsibilities") or []):
             typer.echo(f"    {row['responsibilities'][index]['text']}")
-    shown = len(body.get("items") or [])
-    if body.get("total", 0) > shown:
-        typer.echo(f"({shown} of {body['total']}; raise --limit for more)")
+    shown = len(body.get("data") or [])
+    if body.get("has_more"):
+        typer.echo(f"({shown} of {body['total']}; more: add --cursor {body['next_cursor']})")
 
 
 def _tree(nodes: list[dict], depth: int) -> None:
@@ -372,6 +375,7 @@ def capabilities(
     person: str | None = typer.Option(None, "--person", help="Only this person's Capabilities, by email"),
     agent: str | None = typer.Option(None, "--agent", help="Only this agent's Capabilities, by id"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Find who can help with something, confirmed Capabilities first.
@@ -381,6 +385,8 @@ def capabilities(
     from cli.commands.capabilities import capability_line, fail
 
     params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
     if query.strip():
         params["q"] = query.strip()
     if person:
@@ -394,11 +400,11 @@ def capabilities(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    items = body.get("items") or []
+    items = body.get("data") or []
     if not items:
         typer.echo("Nobody has declared a Capability that matches.")
         return
     for item in items:
         typer.echo(capability_line(item))
-    if body.get("total", 0) > len(items):
-        typer.echo(f"({len(items)} of {body['total']}; raise --limit for more)")
+    if body.get("has_more"):
+        typer.echo(f"({len(items)} of {body['total']}; more: add --cursor {body['next_cursor']})")

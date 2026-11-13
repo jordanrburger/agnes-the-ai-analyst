@@ -726,7 +726,7 @@ class TestPeopleAndCapabilitiesSmoke:
             return
         for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans"):
             assert reads[name].status_code == 200, (name, reads[name].text)
-        assert isinstance(reads["people"].json()["items"], list)
+        assert isinstance(reads["people"].json()["data"], list)
         assert isinstance(reads["units"].json()["units"], list)
         assert isinstance(reads["lines"].json()["nodes"], list)
         assert reads["evidence"].status_code == 404
@@ -736,11 +736,11 @@ class TestPeopleAndCapabilitiesSmoke:
         declared = c.post("/api/directory/me/capabilities", json={"name": "Refund disputes"}, headers=analyst)
         assert declared.status_code == 201, declared.text
         assert declared.json()["state"] == "declared"
-        found = c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst).json()["items"]
+        found = c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst).json()["data"]
         assert [item["name"] for item in found] == ["Refund disputes"]
         retired = c.delete(f"/api/directory/me/capabilities/{declared.json()['id']}", headers=analyst)
         assert retired.status_code == 200 and retired.json()["state"] == "retired"
-        assert c.get("/api/v1/help-records", headers=analyst).json()["items"] == []
+        assert c.get("/api/v1/help-records", headers=analyst).json()["data"] == []
 
     def test_switched_off_answers_disabled(self, seeded_app_both):
         c, analyst = seeded_app_both["client"], _analyst_headers(seeded_app_both)

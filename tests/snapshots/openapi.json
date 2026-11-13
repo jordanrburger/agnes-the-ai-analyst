@@ -27578,20 +27578,27 @@
       },
       "CapabilityList": {
         "properties": {
-          "items": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/CapabilityOut"
             },
-            "title": "Items",
+            "title": "Data",
             "type": "array"
           },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
           },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "total": {
             "title": "Total",
@@ -27599,10 +27606,9 @@
           }
         },
         "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
+          "data",
+          "has_more",
+          "total"
         ],
         "title": "CapabilityList",
         "type": "object"
@@ -40985,20 +40991,27 @@
       },
       "CorrectionList": {
         "properties": {
-          "items": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/CorrectionOut"
             },
-            "title": "Items",
+            "title": "Data",
             "type": "array"
           },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
           },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "open_count": {
             "description": "How many reports wait for a decision.",
@@ -41012,11 +41025,10 @@
           }
         },
         "required": [
-          "items",
+          "data",
+          "has_more",
           "open_count",
-          "total",
-          "limit",
-          "offset"
+          "total"
         ],
         "title": "CorrectionList",
         "type": "object"
@@ -67638,12 +67650,27 @@
       },
       "HelpRecordList": {
         "properties": {
-          "items": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/HelpRecordOut"
             },
-            "title": "Items",
+            "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "total": {
             "title": "Total",
@@ -67651,7 +67678,8 @@
           }
         },
         "required": [
-          "items",
+          "data",
+          "has_more",
           "total"
         ],
         "title": "HelpRecordList",
@@ -93015,16 +93043,32 @@
       },
       "OrphanList": {
         "properties": {
-          "items": {
+          "data": {
             "items": {
               "$ref": "#/components/schemas/OrphanAgent"
             },
-            "title": "Items",
+            "title": "Data",
             "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "required": [
-          "items"
+          "data"
         ],
         "title": "OrphanList",
         "type": "object"
@@ -96870,25 +96914,32 @@
       },
       "PeopleSearchResponse": {
         "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PeopleSearchRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
           "directory_empty": {
             "description": "No directory source has been imported yet.",
             "title": "Directory Empty",
             "type": "boolean"
           },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/PeopleSearchRow"
-            },
-            "title": "Items",
-            "type": "array"
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
           },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           },
           "total": {
             "title": "Total",
@@ -96919,10 +96970,9 @@
           }
         },
         "required": [
-          "items",
+          "data",
+          "has_more",
           "total",
-          "limit",
-          "offset",
           "directory_empty"
         ],
         "title": "PeopleSearchResponse",
@@ -158499,7 +158549,7 @@
     },
     "/api/admin/directory/corrections": {
       "get": {
-        "description": "The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200), paged by `cursor` from `next_cursor`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "list_directory_corrections_api_admin_directory_corrections_get",
         "parameters": [
           {
@@ -158531,15 +158581,21 @@
             }
           },
           {
+            "description": "`next_cursor` of the previous page.",
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {
@@ -218916,15 +218972,21 @@
             }
           },
           {
+            "description": "`next_cursor` of the previous page.",
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {
@@ -219101,15 +219163,21 @@
             }
           },
           {
+            "description": "`next_cursor` of the previous page.",
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {
@@ -219559,15 +219627,21 @@
             }
           },
           {
+            "description": "`next_cursor` of the previous page.",
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {
@@ -263691,15 +263765,21 @@
             }
           },
           {
+            "description": "`next_cursor` of the previous page.",
             "in": "query",
-            "name": "offset",
+            "name": "cursor",
             "required": false,
             "schema": {
-              "default": 0,
-              "maximum": 9007199254740991,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
             }
           },
           {

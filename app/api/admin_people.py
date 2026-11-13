@@ -11,7 +11,7 @@ from app.api.people_corrections import CorrectionOut
 from app.api.people_gate import require_people
 from app.api.people_models import AgentRefOut, PersonRefOut
 from app.auth.access import require_admin
-from app.cursor import MAX_OFFSET
+from app.cursor import decode_offset, offset_envelope
 from app.services.admin_queue_notify import ADMIN_QUEUE_KIND, outcome_text, refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.directory.names import with_directory_names
@@ -34,11 +34,11 @@ QUEUE_KEY = "directory_corrections"
 
 
 class CorrectionList(BaseModel):
-    items: list[CorrectionOut]
+    data: list[CorrectionOut]
+    has_more: bool
+    next_cursor: str | None = None
     open_count: int = Field(description="How many reports wait for a decision.")
     total: int = Field(description="How many reports match `state`, across every page.")
-    limit: int
-    offset: int
 
 
 class CorrectionDecision(BaseModel):
@@ -63,7 +63,9 @@ class OrphanAgent(BaseModel):
 
 
 class OrphanList(BaseModel):
-    items: list[OrphanAgent]
+    data: list[OrphanAgent]
+    has_more: bool = False
+    next_cursor: str | None = None
 
 
 def _not_found() -> HTTPException:
@@ -83,21 +85,17 @@ def list_directory_corrections(
         default="open", description="`open` for the reports that wait, `all` for every report."
     ),
     limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
+    cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
     _admin: dict = Depends(require_admin),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`."""
+    """The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200), paged by `cursor` from `next_cursor`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`."""
     repo = directory_corrections_repo()
+    offset = decode_offset(cursor)
     rows, total = repo.list("open" if state == "open" else None, limit=limit, offset=offset)
     attrs = directory_repo().attributes_by_email(sorted({r["about_email"] for r in rows}))
-    return {
-        "items": corrections.with_names([corrections.correction_out(r, attrs.get(r["about_email"])) for r in rows]),
-        "open_count": repo.open_count(),
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
+    shown = corrections.with_names([corrections.correction_out(r, attrs.get(r["about_email"])) for r in rows])
+    return {**offset_envelope(shown, total=total, offset=offset), "open_count": repo.open_count()}
 
 
 def _notify_reporter(row: dict[str, Any], about: dict[str, Any], applied: bool) -> None:
@@ -243,4 +241,4 @@ def list_orphaned_agents(
             }
         )
     with_directory_names(ref for item in items for ref in (item["owner"], *(c["person"] for c in item["candidates"])))
-    return {"items": items}
+    return {"data": items, "has_more": False, "next_cursor": None}

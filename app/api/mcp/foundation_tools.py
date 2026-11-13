@@ -4200,7 +4200,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def help_records_list(as_: str = "all", state: str = "") -> dict:
+    async def help_records_list(as_: str = "all", state: str = "", cursor: str = "") -> dict:
         """List the Help Records you are a party to, newest first.
 
         Each item carries ``helper`` (the agent's owner), ``helped``, ``agent``, ``what``, ``state``
@@ -4210,12 +4210,15 @@ def register_foundation_tools(
         Args:
             as_: ``all`` (default), ``helper`` (records your agents made) or ``helped`` (records about you).
             state: Optional state filter.
+            cursor: ``next_cursor`` of the previous page.
 
         Mirrors ``GET /api/v1/help-records`` and ``agnes help-records list``.
         """
         params: dict[str, Any] = {"as": as_ or "all"}
         if state.strip():
             params["state"] = state.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/v1/help-records", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -8836,7 +8839,7 @@ def register_foundation_tools(
         unit: str = "",
         include_agents: bool = False,
         limit: int = 20,
-        offset: int = 0,
+        cursor: str = "",
     ) -> dict:
         """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask before you guess; it describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it.
 
@@ -8846,11 +8849,13 @@ def register_foundation_tools(
             unit: A unit path with `` / `` between the levels, to keep that unit and below.
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
-            offset: Rows to skip.
+            cursor: ``next_cursor`` of the previous page.
 
         Mirrors ``GET /api/directory/people`` and ``agnes directory search``. ``people_disabled`` while the People section is off.
         """
-        params: dict[str, str | int] = {"view": view, "limit": limit, "offset": offset}
+        params: dict[str, str | int] = {"view": view, "limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
         if query.strip():
             params["q"] = query.strip()
         if unit.strip():
@@ -8953,7 +8958,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def find_capability(query: str, person: str = "", agent_id: str = "", limit: int = 20) -> dict:
+    async def find_capability(
+        query: str, person: str = "", agent_id: str = "", limit: int = 20, cursor: str = ""
+    ) -> dict:
         """Who can help with something: Capabilities of people and of agents the person you work for may run, confirmed ones first (confirmed by the people who received the work), then declared, then stale. Use it before naming someone for a kind of work; for who *answers* for something, ``directory_search`` ranks Responsibilities too. Never shows the evidence itself. Mirrors ``GET /api/directory/capabilities`` and ``agnes directory capabilities``.
 
         Every word of ``query`` must appear in a Capability's name or description; case and accents do not matter. Each item carries ``name``, ``state`` (``confirmed``, ``declared`` or ``stale``), ``confirmations`` (how many people confirmed work behind it in the last 180 days) and ``holder`` (a person, or an agent with ``accountable``, the person who answers for it). A declared Capability is the holder's own word, not yet confirmed by anyone.
@@ -8963,10 +8970,13 @@ def register_foundation_tools(
             person: Only this person's Capabilities, by email.
             agent_id: Only this agent's Capabilities.
             limit: Rows, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
 
         ``capabilities_disabled`` while Capabilities are off.
         """
         params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
         if query.strip():
             params["q"] = query.strip()
         if person.strip():
@@ -8979,12 +8989,13 @@ def register_foundation_tools(
         return ensure_output_size(r.json(), "find_capability", hint="narrow with `query` or lower `limit`")
 
     @tool(read_only=True)
-    async def capabilities_list(agent_id: str = "", state: str = "") -> dict:
+    async def capabilities_list(agent_id: str = "", state: str = "", cursor: str = "") -> dict:
         """The Capabilities of the person you work for and of their agents, in every state, newest first: proposals they may accept or dismiss, declared, confirmed, stale, retired and dismissed ones. Only they see the proposals, the topics and the evidence kinds.
 
         Args:
             agent_id: Only this agent of theirs.
             state: Only ``proposed``, ``declared``, ``confirmed``, ``stale``, ``retired`` or ``dismissed``.
+            cursor: ``next_cursor`` of the previous page.
 
         Mirrors ``GET /api/directory/me/capabilities`` and ``agnes capabilities list``. ``capabilities_disabled`` while Capabilities are off.
         """
@@ -8993,6 +9004,8 @@ def register_foundation_tools(
             params["agent_id"] = agent_id.strip()
         if state.strip():
             params["state"] = state.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/directory/me/capabilities", headers=headers_fn(), params=params, timeout=30

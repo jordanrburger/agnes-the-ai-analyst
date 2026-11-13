@@ -167,30 +167,29 @@ def _named(ref: dict | None) -> str | None:
 def corrections(
     show_all: bool = typer.Option(False, "--all", help="Also show applied and declined reports"),
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many reports to show, at most 200"),
-    offset: int = typer.Option(0, "--offset", min=0, help="Reports to skip (the next page)"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """List the reports people made about a wrong manager, unit, title or name."""
-    resp = api_get(
-        f"{BASE}/corrections",
-        params={"state": "all" if show_all else "open", "limit": limit, "offset": offset},
-    )
+    params: dict = {"state": "all" if show_all else "open", "limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/corrections", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    if not body["items"]:
+    if not body["data"]:
         if body["total"] > 0:
-            typer.echo(f"No reports after the first {body['total']}; lower --offset.")
+            typer.echo("No reports on this page; run again without --cursor.")
             return
         typer.echo("No correction reports yet." if show_all else "No correction reports wait for a decision.")
         return
-    shown = len(body["items"])
-    first = body["offset"] + 1
-    typer.echo(f"{body['open_count']} open; reports {first}-{first + shown - 1} of {body['total']} shown")
-    for item in body["items"]:
+    shown = len(body["data"])
+    typer.echo(f"{body['open_count']} open; {shown} of {body['total']} reports shown on this page")
+    for item in body["data"]:
         current = _named(item.get("current_manager")) or item.get("current") or "nothing"
         proposed = _named(item.get("proposed_manager")) or item["proposed"]
         source = f" from {item['current_source']}" if item.get("current_source") else ""
@@ -200,8 +199,8 @@ def corrections(
         )
         if item.get("note"):
             typer.echo(f"  note: {item['note']}")
-    if body["offset"] + shown < body["total"]:
-        typer.echo(f"More reports: add --offset {body['offset'] + shown}")
+    if body["has_more"]:
+        typer.echo(f"More reports: add --cursor {body['next_cursor']}")
     typer.echo("Decide with: agnes admin directory decide CORRECTION_ID apply|decline")
 
 
@@ -232,10 +231,10 @@ def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    if not body["items"]:
+    if not body["data"]:
         typer.echo("Every agent has an active owner.")
         return
-    for item in body["items"]:
+    for item in body["data"]:
         agent = item["agent"]
         typer.echo(
             f"{agent['name']} ({agent['id']}, {item['status']}): owner {_who(item['owner'])} "

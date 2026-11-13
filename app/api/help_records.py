@@ -14,7 +14,7 @@ from app.auth.agent_management import PERSON_CREDENTIAL_REQUIRED, require_person
 from src.directory.names import display_name, with_directory_names
 from app.auth.dependencies import get_current_user
 from app.auth.session_binding import request_chat_session_id
-from app.cursor import MAX_OFFSET
+from app.cursor import decode_offset, offset_envelope
 from src.audit_helpers import log_safe
 from src.repositories import HelpRateLimited
 
@@ -55,7 +55,9 @@ class HelpRecordOut(BaseModel):
 
 
 class HelpRecordList(BaseModel):
-    items: list[HelpRecordOut]
+    data: list[HelpRecordOut]
+    has_more: bool
+    next_cursor: str | None = None
     total: int
 
 
@@ -319,7 +321,7 @@ def list_help_records(
     state: Literal["recorded", "confirmed", "declined", "hidden"] | None = Query(None),
     record_id: str | None = Query(None, alias="id", max_length=64),
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    cursor: str | None = Query(None, description="`next_cursor` of the previous page."),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_capabilities),
     repo: Any = Depends(_help_repo),
@@ -332,8 +334,9 @@ def list_help_records(
             status_code=403,
             detail={"code": PERSON_CREDENTIAL_REQUIRED, "message": "Help Records are listed for one person."},
         )
+    offset = decode_offset(cursor)
     rows, total = repo.list_for(caller, as_=as_, state=state, limit=limit, offset=offset, record_id=record_id)
-    return {"items": _out(rows, caller), "total": total}
+    return offset_envelope(_out(rows, caller), total=total, offset=offset)
 
 
 @router.post("/{record_id}/decide", response_model=HelpRecordOut)

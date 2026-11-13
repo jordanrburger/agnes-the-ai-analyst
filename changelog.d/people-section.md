@@ -49,7 +49,7 @@
   for the existing transfer. Both are Needs-you items in the admin queue and on
   the new Admin → Directory page (`/admin/directory`), which lists the directory
   sources, lets an admin Review and apply or decline each report (a hundred at a
-  time, with Show more; `agnes admin directory corrections --limit --offset`), and Transfer
+  time, with Show more; `agnes admin directory corrections --limit --cursor`), and Transfer
   each orphaned agent to its backup or the former owner's manager on its own.
 - **People have names.** A directory import takes a `name` column, directory
   sync reads the name from Entra, Okta or Google, and a correction report can
@@ -63,3 +63,7 @@
   `directory_person` answers an agent with the directory card (unit, manager,
   title, reports); the Job Description, agents and helped count are added on a
   person's own session.
+- The new People, Capabilities, Help Records and directory-correction lists
+  answer the standard list envelope `{data, has_more, next_cursor}` and page by
+  an opaque `cursor`; the CLI commands take `--cursor` and the MCP tools
+  `cursor`.

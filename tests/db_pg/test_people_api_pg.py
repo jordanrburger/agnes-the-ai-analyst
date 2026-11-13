@@ -109,20 +109,29 @@ class TestPeopleSearchAndJobDescription:
 
         for q in ("stripe", "strípé"):
             body = client.get("/api/directory/people", params={"q": q}, headers=_auth(analyst)).json()
-            assert body["items"][0]["key"] == "analyst@test.com"
-            assert body["items"][0]["matched_responsibility"] == 0
+            assert body["data"][0]["key"] == "analyst@test.com"
+            assert body["data"][0]["matched_responsibility"] == 0
 
         leads = client.get("/api/directory/people", params={"view": "leads"}, headers=_auth(analyst)).json()
-        assert [row["key"] for row in leads["items"]] == ["admin@test.com"]
+        assert [row["key"] for row in leads["data"]] == ["admin@test.com"]
 
         loner = client.get("/api/directory/people", params={"q": "loner"}, headers=_auth(analyst)).json()
-        assert [(row["key"], row["in_directory"]) for row in loner["items"]] == [("loner@test.com", False)]
+        assert [(row["key"], row["in_directory"]) for row in loner["data"]] == [("loner@test.com", False)]
 
         by_email = client.get("/api/directory/people", params={"q": "loner@test.com"}, headers=_auth(analyst)).json()
-        assert [row["key"] for row in by_email["items"]] == ["loner@test.com"]
+        assert [row["key"] for row in by_email["data"]] == ["loner@test.com"]
+
+        first = client.get("/api/directory/people", params={"limit": 1}, headers=_auth(analyst)).json()
+        assert first["has_more"] is True and len(first["data"]) == 1 and first["next_cursor"]
+        second = client.get(
+            "/api/directory/people", params={"limit": 1, "cursor": first["next_cursor"]}, headers=_auth(analyst)
+        ).json()
+        assert second["data"][0]["key"] != first["data"][0]["key"]
+        bad = client.get("/api/directory/people", params={"cursor": "!!"}, headers=_auth(analyst))
+        assert bad.status_code == 400 and bad.json()["detail"]["error"] == "invalid_cursor"
 
         mine = client.get("/api/directory/people", params={"view": "my_unit"}, headers=_auth(analyst)).json()
-        assert [row["key"] for row in mine["items"]] == ["analyst@test.com"]
+        assert [row["key"] for row in mine["data"]] == ["analyst@test.com"]
 
         units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
         assert [(u["name"], u["member_count"]) for u in units] == [("Finance", 3)]
@@ -134,7 +143,7 @@ class TestPeopleSearchAndJobDescription:
         ]
         assert _import(client, admin_token, flat, source="it").status_code == 200
         mine = client.get("/api/directory/people", params={"view": "my_unit"}, headers=_auth(analyst)).json()
-        assert {row["key"] for row in mine["items"]} == {"analyst@test.com", "flat@test.com"}
+        assert {row["key"] for row in mine["data"]} == {"analyst@test.com", "flat@test.com"}
         units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
         assert [(u["name"], u["member_count"]) for u in units] == [("Finance", 5)]
         page = client.get("/api/directory/unit", params={"name": "Finance"}, headers=_auth(analyst)).json()
@@ -204,7 +213,7 @@ class TestPeopleSearchAndJobDescription:
         assert own["is_self"] is True
         rows = client.get(
             "/api/directory/people", params={"q": "ag", "include_agents": "true"}, headers=_auth(petra)
-        ).json()["items"]
+        ).json()["data"]
         assert [r["key"] for r in rows if r["kind"] == "agent"] == ["ag_shared"]
         lines_params = {"focus": "analyst@test.com", "include_agents": "true"}
         for token, expected in ((petra, ["ag_shared"]), (analyst, ["ag_draft", "ag_private", "ag_shared"])):
@@ -290,7 +299,7 @@ class TestReportingLines:
         assert outside.status_code == 422
 
         found = client.get("/api/directory/people", params={"q": "kid report"}, headers=analyst).json()
-        assert [(row["key"], row["name"]) for row in found["items"]] == [("kid@test.com", "Kíd Report")]
+        assert [(row["key"], row["name"]) for row in found["data"]] == [("kid@test.com", "Kíd Report")]
 
     def test_an_empty_directory_answers_no_nodes(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import users_repo
@@ -653,7 +662,7 @@ class TestHelpRecords:
         ] * 3
         assert found.status_code == 200, found.text
         assert [r.status_code for r in own] == [200, 200, 404]
-        assert own[0].json()["items"][0]["you_are"] == "helper"
+        assert own[0].json()["data"][0]["you_are"] == "helper"
 
     def test_the_helped_person_confirms_the_owner_hides_and_nobody_else_sees_it(self, world):
         from src.repositories import help_records_repo, notifications_inbox_repo
@@ -682,9 +691,9 @@ class TestHelpRecords:
         again = client.post(f"{HELP}/{record_id}/decide", json={"decision": "decline"}, headers=_auth(analyst))
         assert again.status_code == 409 and again.json()["detail"]["error"] == "help_record_decided"
 
-        assert client.get(HELP, headers=_auth(third)).json() == {"items": [], "total": 0}
+        assert client.get(HELP, headers=_auth(third)).json() == {"data": [], "has_more": False, "next_cursor": None, "total": 0}
         mine = client.get(HELP, params={"as": "helper"}, headers=_auth(owner)).json()
-        assert [(i["id"], i["you_are"]) for i in mine["items"]] == [(record_id, "helper")]
+        assert [(i["id"], i["you_are"]) for i in mine["data"]] == [(record_id, "helper")]
 
         hidden = client.post(f"{HELP}/{record_id}/decide", json={"decision": "hide"}, headers=_auth(owner))
         assert hidden.status_code == 200 and hidden.json()["state"] == "hidden"
@@ -732,7 +741,7 @@ class TestCorrectionsAndOrphans:
 
         listed = client.get("/api/admin/directory/corrections", headers=_auth(admin_token)).json()
         assert listed["open_count"] == 10
-        mine = next(i for i in listed["items"] if i["id"] == report["id"])
+        mine = next(i for i in listed["data"] if i["id"] == report["id"])
         assert (mine["current"], mine["current_source"]) == ("bob@test.com", "hr")
 
         r = client.post(
@@ -798,10 +807,10 @@ class TestCorrectionsAndOrphans:
         agents_repo().create(id="ag-olga", owner_user_id="olga1", name="Olga's helper", slug="olgas-helper")
         agent_questions_repo().set_backup("ag-olga", "ben1", added_by_user_id="olga1", now=datetime.now(UTC))
 
-        assert client.get("/api/admin/directory/orphans", headers=_auth(admin_token)).json()["items"] == []
+        assert client.get("/api/admin/directory/orphans", headers=_auth(admin_token)).json()["data"] == []
         users.update("olga1", active=False, deactivated_at=datetime.now(UTC))
 
-        items = client.get("/api/admin/directory/orphans", headers=_auth(admin_token)).json()["items"]
+        items = client.get("/api/admin/directory/orphans", headers=_auth(admin_token)).json()["data"]
         assert [i["agent"]["id"] for i in items] == ["ag-olga"]
         assert [(c["role"], c["person"]["email"]) for c in items[0]["candidates"]] == [
             ("backup", "ben@test.com"),
@@ -865,7 +874,7 @@ class TestCapabilitiesSwitchAndHiddenGroups:
         petra = create_access_token("petra1", "petra@test.com")
 
         listed = client.get("/api/directory/people", headers=_auth(analyst)).json()
-        assert "petra@test.com" not in [row["key"] for row in listed["items"]]
+        assert "petra@test.com" not in [row["key"] for row in listed["data"]]
         agents_repo().create(
             id="ag_petra", owner_user_id="petra1", name="Petra agent", slug="petra-agent", status="ready"
         )
@@ -873,7 +882,7 @@ class TestCapabilitiesSwitchAndHiddenGroups:
         user_group_members_repo().add_member("analyst1", readers["id"], source="admin", added_by="test")
         resource_grants_repo().create(readers["id"], "agent", "ag_petra", assigned_by="test")
         with_agents = client.get("/api/directory/people", params={"include_agents": "true"}, headers=_auth(analyst))
-        assert "ag_petra" not in [row["key"] for row in with_agents.json()["items"]]
+        assert "ag_petra" not in [row["key"] for row in with_agents.json()["data"]]
         units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
         assert units[0]["member_count"] == 2
         about = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=_auth(analyst))

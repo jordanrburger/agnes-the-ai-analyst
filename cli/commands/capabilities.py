@@ -61,20 +61,21 @@ def capability_line(item: dict) -> str:
 
 
 def _print(body: dict, *, with_id: bool) -> None:
-    items = body.get("items") or []
+    items = body.get("data") or []
     if not items:
         typer.echo("No Capabilities.")
         return
     for item in items:
         typer.echo(f"{item['id']}  {capability_line(item)}" if with_id else capability_line(item))
-    if body.get("total", 0) > len(items):
-        typer.echo(f"({len(items)} of {body['total']}; raise --limit for more)")
+    if body.get("has_more"):
+        typer.echo(f"({len(items)} of {body['total']}; more: add --cursor {body['next_cursor']})")
 
 
 @capabilities_app.command("list")
 def list_capabilities(
     agent: str | None = typer.Option(None, "--agent", help="Only this agent of yours, by id"),
     state: State | None = typer.Option(None, "--state", help="Only Capabilities in this state"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """List your own Capabilities and your agents', proposals included, newest first."""
@@ -83,6 +84,8 @@ def list_capabilities(
         params["agent_id"] = agent
     if state is not None:
         params["state"] = state.value
+    if cursor:
+        params["cursor"] = cursor
     resp = api_get("/api/directory/me/capabilities", params=params)
     if resp.status_code != 200:
         fail(resp)

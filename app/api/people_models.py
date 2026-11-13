@@ -96,10 +96,10 @@ class PeopleViewCounts(BaseModel):
 
 
 class PeopleSearchResponse(BaseModel):
-    items: list[PeopleSearchRow]
+    data: list[PeopleSearchRow]
+    has_more: bool
+    next_cursor: str | None = None
     total: int
-    limit: int
-    offset: int
     directory_empty: bool = Field(description="No directory source has been imported yet.")
     view_unavailable: Literal["not_in_directory"] | None = None
     view_counts: PeopleViewCounts | None = Field(
@@ -273,10 +273,10 @@ class CapabilityUpdate(BaseModel):
 
 
 class CapabilityList(BaseModel):
-    items: list[CapabilityOut]
+    data: list[CapabilityOut]
+    has_more: bool
+    next_cursor: str | None = None
     total: int
-    limit: int
-    offset: int
 
 
 class CapabilityEvidenceAsk(BaseModel):

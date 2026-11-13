@@ -5069,9 +5069,9 @@ mapping from a customer's own export to these fields is done before the import, 
 - /api/admin/directory/sources/{source}
 
 Correction reports and orphaned agents (rollout switch `people`, which needs `directory`; while it is
-off these answer `409 people_disabled`). `GET /corrections?state=open|all&limit=&offset=` lists the
+off these answer `409 people_disabled`). `GET /corrections?state=open|all&limit=&cursor=` lists the
 reports people made (`POST /api/directory/corrections`), open first then newest, a page of `limit`
-(1–200, default 100) from `offset`, each with `current` and `current_source` (what the directory has
+(1–200, default 100) under `data` with `has_more` and `next_cursor`, each with `current` and `current_source` (what the directory has
 now and which source that field came from) beside `proposed`, and for a `manager` report
 `current_manager` and `proposed_manager` as person references with their names, plus `open_count`, `total` (every report
 matching `state`, across pages), `limit` and `offset`. `POST /corrections/{correction_id}/decide` with
@@ -5083,14 +5083,14 @@ A row an admin created for someone no source knew stays source `admin` and survi
 and the directory change are written together. A report about `other` answers
 `409 correction_not_applicable`;
 `404 directory_correction_not_found`, `409 directory_correction_decided`. The reporter gets an Inbox
-update (`directory_correction_decided`) either way. `GET /orphans` lists agents whose owner was
+update (`directory_correction_decided`) either way. `GET /orphans` answers `{data, has_more: false, next_cursor: null}` and lists agents whose owner was
 deactivated (not a person's own Chief of Staff), oldest first, each with candidates: the agent's
 backup, then the former owner's directory manager, each only while they have an active account;
 transfer each one with `POST /api/admin/agents/{agent_id}/transfer-ownership`. Open reports and
 orphaned agents are Needs-you items in the admin queue. An import named `admin` answers
 `422 directory_source_reserved`. Audited as `directory.corrections_read`,
 `directory.correction_decide` and `directory.orphans_read`. CLI: `agnes admin directory corrections
-[--all] [--limit N] [--offset N]` (it says which reports of how many it shows), `agnes admin directory decide CORRECTION_ID apply|decline`, `agnes admin directory orphans`
+[--all] [--limit N] [--cursor C]` (it says which reports of how many it shows), `agnes admin directory decide CORRECTION_ID apply|decline`, `agnes admin directory orphans`
 (it prints the `agnes admin agents transfer` command for each candidate). No MCP tool: the directory's
 admin queue stays admin-only.
 
@@ -5159,7 +5159,7 @@ answers without it: its People fields are empty and `field_sources` is `null` on
 its reports and the members of `GET /api/directory/unit`. Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Any signed-in person reads them.
 
-`GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&offset=` finds colleagues: every
+`GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&cursor=` finds colleagues: every
 word of `q` must appear in a name (the account's or the directory's), email, title, unit path or
 Responsibility, case and accents ignored;
 people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
@@ -5169,7 +5169,7 @@ directory does not know the caller), `view=leads` keeps the people someone repor
 ` / ` between levels) keeps one unit and below. `include_agents=true` adds the agents the caller may run or
 owns (never another person's drafts) with their accountable person, parent agent, unit and trust words.
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
-`limit` 1–200 (default 50); `total` counts every match; `directory_empty` is true before any import.
+The answer is the list envelope `{data, has_more, next_cursor, total, directory_empty, view_unavailable, view_counts}`: rows under `data`, `next_cursor` (opaque; pass it as `cursor`) while `has_more`; a malformed `cursor` answers `400 invalid_cursor`. `limit` 1–200 (default 50); `total` counts every match; `directory_empty` is true before any import. A query word with an `@` also matches the full email address.
 `GET /units` answers the units as a tree, each with `member_count` (people in it or below) and
 `agent_count` (ready agents whose unit is it or below, counted, never named).
 `GET /me/job-description` answers the caller's Job Description (empty when none);
@@ -5262,13 +5262,13 @@ received the work confirmed it, `stale` after `capabilities.stale_after_days` wi
 accountable}, topic, confirmations, kinds, last_evidence_at, confirmed_by_holder_at, mine}`; `topic` and
 `kinds` only to the holder, `confirmations` counts distinct people who confirmed work behind it in 180 days.
 
-`GET /capabilities?q=&person=&agent_id=&limit=&offset=` answers who can help with something: the
+`GET /capabilities?q=&person=&agent_id=&limit=&cursor=` answers who can help with something: the
 declared, confirmed and stale Capabilities of people and of the agents the caller may run or owns (an
 agent session: people's and its own), every word of `q` in the name or description, confirmed first (more
 confirmations, then more recent work), then declared, then stale, and within that the holders nearest
 the caller in the directory. `person` (an email) or `agent_id` keeps one holder; members of
-`people.hidden_groups` are left out. `GET /me/capabilities?agent_id=&state=` lists the caller's own and
-their agents' in every state, newest first (`403 capability_holder_forbidden` for an agent not theirs).
+`people.hidden_groups` are left out. `GET /me/capabilities?agent_id=&state=&limit=&cursor=` lists the caller's own and
+their agents' in every state, newest first (`403 capability_holder_forbidden` for an agent not theirs). Both lists answer `{data, has_more, next_cursor, total}`.
 `POST /me/capabilities` (`{name 1..80, description? ≤500, topic_id?, agent_id?}`, answers `201`) declares
 one for the caller or an agent they own; `PUT /me/capabilities/{capability_id}` (`{name?, description?,
 topic_id?, accept}`) edits it, and `accept: true` takes a proposal as the holder's own and links the
@@ -7746,7 +7746,7 @@ DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   More than 20 records reaching one person in an hour, or a fourth from one session, answer `429
   help_rate_limited` with `scope` `hour` or `session`: nothing was kept. `201` returns the record and
   puts a `help_record` item in the helped person's Needs you.
-- `GET /api/v1/help-records?as=all|helper|helped&state=&id=&limit=&offset=` returns `{items, total}`: the
+- `GET /api/v1/help-records?as=all|helper|helped&state=&id=&limit=&cursor=` returns `{data, has_more, next_cursor, total}`: the
   records you are a party to, newest first; `id` narrows it to one record (an empty list when it is not yours). Each item carries `id`, `helper`, `helped` (`{email,
   user_id, name}`), `agent` (`{id, name}`), `what`, `ref`, `state` (`recorded`, `confirmed`,
   `declined`, `hidden`), `recorded_at`, `decided_at`, `session_id`, `run_id` and `you_are` (`helper`

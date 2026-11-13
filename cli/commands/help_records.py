@@ -60,10 +60,13 @@ def _line(item: dict) -> str:
 def list_records(
     role: Role = typer.Option(Role.all, "--as", help="Records your agents made (helper), about you (helped), or both"),
     state: State | None = typer.Option(None, "--state", help="Only records in this state"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """List the Help Records you are a party to, newest first."""
     params = {"as": role.value}
+    if cursor:
+        params["cursor"] = cursor
     if state is not None:
         params["state"] = state.value
     resp = api_get("/api/v1/help-records", params=params)
@@ -73,13 +76,13 @@ def list_records(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    if not body["items"]:
+    if not body["data"]:
         typer.echo("No Help Records.")
         return
-    for item in body["items"]:
+    for item in body["data"]:
         typer.echo(_line(item))
-    if body["total"] > len(body["items"]):
-        typer.echo(f"{len(body['items'])} of {body['total']} shown.")
+    if body["has_more"]:
+        typer.echo(f"{len(body['data'])} of {body['total']} shown; more: add --cursor {body['next_cursor']}")
 
 
 @help_records_app.command("decide")

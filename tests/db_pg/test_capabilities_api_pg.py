@@ -214,7 +214,7 @@ class TestCapabilities:
         assert jd.status_code == 200, jd.text
         self._confirmed("carl1", "Stripe reconciliation")
 
-        rows = client.get("/api/directory/people", params={"q": "stripe"}, headers=auth["d"]).json()["items"]
+        rows = client.get("/api/directory/people", params={"q": "stripe"}, headers=auth["d"]).json()["data"]
         assert [r["key"] for r in rows] == ["carl@test.com", "petra@test.com", "analyst@test.com"]
         assert (rows[0]["matched_capability"], rows[0]["capabilities"][0]["state"]) == (0, "confirmed")
         assert rows[0]["capabilities"][0]["confirmations"] == 1
@@ -222,8 +222,8 @@ class TestCapabilities:
         assert rows[2]["capabilities"][0]["state"] == "declared"
 
         found = client.get(self.FIND, params={"q": "stripe"}, headers=auth["d"]).json()
-        assert [i["holder"]["person"]["user_id"] for i in found["items"]] == ["carl1", "analyst1"]
-        assert all(i["topic"] is None and i["kinds"] == [] and not i["mine"] for i in found["items"])
+        assert [i["holder"]["person"]["user_id"] for i in found["data"]] == ["carl1", "analyst1"]
+        assert all(i["topic"] is None and i["kinds"] == [] and not i["mine"] for i in found["data"])
 
         card = client.get("/api/directory/person", params={"email": "carl@test.com"}, headers=auth["d"]).json()
         assert [c["name"] for c in card["capabilities"]] == ["Stripe reconciliation"]
@@ -242,7 +242,7 @@ class TestCapabilities:
         assert made.json()["holder"]["accountable"]["user_id"] == "analyst1"
 
         def holders(who: str) -> list[str]:
-            items = client.get(self.FIND, params={"q": "refund"}, headers=auth[who]).json()["items"]
+            items = client.get(self.FIND, params={"q": "refund"}, headers=auth[who]).json()["data"]
             return [i["id"] for i in items]
 
         assert (holders("a"), holders("b"), holders("d")) == ([cap_id], [cap_id], [])
@@ -255,7 +255,7 @@ class TestCapabilities:
         again = client.delete(f"{self.MINE}/{cap_id}", headers=auth["a"])
         assert (again.status_code, again.json()["detail"]["reason"]) == (409, "retired")
         mine = client.get(self.MINE, headers=auth["a"]).json()
-        assert [(i["id"], i["state"]) for i in mine["items"]] == [(cap_id, "retired")]
+        assert [(i["id"], i["state"]) for i in mine["data"]] == [(cap_id, "retired")]
         assert client.delete(f"{self.MINE}/{cap_id}", headers=auth["b"]).status_code == 404
 
         _set_switches(world["tmp_path"], capabilities=False)
@@ -269,7 +269,7 @@ class TestCapabilities:
             kwargs = {"json": {"name": "x"}} if method in ("post", "put") else {}
             r = getattr(client, method)(path, headers=auth["a"], **kwargs)
             assert (r.status_code, r.json()["detail"]["error"]) == (409, "capabilities_disabled"), path
-        rows = client.get("/api/directory/people", params={"q": "analyst"}, headers=auth["a"]).json()["items"]
+        rows = client.get("/api/directory/people", params={"q": "analyst"}, headers=auth["a"]).json()["data"]
         assert rows[0]["capabilities"] == []
         assert "capabilities" not in client.get("/api/v1/agents/ag_x", headers=auth["a"]).json()
 
@@ -531,10 +531,10 @@ class TestCapabilityEvidence:
         created = capabilities_repo().get(help_records_repo().get(unknown.json()["id"])["capability_id"])
         assert (created["name"], created["state"], created["holder_id"]) == ("Refund disputes", "proposed", "owner1")
         owner_view = client.get(HELP, params={"as": "helper"}, headers=_auth("owner1", "owner1@test.com"))
-        shown = {i["id"]: i["capability"] for i in owner_view.json()["items"]}
+        shown = {i["id"]: i["capability"] for i in owner_view.json()["data"]}
         assert shown[unknown.json()["id"]]["id"] == created["id"]
         helped_view = client.get(HELP, params={"as": "helped"}, headers=p1)
-        assert {i["id"]: i["capability"] for i in helped_view.json()["items"]}[unknown.json()["id"]] is None
+        assert {i["id"]: i["capability"] for i in helped_view.json()["data"]}[unknown.json()["id"]] is None
 
         _set_switches(tmp_path, capabilities=False)
         owner = _auth("owner1", "owner1@test.com")
