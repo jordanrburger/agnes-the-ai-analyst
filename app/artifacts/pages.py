@@ -894,7 +894,16 @@ def reader_document_list(
     return _page(
         title,
         "".join(f"li.d{n}{{margin-left:{n * 1.25}rem}}" for n in range(1, 12)),
-        "<main><h1>" + html.escape(title) + "</h1>" + filters + before + '<ul id="pages-list">' + rows + "</ul><nav>" + links + "</nav></main>",
+        "<main><h1>"
+        + html.escape(title)
+        + "</h1>"
+        + filters
+        + before
+        + '<ul id="pages-list">'
+        + rows
+        + "</ul><nav>"
+        + links
+        + "</nav></main>",
     )
 
 
@@ -1294,6 +1303,17 @@ def present_script_tag(share_id: str, *, presentation: str = "available") -> str
     )
 
 
+def review_helper_script_tag(origin: str) -> str:
+    """The passage-comment helper for the artifact viewer's frame (``view`` mode).
+
+    The same ``review-helper.js`` the review page's frame carries, bound to the
+    MAIN Agnes origin: it proposes the reader's selections and draws the
+    comment highlights the viewer sends it. The viewer validates every message
+    and the server re-checks every quote before a thread is created.
+    """
+    return f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"></script>'
+
+
 def ask_helper_script_tag(origin: str) -> str:
     """The selection helper the companion page's frame carries
     (``/v/{n}/embed?ask=1`` with a code minted for ``ask``), appended like
@@ -1541,16 +1561,16 @@ def embed_gate_page(share_id: str, *, reason: str, parent_origin: str) -> str:
     would end on a browser error. This page instead tells the embedding
     parent (``/_static/embed-gate.js`` -> ``postMessage`` to exactly
     ``parent_origin``) that the reader host has no session for this browser,
-    and the modal shows the one-line fix. ``reason`` is ``sign_in`` or
-    ``password``.
+    and the modal shows the one-line fix. ``reason`` is ``sign_in``,
+    ``password`` or ``unavailable`` (the version's content cannot be read).
     """
-    text = (
-        "This artifact is password-protected. Open it once to unlock it on the reader host."
-        if reason == "password"
-        else "Open the artifact once to sign in on the reader host."
-    )
+    texts = {
+        "password": "This artifact is password-protected. Open it once to unlock it on the reader host.",
+        "unavailable": "This version's preview isn't available. Open the artifact to see it.",
+    }
+    text = texts.get(reason, "Open the artifact once to sign in on the reader host.")
     return _page(
-        "Sign in required",
+        "Preview unavailable" if reason == "unavailable" else "Sign in required",
         _UNLOCK_CSS,
         f"""<div class="gate"><div class="card"><p>{html.escape(text)}</p></div></div>
 <script src="/_static/embed-gate.js" data-reason="{html.escape(reason, quote=True)}"
@@ -2350,3 +2370,198 @@ __all__ = [
     "versions_page",
     "visual_diff_page",
 ]
+
+
+GUEST_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"
+
+_GUEST_STATUS = {"final": ("Final", "final"), "draft": ("Draft", "draft"), "review": ("In review", "draft")}
+
+
+def _guest_contents(items: list[dict]) -> str:
+    if len(items) < 2:
+        return ""
+    rows = []
+    for item in items:
+        current = ' aria-current="page"' if item.get("current") else ""
+        depth = min(int(item.get("depth") or 0), 4)
+        rows.append(
+            f'<a class="gr-item" style="--depth:{depth}" href="{html.escape(item["url"], quote=True)}"{current}>'
+            f"{html.escape(str(item['title']))}</a>"
+        )
+    return (
+        '<nav class="gr-contents" id="gr-contents" aria-label="Contents">'
+        '<p class="gr-label">Contents</p>' + "".join(rows) + "</nav>"
+    )
+
+
+def _guest_brand_mark() -> str:
+    from app.instance_config import get_instance_logo_mark_svg, get_instance_logo_svg
+    from app.web.rail_model import _logo_image_uri
+
+    uri = _logo_image_uri(get_instance_logo_mark_svg()) if get_instance_logo_svg() else None
+    uri = uri or _data_uri(_STATIC_ROOT / "img" / "agnes-orb.webp")
+    return f'<img class="gr-mark" src="{html.escape(uri, quote=True)}" alt="" width="24" height="24">' if uri else ""
+
+
+_GUEST_ICONS = {
+    "present": '<path d="M7 5l12 7-12 7z"/>',
+    "comments": '<path d="M4 5h16v11H9l-5 4z"/>',
+    "warn": '<path d="M12 3l9 17H3z"/><path d="M12 10v4M12 17v.5"/>',
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>',
+}
+
+
+def _guest_icon(name: str) -> str:
+    return f'<svg class="gr-svg" viewBox="0 0 24 24" aria-hidden="true">{_GUEST_ICONS[name]}</svg>'
+
+
+def _guest_date(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return html.escape(value)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    moment = moment.astimezone(UTC)
+    return f"{moment.strftime('%b')} {moment.day}, {moment.year}"
+
+
+def guest_reader_page(
+    *,
+    share_id: str,
+    title: str,
+    page_title: str | None,
+    version: int | None,
+    latest_version: int | None,
+    status: str,
+    expires_at: str | None,
+    owner_name: str,
+    updated_at: object,
+    contents: list[dict],
+    frame_src: str,
+    sign_in_url: str,
+    instance_name: str,
+    hidden: set[str],
+    presentable: bool,
+    markdown_url: str,
+    copy_url: str,
+    head_prefix: str = "",
+) -> str:
+    shown = f"{title} › {page_title}" if page_title else title
+    label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
+    older = bool(version and latest_version and version < latest_version)
+    version_chip = (
+        f'<span class="gr-chip{" gr-chip--older" if older else ""}">Version {int(version)}</span>' if version else ""
+    )
+    status_chip = f'<span class="gr-status gr-status--{tone}">{html.escape(label)}</span>' if status else ""
+    updated = _when(updated_at)
+    byline = (
+        f'<span class="gr-by">Shared by {html.escape(owner_name)}'
+        + (f" · updated {updated}" if updated else "")
+        + "</span>"
+    )
+    notices = []
+    if older:
+        latest = "/p/" + quote(share_id, safe="")
+        notices.append(
+            f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
+            f"You're reading Version {int(version or 0)}.</strong> The latest is Version {int(latest_version or 0)}. "
+            f'<a href="{html.escape(latest, quote=True)}">Read the latest</a></span></div>'
+        )
+    elif expires_at:
+        notices.append(
+            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>'
+            f"Available until {_guest_date(expires_at)}.</strong> After that this link may stop working.</span></div>"
+        )
+    show_present = presentable and "present" not in hidden
+    show_comments = "comment" not in hidden
+    present = (
+        f'<button type="button" class="gr-btn gr-wide" data-gr="present">{_guest_icon("present")}Present</button>'
+        if show_present
+        else ""
+    )
+    comments = (
+        '<button type="button" class="gr-btn gr-wide" data-gr="comments" aria-expanded="false"'
+        f' aria-controls="gr-panel">{_guest_icon("comments")}Comments</button>'
+        if show_comments
+        else ""
+    )
+    menu_items = []
+    if len(contents) > 1:
+        menu_items.append(
+            '<button type="button" role="menuitem" class="gr-narrow" data-gr="contents">Contents</button>'
+        )
+    if show_present:
+        menu_items.append('<button type="button" role="menuitem" class="gr-narrow" data-gr="present">Present</button>')
+    if show_comments:
+        menu_items.append(
+            '<button type="button" role="menuitem" class="gr-narrow" data-gr="comments">Comments</button>'
+        )
+    if "copy_link" not in hidden:
+        menu_items.append('<button type="button" role="menuitem" data-gr="copy-link">Copy link</button>')
+    if "markdown" not in hidden:
+        menu_items.append(
+            f'<a role="menuitem" href="{html.escape(markdown_url, quote=True)}" download>Download as Markdown</a>'
+        )
+    if "copy_for_ai" not in hidden:
+        menu_items.append('<button type="button" role="menuitem" data-gr="copy-ai">Copy for ChatGPT or Claude</button>')
+    menu = (
+        '<div class="gr-more"><button type="button" class="gr-icon" data-gr="menu" aria-haspopup="menu"'
+        ' aria-expanded="false" aria-label="More">&#8943;</button>'
+        '<div class="gr-menu" id="gr-menu" role="menu" hidden>' + "".join(menu_items) + "</div></div>"
+        if menu_items
+        else ""
+    )
+    contents_html = _guest_contents(contents)
+    sign_in = html.escape(sign_in_url, quote=True)
+    panel = (
+        '<aside class="gr-panel" id="gr-panel" aria-label="Comments" hidden>'
+        '<div class="gr-panel-head"><strong>Comments</strong>'
+        '<button type="button" class="gr-icon" data-gr="comments" aria-label="Close comments">&times;</button></div>'
+        '<div class="gr-panel-body"><p class="gr-panel-title">Sign in to see comments</p>'
+        f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
+        f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a></div></aside>'
+    )
+    body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
+ data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
+<header class="gr-bar">
+<div class="gr-left">
+{_guest_brand_mark()}
+<h1 class="gr-title">{html.escape(shown)}</h1>
+{version_chip}{status_chip}{byline}
+</div>
+<div class="gr-right">
+{present}{comments}
+<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>
+{menu}
+</div>
+</header>
+{"".join(notices)}
+<div class="gr-body">
+{contents_html}
+<iframe class="gr-frame" id="gr-frame" title="{html.escape(shown, quote=True)}"
+ sandbox="{GUEST_FRAME_SANDBOX}" allow="fullscreen" src="{html.escape(frame_src, quote=True)}"></iframe>
+{panel}
+</div>
+<p class="gr-toast" id="gr-toast" role="status" hidden></p>
+</div>
+<script src="/_static/when.js"></script>
+<script src="/_static/guest-reader.js"></script>"""
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n<head>\n'
+        f"{head_prefix}"
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{html.escape(shown)}</title>\n"
+        '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
+        "</head>\n<body>\n"
+        f"{body}\n"
+        "</body>\n</html>\n"
+    )
+
+
+def guest_frame_script_tag() -> str:
+    return '<script src="/_static/guest-frame.js"></script>'

@@ -100,6 +100,7 @@ export interface ArtifactDetailSearch {
   space_offset?: string
   space_limit?: string
   space_q?: string
+  q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -209,6 +210,7 @@ export function useArtifactDetailPage(
   brand: string,
   instanceName: string,
   agentProfiles: boolean,
+  enabled = true,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -222,6 +224,7 @@ export function useArtifactDetailPage(
       ])
       return { artifact, context }
     },
+    enabled,
   })
   const navigationKey = useRouterState({
     select: (state) => state.location.state.__TSR_key ?? state.location.href,
@@ -280,10 +283,12 @@ export function useArtifactDetailPage(
   const versions = useQuery({
     queryKey: KEYS.versions(artifactId),
     queryFn: () => client.versions(artifactId),
+    enabled,
   })
   const decisions = useQuery({
     queryKey: KEYS.decisions(artifactId),
     queryFn: () => client.decisions(artifactId),
+    enabled,
   })
   const owner = page.data ? atLeast(page.data.context.level, 'owner') : false
   const requests = useQuery({

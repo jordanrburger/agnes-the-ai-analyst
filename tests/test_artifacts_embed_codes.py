@@ -63,6 +63,18 @@ def chat_switch(monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+def viewer_switch(monkeypatch):
+    import app.switches
+
+    state = {"on": True}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_viewer" else real(name)
+    )
+    return state
+
+
 @pytest.fixture
 def coordination_reset():
     from app.coordination.factory import reset_coordination_for_tests
@@ -345,6 +357,7 @@ def _assert_plain_embed(response) -> None:
     assert f"connect-src https://{HOST}" not in csp
     assert b"ask-helper.js" not in response.content
     assert b"agnes-artifact.js" not in response.content
+    assert b"review-helper.js" not in response.content
     assert b"data-token" not in response.content
 
 
@@ -752,3 +765,40 @@ def test_an_ask_code_minted_before_chat_was_turned_off_opens_a_plain_embed(hosts
     code = _ask_code(hosts["main"])
     response = _ask(hosts["reader"], code)
     assert response.status_code == 200 and b"ask-helper.js" in response.content
+
+
+def _view_code(main: TestClient, number: int = 1) -> str:
+    response = main.post(f"/api/artifacts/{PUB}/embed-codes", json={"versions": [number], "purpose": "view"})
+    assert response.status_code == 200, response.text
+    return response.json()["codes"][str(number)]
+
+
+def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, reader_state, monkeypatch, chat_switch):
+    calls: list[dict] = []
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
+    chat_switch["on"] = False
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+    assert response.status_code == 200, response.text
+    body = response.content
+    assert b"data-token" in body
+    assert b"ask-helper.js" not in body
+    assert b"reader-menu.js" not in body
+    assert f'<script src="/_static/review-helper.js" data-origin="{MAIN_URL}" data-mode="viewer"></script>'.encode() in body
+    csp = response.headers["content-security-policy"]
+    assert "allow-same-origin" not in csp
+    assert f"connect-src https://{HOST}" in csp
+    assert [c["user_id"] for c in calls] == [OWNER]
+
+
+def test_view_code_without_the_flag_and_flag_without_view_code_are_plain(hosts, live_artifact):
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}", headers=HTML))
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}&view=1", headers=HTML))
+
+
+def test_view_codes_need_the_viewer_switch(hosts, live_artifact, viewer_switch):
+    code = _view_code(hosts["main"])
+    viewer_switch["on"] = False
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML))
+    response = hosts["main"].post(f"/api/artifacts/{PUB}/embed-codes", json={"versions": [1], "purpose": "view"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"] == "artifact_viewer_disabled"

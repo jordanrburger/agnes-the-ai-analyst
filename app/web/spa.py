@@ -821,6 +821,7 @@ class SpaRoute:
     public: bool = False
     session_only: bool = False
     redirect: str | None = None
+    switch: str | None = None
 
 
 _ROUTE_KEYS: Final = frozenset(
@@ -844,6 +845,7 @@ _ROUTE_KEYS: Final = frozenset(
         "public",
         "session_only",
         "redirect",
+        "switch",
     }
 )
 
@@ -1624,6 +1626,9 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         redirect = raw.get("redirect")
         if redirect is not None and type(redirect) is not str:
             raise ValueError(f"web/pages: {where}: redirect must be str or null")
+        switch = raw.get("switch")
+        if switch is not None and type(switch) is not str:
+            raise ValueError(f"web/pages: {where}: switch must be str or null")
         detail_back = raw.get("detail_back")
         if detail_back is not None and type(detail_back) is not str:
             raise ValueError(f"web/pages: {where}: detail_back must be str or null")
@@ -1651,6 +1656,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             public=_typed(raw, "public", bool, False, where),
             session_only=_typed(raw, "session_only", bool, False, where),
             redirect=redirect,
+            switch=switch,
         )
         if not route.path.startswith("/"):
             raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
@@ -1662,6 +1668,11 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         if route.redirect is not None and route.redirect not in REDIRECTS:
             raise ValueError(f"web/pages: unknown redirect {route.redirect!r} for {route.path}")
+        if route.switch is not None and (_rollout_switch(route.switch) is None or (route.spa and not route.app_screen)):
+            raise ValueError(
+                f"web/pages: {where}: 'switch' names a rollout switch that turns a server page into this React "
+                f"page, so the route keeps 'spa': false, or that makes a React app screen full-screen: {route.path!r}"
+            )
         if route.requires not in REQUIRES:
             raise ValueError(f"web/pages: unknown requires {route.requires!r} for {route.path}")
         if route.requires != "admin" and not route.admin:
@@ -1958,6 +1969,35 @@ def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[
     return sorted(path for path in served.union(listed) if regex.fullmatch(path))
 
 
+def _rollout_switch(name: str) -> str | None:
+    from app.switches import get_switch
+
+    try:
+        return name if get_switch(name).purpose == "rollout" else None
+    except KeyError:
+        return None
+
+
+def switched_on(route: SpaRoute) -> bool:
+    if route.switch is None:
+        return False
+    from app.switches import switch_value
+
+    return bool(switch_value(route.switch))
+
+
+def app_screen(route: SpaRoute) -> bool:
+    return route.app_screen and (route.switch is None or switched_on(route))
+
+
+def render_switched_page(request: Request, user: dict[str, Any], path: str) -> Response | None:
+    """The React page for ``path`` while its rollout switch is on, else ``None`` for the server page."""
+    route = next((r for r in SPA_ROUTES if r.path == path and r.switch is not None), None)
+    if route is None or not switched_on(route):
+        return None
+    return render_shell(request, user, route, SPA_ROUTES)
+
+
 def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
     app_routes = app.router.routes
     param_paths = tuple(r.path for r in routes if "{" in r.path)
@@ -1971,7 +2011,7 @@ def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list
 
 
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
-    entry: dict[str, Any] = {"path": route.path, "spa": route.spa, "chrome": route.chrome}
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa or switched_on(route), "chrome": route.chrome}
     if route.title:
         entry["title"] = route.title
     if route.sheet:
@@ -1989,7 +2029,7 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["detail_back"] = detail_back(route.detail_back, "/library", "Library")
     if route.spa and route.stylesheets:
         entry["stylesheets"] = [static_url(sheet) for sheet in route.stylesheets]
-    if route.app_screen:
+    if app_screen(route):
         entry["app_screen"] = True
     for key in ("guard", "access", "entity", "redirect"):
         if getattr(route, key):
@@ -2357,7 +2397,7 @@ def _editor_assistant_settings() -> dict[str, bool]:
 
 
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config, artifacts_origin
+    from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
     from src.artifacts.spaces import reader_enabled
 
@@ -2374,6 +2414,7 @@ def _artifact_settings() -> dict[str, Any]:
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
         "apps": get_artifacts_apps_merged_enabled() and data_apps_nav_enabled(),
+        "viewer": get_artifact_viewer_enabled(),
         "metric_governance": get_metric_governance_enabled(),
     }
 
@@ -2442,7 +2483,7 @@ def render_shell(
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
             spa_full_width=route.full_width or chrome != route.chrome or full_width_under_knowledge(route.path),
-            spa_app_screen=route.app_screen,
+            spa_app_screen=app_screen(route),
             spa_bootstrap_json=bootstrap_json(
                 build_bootstrap(
                     user,

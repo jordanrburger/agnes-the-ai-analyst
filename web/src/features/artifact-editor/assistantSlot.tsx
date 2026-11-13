@@ -1,10 +1,10 @@
 import type { AnyExtension } from '@tiptap/core'
 import { useRouteContext } from '@tanstack/react-router'
-import { SparklesIcon } from '@keboola/design/icons'
 import { useEditorState } from '@tiptap/react'
 import { Button } from '@keboola/design'
+import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { IconButton, Note } from '../../patterns'
+import { AgnesSparkle, IconButton, Note } from '../../patterns'
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { EditPreview } from './assistant/editPreview'
 import { AssistantTarget } from './assistant/proposal'
@@ -12,7 +12,7 @@ import { commentTarget, readSelection } from './assistant/selection'
 import { DiagramAnchor } from './assistant/diagram'
 import { SlideBreaks } from './assistant/slides'
 import { SummaryPreview } from './assistant/summary'
-import { storeFor } from './assistant/store'
+import { QUICK_ACTIONS, storeFor } from './assistant/store'
 import { setDocumentCharLimit } from './assistant/summary'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
@@ -54,7 +54,7 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
   return {
     value: ASSISTANT_TAB,
     label: 'Agnes',
-    title: 'Ask Agnes',
+    title: 'Agnes',
     fill: true,
     body: <AssistantPanel context={context} configured={configured} />,
   }
@@ -68,7 +68,7 @@ export function assistantExtensions(): AnyExtension[] {
   return [AssistantTarget, SlideBreaks, SummaryPreview, EditPreview, DiagramAnchor]
 }
 
-export function AssistantBubbleAction({ context }: { context: EditorSlotContext }): ReactNode {
+export function AssistantBubbleAction({ onOpen }: { onOpen: () => void }): ReactNode {
   const { enabled, configured } = useAssistantSettings()
   if (!enabled || !configured) return null
   return (
@@ -77,10 +77,64 @@ export function AssistantBubbleAction({ context }: { context: EditorSlotContext 
       variant="invisible"
       size="icon-sm"
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => context.openPanel(ASSISTANT_TAB)}
+      onClick={onOpen}
     >
-      <SparklesIcon aria-hidden size={16} />
+      <AgnesSparkle />
     </IconButton>
+  )
+}
+
+export function AssistantBubbleRow({
+  context,
+  onBack,
+}: {
+  context: EditorSlotContext
+  onBack: () => void
+}): ReactNode {
+  const store = storeFor(context.editor)
+  const run = (action: (typeof QUICK_ACTIONS)[number]['value']) => {
+    store.send(context, { action })
+    context.openPanel(ASSISTANT_TAB)
+    onBack()
+  }
+  const keep = (event: { preventDefault: () => void }) => event.preventDefault()
+  return (
+    <>
+      <IconButton
+        label="Back to formatting"
+        variant="invisible"
+        size="icon-sm"
+        onMouseDown={keep}
+        onClick={onBack}
+      >
+        <ChevronLeftIcon aria-hidden size={16} />
+      </IconButton>
+      {QUICK_ACTIONS.map((item) => (
+        <Button
+          key={item.value}
+          type="button"
+          variant="invisible"
+          size="small"
+          onMouseDown={keep}
+          onClick={() => run(item.value)}
+        >
+          {item.label}
+        </Button>
+      ))}
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        onMouseDown={keep}
+        onClick={() => {
+          context.openPanel(ASSISTANT_TAB)
+          onBack()
+        }}
+      >
+        <AgnesSparkle size={14} />
+        Ask Agnes…
+      </Button>
+    </>
   )
 }
 
@@ -130,13 +184,14 @@ export function AskAgnesAboutComment({
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
       <Button
         type="button"
-        variant="secondary"
+        variant="invisible"
         size="small"
         disabled={busy}
         disabledReason={needsSelection ? SELECT_FIRST : undefined}
         aria-describedby={needsSelection || note ? hintId : undefined}
         onClick={ask}
       >
+        <AgnesSparkle size={14} />
         Ask Agnes to fix this
       </Button>
       {needsSelection && (

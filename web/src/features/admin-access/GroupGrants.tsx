@@ -1,4 +1,3 @@
-import { ToggleGroup } from '@keboola/design'
 import { useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import {
@@ -15,6 +14,7 @@ import {
   type IndexGroup,
   type PickerItem,
 } from '../../patterns'
+import { Segmented } from '../../patterns/Segmented'
 import { toast } from '../../patterns/toast'
 import type { AccessApi, AccessOverview, OverviewGroup } from './api'
 import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
@@ -203,21 +203,42 @@ export function GrantPicker({
       unavailable={unavailableFor(overview, group)}
       held={heldBy(overview, group)}
       empty="Nothing on this instance can be granted yet."
-      footer={
-        <ToggleGroup
-          type="single"
-          size="small"
-          aria-label="How members get data packages, memory domains, plugins and skills"
-          value={tier}
-          onValueChange={(value) => value && setTier(value as GrantTier)}
-        >
-          {TIERS.map((t) => (
-            <ToggleGroup.Item key={t.value} value={t.value}>
-              {t.label}
-            </ToggleGroup.Item>
-          ))}
-        </ToggleGroup>
-      }
+      lead={(chosen) => {
+        const tiered = chosen.filter((item) => isTiered(item.kind))
+        if (tiered.length === 0) return null
+        const optionalOnly = notRequirable(overview)
+        const stay =
+          tier === 'required'
+            ? tiered.filter((item) => optionalOnly.has(resourceKey(item.kind, item.id))).length
+            : 0
+        return (
+          <>
+            <abbr className="resource-picker__lead-label" title={TIER_HELP}>
+              How they get it
+            </abbr>
+            <Segmented
+              type="single"
+              size="small"
+              aria-label="How members get data packages, memory domains, plugins and skills"
+              value={tier}
+              onValueChange={(value) => value && setTier(value as GrantTier)}
+            >
+              {TIERS.map((t) => (
+                <Segmented.Item key={t.value} value={t.value}>
+                  {t.label}
+                </Segmented.Item>
+              ))}
+            </Segmented>
+            {stay > 0 && (
+              <span className="resource-picker__lead-note">
+                {stay === tiered.length
+                  ? 'These stay Optional'
+                  : `${pluralize(stay, 'stays', 'stay')} Optional`}
+              </span>
+            )}
+          </>
+        )
+      }}
       submitLabel={(n) => (n > 1 ? `Grant ${n} items` : 'Grant access')}
       busyLabel="Granting…"
       onSubmit={async (chosen) => {

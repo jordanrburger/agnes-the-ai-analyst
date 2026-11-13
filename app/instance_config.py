@@ -1307,6 +1307,12 @@ def get_artifacts_apps_merged_enabled() -> bool:
     return bool(switch_value("artifacts_apps_merged"))
 
 
+def get_artifact_viewer_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_viewer"))
+
+
 def get_semantic_source_vault_token_enabled() -> bool:
     from app.switches import switch_value
 

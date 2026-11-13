@@ -47,6 +47,7 @@ const ARCHETYPE_KINDS: Record<string, Kind> = {
   FormPage: 'form',
   ProseView: 'prose',
   BuilderShell: 'builder',
+  ViewerPage: 'detail',
   SettingsOverview: 'settings',
   SettingsArea: 'settings',
 }

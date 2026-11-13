@@ -223,8 +223,157 @@ class OwnershipTransfer(_Out):
     )
 
 
+class ArtifactLastRead(_Out):
+    version: int
+    at: Stamp | None = None
+
+
+class ArtifactEditEntry(_Out):
+    state: Literal["edit", "final"] = Field(
+        description="edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first."
+    )
+    route: Literal["editor", "agnes"] = Field(
+        default="editor",
+        description="editor: open the web editor (POST /api/artifacts/working-copies); agnes: open agnes_url instead.",
+    )
+    reason: str | None = Field(
+        default=None, description="Why the web editor cannot keep this page, when route is agnes."
+    )
+    agnes_url: str | None = Field(default=None, description="Where editing with Agnes starts, when route is agnes.")
+    draft_saved_at: str | None = Field(
+        default=None,
+        description="When the caller last saved a working copy of this artifact that is not published yet; null when there is none.",
+    )
+
+
+class ArtifactHeadSystem(_Out):
+    label: str
+    href: str | None = Field(
+        default=None, description="The system's page; null when it no longer resolves or the caller cannot see it."
+    )
+
+
+class ArtifactViewerSharing(_Out):
+    level: Literal["private", "groups", "everyone", "public"]
+    groups: list[str] = []
+    people: int = 0
+
+
+class ArtifactViewerContext(_Out):
+    """What the artifact viewer needs about the caller (``include=viewer``)."""
+
+    level: str = Field(description="The caller's level: read, contribute, manage, owner or admin.")
+    is_admin: bool
+    owner_name: str | None = None
+    ask_url: str | None = Field(default=None, description="Ask Agnes on this artifact, when the caller may start one.")
+    may_start_chat: bool = Field(description="The caller may open a chat, e.g. to incorporate a comment.")
+    last_read: ArtifactLastRead | None = Field(
+        default=None, description="The version the caller last opened and when, while readership is on."
+    )
+    can_edit_summary: bool = Field(
+        default=False, description="The caller may edit the current version's summary (an Editor or its author)."
+    )
+    ai_available: bool = Field(
+        default=False, description="A server-side model is configured, so summary and decision suggestions work."
+    )
+    my_tags: list[str] | None = Field(
+        default=None, description="The caller's own tags on it; null when they cannot tag it (an agent, or trashed)."
+    )
+    edit: ArtifactEditEntry | None = Field(
+        default=None,
+        description="How the caller edits it with the web editor switch on; null when they cannot edit it from the web.",
+    )
+    numbers: bool = Field(
+        default=False, description="The current version has numbers a reader can check on its Check numbers page."
+    )
+    sharing: ArtifactViewerSharing | None = Field(
+        default=None, description="Who can open it, for the bar's sharing mark; null when it could not be read."
+    )
+    content_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The content system the current version was written with, when it names one."
+    )
+    design_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The design system the current version was styled with, when it names one."
+    )
+
+
+class ArtifactReachText(_Out):
+    text: str
+    detail: str | None = None
+    account_id: str | None = None
+    account_name: str | None = None
+
+
+class ArtifactReachCheck(_Out):
+    tone: Literal["ok", "warn", "danger"]
+    text: str
+
+
+class ArtifactSettingsReach(_Out):
+    """The "Who sees what" card, every sentence computed server-side."""
+
+    who: ArtifactReachText
+    data: ArtifactReachText
+    checks: list[ArtifactReachCheck] = []
+    password_badge: str | None = None
+    password_inert_note: str | None = None
+
+
+class ArtifactOption(_Out):
+    value: str
+    label: str
+
+
+class ArtifactBackingAccount(_Out):
+    id: str
+    label: str
+    audience_names: list[str] = []
+    unreadable_tables: list[str] | None = None
+
+
+class ArtifactReaderMenuItem(_Out):
+    key: str
+    group: str
+    group_label: str
+    label: str
+    hint: str | None = None
+    checked: bool
+
+
+class ArtifactViewerAuthors(_Out):
+    approved: bool
+    group: str
+    group_id: str | None = None
+
+
+class ArtifactSettingsContext(_Out):
+    """What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only."""
+
+    reach: ArtifactSettingsReach
+    public_links: bool
+    chat_switch: bool = Field(description="The instance lets artifacts offer Ask Agnes at all.")
+    chat_agent_options: list[ArtifactOption] = []
+    chat_questions_max: int
+    chat_question_max_chars: int
+    remind_agent_ref: str | None = Field(default=None, description="The reminder agent's slug, else its id.")
+    author_slides: int | None = Field(default=None, description="Slides the author marked in the current version.")
+    reader_menu_items: list[ArtifactReaderMenuItem] = []
+    cadence_choices: list[ArtifactOption] = []
+    backing_accounts: list[ArtifactBackingAccount] = []
+    other_service_accounts: int = 0
+    remote_tables_available: bool = False
+    viewer_authors: ArtifactViewerAuthors | None = None
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
+
+    viewer: ArtifactViewerContext | None = Field(
+        default=None, description="Only with include=viewer: the caller's view of the artifact."
+    )
+    settings: ArtifactSettingsContext | None = Field(
+        default=None, description="Only with include=settings: what the settings sheet needs at the caller's level."
+    )
 
     cover_source: Literal["author", "extracted", "generated"] | None = Field(
         default=None,
@@ -522,8 +671,12 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     notices: list[ArtifactNotice] = Field(default_factory=list)
 
 
+class ArtifactVersionListed(ArtifactVersion):
+    author_name: str | None = Field(default=None, description="The person's name, or the agent's, who published it.")
+
+
 class ArtifactVersionsResponse(_Out):
-    data: list[ArtifactVersion]
+    data: list[ArtifactVersionListed]
     head_version: int | None = None
     reader_version: int | None = Field(
         default=None,
@@ -1555,11 +1708,6 @@ class ArtifactKnowledgeResponse(_Out):
     max_chars: int
 
 
-class ArtifactReachCheck(_Out):
-    tone: Literal["ok", "warn", "danger"]
-    text: str
-
-
 class ArtifactReachWho(_Out):
     text: str
     detail: str | None = None
@@ -1580,13 +1728,6 @@ class ArtifactReach(_Out):
     password_inert_note: str | None = None
 
 
-class ArtifactEditEntry(_Out):
-    state: str = Field(description="edit: the caller may open an editor; final: the artifact is final.")
-    route: str = Field(description="editor: the in-app editor; agnes: edited through a chat with the assistant.")
-    reason: str | None = None
-    agnes_url: str | None = None
-
-
 class ArtifactChatAgentOption(_Out):
     value: str
     label: str
@@ -1595,15 +1736,6 @@ class ArtifactChatAgentOption(_Out):
 class ArtifactChatQuestionsLimits(_Out):
     max: int
     max_chars: int
-
-
-class ArtifactReaderMenuItem(_Out):
-    key: str
-    group: str
-    group_label: str
-    label: str
-    hint: str | None = None
-    checked: bool
 
 
 class ArtifactSharedGroup(_Out):
@@ -1618,26 +1750,6 @@ class ArtifactSharedPerson(_Out):
     user_id: str
     name: str
     level: str
-
-
-class ArtifactHeadSystem(_Out):
-    label: str
-    href: str | None = Field(
-        default=None, description="The system's page; null when it no longer resolves or the caller cannot see it."
-    )
-
-
-class ArtifactBackingAccount(_Out):
-    id: str
-    label: str
-    audience_names: list[str] = Field(default_factory=list)
-    unreadable_tables: list[str] | None = None
-
-
-class ArtifactViewerAuthors(_Out):
-    approved: bool
-    group: str
-    group_id: str | None = None
 
 
 class ArtifactCadenceChoice(_Out):

@@ -803,6 +803,53 @@ def test_chat_settings_are_refused_over_the_api_while_the_switch_is_off(
     assert body["chat_enabled"] is True and body["chat_available"] is False
 
 
+def test_detail_carries_the_viewer_context_only_when_asked(client: TestClient, auth_headers, created_pub, monkeypatch):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    plain = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert "viewer" not in plain
+    r = client.get(f"/api/artifacts/{created_pub['id']}?include=viewer", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    viewer = r.json()["viewer"]
+    assert viewer["level"] in {"owner", "admin"} and viewer["last_read"] is None
+
+
+def test_viewer_context_says_how_the_caller_edits_it(client: TestClient, auth_headers, created_pub, monkeypatch):
+    from app.artifacts.edit_entry import EditEntry
+
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    url = f"/api/artifacts/{created_pub['id']}?include=viewer"
+    assert client.get(url, headers=auth_headers).json()["viewer"]["edit"] is None
+    entry = EditEntry(state="edit", route="agnes", reason="it has footnotes", agnes_url="/chat?q=edit")
+    monkeypatch.setattr("app.artifacts.edit_entry.edit_entry", lambda app, user, pub, level: entry)
+    assert client.get(url, headers=auth_headers).json()["viewer"]["edit"] == {
+        "state": "edit",
+        "route": "agnes",
+        "reason": "it has footnotes",
+        "agnes_url": "/chat?q=edit",
+        "draft_saved_at": None,
+    }
+
+    def broken(app, user, pub, level):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr("app.artifacts.edit_entry.edit_entry", broken)
+    r = client.get(url, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["viewer"]["edit"] is None
+
+
+def test_a_reader_gets_no_manager_settings(client: TestClient, other_user_headers, created_pub, fake_repo, monkeypatch):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    fake_repo._pubs[created_pub["id"]].update(visibility="instance", instance_audience="everyone")
+    r = client.get(f"/api/artifacts/{created_pub['id']}?include=settings", headers=other_user_headers)
+    assert r.status_code == 200, r.text
+    settings = r.json()["settings"]
+    assert settings["backing_accounts"] == []
+    assert settings["chat_agent_options"] == []
+    assert settings["viewer_authors"] is None
+    assert settings["other_service_accounts"] == 0
+    assert not (settings["reach"].get("data") or {}).get("account_name")
+
+
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
     r = client.get(f"/api/artifacts/{created_pub['id']}", headers=other_user_headers)
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"
@@ -1529,6 +1576,52 @@ def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_hea
         headers={**auth_headers, "Content-Type": "application/json"},
     )
     assert r.status_code != 413
+
+
+def test_page_data_says_whether_the_viewer_serves_the_artifact_page(client: TestClient, auth_headers, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: True)
+    assert client.get("/api/page-data/artifacts", headers=auth_headers).json()["viewer"] is True
+    monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: False)
+    assert client.get("/api/page-data/artifacts", headers=auth_headers).json()["viewer"] is False
+
+
+def test_viewer_context_names_the_systems_and_checkable_numbers(
+    client: TestClient, auth_headers, created_pub, monkeypatch
+):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    monkeypatch.setattr(
+        "app.artifacts.page_context._head_content_system",
+        lambda ref, user: {"label": "Board voice v2", "href": "/artifacts/content-systems/x@2"},
+    )
+    monkeypatch.setattr(
+        "app.artifacts.page_context._head_design_system", lambda ref, state: {"label": "Brand v3", "href": None}
+    )
+    monkeypatch.setattr("app.api.artifacts_reader.verifiable_numbers_capability", lambda pub, signed_in: True)
+    viewer = client.get(f"/api/artifacts/{created_pub['id']}?include=viewer", headers=auth_headers).json()["viewer"]
+    assert viewer["numbers"] is True
+    assert viewer["content_system"] == {"label": "Board voice v2", "href": "/artifacts/content-systems/x@2"}
+    assert viewer["design_system"] == {"label": "Brand v3", "href": None}
+
+
+def test_viewer_sharing_says_private_until_someone_else_has_access(
+    client: TestClient, auth_headers, created_pub, monkeypatch
+):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    url = f"/api/artifacts/{created_pub['id']}?include=viewer"
+    monkeypatch.setattr("app.web.artifact_page_state.artifact_shared_with", lambda repo, artifact_id: [])
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo", lambda: type("R", (), {"user_grants_for": lambda self, i: []})()
+    )
+    assert client.get(url, headers=auth_headers).json()["viewer"]["sharing"]["level"] == "private"
+    monkeypatch.setattr(
+        "app.web.artifact_page_state.artifact_shared_with",
+        lambda repo, artifact_id: [{"id": "g1", "name": "Finance", "level": "read", "is_everyone": False}],
+    )
+    assert client.get(url, headers=auth_headers).json()["viewer"]["sharing"] == {
+        "level": "groups",
+        "groups": ["Finance"],
+        "people": 0,
+    }
 
 
 def test_instance_view_with_an_unreadable_space_is_still_refused(client: TestClient, auth_headers, monkeypatch):
