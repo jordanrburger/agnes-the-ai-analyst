@@ -1,14 +1,3 @@
-"""The exhaustiveness gate: `assert_never` has to be enforced, not decorative.
-
-The blocking `mypy` job in ci.yml runs scripts/typecheck-core.sh over the
-listed clean packages. These tests keep that mechanism honest:
-
-1. every module using `assert_never` is inside the listed paths;
-2. the mechanism genuinely bites, proven by mypy rejecting a mutated
-   dispatch, so an upgrade or config change cannot quietly disable it;
-3. nobody silences the `assert_never` call sites themselves.
-"""
-
 import os
 import shutil
 import subprocess
