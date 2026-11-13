@@ -2574,11 +2574,13 @@ def _engagement_tail(
     return ("\n" + tag).encode("utf-8")
 
 
-def _presence_tail(ctx: ReaderContext, version_number: int | None, *, page_id: str | None = None) -> bytes:
+def _presence_tail(
+    ctx: ReaderContext, version_number: int | None, *, page_id: str | None = None, allow_code: bool = False
+) -> bytes:
     from app.artifacts import presence
 
     try:
-        tag = presence.script_tag(ctx, version_number, page_id)
+        tag = presence.script_tag(ctx, version_number, page_id, allow_code=allow_code)
     except Exception:
         log.warning("live cursors tag failed for artifact=%s", ctx.artifact_id, exc_info=True)
         return b""
@@ -3642,6 +3644,7 @@ def version_embed(
     plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
     if plan.tail:
         body = _chain(body, plan.tail)
+    presence_tag = b""
     if mode == "ask":
         body = _chain(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
@@ -3653,7 +3656,8 @@ def version_embed(
             + _view_frame_tail(ctx, parent)
         )
         if _viewer_reads_as_self(ctx):
-            tail += _measured_tail(ctx, request, number)
+            presence_tag = _presence_tail(ctx, number, allow_code=True)
+            tail += _measured_tail(ctx, request, number) + presence_tag
             _record_read(ctx, number, source="page")
         body = _chain(body, tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
@@ -3671,6 +3675,7 @@ def version_embed(
             ask=mode != "embed",
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
+            presence=bool(presence_tag),
         ),
         parent_origin=parent,
     )
@@ -3768,11 +3773,13 @@ def page_version_embed(
     plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
     if plan.tail:
         body = _chain(body, plan.tail)
+    presence_tag = b""
     if mode == "view":
         helper = "\n" + pages.review_helper_script_tag(parent, page_id=ref.canonical_id)
         tail = helper.encode("utf-8") + _view_frame_tail(ctx, parent)
         if reading:
-            tail += _measured_tail(ctx, request, page_number, page_id=ref.canonical_id)
+            presence_tag = _presence_tail(ctx, page_number, page_id=ref.canonical_id, allow_code=True)
+            tail += _measured_tail(ctx, request, page_number, page_id=ref.canonical_id) + presence_tag
         body = _chain(body, tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
@@ -3789,6 +3796,7 @@ def page_version_embed(
             ask=mode != "embed",
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
+            presence=bool(presence_tag),
         ),
         parent_origin=parent,
     )
