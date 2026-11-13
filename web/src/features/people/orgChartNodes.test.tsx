@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mergeLines, type LinesNode } from './model'
+import { counts } from './LinesTree'
 import { chartCounts, chartNote, chartSub, toChartTree } from './orgChartNodes'
 
 function line(id: string, parent: string | null, count: number, extra: Partial<LinesNode> = {}) {
@@ -51,43 +52,39 @@ const tree = mergeLines([
 describe('chart node mapping', () => {
   it('words the counts so the in-all number is last and short', () => {
     const ana = tree.nodes.get('person:ana') as LinesNode
-    expect(chartCounts(ana, tree, false)).toBe('5 reports · 26 in all')
-    expect(chartNote(ana, false, tree, false)).toBe('+ 5 reports · 26 in all')
-    expect(chartNote(ana, true, tree, false)).toBe('5 reports · 26 in all')
+    expect(chartCounts(ana)).toBe('5 reports · 26 in all')
+    expect(chartNote(ana, false)).toBe('+ 5 reports · 26 in all')
+    expect(chartNote(ana, true)).toBe('5 reports · 26 in all')
   })
 
-  it('counts people as reports and agents separately, never agents as reports', () => {
-    const mixed = mergeLines([
-      {
-        answer: {
-          nodes: [
-            line('person:boss', null, 4, { descendants_count: 4 }),
-            line('person:p1', 'person:boss', 0),
-            line('person:p2', 'person:boss', 0),
-            line('agent:a1', 'person:boss', 0),
-            line('agent:a2', 'person:boss', 0),
-          ],
-          root_ids: [],
-          roots_total: 1,
-          focus_id: null,
-          total: 5,
-          outside_directory_count: 0,
-          directory_empty: false,
-          viewer_outside_directory: false,
-        },
-        at: 1,
-      },
-    ])
-    const boss = mixed.nodes.get('person:boss') as LinesNode
-    expect(chartCounts(boss, mixed, true)).toBe('2 reports · 2 agents')
-    expect(chartNote(boss, false, mixed, true)).toBe('+ 2 reports · 2 agents')
-    const partial = { ...boss, children_included: false }
-    expect(chartCounts(partial, mixed, true)).toBe('4 under it')
-    expect(chartCounts(partial, mixed, false)).toBe('4 reports')
+  it('counts the people who report and every agent the person is accountable for, from the API', () => {
+    const boss = line('person:boss', null, 8, {
+      reports_count: 8,
+      agent_count: 5,
+      descendants_count: 40,
+    })
+    expect(chartCounts(boss)).toBe('8 reports · 5 agents')
+    expect(chartNote(boss, false)).toBe('+ 8 reports · 5 agents')
+    expect(counts(boss)).toBe('8 direct reports · 5 agents')
+    const direct = line('person:two', null, 3, { reports_count: 1, agent_count: 2 })
+    expect(chartCounts(direct)).toBe('1 report · 2 agents')
+    expect(counts(direct)).toBe('1 direct report · 2 agents')
+    const onlyAgents = line('person:solo', null, 0, { reports_count: 0, agent_count: 3 })
+    expect(chartCounts(onlyAgents)).toBe('3 agents')
+    expect(counts(onlyAgents)).toBe('3 agents')
+    expect(chartNote(onlyAgents, false)).toBe('+ 3 agents')
+  })
+
+  it('falls back to the reports and the in-all number when the agents are not shown', () => {
+    const hidden = line('person:ana', null, 5, { descendants_count: 26, agent_count: null })
+    expect(chartCounts(hidden)).toBe('5 reports · 26 in all')
+    expect(counts(hidden)).toBe('5 direct reports · 26 in all')
+    const none = line('person:zed', null, 4, { agent_count: 0, descendants_count: 9 })
+    expect(chartCounts(none)).toBe('4 reports · 9 in all')
   })
 
   it('maps a person to a card with a title line and the viewer marked', () => {
-    const chart = toChartTree(tree, 'person:ana', () => true, false)
+    const chart = toChartTree(tree, 'person:ana', () => true)
     const ana = chart.nodes.get('person:ana')
     expect(ana).toMatchObject({
       kind: 'card',
@@ -103,7 +100,7 @@ describe('chart node mapping', () => {
   it('maps an agent that leads a unit to an accent card with a group frame', () => {
     const desk = tree.nodes.get('agent:desk') as LinesNode
     expect(chartSub(desk)).toBe('Agent-led · Accountable: Ana')
-    expect(toChartTree(tree, undefined, () => true, false).nodes.get('agent:desk')).toMatchObject({
+    expect(toChartTree(tree, undefined, () => true).nodes.get('agent:desk')).toMatchObject({
       kind: 'accent',
       group: {
         title: 'Release Desk',

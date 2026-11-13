@@ -7,6 +7,7 @@ import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 import {
   agentHref,
+  lineCounts,
   linesMissing,
   linesName,
   needsWord,
@@ -60,9 +61,18 @@ function under(node: LinesNode): [string, string] {
 }
 
 export function counts(node: LinesNode): string | null {
+  const { reports, agents } = lineCounts(node)
+  if (node.kind === 'person' && agents) {
+    return [
+      reports > 0 ? pluralize(reports, 'direct report', 'direct reports') : null,
+      pluralize(agents, 'agent'),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
   if (node.children_count === 0) return null
   const [one, other] = under(node)
-  const direct = pluralize(node.children_count, one, other)
+  const direct = pluralize(node.kind === 'person' ? reports : node.children_count, one, other)
   return node.descendants_count > node.children_count
     ? `${direct} · ${formatNumber(node.descendants_count)} in all`
     : direct

@@ -223,6 +223,12 @@ class TestPeopleSearchAndJobDescription:
             nodes = client.get("/api/directory/reporting-lines", params=lines_params, headers=_auth(token)).json()
             agents = [(n["id"], n["parent_id"]) for n in nodes["nodes"] if n["kind"] == "agent"]
             assert agents == [(f"agent:{a}", "person:analyst@test.com") for a in expected]
+            person = next(n for n in nodes["nodes"] if n["id"] == "person:analyst@test.com")
+            assert person["agent_count"] == len(expected)
+            assert person["reports_count"] == person["children_count"] - len(expected)
+        plain = client.get("/api/directory/reporting-lines", params={"focus": "analyst@test.com"}, headers=_auth(petra))
+        shown = next(n for n in plain.json()["nodes"] if n["id"] == "person:analyst@test.com")
+        assert (shown["agent_count"], shown["reports_count"]) == (None, shown["children_count"])
 
     def test_an_admin_sees_the_same_agents_in_the_unit_count_and_the_unit_list(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import agents_repo

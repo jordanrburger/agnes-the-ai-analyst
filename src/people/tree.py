@@ -40,6 +40,7 @@ class _Graph:
     descendants: dict[str, int] = field(default_factory=dict)
     level: dict[str, int] = field(default_factory=dict)
     owners: dict[str, str] = field(default_factory=dict)
+    agent_counts: dict[str, int] = field(default_factory=dict)
     outside: int = 0
     rows: int = 0
     listed: int = 0
@@ -134,7 +135,10 @@ def _agent_nodes(
             },
         }
         if a.get("owner_user_id"):
-            graph.owners[nid] = str(a["owner_user_id"])
+            owner_id = str(a["owner_user_id"])
+            graph.owners[nid] = owner_id
+            if agent_status(a) == "ready" or owner_id == caller_id:
+                graph.agent_counts[owner_id] = graph.agent_counts.get(owner_id, 0) + 1
         under = (place.get("parent") or {}).get("id")
         owner_email = normalize_email(owner.get("email"))
         wanted_parent[nid] = [*([AGENT + under] if under else []), *([PERSON + owner_email] if owner_email else [])]
@@ -318,11 +322,18 @@ def reporting_lines(
         stack.extend(reversed(_sorted(graph, [child for child in graph.children[nid] if child in included])))
     _needs(graph, [nid for nid in ordered if nid.startswith(AGENT)], str(user.get("id") or ""))
     nodes = []
+    agents_placed = include_agents and agents_visible
     for nid in ordered:
         kids = graph.children[nid]
+        is_person = nid.startswith(PERSON)
+        owner_id = graph.nodes[nid].get("user_id")
         nodes.append(
             {
                 **graph.nodes[nid],
+                "reports_count": sum(1 for kid in kids if kid.startswith(PERSON)) if is_person else None,
+                "agent_count": (graph.agent_counts.get(str(owner_id), 0) if owner_id else 0)
+                if is_person and agents_placed
+                else None,
                 "parent_id": graph.parent[nid],
                 "level": graph.level[nid],
                 "children_count": len(kids),

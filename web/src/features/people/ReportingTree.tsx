@@ -136,7 +136,7 @@ export function ReportingTree({
     if (box.bottom > window.innerHeight) row.scrollIntoView({ block: 'center' })
   }, [chart, focus, focusId, you, resetKey])
 
-  const chartTree = toChartTree(tree, you, isOpen, includeAgents)
+  const chartTree = toChartTree(tree, you, isOpen)
   const expansion = expandLimit > 0 ? expandAllState(chartTree, expandLimit) : undefined
   const advance = useRef<() => void>(() => undefined)
   advance.current = () => {

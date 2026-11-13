@@ -78509,6 +78509,11 @@ export interface components {
         ReportingLinesNode: {
             agent?: components["schemas"]["ReportingLinesAgent"] | null;
             /**
+             * Agent Count
+             * @description On a person node with `include_agents=true`, how many ready agents they are accountable for that you may see, at any depth and under any agent, counted like the agents on their card (all of their own agents on your own node). Null without `include_agents` and on an agent node.
+             */
+            agent_count?: number | null;
+            /**
              * Children Count
              * @description Its direct reports, and agents under it when agents are included.
              */
@@ -78560,6 +78565,11 @@ export interface components {
              * @description Whom this node reports to (a person) or sits under (an agent); null at the top.
              */
             parent_id?: string | null;
+            /**
+             * Reports Count
+             * @description On a person node, how many people report to them directly; agents are not reports. Null on an agent node.
+             */
+            reports_count?: number | null;
             /**
              * Root Reason
              * @description Why a node is at the top: no manager, a manager the directory does not list, a manager loop (a person who is their own manager included), or an agent whose accountable person is not in the directory. Null below the top.

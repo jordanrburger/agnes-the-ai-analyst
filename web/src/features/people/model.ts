@@ -660,6 +660,11 @@ export function linesVisible(tree: LinesTree, open: (id: string) => boolean): st
   return out
 }
 
+export function lineCounts(node: LinesNode): { reports: number; agents: number | null } {
+  if (node.kind === 'agent') return { reports: 0, agents: null }
+  return { reports: node.reports_count ?? node.children_count, agents: node.agent_count ?? null }
+}
+
 export function linesMissing(node: LinesNode, tree: LinesTree): number {
   return node.children_included
     ? 0

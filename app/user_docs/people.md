@@ -42,8 +42,9 @@ keeps the card you were looking at where it was on screen, and then says
 "Showing N of M people" with **Expand more** to continue. The chart scrolls
 sideways inside its frame when the company is wide. An agent's card says
 "Accountable:" and the person who answers for it, like the list. A closed card
-says how many people report to it and, with agents shown, how many agents sit under it
-(agents never count as reports), or how many sit under it in all; opening it
+says how many people report to it and, with agents shown, how many agents the person is accountable for that you may
+see, at any depth (agents never count as reports; it is the number on their card),
+or how many sit under it in all; opening it
 loads them, and **Show N more direct reports** under a card loads the rest of a
 branch you only see part of, so a company of any size opens at once. A large
 top of the company comes fifty cards at a time, the biggest branches first, with

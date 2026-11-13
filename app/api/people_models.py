@@ -178,6 +178,14 @@ class ReportingLinesNode(BaseModel):
     children_count: int = Field(description="Its direct reports, and agents under it when agents are included.")
     descendants_count: int = Field(description="Everyone below it, at any depth.")
     children_included: bool = Field(description="Whether all of its direct reports are in this answer.")
+    reports_count: int | None = Field(
+        default=None,
+        description="On a person node, how many people report to them directly; agents are not reports. Null on an agent node.",
+    )
+    agent_count: int | None = Field(
+        default=None,
+        description="On a person node with `include_agents=true`, how many ready agents they are accountable for that you may see, at any depth and under any agent, counted like the agents on their card (all of their own agents on your own node). Null without `include_agents` and on an agent node.",
+    )
     agent: ReportingLinesAgent | None = None
 
 
