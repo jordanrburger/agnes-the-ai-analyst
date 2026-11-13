@@ -1638,17 +1638,30 @@ def _resolve_group_ids(names: list[str], groups: list[dict]) -> list[str]:
     case-insensitively. Unknown values fail loudly, listing what IS available,
     rather than silently dropping an audience the caller asked for."""
     by_id = {g["id"] for g in groups}
-    by_name = {str(g["key"]).lower(): g["id"] for g in groups if g.get("key")}
-    by_name.update({g["name"].lower(): g["id"] for g in groups})
+    by_key = {str(g["key"]).lower(): g["id"] for g in groups if g.get("key")}
+    by_name: dict[str, set[str]] = {}
+    for g in groups:
+        by_name.setdefault(g["name"].lower(), set()).add(g["id"])
     resolved: list[str] = []
     unknown: list[str] = []
+    ambiguous: list[str] = []
     for raw in names:
+        lowered = raw.lower()
         if raw in by_id:
             resolved.append(raw)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
+        elif lowered in by_key:
+            resolved.append(by_key[lowered])
+        elif len(by_name.get(lowered, ())) == 1:
+            resolved.extend(by_name[lowered])
+        elif lowered in by_name:
+            ambiguous.append(raw)
         else:
             unknown.append(raw)
+    if ambiguous:
+        clashing = {a.lower() for a in ambiguous}
+        matches = ", ".join(sorted(f"{g['name']} (id {g['id']})" for g in groups if g["name"].lower() in clashing))
+        typer.echo(f"Group name(s) {', '.join(ambiguous)} match more than one group; use an id: {matches}", err=True)
+        raise typer.Exit(1)
     if unknown:
         available = ", ".join(sorted(g["name"] for g in groups))
         typer.echo(f"Unknown group(s): {', '.join(unknown)}. Available: {available}", err=True)

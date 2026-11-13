@@ -58,8 +58,8 @@ class DomainSharing:
                 group = str(grant.get("group_id") or "")
                 if group:
                     self._groups.setdefault(domain_id, set()).add(group)
-                    if grant.get("group_name"):
-                        self._names.setdefault(group, _label(grant["group_name"]))
+                    if grant.get("group_name") and group not in self._names:
+                        self._names[group] = _label(grant["group_name"])
 
     @classmethod
     def load(cls) -> DomainSharing:

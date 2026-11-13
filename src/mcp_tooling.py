@@ -1672,19 +1672,35 @@ def require_path_segment(value: object, label: str = "value") -> str:
 
 def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
     by_id = {g["id"] for g in available}
-    by_name = {str(g["key"]).lower(): g["id"] for g in available if g.get("key")}
-    by_name.update({g["name"].lower(): g["id"] for g in available})
+    by_key = {str(g["key"]).lower(): g["id"] for g in available if g.get("key")}
+    by_name: dict[str, set[str]] = {}
+    for g in available:
+        by_name.setdefault(g["name"].lower(), set()).add(g["id"])
     resolved: list[str] = []
     unknown: list[str] = []
+    ambiguous: list[str] = []
     for raw in names:
+        lowered = raw.lower()
         if raw in by_id:
             resolved.append(raw)
         elif raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
             resolved.append(_EVERYONE_SENTINEL)
-        elif raw.lower() in by_name:
-            resolved.append(by_name[raw.lower()])
+        elif lowered in by_key:
+            resolved.append(by_key[lowered])
+        elif len(by_name.get(lowered, ())) == 1:
+            resolved.extend(by_name[lowered])
+        elif lowered in by_name:
+            ambiguous.append(raw)
         else:
             unknown.append(raw)
+    if ambiguous:
+        clashing = {a.lower() for a in ambiguous}
+        matches = ", ".join(
+            f"{g['name']} (id {g['id']})"
+            for g in sorted(available, key=lambda g: g["name"])
+            if g["name"].lower() in clashing
+        )
+        raise ValueError(f"group name(s) {ambiguous} match more than one group; use an id instead: {matches}")
     if unknown:
         known = ", ".join(f"{g['name']} (id {g['id']})" for g in sorted(available, key=lambda g: g["name"]))
         raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {known}")
