@@ -2,7 +2,8 @@
   "apply": [
     "0545_jobs_finished_idx",
     "0546_support_pull_state",
-    "0547_mcp_source_everyone_scope"
+    "0547_mcp_source_everyone_scope",
+    "0548_artifact_comment_asset_refs"
   ],
-  "stamp": "0549_graph_match_key_sources"
+  "stamp": "0550_graph_match_key_sources"
 }
