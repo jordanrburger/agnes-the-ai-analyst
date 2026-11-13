@@ -1290,7 +1290,7 @@ types. No document text is stored. A failed call keeps
 the first pass's facts, never fails the document and is counted in
 `failed_calls`; with no usage returned it charges nothing to the cap. The run report gains a
 `coverage_second_pass` block with the cap, spend, documents by status and
-the same totals, including the units not sent; it is `null` when the switch
+the same totals, including the units not sent and the failed calls; it is `null` when the switch
 is off.
 
 On Test B (5,000 synthetic documents) the 828 flagged documents become 671

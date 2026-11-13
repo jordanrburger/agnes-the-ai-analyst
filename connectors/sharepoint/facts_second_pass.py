@@ -617,6 +617,7 @@ class SecondPassCounters:
     by_status: dict[str, int] = field(default_factory=dict)
     units_sent: int = 0
     units_unsent: int = 0
+    failed_calls: int = 0
     nodes_added: int = 0
     edges_added: int = 0
     facts_enriched: int = 0
@@ -629,6 +630,7 @@ class SecondPassCounters:
         self.by_status[status] = self.by_status.get(status, 0) + 1
         self.units_sent += int(state.get("units_sent") or 0)
         self.units_unsent += len(state.get("unsent") or ())
+        self.failed_calls += int(state.get("failed_calls") or 0)
         for name in ("nodes_added", "edges_added", "facts_enriched", "quotes_dropped"):
             setattr(self, name, getattr(self, name) + int(state.get(name) or 0))
         self.gap_candidates += len(state.get("gap_candidates") or ())
@@ -645,6 +647,7 @@ class SecondPassCounters:
                 "docs_by_status": dict(sorted(self.by_status.items())),
                 "units_sent": self.units_sent,
                 "units_unsent": self.units_unsent,
+                "failed_calls": self.failed_calls,
                 "nodes_added": self.nodes_added,
                 "edges_added": self.edges_added,
                 "facts_enriched": self.facts_enriched,
