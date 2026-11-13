@@ -49,8 +49,8 @@ on a GCP VM with an attached service account) → `gcloud`/other ADC (the
 laptop fallback). Tokens are cached in process memory until ~60 s before
 expiry. The Python `bigquery.Client` takes its credentials from
 `resolve_credentials()` in the same module, which shares the first two tiers
-and then falls back to ADC (the metadata server on a GCE VM), so a vault key
-wins over the VM's identity on both paths.
+and then falls back to google-auth's ADC (gcloud user credentials, then the GCE
+metadata server), so a vault key wins over the VM's identity on both paths.
 
 ## Two query paths, and what each costs
 

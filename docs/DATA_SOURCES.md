@@ -282,8 +282,8 @@ filtered subsets locally.
   The DuckDB extension token and the Python BigQuery client share the explicit
   part of this order (`GOOGLE_APPLICATION_CREDENTIALS`, then the vault secret;
   `connectors/bigquery/auth.py`), so a configured key is the service identity of
-  both. Without one, the Python client uses ambient ADC, which on a GCE VM is the
-  metadata server. Delegated (per-user) BigQuery access is separate.
+  both. Without one, the Python client uses ambient ADC (google-auth's own order:
+  gcloud user credentials, then the GCE metadata server). Delegated (per-user) BigQuery access is separate.
 
 ### Configuration
 

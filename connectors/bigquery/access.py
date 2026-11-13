@@ -627,7 +627,7 @@ def _default_client_factory(projects: BqProjects):
             credentials=credentials,
             client_options=ClientOptions(quota_project_id=projects.billing),
         )
-    except GoogleAuthError as e:
+    except (GoogleAuthError, ValueError) as e:
         raise _auth_failed(f"GCP credentials unusable: {e}")
 
 
