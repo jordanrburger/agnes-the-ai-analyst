@@ -62,7 +62,7 @@ def _issue_keys(changes: list[Any]) -> list[str] | None:
         key = change.get("issue_key") if isinstance(change, dict) else None
         if not isinstance(key, str) or not key.strip() or len(key) > _MAX_KEY or storable_text(key) != key:
             return None
-        keys.append(key)
+        keys.append(key.strip())
     return keys
 
 
