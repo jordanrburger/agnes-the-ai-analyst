@@ -11,5 +11,7 @@
     "admin": false,
     "private": true
   },
-  "gate": {}
+  "gate": {
+    "skip": "Behind the knowledge_repository switch, which is off on the gate server, so the guard sends the caller away there. Covered by tests/db_pg/test_knowledge_repository_shares_pg.py and the PR's live run."
+  }
 }
