@@ -695,6 +695,7 @@ def test_a_guest_downgraded_to_reader_cannot_withdraw_or_delete_their_own_thread
 
 def test_a_guest_write_rechecks_external_access_and_waits_for_a_kill_switch(doc, monkeypatch):
     import threading
+    import time
 
     from app.instance_config import artifacts_config
     from src.artifacts.errors import ArtifactError
@@ -716,9 +717,22 @@ def test_a_guest_write_rechecks_external_access_and_waits_for_a_kill_switch(doc,
 
     with doc["engine"].begin() as conn:
         guests.require_live_in(conn, principal, need_comment=True)
+        holder = conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one()
         worker = threading.Thread(target=_bump)
         worker.start()
-        assert not bumped.wait(0.5), "the epoch bump must wait for a write that already holds the epoch row"
+        deadline = time.monotonic() + 15
+        blocked = 0
+        while not blocked and time.monotonic() < deadline and not bumped.is_set():
+            with doc["engine"].connect() as watcher:
+                blocked = watcher.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' AND :holder = ANY(pg_blocking_pids(pid))"
+                    ),
+                    {"holder": holder},
+                ).scalar_one()
+        assert blocked, "the epoch bump must wait on the lock held by the in-flight guest write"
+        assert not bumped.is_set()
     worker.join(10)
     assert bumped.is_set()
     with pytest.raises(ArtifactError) as stale:
