@@ -2710,8 +2710,17 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "The longest one crawl may run, 60 to 86400 seconds. It then stops, saves "
-        "progress and the next run resumes.",
+        "help": "The longest one background crawl may run, 60 to 86400 seconds. It then stops, saves "
+        "progress and the next run resumes. A folder reindex has its own limit.",
+    },
+    "extraction.folder_reindex_timeout_s": {
+        "label": "Folder reindex time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one folder reindex may run, 60 to 86400 seconds. Two reindexes run at a time, "
+        "so a long limit can keep other people's reindexes waiting.",
     },
     "extraction.stall_after_s": {
         "label": "Report a run stalled after",
@@ -2737,6 +2746,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "files",
         "help": "How many files one crawl processes at once, 1 to 64. Higher is faster but uses more worker memory.",
+    },
+    "extraction.crawler.max_file_mb": {
+        "label": "Largest file to index",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Files larger than this are skipped and listed as oversize in the run report, 0 to 10240. "
+        "0 means no limit.",
+    },
+    "extraction.crawler.item_timeout_s": {
+        "label": "Per-file conversion time",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Base time one file may take to convert, 0 to 1800. Each file gets this plus 20 seconds "
+        "per MB, up to 30 minutes, then counts as failed. 0 turns the limit off.",
     },
     "extraction.crawler.convert_child_memory_limit_mb": {
         "label": "Converter memory headroom",
@@ -3658,6 +3685,41 @@ FIELDS: dict[str, _Field] = {
         "help": "Largest tool result, in characters, that a registered MCP source may hand "
         "to the chat model when the cap above is on. A bigger result is cut to this size and "
         "says so. Default 100,000, minimum 1,000.",
+    },
+    "mcp.passthrough_image_max_bytes": {
+        "label": "Largest MCP image",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest image, in bytes, a connected MCP source may hand to the agent when image results are on. A bigger image is withheld. Default 3,500,000.",
+    },
+    "mcp.passthrough_image_max_call_bytes": {
+        "label": "Largest MCP images per result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest total size, in bytes, of the images in one tool result. Images past it are withheld. Default 7,000,000.",
+    },
+    "mcp.passthrough_image_max_count": {
+        "label": "Most MCP images per result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Most images one tool result may hand to the agent. The rest are withheld. Default 4.",
+    },
+    "mcp.passthrough_image_max_side": {
+        "label": "Longest MCP image side",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Longest side, in pixels, of an image a tool may hand to the agent. Default 8,000.",
+    },
+    "mcp.passthrough_image_max_pixels": {
+        "label": "Most MCP image pixels",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Most pixels, width times height, in an image a tool may hand to the agent. Default 20,000,000.",
     },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
@@ -5774,6 +5836,16 @@ FIELDS: dict[str, _Field] = {
         "shortened, with a note saying so, before the chat model sees it.",
         "control": "toggle",
     },
+    "features.mcp_passthrough_images": {
+        "label": "Images from MCP tools",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "An image a connected MCP source's tool returns reaches the agent as an image, "
+        "within the image limits below. Images from a tool that masks personal fields, and from "
+        "a failed call, are withheld.",
+        "control": "toggle",
+    },
     "features.agent_instruction_history": {
         "label": "Instruction history",
         "area": "ai",
@@ -5865,6 +5937,24 @@ FIELDS: dict[str, _Field] = {
         "help": "Signed-in readers of the same document see each other's cursor and name, and the reader menu "
         "shows who is reading now. Each reader chooses whether they are shown, and an artifact's Editors can "
         "turn it off for that artifact.",
+        "control": "toggle",
+    },
+    "features.artifact_guests": {
+        "label": "Artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A person outside the organization who was invited to one artifact signs in to it with a code "
+        "sent to their email, and gets access to that artifact only. Needs email delivery.",
+        "control": "toggle",
+    },
+    "features.artifact_guests_enabled": {
+        "label": "Allow artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Turn off to end every guest session and unused sign-in code at once. They stay ended when you "
+        "turn it on again. Members are not affected.",
         "control": "toggle",
     },
     "features.artifact_embeds": {

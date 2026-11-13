@@ -9,6 +9,7 @@ from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
+from cli.commands.admin_artifact_guests import admin_artifact_guests_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import ask as admin_ask
 from cli.commands.admin_autodoc import autodoc_tables
@@ -165,6 +166,12 @@ admin_app.add_typer(
     admin_artifacts_app,
     name="artifacts",
     help="Manage artifacts across the instance: usage, ownership and cleanup.",
+    rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_artifact_guests_app,
+    name="artifact-guests",
+    help="End artifact guest sessions and replace the guest sign-in key.",
     rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(

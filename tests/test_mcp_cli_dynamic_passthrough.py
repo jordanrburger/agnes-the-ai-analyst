@@ -243,3 +243,20 @@ def test_falsy_malformed_schema_is_skipped(schema):
     mcp_inst = _fresh_mcp()
     with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=[_tool("bad", schema)]):
         assert register_passthrough_tools(mcp_inst) == []
+
+
+def test_the_registered_callable_passes_server_images_through():
+    cases = [
+        ([{"mime_type": "image/png", "data": "QUFB"}], [("image", "QUFB")]),
+        ({"mime_type": "image/png", "data": "QUFB"}, []),
+        (None, []),
+    ]
+    for images, expected in cases:
+        mcp_inst = _fresh_mcp()
+        response = {"is_error": False, "text": "chart", "data": None, "images": images}
+        with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
+            with patch("cli.mcp._dynamic_passthrough.api_post_json", return_value=response):
+                register_passthrough_tools(mcp_inst)
+                result = mcp_inst._tool_manager.get_tool("test-upstream.lookup").fn(query="q")
+        assert result.content[0].text == "chart"
+        assert [(block.type, block.data) for block in result.content[1:]] == expected
