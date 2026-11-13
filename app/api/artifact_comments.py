@@ -174,6 +174,9 @@ def list_comments(
         raise _translate(exc) from exc
     uid = human_id(user)
     out["data"] = [_with_urls(_with_mine(row, uid), pub, svc) for row in out["data"]]
+    from src.artifacts.guests import guest_visibility
+
+    out["guest_visibility"] = guest_visibility(pub)
     return out
 
 

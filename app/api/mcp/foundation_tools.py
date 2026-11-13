@@ -1536,6 +1536,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_query",
     "artifact_reads",
     "artifact_visits",
+    "artifact_guests",
     "artifact_utm_link",
     "artifact_links",
     "artifact_knowledge",
@@ -2558,6 +2559,12 @@ def feature_hidden_tool_names() -> frozenset[str]:
         sheets_on = False
     if not sheets_on:
         hidden |= ARTIFACT_SHEET_TOOL_NAMES
+    try:
+        guests_on = artifacts_on and bool(switch_value("artifact_guests"))
+    except Exception:  # noqa: BLE001
+        guests_on = False
+    if not guests_on:
+        hidden.add("artifact_guests")
     try:
         from app.chat.agent_run_cancel import enabled as run_cancel_enabled
 
@@ -15941,6 +15948,33 @@ def register_foundation_tools(
                 params={"include_uninteracted": include_uninteracted, "limit": limit, "offset": offset},
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Artifact Guests")
+    async def artifact_guests(artifact_id: str) -> dict:
+        """List the guests invited to an artifact — Editor or above only. Read-only.
+
+        A guest is a person outside the organization invited by email to this
+        one artifact. Inviting, changing a role, extending and removing guests
+        are deliberately not tools: a person does them in the artifact's Share
+        dialog or with ``agnes artifact guests``.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"data": [{"id", "name", "email", "role", "status",
+        "invited_by", "created_at", "expires_at", "removed_at",
+        "last_sign_in_at"}, ...], "has_more", "next_cursor",
+        "invite_unavailable", "update_unavailable", "comments_visible",
+        "default_days", "max_days"}``. Mirrors ``GET
+        /api/artifacts/{id}/guests`` and ``agnes artifact guests list``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/guests", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(r)
             return r.json()
