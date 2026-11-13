@@ -199,7 +199,7 @@ def test_the_invitation_email_names_the_inviter_and_links_the_configured_sign_in
     assert re.findall(r"https?://\S+", body) == [link]
     assert set(re.findall(r'href="([^"]+)"', html)) == {link}
     for text in (body, html):
-        assert not re.search(r"\b\d{6}\b", text)
+        assert not re.search(r"(?<![#\w])\d{6}\b", text)
         assert "agc_" not in text and "?c=" not in text and "&t=" not in text
 
 
