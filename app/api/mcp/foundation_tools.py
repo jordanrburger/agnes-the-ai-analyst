@@ -3527,10 +3527,11 @@ def register_foundation_tools(
             path: The note's path, such as ``knowledge-base/projects/agnes/plan.md``.
             offset: Character offset of the page to read (default 0).
         """
+        target = re.sub(r"^(?:\.{1,2}/)+", "", path.strip().lstrip("/"))
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/v1/me/shared-knowledge/{quote(owner.strip(), safe='@')}/files/"
-                f"{quote(re.sub(r'^(?:\.{1,2}/)+', '', path.strip().lstrip('/')), safe='/')}",
+                f"{quote(target, safe='/')}",
                 headers={**headers_fn(), "X-Agnes-Client": "mcp"},
                 params={"offset": max(offset, 0)},
                 timeout=60,
