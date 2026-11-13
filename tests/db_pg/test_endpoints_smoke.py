@@ -753,6 +753,28 @@ class TestPeopleAndCapabilitiesSmoke:
         assert capabilities.status_code == 409
 
 
+class TestDirectorySourcesSmoke:
+    def test_import_dry_run_and_remove(self, seeded_app_both):
+        c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        switches = {"sections": {"features": {"directory": True}}}
+        assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
+        url = "/api/admin/directory/sources/hr"
+        body = {"generated_at": "2026-11-07T08:00:00Z", "rows": [{"email": "analyst@test.com", "unit": "Data"}]}
+        imported = c.put(url, json=body, headers=admin)
+        dry = c.put(url, json={**body, "dry_run": True}, headers=admin)
+        empty = c.put(url, json={**body, "rows": []}, headers=admin)
+        removed = c.delete(url, headers=admin)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (imported, dry, empty, removed):
+                assert r.status_code == 501, r.text
+            return
+        assert imported.status_code == 200, imported.text
+        assert dry.status_code == 200 and dry.json()["would_keep"] == 1, dry.text
+        assert empty.status_code == 409 and empty.json()["detail"]["error"] == "directory_import_empty"
+        assert removed.status_code == 200 and removed.json()["removed_count"] == 1, removed.text
+        assert c.delete(url, headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestDirectorySyncSmoke:
     def test_status_and_run_without_a_provider(self, seeded_app_both):
         c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)

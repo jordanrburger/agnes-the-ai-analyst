@@ -90,15 +90,27 @@ def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) ->
     )
 
 
-_DUE_FOR_SYNC = """FROM users u
+_SYNC_PEOPLE = """FROM users u
     LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
-    WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human' AND u.email IS NOT NULL
+    WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human' AND u.email IS NOT NULL"""
+_DUE_FOR_SYNC = (
+    _SYNC_PEOPLE
+    + """
       AND (s.attempted_at IS NULL
            OR s.attempted_at < now() - make_interval(secs => :older_than)
            OR s.last_outcome LIKE 'unavailable:%')"""
+)
 
 
 _MERGE_LOCK = "directory_merge"
+
+
+def reserved_source_error(source: str) -> str | None:
+    if source == ADMIN_SOURCE:
+        return f"the source {ADMIN_SOURCE!r} is reserved for corrections an admin applies"
+    if source.startswith(SYNC_PREFIX):
+        return f"source names starting with {SYNC_PREFIX!r} are reserved for directory sync"
+    return None
 
 
 def _lock_all(conn: sa.Connection) -> None:
@@ -128,10 +140,9 @@ class DirectoryPgRepository:
         unmatched_count: int,
         imported_by: str | None,
     ) -> dict[str, Any]:
-        if source == ADMIN_SOURCE:
-            raise ValueError(f"the source {ADMIN_SOURCE!r} is reserved for corrections an admin applies")
-        if source.startswith(SYNC_PREFIX):
-            raise ValueError(f"source names starting with {SYNC_PREFIX!r} are reserved for directory sync")
+        reserved = reserved_source_error(source)
+        if reserved:
+            raise ValueError(reserved)
         with self._engine.begin() as conn:
             _lock_all(conn)
             conn.execute(
@@ -217,7 +228,43 @@ class DirectoryPgRepository:
                 .mappings()
                 .one()
             )
-        return dict(header)
+        incoming = {r["email"] for r in rows}
+        return {
+            **dict(header),
+            "removed_emails": sorted(previous_emails - incoming),
+            "added_count": len(incoming - previous_emails),
+            "kept_count": len(incoming & previous_emails),
+        }
+
+    def source_emails(self, source: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT email FROM user_org_attributes WHERE source = :source ORDER BY email"),
+                {"source": source},
+            ).all()
+        return [r[0] for r in rows]
+
+    def remove_source(self, source: str) -> dict[str, Any] | None:
+        reserved = reserved_source_error(source)
+        if reserved:
+            raise ValueError(reserved)
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            exists = conn.execute(
+                sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
+            ).first()
+            if exists is None:
+                return None
+            previous_emails = sorted(
+                r[0]
+                for r in conn.execute(
+                    sa.text("SELECT email FROM user_org_attributes WHERE source = :source"), {"source": source}
+                ).all()
+            )
+            conn.execute(sa.text("DELETE FROM user_org_attributes WHERE source = :source"), {"source": source})
+            conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
+            self._merge(conn, previous_emails, locked=True)
+        return {"source": source, "removed_emails": previous_emails}
 
     def list_sources(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -810,11 +857,41 @@ class DirectoryPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def count_due(self, clock_source: str, older_than_seconds: float) -> int:
+    def count_due(self, clock_source: str, older_than_seconds: float, exclude_outcomes: Iterable[str] = ()) -> int:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text(f"SELECT count(*) {_DUE_FOR_SYNC}"),
+                    sa.text(
+                        f"SELECT count(*) {_DUE_FOR_SYNC} "
+                        "AND COALESCE(s.last_outcome, '') <> ALL(CAST(:excluded AS text[]))"
+                    ),
+                    {
+                        "clock": clock_source,
+                        "older_than": float(older_than_seconds),
+                        "excluded": sorted(set(exclude_outcomes)),
+                    },
+                ).scalar_one()
+            )
+
+    def count_blocked(self, clock_source: str, outcomes: Iterable[str]) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(f"SELECT count(*) {_SYNC_PEOPLE} AND s.last_outcome = ANY(CAST(:outcomes AS text[]))"),
+                    {"clock": clock_source, "outcomes": sorted(set(outcomes))},
+                ).scalar_one()
+            )
+
+    def count_recently_read(self, clock_source: str, older_than_seconds: float) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        f"SELECT count(*) {_SYNC_PEOPLE} "
+                        "AND s.attempted_at >= now() - make_interval(secs => :older_than) "
+                        "AND COALESCE(s.last_outcome, '') NOT LIKE 'unavailable:%' "
+                        "AND COALESCE(s.last_outcome, '') <> 'not_eligible'"
+                    ),
                     {"clock": clock_source, "older_than": float(older_than_seconds)},
                 ).scalar_one()
             )

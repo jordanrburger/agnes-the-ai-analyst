@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_get, api_post, api_put
+from cli.client import api_delete, api_get, api_post, api_put
 from cli.commands.admin_directory_sync import admin_directory_sync_app
 from cli.lib.user_input import read_user_text
 
@@ -26,8 +26,21 @@ def _fail(resp) -> None:
         msg = body.get("detail") or body.get("error") or resp.text
     except (ValueError, AttributeError):
         msg = resp.text
+    if isinstance(msg, dict):
+        msg = msg.get("message") or msg.get("error") or resp.text
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
     raise typer.Exit(1)
+
+
+def _people(count: int) -> str:
+    return f"{count} person" if count == 1 else f"{count} people"
+
+
+def _listed(label: str, emails: list[str], total: int, *, cap: int = 20) -> None:
+    for email in emails[:cap]:
+        typer.echo(f"  {label}: {email}")
+    if total > min(len(emails), cap):
+        typer.echo(f"  … and {total - min(len(emails), cap)} more (use --json for the list)")
 
 
 def _text(value) -> str | None:
@@ -85,6 +98,9 @@ def import_rows(
         "--generated-at",
         help="When the directory produced the file (ISO 8601). Default: the file's own value, else now",
     ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Check the file and show who would be added and removed; nothing is written"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Replace what one source knows about people with the rows in FILE.
@@ -93,6 +109,8 @@ def import_rows(
     Each row needs an `email`; `name`, `unit`, `unit_path` (units from the top down, `/`-separated in CSV),
     `manager_email` and `title` are optional. Rows without an email are skipped. Every other row is stored,
     and the ones whose person has no account yet are listed so you know what is visible today.
+    A file with no row that has an email is refused. The answer says how many people were added, removed and
+    kept; --dry-run shows the same without writing anything.
     """
     meta, records = _read_file(file)
     rows, skipped = _normalize_rows(records)
@@ -103,7 +121,7 @@ def import_rows(
     resolved_generated_at = generated_at or _text(meta.get("generated_at")) or datetime.now(UTC).isoformat()
     resp = api_put(
         f"{BASE}/sources/{quote(resolved_source, safe='')}",
-        json={"generated_at": resolved_generated_at, "rows": rows},
+        json={"generated_at": resolved_generated_at, "rows": rows, "dry_run": dry_run},
         timeout=120.0,
     )
     if resp.status_code != 200:
@@ -112,10 +130,27 @@ def import_rows(
     if as_json:
         typer.echo(json.dumps({**body, "skipped_without_email": skipped}, indent=2))
         return
+    if dry_run:
+        typer.echo(
+            f"{body['source']} (dry run, nothing written): would add {_people(body['would_add'])}, "
+            f"remove {_people(body['would_remove'])}, keep {_people(body['would_keep'])}; "
+            f"{_people(body['unmatched_count'])} without an account yet"
+        )
+        if skipped:
+            typer.echo(f"  {skipped} rows had no email and were not sent")
+        _listed("would remove", body["would_remove_emails"], body["would_remove"])
+        _listed("would add", body["would_add_emails"], body["would_add"])
+        typer.echo(f"Import for real with: agnes admin directory import {file} --source {body['source']}")
+        return
     typer.echo(
         f"{body['source']}: {body['row_count']} people stored, {body['matched_count']} with an account, "
         f"{body['unmatched_count']} without one yet"
     )
+    typer.echo(
+        f"  {_people(body['added_count'])} added, {_people(body['removed_count'])} removed, "
+        f"{_people(body['kept_count'])} kept"
+    )
+    _listed("removed", body["removed_emails"], body["removed_count"])
     if skipped:
         typer.echo(f"  {skipped} rows had no email and were not sent")
     for email in body["unmatched_emails"][:20]:
@@ -128,25 +163,81 @@ def import_rows(
     )
 
 
+def _sync_providers() -> list[dict]:
+    resp = api_get(f"{BASE}/sync")
+    if resp.status_code != 200:
+        return []
+    return resp.json().get("providers", [])
+
+
 @admin_directory_app.command("sources")
 def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """Show the directory's sources and how much of each is visible today."""
+    """Show every directory source in the order it wins, and how much of each is visible today."""
     resp = api_get(f"{BASE}/sources")
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    providers = _sync_providers()
+    if as_json:
+        typer.echo(json.dumps({**body, "sync": providers}, indent=2))
+        return
+    rows = body["sources"]
+    admin = [r for r in rows if r.get("kind") == "admin"]
+    imports = sorted(
+        (r for r in rows if r.get("kind", "import") not in ("admin", "sync")),
+        key=lambda r: r["imported_at"],
+        reverse=True,
+    )
+    connected = [p for p in providers if p["configured"]]
+    offered = [p for p in providers if not p["configured"]]
+    if not (admin or imports or connected):
+        typer.echo("No directory imported yet.")
+        typer.echo("Import one with: agnes admin directory import <file.json|file.csv> --source <name>")
+    position = 0
+    for row in admin:
+        position += 1
+        typer.echo(
+            f"{position}. Admin edits ({row['source']}): {_people(row['row_count'])}, updated {row['imported_at']}"
+        )
+    for row in imports:
+        position += 1
+        typer.echo(
+            f"{position}. {row['source']}: generated {row['generated_at']}, imported {row['imported_at']}, "
+            f"{_people(row['row_count'])}, {row['matched_count']} with an account, {row['unmatched_count']} without"
+        )
+    for provider in connected:
+        position += 1
+        line = f"{position}. {provider['label']} sync ({provider['source']}): {_people(provider['counts']['people'])}"
+        typer.echo(f"{line}, last read {provider['last_run_at'] or 'never'}")
+        if provider["missing_scope"]:
+            typer.echo(f"   Missing permission: {provider['missing_scope']}")
+    for provider in offered:
+        typer.echo(f"-. {provider['label']} sync ({provider['source']}): Not connected")
+
+
+@admin_directory_app.command("remove-source")
+def remove_source(
+    source: str = typer.Argument(..., help="Name of the imported source to remove"),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask for confirmation"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Remove an imported source and the people it holds.
+
+    It has the same effect as an import that no longer lists any of them: the people leave the directory
+    unless directory sync still reports them, and fields an admin corrected leave with them. It cannot be undone.
+    """
+    if not yes and not typer.confirm(f"Remove the source {source!r} and every person it holds?"):
+        typer.echo("Nothing removed.")
+        raise typer.Exit(1)
+    resp = api_delete(f"{BASE}/sources/{quote(source, safe='')}")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    if not body["sources"]:
-        typer.echo("No directory imported yet.")
-        typer.echo("Import one with: agnes admin directory import <file.json|file.csv> --source <name>")
-        return
-    for row in body["sources"]:
-        typer.echo(
-            f"{row['source']}: generated {row['generated_at']}, imported {row['imported_at']}, "
-            f"{row['row_count']} people, {row['matched_count']} with an account, {row['unmatched_count']} without"
-        )
+    typer.echo(f"{body['source']}: removed, {_people(body['removed_count'])} left the directory")
+    _listed("removed", body["removed_emails"], body["removed_count"])
 
 
 def _who(ref: dict | None) -> str:

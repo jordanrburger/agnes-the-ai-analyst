@@ -465,6 +465,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
     "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
     "PUT /api/admin/directory/sources/{source}": "directory.import",
+    "DELETE /api/admin/directory/sources/{source}": "directory.source_remove",
     "PUT /api/directory/me/job-description": "directory.job_description_update",
     "POST /api/directory/corrections": "directory.correction_report",
     "POST /api/admin/directory/corrections/{correction_id}/decide": "directory.correction_decide",

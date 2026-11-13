@@ -2708,9 +2708,11 @@ _EXEMPT: dict[str, str] = {
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
     "/api/admin/directory/sources/{source}": (
-        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import`, deliberately "
-        "never MCP-exposed: it replaces the unit, manager and title of every person a source knows in one "
-        "call from a bulk personnel file, a human admin action rather than an agent tool"
+        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import` (with `--dry-run`) "
+        "and `agnes admin directory remove-source`, deliberately never MCP-exposed: it replaces or removes the "
+        "unit, manager and title of every person a source knows in one call from a bulk personnel file, a "
+        "human admin action rather than an agent tool; the admin directory's MCP tools are the sync status and "
+        "run only"
     ),
     "/api/admin/directory/sources": (
         "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "

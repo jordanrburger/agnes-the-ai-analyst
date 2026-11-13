@@ -2994,11 +2994,15 @@ export interface paths {
         get?: never;
         /**
          * Replace Directory Source
-         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. The answer also says how many were added (`added_count`), kept (`kept_count`) and who left: `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut) name the people the source held before and the import no longer lists. An import that names nobody with an email is refused with `409 directory_import_empty`, because it would remove everyone the source holds; remove a source on purpose with `DELETE /api/admin/directory/sources/{source}`. With `dry_run: true` the import is validated exactly the same way and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count` and the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`). A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
         post?: never;
-        delete?: never;
+        /**
+         * Remove Directory Source
+         * @description Remove an imported source and the people it holds, with the same effect as an import that no longer lists any of them: each person leaves the directory unless directory sync still reports them, and a field an admin corrected leaves with them. Answers `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        delete: operations["remove_directory_source_api_admin_directory_sources__source__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3035,7 +3039,7 @@ export interface paths {
         put?: never;
         /**
          * Run Directory Sync
-         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
+         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due (not counting the blocked); run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A person whose read failed on a missing permission is `blocked`, not `remaining`; `missing_scope` names the permission to grant. `recently_read` counts people skipped because they were read in the last fifteen minutes. `email` re-reads that one person now whatever their last read (`404 directory_sync_person_unknown` for an email no active account has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
          */
         post: operations["run_directory_sync_api_admin_directory_sync_run_post"];
         delete?: never;
@@ -58596,6 +58600,12 @@ export interface components {
          */
         DirectoryImport: {
             /**
+             * Dry Run
+             * @description Validate the import exactly as a real one would, write nothing and answer who would be added and removed.
+             * @default false
+             */
+            dry_run: boolean;
+            /**
              * Generated At
              * Format: date-time
              * @description When the source produced the rows.
@@ -58604,8 +58614,64 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["DirectoryRowIn"][];
         };
+        /** DirectoryImportDryRun */
+        DirectoryImportDryRun: {
+            /**
+             * Dry Run
+             * @default true
+             * @constant
+             */
+            dry_run: true;
+            /** Source */
+            source: string;
+            /**
+             * Unmatched Count
+             * @description People the import names who have no account today.
+             */
+            unmatched_count: number;
+            /**
+             * Would Add
+             * @description People the source does not hold today and the import names.
+             */
+            would_add: number;
+            /**
+             * Would Add Emails
+             * @description Sorted, at most 200.
+             */
+            would_add_emails: string[];
+            /** Would Add Truncated */
+            would_add_truncated: boolean;
+            /**
+             * Would Keep
+             * @description People the source holds today and the import names again.
+             */
+            would_keep: number;
+            /**
+             * Would Remove
+             * @description People the source holds today and the import leaves out.
+             */
+            would_remove: number;
+            /**
+             * Would Remove Emails
+             * @description Sorted, at most 200.
+             */
+            would_remove_emails: string[];
+            /** Would Remove Truncated */
+            would_remove_truncated: boolean;
+        };
         /** DirectoryImportResult */
         DirectoryImportResult: {
+            /**
+             * Added Count
+             * @description People the source did not hold before and holds now.
+             */
+            added_count: number;
+            /**
+             * Dry Run
+             * @default false
+             * @constant
+             */
+            dry_run: false;
             /**
              * Generated At
              * Format: date-time
@@ -58619,12 +58685,32 @@ export interface components {
             /** Imported By */
             imported_by: string | null;
             /**
+             * Kept Count
+             * @description People the source held before and still holds.
+             */
+            kept_count: number;
+            /**
              * Kind
              * @default import
              */
             kind: string;
             /** Matched Count */
             matched_count: number;
+            /**
+             * Removed Count
+             * @description People the source held before and no longer holds.
+             */
+            removed_count: number;
+            /**
+             * Removed Emails
+             * @description Their emails, sorted, at most 200.
+             */
+            removed_emails: string[];
+            /**
+             * Removed Truncated
+             * @description True when more than 200 people left and the list is cut.
+             */
+            removed_truncated: boolean;
             /** Row Count */
             row_count: number;
             /** Source */
@@ -58810,6 +58896,20 @@ export interface components {
             /** Unmatched Count */
             unmatched_count: number;
         };
+        /** DirectorySourceRemoved */
+        DirectorySourceRemoved: {
+            /** Removed Count */
+            removed_count: number;
+            /**
+             * Removed Emails
+             * @description Sorted, at most 200.
+             */
+            removed_emails: string[];
+            /** Removed Truncated */
+            removed_truncated: boolean;
+            /** Source */
+            source: string;
+        };
         /** DirectorySources */
         DirectorySources: {
             /** Sources */
@@ -58888,6 +58988,11 @@ export interface components {
         /** DirectorySyncRunIn */
         DirectorySyncRunIn: {
             /**
+             * Email
+             * @description Re-read this one person now, even when they were read in the last fifteen minutes.
+             */
+            email?: string | null;
+            /**
              * Limit
              * @description How many people to read per provider at most.
              * @default 100
@@ -58901,10 +59006,21 @@ export interface components {
         };
         /** DirectorySyncRunProvider */
         DirectorySyncRunProvider: {
+            /**
+             * Blocked
+             * @description People whose read failed on a missing permission; grant `missing_scope` first.
+             * @default 0
+             */
+            blocked: number;
             /** Failed */
             failed: number;
             /** Gone */
             gone: number;
+            /**
+             * Message
+             * @description The next step, in words.
+             */
+            message?: string | null;
             /** Missing Scope */
             missing_scope?: string | null;
             /** Not Eligible */
@@ -58913,7 +59029,16 @@ export interface components {
             provider: string;
             /** Read */
             read: number;
-            /** Remaining */
+            /**
+             * Recently Read
+             * @description People skipped because they were read in the last 15 minutes.
+             * @default 0
+             */
+            recently_read: number;
+            /**
+             * Remaining
+             * @description People still due, not counting the blocked ones.
+             */
             remaining: number;
             /** Skipped */
             skipped: boolean;
@@ -99002,7 +99127,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DirectoryImportResult"];
+                    "application/json": components["schemas"]["DirectoryImportResult"] | components["schemas"]["DirectoryImportDryRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_directory_source_api_admin_directory_sources__source__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the imported source to remove. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceRemoved"];
                 };
             };
             /** @description Not authenticated */

@@ -4979,6 +4979,14 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.import": AuditEvent(
         "directory.import", "mutation", "An admin replaced what one source knows about where people sit."
     ),
+    "directory.import_dry_run": AuditEvent(
+        "directory.import_dry_run",
+        "read",
+        "An admin previewed what importing a file would add and remove for one source; nothing was written.",
+    ),
+    "directory.source_remove": AuditEvent(
+        "directory.source_remove", "mutation", "An admin removed an imported source and the people it held."
+    ),
     "directory.sources_read": AuditEvent("directory.sources_read", "read", "An admin read the directory's sources."),
     "directory.person_read": AuditEvent(
         "directory.person_read", "read", "Someone read a person's place in the directory."

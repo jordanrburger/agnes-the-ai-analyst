@@ -5086,7 +5086,15 @@ An admin imports where people sit in the company: per person an email plus optio
 "Platform", "Data Platform"]`, whose last entry must be the unit itself, else
 `422 directory_rows_inconsistent`), `manager_email`, `title` and `name` (up to 200 characters, shown
 for a person whose account has no name or who has no account). `PUT /sources/{source}` replaces every
-row an earlier import from the same source stored. Every row is kept, keyed by the normalized email,
+row an earlier import from the same source stored and answers `added_count`, `kept_count`,
+`removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated`); an import that names
+nobody with an email is refused with `409 directory_import_empty`. With `dry_run: true` it validates the
+same way, writes nothing and answers `DirectoryImportDryRun`: `would_add`, `would_remove`, `would_keep`,
+`unmatched_count`, `would_add_emails` and `would_remove_emails` (sorted, at most 200, with
+`would_add_truncated` and `would_remove_truncated`), audited as `directory.import_dry_run` (counts only).
+`DELETE /sources/{source}` removes an imported source and the people it holds (`removed_count`,
+`removed_emails`; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
+`directory.source_remove`. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
 today so the admin can tell how much of the import is visible. A person appears once across all
 sources: the latest import that names them wins. `GET /sources` lists the sources (generated and
@@ -5097,7 +5105,9 @@ read time). Both are audited (`directory.import`,
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
 `directory_unit` are hidden, and rows already imported stay stored. CLI: `agnes admin directory import <file.json|file.csv>
---source <name>` (CSV `unit_path` is `/`-separated) and `agnes admin directory sources`.
+--source <name> [--dry-run]` (CSV `unit_path` is `/`-separated), `agnes admin directory sources` (every
+source in its precedence, with the sync state of each identity provider) and `agnes admin directory
+remove-source <name> [--yes]`. No MCP tool for the import and the removal.
 
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
@@ -5158,10 +5168,13 @@ empty, and a provider that stops reporting a person marks the row stale and keep
 `stale`, `owned`, `filled`, `shadowed`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
 "limit": 1..500}` reads at most `limit` people per provider who are due (never read, last read more
 than fifteen minutes ago, or last read failed) within about 45 seconds and answers per
-provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `not_eligible`, `remaining` and
-`missing_scope`, plus `timed_out`. Admin only. Audited as `directory.sync_status_read` and
+provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `not_eligible`, `remaining` (people
+still due, not counting the blocked), `blocked` (people whose read failed on a missing permission; grant
+`missing_scope`), `recently_read` (skipped because read in the last fifteen minutes), `missing_scope` and
+`message` (the next step, such as connecting a provider that is `skipped`), plus `timed_out`. `email`
+re-reads that one person now whatever their last read (`404 directory_sync_person_unknown`). Admin only. Audited as `directory.sync_status_read` and
 `directory.sync_run` (counts only). CLI: `agnes admin directory sync status` and `agnes admin directory
-sync run [--provider entra|okta|google] [--limit N]`; MCP `admin_directory_sync_status` and
+sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `admin_directory_sync_status` and
 `admin_directory_sync_run`.
 
 - /api/admin/directory/sync

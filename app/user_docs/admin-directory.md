@@ -150,13 +150,25 @@ gives the full list.
 
 An import replaces everything the same source stored before. That is how
 leavers and reorganizations disappear: each import is the whole organization
-as of its export, not a list of changes. It also means there is no safety
-check: a file that holds only part of the organization removes everyone it
-leaves out, and a file with no rows empties the source. A file the command
-cannot read as rows, or an import with no source name, is refused before
-anything is sent. Before you import, compare the row count your script reports
-with the previous import in `agnes admin directory sources`, and stop if it is
-far below.
+as of its export, not a list of changes. A file that holds only part of the
+organization removes everyone it leaves out, so the command tells you how many
+people it added, removed and kept, and lists the ones who left (`--json` gives
+the full list). A file with no row that has an email is refused, in the web
+and in the CLI, because it would empty the source; remove a source on purpose
+with `agnes admin directory remove-source <source>`. A file the command cannot
+read as rows, or an import with no source name, is refused before anything is
+sent.
+
+To see the effect first, add `--dry-run`: the command checks the file exactly
+as an import would, writes nothing, and says who would be added and who would
+be removed (up to 200 emails of each):
+
+```bash
+agnes admin directory import rows.json --source hr --dry-run
+```
+
+Compare the row count your script reports with the previous import in
+`agnes admin directory sources`, and stop if it is far below.
 
 Each import is recorded in the audit log.
 
@@ -170,9 +182,11 @@ setup is one source for the whole company.
 
 ## Check what people see
 
-- `agnes admin directory sources` lists each source: when its export was
-  generated, when it was imported, how many people it holds, and how many of
-  them have an account today and how many do not. Admins only.
+- `agnes admin directory sources` lists every source in the order it wins:
+  Admin edits, the imports (when the export was generated, when it was
+  imported, how many people it holds, how many of them have an account today
+  and how many do not), then the directory sync of each identity provider, or
+  **Not connected**. Admins only.
 - `agnes directory unit "Data Platform"` shows one unit: its place in the
   tree, its sub-units and its people. When the same name exists in more than
   one branch, the command lists the paths, and you name the unit by its path:
@@ -275,7 +289,16 @@ From the CLI and MCP:
 ```bash
 agnes admin directory sync status
 agnes admin directory sync run --provider entra
+agnes admin directory sync run --email ana@example.com
 ```
+
+`--email` (the `email` of the MCP tool) re-reads that one person at once,
+even when they were read in the last fifteen minutes; use it after fixing
+their data in the provider. A run says how many people it skipped because they
+were read recently. A person whose read failed on a missing permission is shown
+as blocked, not as work remaining, together with the permission to grant. A
+provider that is not connected says to connect its group source in Admin >
+Settings > Access.
 
 The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_sync_run`.
@@ -287,12 +310,13 @@ The REST calls behind the commands, documented in the
 
 | Call | Who | What |
 |---|---|---|
-| `PUT /api/admin/directory/sources/{source}` | admins | Replace what one source knows; the body is `{"generated_at": "...", "rows": [...]}` |
+| `PUT /api/admin/directory/sources/{source}` | admins | Replace what one source knows; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to preview; an empty import answers `409 directory_import_empty` |
+| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds |
 | `GET /api/admin/directory/sources` | admins | The sources and their counts |
 | `GET /api/directory/person?email=` | anyone signed in | One person's card; your own without `email` |
 | `GET /api/directory/unit?name=` | anyone signed in | One unit; `name` may be a path with ` / ` between the levels |
 
-While the **Directory** setting is off, all four answer `409
+While the **Directory** setting is off, all five answer `409
 directory_disabled`. On an instance without the Postgres app-state backend
 they answer `501`.
 
