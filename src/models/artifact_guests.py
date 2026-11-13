@@ -89,7 +89,7 @@ class ArtifactGuestInvite(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
     invited_by: Mapped[str] = mapped_column(String, nullable=False)
     email_canonical: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

@@ -434,3 +434,32 @@ def test_a_refused_invitation_takes_nothing_and_re_invitations_count(world, monk
         "carol@example.org",
         "dave@example.org",
     }
+
+
+def test_purging_an_artifact_does_not_give_its_inviter_their_invitations_back(world, monkeypatch):
+    from app.api import artifact_guests
+
+    monkeypatch.setattr(artifact_guests, "INVITES_PER_INVITER_PER_DAY", 2)
+    assert _invite(world, "p1@example.org").status_code == 201
+    assert _invite(world, "p2@example.org").status_code == 201
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifacts WHERE id = :a"), {"a": ARTIFACT_ID})
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES ('pub_guest_inv3', 'shareGuestInv3', 'owner-i', 'Next', now(), now())"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_user_grants (artifact_id, user_id, level, assigned_by, assigned_at) "
+                "VALUES ('pub_guest_inv3', 'analyst1', 'manage', 'owner-i', now())"
+            )
+        )
+    refused = world["client"].post(
+        "/api/artifacts/pub_guest_inv3/guests",
+        json={"email": "p3@example.org", "name": "P"},
+        headers=world["editor"],
+    )
+    assert refused.status_code == 429, refused.text
+    assert world["repo"].list_for_artifact("pub_guest_inv3") == []

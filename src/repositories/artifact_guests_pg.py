@@ -148,10 +148,10 @@ class ArtifactGuestsPgRepository:
                 )
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_guest_invites WHERE artifact_id = :a "
+                        "DELETE FROM artifact_guest_invites WHERE invited_by = :by "
                         "AND created_at < now() - interval '2 days'"
                     ),
-                    {"a": artifact_id},
+                    {"by": invited_by},
                 )
             return row
 

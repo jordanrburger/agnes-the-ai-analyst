@@ -4740,8 +4740,9 @@ artifact and per address on the artifact before it writes. Lock order: the
 per-inviter advisory lock first, then the artifact's reach lock, so two
 artifacts cannot race one inviter's cap and two invitations cannot share the
 last slot; a refused invitation writes nothing, so it uses nobody's quota.
-Rows older than two days are deleted with the next invitation to the same
-artifact. The caller sends a duration in `days` (default 30, at most 365) and the server sets the end from its own clock. The list answers the standard `{data, has_more, next_cursor}` envelope plus the availability fields.
+The table has no foreign key to `artifacts`, so deleting an artifact keeps
+its inviter's count; an inviter's rows older than two days are deleted with
+their next invitation. The caller sends a duration in `days` (default 30, at most 365) and the server sets the end from its own clock. The list answers the standard `{data, has_more, next_cursor}` envelope plus the availability fields.
 The invitation email (`artifact_guest_invite_email` in
 `app/auth/email_templates.py`, plain and HTML) is sent after the response,
 only if the invitation is still live with the same `generation` and the
