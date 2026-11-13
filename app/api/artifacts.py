@@ -36,6 +36,7 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from typing import Any, Literal
@@ -103,6 +104,8 @@ from src.artifacts.service import RefChange, public_webhook
 from src.artifacts.topics import row_topics
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(pub_access.require_artifacts_enabled)]
@@ -1125,13 +1128,30 @@ def create_artifact(
 # one artifact
 # ---------------------------------------------------------------------------
 @router.get("/{artifact_id}", response_model=ArtifactDetail, response_model_exclude_unset=True)
-def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
-    _user, pub, level = ctx
+def get_artifact(
+    request: Request,
+    include: Literal["viewer", "settings"] | None = Query(
+        default=None,
+        description=(
+            "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that "
+            "plus what an Editor's settings sheet needs."
+        ),
+    ),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    user, pub, level = ctx
     out = {**svc._decorated(pub), **svc.head_summary(pub)}
     out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
-    _add_ownership_transfer(out, pub, _user)
+    _add_ownership_transfer(out, pub, user)
+    if include in ("viewer", "settings"):
+        out["viewer"] = _viewer_context(request, user, pub, level, svc)
+    if include == "settings":
+        from app.web.artifact_page_state import artifact_settings_context
+
+        out["settings"] = artifact_settings_context(user, pub, level, svc)
     return out
 
 
@@ -1145,7 +1165,9 @@ def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
     except RequiresPostgresBackend:
         return
     except Exception:
-        logging.getLogger(__name__).warning("artifacts: could not read the ownership offer of %s", pub.get("id"), exc_info=True)
+        logging.getLogger(__name__).warning(
+            "artifacts: could not read the ownership offer of %s", pub.get("id"), exc_info=True
+        )
         return
     if transfer is not None:
         out["ownership_transfer"] = transfer
@@ -1176,6 +1198,133 @@ def get_artifact_ask_context(
 
     pub, _number = artifact_ask_target(artifact_id, user, v)
     return artifact_ask_refusal(request, user, pub)
+
+
+def _ai_available() -> bool:
+    from src.artifacts.summaries import model_info
+
+    return bool(model_info()["configured"])
+
+
+def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
+    from app.api.chat import user_may_start_chat
+    from app.artifacts import pages as artifact_pages
+    from app.auth.elevation import admin_reach
+    from app.instance_config import artifact_chat_enabled
+    from src.repositories import users_repo
+
+    me = human_id(user)
+    owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
+    may_chat = user_may_start_chat(request.app, user)
+    ask_url = None
+    if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):
+        ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+    last_read = None
+    if pub.get("readership_enabled"):
+        try:
+            mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == me), None)
+            if mine and mine.get("last_read_at") and mine.get("version_number") is not None:
+                last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
+        except RequiresPostgresBackend:
+            last_read = None
+        except Exception:
+            log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
+            last_read = None
+    head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == pub.get("head_version")), None)
+    my_tags = None
+    if pub.get("status") != "trashed":
+        try:
+            from app.artifacts.access import require_person
+            from src.repositories import artifact_user_tags_repo
+
+            my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+        except (HTTPException, RequiresPostgresBackend):
+            my_tags = None
+        except Exception:
+            log.exception("viewer tag lookup failed for artifact=%s", pub.get("id"))
+            my_tags = None
+    return {
+        "can_edit_summary": bool(head)
+        and (pub_access.at_least(level, "manage") or (head or {}).get("author_user_id") == me),
+        "my_tags": my_tags,
+        "ai_available": _ai_available(),
+        "level": level,
+        "is_admin": admin_reach(me),
+        "owner_name": owner.get("name") or owner.get("email") or None,
+        "ask_url": ask_url,
+        "may_start_chat": may_chat,
+        "last_read": last_read,
+        "edit": _viewer_edit_entry(request, user, pub, level),
+        "numbers": _viewer_numbers(pub),
+        **_viewer_systems(pub, head, user),
+        "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
+    }
+
+
+def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
+    from app.web.artifact_page_state import artifact_shared_with
+    from src.repositories import artifacts_repo
+
+    if pub.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
+        return {"level": "public"}
+    if pub.get("instance_audience") == "everyone":
+        return {"level": "everyone"}
+    try:
+        shared = artifact_shared_with(svc.repo, pub["id"])
+        groups = [g for g in shared if not g.get("is_everyone")]
+        people = len(artifacts_repo().user_grants_for(pub["id"]))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        log.exception("viewer sharing lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if any(g.get("is_everyone") for g in shared):
+        return {"level": "everyone"}
+    if not groups and not people:
+        return {"level": "private"}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else 0}
+
+
+def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
+    from app.artifacts.page_context import _head_content_system, _head_design_system
+
+    if not head:
+        return {}
+    out: dict = {}
+    try:
+        content = _head_content_system(head.get("content_system_ref"), user)
+        design = _head_design_system(head.get("design_system_ref"), head.get("design_system_ref_state"))
+    except Exception:
+        log.exception("viewer system lookup failed for artifact=%s", pub.get("id"))
+        return {}
+    if content:
+        out["content_system"] = content
+    if design:
+        out["design_system"] = design
+    return out
+
+
+def _viewer_numbers(pub: dict) -> bool:
+    from app.api.artifacts_reader import verifiable_numbers_capability
+
+    try:
+        return verifiable_numbers_capability(pub, signed_in=True)
+    except Exception:
+        log.exception("viewer numbers check failed for artifact=%s", pub.get("id"))
+        return False
+
+
+def _viewer_edit_entry(request: Request, user: Any, pub: dict, level: str) -> dict | None:
+    from dataclasses import asdict
+
+    from app.artifacts.edit_entry import edit_entry
+
+    try:
+        entry = edit_entry(request.app, user, pub, level)
+    except Exception:
+        log.exception("viewer edit entry failed for artifact=%s", pub.get("id"))
+        return None
+    return asdict(entry) if entry else None
 
 
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})
@@ -1422,12 +1571,35 @@ def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service
     from src.artifacts.code_review import reader_version_if_behind
 
     versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
+    names = _author_names(versions)
+    data = [
+        {**v, "author_name": names.get(v.get("author_user_id") or f"agent:{v.get('author_agent_id')}")}
+        for v in versions
+    ]
     return {
-        "data": versions,
+        "data": data,
         "head_version": pub.get("head_version"),
         "reader_version": reader_version_if_behind(pub),
         "may_publish": at_least(level, "manage"),
     }
+
+
+def _author_names(versions: list[dict]) -> dict[str, str]:
+    from src.repositories import agents_repo, users_repo
+
+    names: dict[str, str] = {}
+    for v in versions:
+        uid, aid = v.get("author_user_id"), v.get("author_agent_id")
+        key = uid or (f"agent:{aid}" if aid else "")
+        if not key or key in names:
+            continue
+        if uid:
+            found = users_repo().get_by_id(uid) or {}
+            names[key] = found.get("name") or found.get("email") or uid
+        else:
+            found = agents_repo().get_by_id(aid) or {}
+            names[key] = found.get("name") or "An agent"
+    return names
 
 
 @router.get("/{artifact_id}/versions/{number}", response_model=ArtifactVersion, response_model_exclude_unset=True)
@@ -1846,7 +2018,7 @@ class EmbedCodesBody(BaseModel):
     #: read-only preview; ``ask`` is the companion page's frame, which the
     #: reader host renders like the reading page (live-data token, selection
     #: helper) when — and only when — the URL also says ``ask=1``.
-    purpose: Literal["embed", "ask"] = "embed"
+    purpose: Literal["embed", "ask", "view"] = "embed"
     page_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
 
 
@@ -1993,6 +2165,11 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
         if not _ask_embed_allowed(pub, user):
             raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
+    if body.purpose == "view":
+        from app.switches import switch_value
+
+        if not switch_value("artifact_viewer"):
+            raise HTTPException(status_code=409, detail={"error": "artifact_viewer_disabled"})
     if body.page_id is not None:
         _require_live_page_versions(pub, body.page_id, numbers)
     else:
@@ -2193,7 +2370,7 @@ def get_data_settings(ctx: Any = Depends(_require_manage), svc: Any = Depends(_s
             "description": (
                 "`invalid_content`: a setting is out of range, for example `refresh_min_interval_s` below the "
                 "instance floor `artifacts.limits.min_refresh_interval_s`."
-            )
+            ),
         }
     },
 )

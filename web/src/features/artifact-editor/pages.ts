@@ -73,6 +73,25 @@ export async function draftPages(api: EditorApi, artifactId: string): Promise<Re
   return found
 }
 
+export async function changedPages(
+  api: Pick<EditorApi, 'mine'>,
+  artifactId: string,
+): Promise<ReadonlySet<string>> {
+  const found = new Set<string>()
+  let cursor: string | undefined
+  for (;;) {
+    const list = await api.mine(cursor)
+    for (const copy of list.data) {
+      if (copy.artifact_id !== artifactId || copy.access_lost) continue
+      if (copy.revision > 1 && copy.published_revision !== copy.revision)
+        found.add(draftKey(copy.page_id ?? null))
+    }
+    if (!list.has_more || !list.next_cursor || list.next_cursor === cursor) break
+    cursor = list.next_cursor
+  }
+  return found
+}
+
 export type SwitchResult =
   | { ok: true; workingCopyId: string }
   | { ok: false; message: string; handoff: { artifactId: string; pageId: string | null } | null }

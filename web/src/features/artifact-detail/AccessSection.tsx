@@ -189,7 +189,7 @@ export function AccessSection({
           }
         />
       </div>
-      {canEditRules && !canShare ? (
+      {canEditRules ? (
         <CommentRules client={client} artifact={artifact} />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">

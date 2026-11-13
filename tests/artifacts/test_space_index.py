@@ -53,3 +53,25 @@ def test_index_filters_before_grouping_and_pages_the_same_markdown_members():
     with pytest.raises(ArtifactError) as refusal:
         project_index(*args[:2], rows * 201, *args[3:])
     assert (refusal.value.status, refusal.value.code) == (409, "space_index_too_large")
+
+
+def test_index_items_say_where_their_cover_comes_from_and_when_they_changed():
+    rows = [{"member_artifact_id": "one", "group_label": None}]
+    member = {
+        "id": "one",
+        "title": "One",
+        "cover_url": "/p/one/cover.png",
+        "cover_source": "generated",
+        "updated_at": "2026-11-03T10:00:00+00:00",
+    }
+    projection = project_index(
+        {"home_mode": "index", "index_layout": "cards", "revision": 1},
+        {"id": "space", "title": "Guide"},
+        rows,
+        {"one": member}.get,
+        lambda m: f"/p/{m['id']}",
+        limit=10,
+    )
+    item = projection["groups"][0]["items"][0]
+    assert item["cover_source"] == "generated"
+    assert item["updated_at"] == "2026-11-03T10:00:00+00:00"

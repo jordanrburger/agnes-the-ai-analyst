@@ -12403,6 +12403,7 @@
       "ArtifactBackingAccount": {
         "properties": {
           "audience_names": {
+            "default": [],
             "items": {
               "type": "string"
             },
@@ -16022,6 +16023,17 @@
             ],
             "title": "Review Url"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSettingsContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=settings: what the settings sheet needs at the caller's level."
+          },
           "share_generation": {
             "anyOf": [
               {
@@ -16130,6 +16142,17 @@
             ],
             "title": "Versions Url"
           },
+          "viewer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=viewer: the caller's view of the artifact."
+          },
           "visibility": {
             "anyOf": [
               {
@@ -16225,7 +16248,20 @@
                 "type": "null"
               }
             ],
+            "description": "Where editing with Agnes starts, when route is agnes.",
             "title": "Agnes Url"
+          },
+          "draft_saved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller last saved a working copy of this artifact that is not published yet; null when there is none.",
+            "title": "Draft Saved At"
           },
           "reason": {
             "anyOf": [
@@ -16236,22 +16272,31 @@
                 "type": "null"
               }
             ],
+            "description": "Why the web editor cannot keep this page, when route is agnes.",
             "title": "Reason"
           },
           "route": {
-            "description": "editor: the in-app editor; agnes: edited through a chat with the assistant.",
+            "default": "editor",
+            "description": "editor: open the web editor (POST /api/artifacts/working-copies); agnes: open agnes_url instead.",
+            "enum": [
+              "editor",
+              "agnes"
+            ],
             "title": "Route",
             "type": "string"
           },
           "state": {
-            "description": "edit: the caller may open an editor; final: the artifact is final.",
+            "description": "edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first.",
+            "enum": [
+              "edit",
+              "final"
+            ],
             "title": "State",
             "type": "string"
           }
         },
         "required": [
-          "state",
-          "route"
+          "state"
         ],
         "title": "ArtifactEditEntry",
         "type": "object"
@@ -18195,6 +18240,34 @@
         "title": "ArtifactKnowledgeVersions",
         "type": "object"
       },
+      "ArtifactLastRead": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ArtifactLastRead",
+        "type": "object"
+      },
       "ArtifactLinkItem": {
         "properties": {
           "created_at": {
@@ -19208,6 +19281,17 @@
             "description": "With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.",
             "title": "Search Snippet"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSettingsContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=settings: what the settings sheet needs at the caller's level."
+          },
           "share_generation": {
             "anyOf": [
               {
@@ -19398,6 +19482,17 @@
             ],
             "title": "Via Group Ids"
           },
+          "viewer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=viewer: the caller's view of the artifact."
+          },
           "visibility": {
             "anyOf": [
               {
@@ -19581,6 +19676,24 @@
           "message"
         ],
         "title": "ArtifactNotice",
+        "type": "object"
+      },
+      "ArtifactOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ArtifactOption",
         "type": "object"
       },
       "ArtifactOut": {
@@ -21150,6 +21263,52 @@
         "title": "ArtifactReachData",
         "type": "object"
       },
+      "ArtifactReachText": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ArtifactReachText",
+        "type": "object"
+      },
       "ArtifactReachWho": {
         "properties": {
           "detail": {
@@ -21521,6 +21680,163 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactSettingsContext": {
+        "description": "What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only.",
+        "properties": {
+          "author_slides": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slides the author marked in the current version.",
+            "title": "Author Slides"
+          },
+          "backing_accounts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactBackingAccount"
+            },
+            "title": "Backing Accounts",
+            "type": "array"
+          },
+          "cadence_choices": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactOption"
+            },
+            "title": "Cadence Choices",
+            "type": "array"
+          },
+          "chat_agent_options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactOption"
+            },
+            "title": "Chat Agent Options",
+            "type": "array"
+          },
+          "chat_question_max_chars": {
+            "title": "Chat Question Max Chars",
+            "type": "integer"
+          },
+          "chat_questions_max": {
+            "title": "Chat Questions Max",
+            "type": "integer"
+          },
+          "chat_switch": {
+            "description": "The instance lets artifacts offer Ask Agnes at all.",
+            "title": "Chat Switch",
+            "type": "boolean"
+          },
+          "other_service_accounts": {
+            "default": 0,
+            "title": "Other Service Accounts",
+            "type": "integer"
+          },
+          "public_links": {
+            "title": "Public Links",
+            "type": "boolean"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ArtifactSettingsReach"
+          },
+          "reader_menu_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReaderMenuItem"
+            },
+            "title": "Reader Menu Items",
+            "type": "array"
+          },
+          "remind_agent_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reminder agent's slug, else its id.",
+            "title": "Remind Agent Ref"
+          },
+          "remote_tables_available": {
+            "default": false,
+            "title": "Remote Tables Available",
+            "type": "boolean"
+          },
+          "viewer_authors": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerAuthors"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reach",
+          "public_links",
+          "chat_switch",
+          "chat_questions_max",
+          "chat_question_max_chars"
+        ],
+        "title": "ArtifactSettingsContext",
+        "type": "object"
+      },
+      "ArtifactSettingsReach": {
+        "description": "The \"Who sees what\" card, every sentence computed server-side.",
+        "properties": {
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReachCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          },
+          "password_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Badge"
+          },
+          "password_inert_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Inert Note"
+          },
+          "who": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          }
+        },
+        "required": [
+          "who",
+          "data"
+        ],
+        "title": "ArtifactSettingsReach",
         "type": "object"
       },
       "ArtifactSharedGroup": {
@@ -22647,6 +22963,496 @@
         "title": "ArtifactVersion",
         "type": "object"
       },
+      "ArtifactVersionListed": {
+        "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "actions_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions Hash"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "author_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Agent Id"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's name, or the agent's, who published it.",
+            "title": "Author Name"
+          },
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "code_review_binding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Binding"
+          },
+          "code_review_findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Findings"
+          },
+          "code_review_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Note"
+          },
+          "code_review_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Policy"
+          },
+          "code_review_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Requested At"
+          },
+          "code_review_reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Reviewed At"
+          },
+          "code_review_reviewer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Reviewer"
+          },
+          "code_review_run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Run"
+          },
+          "code_review_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review State"
+          },
+          "content_system_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Digest"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
+          "design_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System Ref"
+          },
+          "finalized_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalized At"
+          },
+          "html_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Bytes"
+          },
+          "html_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Key"
+          },
+          "html_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Sha256"
+          },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
+          "queries_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries Hash"
+          },
+          "queries_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries Key"
+          },
+          "reserved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved At"
+          },
+          "source_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Bytes"
+          },
+          "source_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Key"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Source"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "ArtifactVersionListed",
+        "type": "object"
+      },
       "ArtifactVersionPublished": {
         "description": "``POST /api/artifacts/{id}/versions`` \u2014 the new version plus the reader URLs.\n\n``head_version`` is the version readers see now and ``head_pinned`` says\nwhether the head is pinned, in which case it is not the new version.",
         "properties": {
@@ -23208,7 +24014,7 @@
         "properties": {
           "data": {
             "items": {
-              "$ref": "#/components/schemas/ArtifactVersion"
+              "$ref": "#/components/schemas/ArtifactVersionListed"
             },
             "title": "Data",
             "type": "array"
@@ -23275,6 +24081,175 @@
           "group"
         ],
         "title": "ArtifactViewerAuthors",
+        "type": "object"
+      },
+      "ArtifactViewerContext": {
+        "description": "What the artifact viewer needs about the caller (``include=viewer``).",
+        "properties": {
+          "ai_available": {
+            "default": false,
+            "description": "A server-side model is configured, so summary and decision suggestions work.",
+            "title": "Ai Available",
+            "type": "boolean"
+          },
+          "ask_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ask Agnes on this artifact, when the caller may start one.",
+            "title": "Ask Url"
+          },
+          "can_edit_summary": {
+            "default": false,
+            "description": "The caller may edit the current version's summary (an Editor or its author).",
+            "title": "Can Edit Summary",
+            "type": "boolean"
+          },
+          "content_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactHeadSystem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system the current version was written with, when it names one."
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactHeadSystem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The design system the current version was styled with, when it names one."
+          },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactEditEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the caller edits it with the web editor switch on; null when they cannot edit it from the web."
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "last_read": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactLastRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the caller last opened and when, while readership is on."
+          },
+          "level": {
+            "description": "The caller's level: read, contribute, manage, owner or admin.",
+            "title": "Level",
+            "type": "string"
+          },
+          "may_start_chat": {
+            "description": "The caller may open a chat, e.g. to incorporate a comment.",
+            "title": "May Start Chat",
+            "type": "boolean"
+          },
+          "my_tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own tags on it; null when they cannot tag it (an agent, or trashed).",
+            "title": "My Tags"
+          },
+          "numbers": {
+            "default": false,
+            "description": "The current version has numbers a reader can check on its Check numbers page.",
+            "title": "Numbers",
+            "type": "boolean"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "sharing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerSharing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who can open it, for the bar's sharing mark; null when it could not be read."
+          }
+        },
+        "required": [
+          "level",
+          "is_admin",
+          "may_start_chat"
+        ],
+        "title": "ArtifactViewerContext",
+        "type": "object"
+      },
+      "ArtifactViewerSharing": {
+        "properties": {
+          "groups": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "level": {
+            "enum": [
+              "private",
+              "groups",
+              "everyone",
+              "public"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "people": {
+            "default": 0,
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "ArtifactViewerSharing",
         "type": "object"
       },
       "ArtifactVisit": {
@@ -24000,6 +24975,10 @@
             "title": "Static Previews",
             "type": "boolean"
           },
+          "viewer": {
+            "title": "Viewer",
+            "type": "boolean"
+          },
           "web_editor": {
             "title": "Web Editor",
             "type": "boolean"
@@ -24015,6 +24994,7 @@
           "host",
           "origin",
           "apps",
+          "viewer",
           "metric_governance"
         ],
         "title": "ArtifactsPageData",
@@ -56501,7 +57481,8 @@
             "default": "embed",
             "enum": [
               "embed",
-              "ask"
+              "ask",
+              "view"
             ],
             "title": "Purpose",
             "type": "string"
@@ -129063,6 +130044,22 @@
       },
       "SpaceIndexItem": {
         "properties": {
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
           "cover_url": {
             "anyOf": [
               {
@@ -129119,6 +130116,18 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "url": {
             "anyOf": [
@@ -199758,6 +200767,28 @@
             "schema": {
               "title": "Artifact Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "viewer",
+                    "settings"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs.",
+              "title": "Include"
             }
           },
           {

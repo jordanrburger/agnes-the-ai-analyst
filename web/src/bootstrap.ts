@@ -196,6 +196,7 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      viewer: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
     })
     .optional(),

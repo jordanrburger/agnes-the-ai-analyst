@@ -37,6 +37,7 @@ export function useDataAppHeaderActions(
   canManage: boolean,
   canDiscuss: boolean,
   trashEnabled = false,
+  shareLink = false,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -207,7 +208,13 @@ export function useDataAppHeaderActions(
   const shareDialog = sharing ? (
     <ShareDialog
       api={api}
-      request={{ resourceType: 'data_app', resourceId: app.slug, title: app.name }}
+      request={{
+        resourceType: 'data_app',
+        resourceId: app.slug,
+        title: app.name,
+        linkUrl:
+          shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null,
+      }}
       onClose={() => setSharing(false)}
       onDeclinesSeen={() => undefined}
       extra={app.is_draft ? undefined : <CollaboratorsEditor api={api} slug={app.slug} />}

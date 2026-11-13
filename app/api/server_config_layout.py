@@ -5813,6 +5813,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_viewer": {
+        "label": "New artifact viewer",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Opening an artifact shows it first, with what changed since you last looked, one Share dialog and "
+        "its settings in one sheet. The Artifacts list adds Quick look.",
+        "control": "toggle",
+    },
     "features.artifact_comment_flow": {
         "label": "Comment flow on the review page",
         "area": "integrations",

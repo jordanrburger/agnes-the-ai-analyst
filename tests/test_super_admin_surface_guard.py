@@ -185,6 +185,8 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/agents_admin.py:caller_admin": "the cached flag; disclosure uses caller_reaches",
     "app/api/artifact_watches.py:list_watches": "watch rows of an artifact the read gate admitted, no content returned",
     "app/api/artifacts.py:rerun_code_review": "re-runs a review on an artifact the caller manages",
+    "app/api/artifacts.py:_viewer_context": "the caller's admin flag for the viewer's menu on an artifact the read "
+    "gate admitted; it grants nothing and every admin action re-checks on the server",
     "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; guard_ownership_transfer limits a "
     "content admin to a deactivated owner's artifacts",
     "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
