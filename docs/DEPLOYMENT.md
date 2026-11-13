@@ -83,8 +83,9 @@ container has no limit. The startup script writes them to
 `docker-compose.caddy-memory.yml` and `docker-compose.postgres-memory.yml`,
 and the shared compose-file resolver engages each one on every boot, upgrade
 tick and state-applier run; the Postgres overlay only while
-`database.backend` is `side_car`. Keep the Postgres limit above
-`shared_buffers` plus `shm_size` from the table above.
+`database.backend` is `side_car`. An image whose resolver predates these
+overlays ignores both fields, and the startup script logs a warning. Keep the
+Postgres limit above `shared_buffers` plus `shm_size` from the table above.
 
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
 `agnes_pg_shared_buffers_mb` / etc. in `infra/modules/customer-instance/

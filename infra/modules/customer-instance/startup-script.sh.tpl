@@ -1514,13 +1514,8 @@ rm -f "$APP_DIR/docker-compose.postgres-memory.yml"
 %{ endif ~}
 if command -v agnes_memory_limit_overlays >/dev/null 2>&1; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE$(agnes_memory_limit_overlays "$APP_DIR" "$PERSISTED_BACKEND")"
-else
-    if [ -f "$APP_DIR/docker-compose.caddy-memory.yml" ]; then
-        COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.caddy-memory.yml"
-    fi
-    if [ "$PERSISTED_BACKEND" = "side_car" ] && [ -f "$APP_DIR/docker-compose.postgres-memory.yml" ]; then
-        COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.postgres-memory.yml"
-    fi
+elif [ -f "$APP_DIR/docker-compose.caddy-memory.yml" ] || [ -f "$APP_DIR/docker-compose.postgres-memory.yml" ]; then
+    echo "WARNING: this image's compose-file resolver predates the memory-limit overlays — postgres_mem_limit / caddy_mem_limit are not applied; move the VM to an image that ships agnes_memory_limit_overlays" >&2
 fi
 
 %{ if dispatcher_enabled ~}
