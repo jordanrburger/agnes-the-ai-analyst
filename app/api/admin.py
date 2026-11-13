@@ -18135,8 +18135,10 @@ def register_table_precheck(
     source_table = (request.source_table or "").strip()
     fq = f"{project_id}.{dataset}.{source_table}"
 
+    from connectors.bigquery.auth import resolve_credentials
+
     try:
-        client = bigquery.Client(project=project_id)
+        client = bigquery.Client(project=project_id, credentials=resolve_credentials())
         bq_table = client.get_table(fq)
     except google_exc.NotFound as e:
         raise HTTPException(status_code=404, detail=f"BigQuery table not found: {fq} ({e})") from e
