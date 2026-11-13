@@ -1310,7 +1310,13 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. The check is queued ahead of the
+loads the numbers by itself when the check passes. If your administrator has
+turned on keeping readers on the last approved version, readers instead keep
+seeing the newest version whose check passed, with its numbers, until the new
+one passes; you and other Editors see the new version and a line saying which
+version readers see and why (still being checked, flagged, waiting for an
+admin, or its author is not approved). The version history marks that version
+"readers see this version". The check is queued ahead of the
 instance's background work, so it does not wait for that work to drain. A report built only from
 Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
 filters) passes the check at once; a report with scripts of its own waits for
