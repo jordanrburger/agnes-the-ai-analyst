@@ -12,9 +12,12 @@ from scripts.eval.company_build import BuildRequest, _collection_files, build_co
 from scripts.eval.extraction_score import score_extraction
 from scripts.eval.lock import load_lock, write_lock
 from scripts.eval.wide_company.check import WideCompanyProblem, run_checks
+from scripts.eval.wide_company.collisions import KINDS
+from scripts.eval.wide_company.false_merges import score_lock
 from scripts.eval.wide_company.generate import write_fixture
 
 COMMITTED_LOCK = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide" / "protocol.lock"
+ADVERSARIAL_LOCK = Path(__file__).parent / "fixtures" / "eval" / "outfitters_wide_adversarial" / "protocol.lock"
 
 
 @pytest.fixture(scope="module")
@@ -31,6 +34,31 @@ def test_generator_rebuilds_the_committed_hashes_and_passes_its_check(fixture_di
     report = run_checks(built)
     assert report["documents"] == 5000
     assert report["cases_by_tier"] == {"narrow": 10, "medium": 15, "wide": 15}
+
+
+def test_adversarial_variant_rebuilds_its_lock_and_each_rule_merges_the_pairs_it_targets(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    out = tmp_path_factory.mktemp("wide-adversarial")
+    built = write_fixture(out, adversarial=True)
+    assert built.raw["files"] == load_lock(ADVERSARIAL_LOCK).raw["files"]
+    assert run_checks(built)["documents"] == 5000
+    report = score_lock(built.path)
+    assert report["planted_pairs"] == 3 * len(KINDS)
+    rows = {row["rule"]: row for row in report["truth"]["rules"]}
+    expected = {
+        "strict_name": {"legal_form_only", "reused_former_name"},
+        "initials": {"initial_surname_one_by_initial_only"},
+        "initials_unguarded": {"initial_surname", "initial_surname_one_by_initial_only"},
+        "sku_digits": {"sku_digits"},
+        "word_order_material": {"material_permutation"},
+        "alias supplier.former_name": {"reused_former_name"},
+        "identifier product.sku": set(),
+    }
+    for rule, kinds in expected.items():
+        merged = {kind for kind, hit in rows[rule]["planted"].items() if not hit.startswith("0 ")}
+        assert merged == kinds, rule
+    assert all(row["unplanted"] == 0 for row in rows.values())
 
 
 def test_check_fails_when_a_source_document_stops_stating_a_fact(fixture_dir: Path) -> None:
