@@ -368,7 +368,9 @@ export function ArtifactsFiltersPage({
   const place = placeOf(search)
   const isRecent = place === 'recent' && recentlyOpened
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
-  const recent = useRecentlyOpened(recentApi, isRecent)
+  const recent = useRecentlyOpened(recentApi, isRecent, search.q ?? '', (next) =>
+    patch({ q: next || undefined }, { replace: true }),
+  )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
   const [layout, setLayout] = useLayout()
@@ -571,6 +573,7 @@ export function ArtifactsFiltersPage({
     const appCount = (apps.data?.apps ?? []).filter((app) => appInPlace(target, app, me)).length
     placeCounts[target] = total + appCount
   })
+  if (isRecent && recent.count !== undefined) placeCounts.recent = recent.count
   const [creatingApp, setCreatingApp] = useState<NewAppKind | null>(null)
   const designSystems = useQuery({
     queryKey: KEYS.designSystems,
@@ -2184,9 +2187,11 @@ export function ArtifactsFiltersPage({
                   ? !lookNext || designSystems.isPending || contentSystems.isPending
                     ? undefined
                     : designSystemRows.length + contentSystemRows.length
-                  : settled && !failed && !isRecent
-                    ? headingCount
-                    : undefined
+                  : isRecent
+                    ? recent.count
+                    : settled && !failed
+                      ? headingCount
+                      : undefined
               }
               help={
                 isLibrary ? (
@@ -2211,7 +2216,6 @@ export function ArtifactsFiltersPage({
               }
               secondaryAction={headerSecondary}
               primaryAction={headerPrimary}
-              menu={isRecent ? recent.menu : undefined}
             />
             {lookNext ? (
               <>
@@ -2220,7 +2224,9 @@ export function ArtifactsFiltersPage({
                   <div
                     className="fbar fbar--ranked"
                     role="group"
-                    aria-label={isLibrary ? 'Find systems' : 'Find artifacts'}
+                    aria-label={
+                      isLibrary ? 'Find systems' : isRecent ? 'Find in history' : 'Find artifacts'
+                    }
                     style={docked ? { flexWrap: 'wrap' } : undefined}
                   >
                     {lookNext && viewTabs}
@@ -2248,7 +2254,9 @@ export function ArtifactsFiltersPage({
                         />
                         <DisplayMenu compact={docked || narrow} disabled />
                       </>
-                    ) : nothingAtAll || isRecent ? null : (
+                    ) : isRecent ? (
+                      recent.toolbar
+                    ) : nothingAtAll ? null : (
                       <>
                         <AskSearchField
                           ready={askState.ready}
@@ -2286,9 +2294,14 @@ export function ArtifactsFiltersPage({
                       />
                     </div>
                   </div>
+                ) : isRecent ? (
+                  !editor && (
+                    <div className="fbar fbar--ranked" role="group" aria-label="Find in history">
+                      {recent.toolbar}
+                    </div>
+                  )
                 ) : (
                   !nothingAtAll &&
-                  !isRecent &&
                   !editor && (
                     <div
                       className="fbar fbar--ranked"

@@ -1,0 +1,174 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useMemo, useState } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import { matchesHistory, useRecentlyOpened } from './RecentlyOpened'
+import { recentArtifactsApi, type RecentArtifact } from './recentApi'
+
+type Handler = (req: Request) => Response | Promise<Response>
+const handlers = new Map<string, Handler>()
+const requests: { method: string; path: string }[] = []
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+const NOW = new Date().toISOString()
+
+const FINANCE: RecentArtifact = {
+  artifact_id: 'fin',
+  accessible: true,
+  title: 'Finance handbook',
+  owner_name: 'Kristina Kuzina',
+  last_opened_at: NOW,
+  web_url: '/artifacts/fin',
+}
+
+const ONBOARDING: RecentArtifact = {
+  artifact_id: 'onb',
+  accessible: true,
+  title: 'Onboarding checklist',
+  owner_name: 'Dana Novák',
+  last_opened_at: NOW,
+  web_url: '/artifacts/onb',
+}
+
+const LOCKED: RecentArtifact = {
+  artifact_id: 'gone',
+  accessible: false,
+  title_seen: 'Secret plan',
+  last_opened_at: NOW,
+}
+
+const ROWS: RecentArtifact[] = [FINANCE, ONBOARDING, LOCKED]
+
+const SETTINGS = {
+  effective_retention_days: 90,
+  server_retention_days: 90,
+  user_retention_days: null,
+}
+
+let items: RecentArtifact[] = []
+
+beforeEach(() => {
+  handlers.clear()
+  requests.length = 0
+  items = [...ROWS]
+  handlers.set('GET /api/me/recent-artifacts', () =>
+    json({ items, next_cursor: null, effective_retention_days: 90, source: 'web' }),
+  )
+  handlers.set('GET /api/me/recent-artifacts/settings', () => json(SETTINGS))
+  handlers.set('DELETE /api/me/recent-artifacts', () => {
+    items = []
+    return json({ deleted: 3 })
+  })
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    requests.push({ method: req.method, path: url.pathname })
+    const handler = handlers.get(`${req.method} ${url.pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${req.url}` }, 500)
+    return handler(req)
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function Harness() {
+  const api = useMemo(
+    () => recentArtifactsApi(createApiClient('csrf-test', 'http://localhost')),
+    [],
+  )
+  const [query, setQuery] = useState('')
+  const recent = useRecentlyOpened(api, true, query, setQuery)
+  return (
+    <>
+      <output aria-label="History count">{recent.count ?? 'none'}</output>
+      <div role="group" aria-label="Find in history">
+        {recent.toolbar}
+      </div>
+      {recent.view}
+    </>
+  )
+}
+
+function mount() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <Harness />
+    </QueryClientProvider>,
+  )
+}
+
+describe('matchesHistory', () => {
+  it('matches the title and owner of rows you can open', () => {
+    expect(matchesHistory(FINANCE, 'handbook')).toBe(true)
+    expect(matchesHistory(ONBOARDING, 'dana')).toBe(true)
+    expect(matchesHistory(FINANCE, 'dana')).toBe(false)
+    expect(matchesHistory(FINANCE, '  ')).toBe(true)
+  })
+
+  it('never matches the hidden title of a row you lost access to', () => {
+    expect(matchesHistory(LOCKED, 'secret')).toBe(false)
+    expect(matchesHistory(LOCKED, 'no longer')).toBe(true)
+  })
+})
+
+describe('Recently opened', () => {
+  it('counts the history, keeps locked rows as placeholders and filters by text', async () => {
+    const user = userEvent.setup()
+    mount()
+    const list = await screen.findByRole('list', { name: 'Recently opened artifacts' })
+    expect(screen.getByLabelText('History count').textContent).toBe('3')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(list).getByText('You no longer have access')).toBeTruthy()
+    expect(within(list).getByText('Shows again if someone shares it with you.')).toBeTruthy()
+    expect(within(list).queryByText('Secret plan')).toBeNull()
+    expect(within(list).getByText('Kristina Kuzina')).toBeTruthy()
+    expect(within(list).getAllByRole('button', { name: /Remove .*from history/ })).toHaveLength(3)
+
+    await user.type(screen.getByRole('searchbox', { name: 'Find in history' }), 'dana')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(list).getByText('Onboarding checklist')).toBeTruthy()
+
+    await user.clear(screen.getByRole('searchbox', { name: 'Find in history' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Find in history' }), 'zzz')
+    expect(screen.getByText('Nothing in your history matches “zzz”.')).toBeTruthy()
+  })
+
+  it('clears the history from History settings and says so', async () => {
+    const user = userEvent.setup()
+    mount()
+    await screen.findByRole('list', { name: 'Recently opened artifacts' })
+    await waitFor(() => {
+      const button = screen.getByRole('button', { name: 'History settings' })
+      expect(
+        button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true',
+      ).toBe(false)
+    })
+    await user.click(screen.getByRole('button', { name: 'History settings' }))
+    const dialog = await screen.findByRole('dialog', { name: 'History settings' })
+    expect(
+      within(dialog).getByRole('spinbutton', { name: 'Days to keep your history' }),
+    ).toBeTruthy()
+    await user.click(within(dialog).getByRole('button', { name: 'Clear history…' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Clear your history?' })
+    await user.click(within(confirm).getByRole('button', { name: 'Clear history' }))
+    expect(await screen.findByRole('heading', { name: 'History cleared' })).toBeTruthy()
+    expect(
+      requests.some((r) => r.method === 'DELETE' && r.path === '/api/me/recent-artifacts'),
+    ).toBe(true)
+    expect(screen.getByLabelText('History count').textContent).toBe('0')
+  })
+})
