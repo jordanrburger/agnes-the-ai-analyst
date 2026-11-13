@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.agent_topics import require_posting_session
-from app.api.computers import _caller, owned_computer, require_computer_browser_enabled, require_computers_enabled
+from app.api.computers import (
+    _caller,
+    _reader,
+    owned_computer,
+    require_computer_browser_enabled,
+    require_computers_enabled,
+)
 from app.auth.human_witnessed import deny_non_human
 from src.computers import logins, screens
 from src.computers import service as computers_service
@@ -104,7 +110,7 @@ class ResultBody(BaseModel):
     response_model=LoginsCheckOut,
     dependencies=_OWNER_GATES,
 )
-def check_logins(computer_id: str, user: dict = Depends(_caller)) -> dict:
+def check_logins(computer_id: str, user: dict = Depends(_reader)) -> dict:
     """Say whether the filler in the computer's browser answers: `connected` is true when it asked Agnes for work within the last minute, which it does while the computer's browser is open in a conversation. The first-time setup check for an owner; the count of saved logins rides along. Only the computer's owner."""
     with _mapped():
         return logins.extension_status(owned_computer(computer_id, user))
@@ -115,7 +121,7 @@ def check_logins(computer_id: str, user: dict = Depends(_caller)) -> dict:
     response_model=list[LoginOut],
     dependencies=_OWNER_GATES,
 )
-def list_logins(computer_id: str, user: dict = Depends(_caller)) -> list[dict]:
+def list_logins(computer_id: str, user: dict = Depends(_reader)) -> list[dict]:
     """List the logins saved for a computer's browser: the site, label and username of each, never a password. Only the computer's owner."""
     with _mapped():
         return logins.list_logins(owned_computer(computer_id, user))

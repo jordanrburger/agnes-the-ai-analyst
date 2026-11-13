@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["computers"])
 
 _caller = require_session_or_user_pat()
+_reader = require_session_or_user_pat(allow_stack_surface=True)
 
 ACTIVE_STATUSES = ("starting", "running")
 DEFAULT_FILES_PATH = "/home/agent"
@@ -319,7 +320,7 @@ def _audit_admin_read(user: dict, what: str, computer: dict | None = None) -> No
 
 
 @router.get("/api/v1/computers", response_model=list[ComputerOut], dependencies=[Depends(require_computers_enabled)])
-def list_computers(user: dict = Depends(_caller)) -> list[ComputerOut]:
+def list_computers(user: dict = Depends(_reader)) -> list[ComputerOut]:
     try:
         with _mapped():
             service.ensure_default(user["id"])
@@ -348,7 +349,7 @@ def create_computer(body: ComputerCreate, request: Request, user: dict = Depends
     response_model=ComputerOut,
     dependencies=[Depends(require_computers_enabled)],
 )
-def get_computer(computer_id: str, user: dict = Depends(_caller)) -> ComputerOut:
+def get_computer(computer_id: str, user: dict = Depends(_reader)) -> ComputerOut:
     row = computers_repo().get(computer_id)
     if row is None:
         raise _not_found()
@@ -395,7 +396,7 @@ async def hibernate_computer(computer_id: str, user: dict = Depends(_caller)) ->
     response_model=list[SnapshotOut],
     dependencies=[Depends(require_computers_enabled), Depends(require_computer_snapshots_enabled)],
 )
-def list_computer_snapshots(computer_id: str, user: dict = Depends(_caller)) -> list[SnapshotOut]:
+def list_computer_snapshots(computer_id: str, user: dict = Depends(_reader)) -> list[SnapshotOut]:
     """The snapshots of a computer you own, newest first, each with its `name` and `created_at`. `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off."""
     row = owned_computer(computer_id, user)
     with _mapped():
@@ -613,7 +614,7 @@ def set_computer_sites(
     dependencies=[Depends(require_computers_enabled)],
 )
 def list_computer_files(
-    computer_id: str, path: str = Query(DEFAULT_FILES_PATH, max_length=1024), user: dict = Depends(_caller)
+    computer_id: str, path: str = Query(DEFAULT_FILES_PATH, max_length=1024), user: dict = Depends(_reader)
 ) -> list[FileEntryOut]:
     row = owned_computer(computer_id, user)
     try:
@@ -629,7 +630,7 @@ def list_computer_files(
     response_model=list[ServiceOut],
     dependencies=[Depends(require_computers_enabled)],
 )
-def list_computer_services(computer_id: str, user: dict = Depends(_caller)) -> list[ServiceOut]:
+def list_computer_services(computer_id: str, user: dict = Depends(_reader)) -> list[ServiceOut]:
     row = owned_computer(computer_id, user)
     with _mapped():
         return [ServiceOut(**item) for item in service.list_services(row)]

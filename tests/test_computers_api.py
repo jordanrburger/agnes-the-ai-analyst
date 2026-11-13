@@ -495,3 +495,28 @@ def test_the_screen_socket_keeps_the_computer_awake_while_it_runs(world, monkeyp
 def test_the_screen_touch_interval_is_half_the_idle_window_with_a_minute_floor(monkeypatch, idle_minutes, expected):
     monkeypatch.setattr(computers_view, "settings", lambda: make_settings(idle_stop_minutes=idle_minutes))
     assert computers_view._ws_touch_seconds() == expected
+
+
+def test_login_token_reads_but_cannot_change_a_computer(world):
+    import hashlib
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    row = make(world)
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id=OWNER, email=f"{OWNER}@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=OWNER,
+        name="login",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id[:8],
+        surface="stack",
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    assert world.http.get("/api/v1/computers", headers=headers).status_code == 200
+    assert world.http.get(f"/api/v1/computers/{row['id']}", headers=headers).status_code == 200
+    refused = world.http.post(f"/api/v1/computers/{row['id']}/start", headers=headers)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "stack_surface_credential"

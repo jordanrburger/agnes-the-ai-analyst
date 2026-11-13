@@ -1,0 +1,2 @@
+### Fixed
+- **`agnes computer` list and show commands work right after `agnes auth login`.** They were refused with `stack_surface_credential`; computers, their snapshots, files, services, login store, saved logins and teach recordings can now be read with the login token. Commands that start, stop or change a computer still need a session or a full-surface token (Settings → API, then `agnes auth import-token`).
