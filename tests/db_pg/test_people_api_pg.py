@@ -118,6 +118,9 @@ class TestPeopleSearchAndJobDescription:
         loner = client.get("/api/directory/people", params={"q": "loner"}, headers=_auth(analyst)).json()
         assert [(row["key"], row["in_directory"]) for row in loner["items"]] == [("loner@test.com", False)]
 
+        by_email = client.get("/api/directory/people", params={"q": "loner@test.com"}, headers=_auth(analyst)).json()
+        assert [row["key"] for row in by_email["items"]] == ["loner@test.com"]
+
         mine = client.get("/api/directory/people", params={"view": "my_unit"}, headers=_auth(analyst)).json()
         assert [row["key"] for row in mine["items"]] == ["analyst@test.com"]
 

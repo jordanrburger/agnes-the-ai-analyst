@@ -112,6 +112,7 @@ def search(
     descriptions = job_descriptions_repo().all_rows()
     leads = {normalize_email(m) for m in directory.managers()}
     wanted = terms(q)
+    email_asked = any("@" in t for t in wanted)
     response: dict[str, Any] = {
         "items": [],
         "total": 0,
@@ -152,7 +153,7 @@ def search(
             [
                 name or "",
                 (attrs or {}).get("name") or "",
-                email.split("@", 1)[0],
+                email if email_asked else email.split("@", 1)[0],
                 (attrs or {}).get("title") or "",
                 " / ".join(path or []),
                 *accountable_units.get(user_id or "", []),
