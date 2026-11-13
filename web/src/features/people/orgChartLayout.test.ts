@@ -234,6 +234,19 @@ describe('initialScroll', () => {
     expect(left + view.width).toBeGreaterThanOrEqual(3000 + CARD_W)
   })
 
+  it('shows the viewer with their parent when the root is too far to fit', () => {
+    const plan = {
+      target: box(300, 300),
+      parent: box(700, 100),
+      pathMin: 300,
+      pathMax: 5000,
+      centre: false,
+    }
+    const { left } = initialScroll(plan, view)
+    expect(left).toBeLessThanOrEqual(300)
+    expect(left + view.width).toBeGreaterThanOrEqual(700 + CARD_W)
+  })
+
   it('scrolls down only as far as the viewer needs when the line is deep', () => {
     const plan = { target: box(100, 900), pathMin: 100, pathMax: 292, centre: false }
     const { top } = initialScroll(plan, view)

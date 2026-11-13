@@ -7,8 +7,7 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 import { AgentBadge } from './PeopleTable'
-import { AgentLedBadge } from './UnitTreePane'
-import { Mark, accountable, counts, nodeHref, type LinesTreeProps } from './LinesTree'
+import { Mark, accountable, nodeHref, type LinesTreeProps } from './LinesTree'
 import {
   linesMissing,
   linesName,
@@ -54,16 +53,29 @@ const boxStyle = (box: ChartBox): CSSProperties => ({
 function chartSub(node: LinesNode): string | undefined {
   if (node.kind === 'agent') {
     const owner = accountable(node)
-    return owner ? `answers: ${personName(owner)}` : (node.title ?? undefined)
+    const answers = owner ? `answers: ${personName(owner)}` : (node.title ?? undefined)
+    return node.agent?.leads_unit ? ['Agent-led', answers].filter(Boolean).join(' · ') : answers
   }
   const parts = [node.title, node.unit].filter((part): part is string => Boolean(part))
   return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
+function chartCounts(node: LinesNode): string | null {
+  if (node.children_count === 0) return null
+  const direct = pluralize(
+    node.children_count,
+    node.kind === 'agent' ? 'agent' : 'report',
+    node.kind === 'agent' ? 'agents' : 'reports',
+  )
+  return node.descendants_count > node.children_count
+    ? `${direct} · ${formatNumber(node.descendants_count)} in all`
+    : direct
+}
+
 function chartNote(node: LinesNode, open: boolean): string | undefined {
   const status = personStatusLabel(node)
   if (status) return status
-  const count = counts(node)
+  const count = chartCounts(node)
   if (!count) return undefined
   return open ? count : `+ ${count}`
 }
@@ -75,8 +87,7 @@ function ChartTitle({ node, you }: { node: LinesNode; you: boolean }) {
   return (
     <span className="org-chart__title">
       <span className="org-chart__name">{you ? `${name} (you)` : name}</span>
-      {node.kind === 'agent' && <AgentBadge />}
-      {node.agent?.leads_unit && <AgentLedBadge />}
+      {node.kind === 'agent' && !node.agent?.leads_unit && <AgentBadge />}
       {word && <StatusMark quiet tone="needs-you" label={word} />}
     </span>
   )
@@ -361,18 +372,31 @@ export function OrgChart(props: OrgChartProps) {
   const goal = props.lead && layout.byId.has(props.lead) ? props.lead : active
   const centre = goal !== undefined && goal === props.lead
   const target = goal ? layout.byId.get(goal) : undefined
+  const above = target?.parentId ? layout.byId.get(target.parentId) : undefined
+  const parentX = above?.x
+  const parentY = above?.y
   const [pathMin, pathMax] = pathExtent(layout, props.path)
   const targetX = target?.x
   const targetY = target?.y
   useEffect(() => {
     const box = scroller.current
-    if (!box || targetX === undefined || targetY === undefined || centred.current === resetKey)
+    if (
+      !box ||
+      box.clientWidth === 0 ||
+      targetX === undefined ||
+      targetY === undefined ||
+      centred.current === resetKey
+    )
       return
     centred.current = resetKey
     box.scrollTo(
       initialScroll(
         {
           target: { x: targetX, y: targetY, w: CARD_W, h: CARD_H },
+          parent:
+            parentX !== undefined && parentY !== undefined
+              ? { x: parentX, y: parentY, w: CARD_W, h: CARD_H }
+              : undefined,
           pathMin,
           pathMax,
           centre,
@@ -380,7 +404,7 @@ export function OrgChart(props: OrgChartProps) {
         { width: box.clientWidth, height: box.clientHeight },
       ),
     )
-  }, [resetKey, targetX, targetY, pathMin, pathMax, centre])
+  }, [resetKey, targetX, targetY, parentX, parentY, pathMin, pathMax, centre])
   const topBox = layout.byId.get(TOP_MORE_ID)
   const label = `Show ${formatNumber(more)} more at the top`
   return (

@@ -272,7 +272,9 @@ export function ReportingTree({
         </>
       ) : (
         <>
-          <OrgChartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
+          <div className="org-chart__start">
+            <OrgChartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
+          </div>
           <LinesTree {...rest} />
         </>
       )}

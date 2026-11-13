@@ -11458,11 +11458,15 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .org-chart__scroll {
   max-width: 100%;
   max-height: min(640px, max(360px, calc(100vh - 340px)));
-  color-scheme: inherit;
+  color-scheme: light;
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: var(--ds-radius-card);
   background: var(--ds-surface-sunken);
+}
+
+:root[data-theme='dark'] .org-chart__scroll {
+  color-scheme: dark;
 }
 
 .org-chart__canvas {
@@ -11625,6 +11629,14 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   outline-offset: 2px;
 }
 
+.org-chart__start {
+  padding-top: var(--space-2);
+}
+
+.org-chart__node .list-row__note {
+  font-size: var(--fs-11);
+}
+
 .org-chart__actions {
   display: flex;
   flex-wrap: wrap;
@@ -11707,7 +11719,9 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   .org-chart__legend {
     flex-wrap: nowrap;
     gap: var(--space-3);
+    padding-bottom: var(--space-2);
     overflow-x: auto;
+    scrollbar-width: none;
     white-space: nowrap;
     font-size: var(--fs-11);
   }
