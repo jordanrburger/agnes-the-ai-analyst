@@ -157,6 +157,7 @@ class ChatReadinessResponse(BaseModel):
     provider: str
     llm_provider: str
     follows_main: bool = False
+    runs_without_claude: bool = False
     secrets: dict[str, ChatSecretState]
     missing: list[str]
     ready: bool
@@ -306,7 +307,12 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     chat_config = getattr(request.app.state, "chat_config", None)
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic")
-    if getattr(chat_config, "follows_main", False) and llm_provider != "vertex":
+    if secret_status(chat_config)["runs_without_claude"]:
+        anthropic_probe = {
+            "ok": True,
+            "detail": "chat runs only on models from named providers and needs no Claude key",
+        }
+    elif getattr(chat_config, "follows_main", False) and llm_provider != "vertex":
         anthropic_probe = await _test_main_key(chat_config)
     elif llm_provider == "vertex":
         anthropic_probe = await test_vertex_credentials(

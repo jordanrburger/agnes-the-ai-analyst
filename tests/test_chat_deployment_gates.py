@@ -221,6 +221,43 @@ def test_chat_main_provider_needs_the_main_key_not_the_chat_key(monkeypatch):
     assert _chat_anthropic_key_ok(_main_cfg()) is True
 
 
+_NAMED = {
+    "providers": {
+        "router": {"provider": "openai_compat", "base_url": "https://llm.example.com/v1", "models": ["open-large"]}
+    }
+}
+_ALL_NAMED = {"conversation": {"model": "open-large"}, "work": {"model": "open-large"}}
+
+
+@pytest.mark.parametrize(
+    ("harness", "copilot", "off", "ok"),
+    [
+        pytest.param("copilot", _ALL_NAMED, (), True, id="every-default-model-named"),
+        pytest.param(
+            "copilot",
+            {"routing": {tier: {"model": "open-large"} for tier in ("light", "standard", "heavy")}},
+            (),
+            True,
+            id="automatic-on-named-tiers",
+        ),
+        pytest.param("copilot", {"conversation": {"model": "open-large"}}, (), False, id="agent-runs-on-claude"),
+        pytest.param("claude-code", _ALL_NAMED, (), False, id="claude-code-engine"),
+        pytest.param("copilot", _ALL_NAMED, ("ai_settings_redesign",), False, id="redesign-switch-off"),
+        pytest.param("copilot", _ALL_NAMED, ("copilot_model_providers",), False, id="providers-switch-off"),
+    ],
+)
+def test_chat_without_a_claude_key_boots_only_when_it_needs_no_claude(monkeypatch, harness, copilot, off, ok):
+    from app.chat.config import ChatConfig
+    from app.main import _chat_anthropic_key_ok
+
+    sections = {("chat", "copilot"): copilot, ("ai",): _NAMED}
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: sections.get(keys, default))
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name not in off)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_anthropic_key_ok(ChatConfig(enabled=True, provider="docker", harness=harness)) is ok
+
+
 # ---------------------------------------------------------------------------
 # Removed-provider refusal (the e2b provider was removed in 0.89.0)
 # ---------------------------------------------------------------------------

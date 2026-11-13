@@ -1018,6 +1018,13 @@ _MIXED = {
             [*_CLAUDE, ("gemini-flash", "provider_kind"), ("gpt-5-mini", None), ("open-large", "listed_twice")],
             id="unservable-models-say-why",
         ),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"claude": False},
+            [(model, "chat_no_claude_provider") for model, _ in _CLAUDE] + [("open-large", None)],
+            id="claude-unavailable-without-a-claude-provider",
+        ),
     ],
 )
 def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expected):

@@ -62,9 +62,15 @@ def secret_status(chat_config: Any) -> dict:
     follows_main = bool(getattr(chat_config, "follows_main", False))
     vertex_needed = enabled and llm_provider == "vertex"
     gateway_needed = enabled and llm_provider == "gateway"
-    main_key_needed = enabled and follows_main and not vertex_needed
+    runs_without_claude = enabled and not _claude_needed(chat_config)
+    claude_needed = enabled and not runs_without_claude
+    main_key_needed = claude_needed and follows_main and not vertex_needed
     anthropic_key_needed = (
-        enabled and llm_auth != "workload_identity" and not vertex_needed and not gateway_needed and not follows_main
+        claude_needed
+        and llm_auth != "workload_identity"
+        and not vertex_needed
+        and not gateway_needed
+        and not follows_main
     )
 
     jwt_val = os.environ.get(ENV_JWT, "")
@@ -124,11 +130,19 @@ def secret_status(chat_config: Any) -> dict:
         "provider": provider,
         "llm_provider": llm_provider,
         "follows_main": follows_main,
+        "runs_without_claude": runs_without_claude,
         "secrets": secrets,
         "missing": missing,
         "ready": enabled and not missing,
         "unmetered_caps": unmetered,
     }
+
+
+def _claude_needed(chat_config: Any) -> bool:
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import claude_credential
+
+    return claude_credential(chat_config) or chat_needs_claude(chat_config)
 
 
 def _main_key_set() -> bool:

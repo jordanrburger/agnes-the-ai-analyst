@@ -390,6 +390,7 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
         ? 'server'
         : 'saved'
   const usesGoogle = r.llm_provider === 'vertex'
+  const withoutClaude = !!r.runs_without_claude
   const keyless = usesGoogle || (r.enabled && !key.required)
   const otherNeeds = r.missing
     .filter((m) => m !== 'anthropic_api_key')
@@ -422,7 +423,9 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
     keyless &&
       (usesGoogle
         ? "Chat runs through Google Cloud here, so it doesn't need a key of its own."
-        : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
+        : withoutClaude
+          ? 'Chat runs only on models from named providers here, so it needs no Claude key.'
+          : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     pendingChange === 'saved' &&
@@ -456,7 +459,7 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
       test={{
         label: 'Test chat',
         blockedReason: key.set || keyless ? undefined : 'Add a key first.',
-        run: client.testChatKey,
+        run: () => client.testChatKey(false, withoutClaude),
       }}
     />
   )

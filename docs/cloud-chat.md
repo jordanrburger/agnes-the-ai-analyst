@@ -2728,6 +2728,57 @@ check `_validate_copilot_activation` makes). On the `kai-agent` and
 `claude-code` engines the AI area shows one read-only line instead, since
 those engines take no model setting from Agnes.
 
+### Chat with no Claude provider
+
+Behind the `ai_settings_redesign` rollout switch, chat starts on an instance
+that has no Claude credential at all (no `ANTHROPIC_API_KEY`, no complete
+workload-identity federation, `chat.llm.provider` neither `vertex`,
+`gateway` nor `main` on an Anthropic main provider with its key), as long as
+chat needs no Claude. One function decides it, `claude_needs` in
+`app/chat/copilot_providers.py`; the boot gate, the save check, the settings
+overview, the readiness card and the model pickers all ask it. Chat needs no
+Claude only when all of these hold:
+
+- the engine is Copilot (`chat.provider: docker`, `chat.harness: copilot`);
+  `kai-agent` and `claude-code` always need Claude;
+- `ai_settings_redesign`, `copilot_model_providers` and `llm_model_routing`
+  are on;
+- every model chat picks without a person choosing it is a named provider's
+  model that can run now (`chat_model_block`, so an `openai` provider also
+  needs `inprocess_llm_runtime`): `chat.copilot.conversation.model` and
+  `chat.copilot.work.model`, and, for each of the two left on a Claude model
+  (*Automatic*), the three tier models it then runs on.
+
+What changes when that holds and no Claude credential exists:
+
+- **Start-up.** The `ANTHROPIC_API_KEY` gate lets chat start. Every other
+  gate is unchanged, and `chat.llm.provider: main` with a main provider that
+  is not Claude is still refused, since it only says where chat's Claude calls
+  go and there are none.
+- **Saves.** A save that would make chat need Claude again is refused with
+  `422 chat_no_claude_provider` on the field that does it: a Claude model in
+  one of the settings above (or *Automatic* on Claude tiers), one of the three
+  switches off, or another engine. A save that leaves chat needing Claude when
+  it already did, or with chat off, is not refused.
+- **Pickers.** The Claude models in every chat model picker, **Models people
+  can choose** included, are unavailable with the reason
+  (`blocked: chat_no_claude_provider` in `ai_chat`).
+- **Readiness.** `GET /api/admin/chat/readiness` returns
+  `runs_without_claude: true` and does not list the chat key as needed;
+  **Test chat** checks the sandbox only. The settings overview raises no
+  missing-key item.
+- **Claude calls that still arrive.** A model a person picked, an agent's
+  own Claude model or a stale conversation can still send a Claude call: the
+  broker answers `503 chat_no_claude_provider` instead of forwarding an empty
+  key. Fast replies and background runs never start, since they need Claude
+  tiers. Auto-titles fall back to the first sentence of the message, as on any
+  instance without a Claude credential.
+
+The Copilot model settings are read on every call while the start-up gate
+runs once, which is why the save check exists: without it, a later save could
+point a running chat at Claude with no credential behind it. With the switch
+off, start-up, saves and pickers behave as before.
+
 ## A person's model choice (Copilot engine)
 
 Behind the `copilot_model_choice` rollout switch a person holds one of their
@@ -3326,7 +3377,7 @@ chat turn a recorded thing instead of an in-memory one. See
   backend (see § Host requirements); without it chat refuses to start on
   `UVICORN_WORKERS > 1`.
 - **Bundled workspace ships no sub-agents.** `app/initial_workspace_default/.claude/agents/` is empty. Sub-agent dispatch (Task tool) requires the operator to install marketplace plugins that ship `agnes-*.md` agent definitions; without them the chat agent will answer directly without sub-agent delegation. The E2E test `tests/e2e/test_sub_agent_dispatch.py::F.9` auto-skips when no agents are present in the workspace.
-- **Startup gates refuse chat with a clear log line on any missing prerequisite.** `ANTHROPIC_API_KEY` + `JWT_SECRET_KEY` always; `KAI_HOST_JWT_SECRET` + a well-formed `chat.kai_agent_url` under `provider: kai-agent`; a non-loopback rails URL + a reachable sidecar with the sandbox image present under `provider: docker`.
+- **Startup gates refuse chat with a clear log line on any missing prerequisite.** `ANTHROPIC_API_KEY` (unless chat needs no Claude, see *Chat with no Claude provider*) + `JWT_SECRET_KEY` always; `KAI_HOST_JWT_SECRET` + a well-formed `chat.kai_agent_url` under `provider: kai-agent`; a non-loopback rails URL + a reachable sidecar with the sandbox image present under `provider: docker`.
 - **A "Continue on web" click that lands on another replica loses the pending approval.** `attach()` resolves a session owned by a different gateway through a claim-then-respawn takeover, and a fresh runner has no memory of the suspended tool call — the old sandbox's gate dies with it. The user sees the turn restart rather than the card. Single-replica deployments are unaffected; on a multi-replica one, answer from a browser attached to the owning gateway (or just re-ask).
 - **Slash-command sessions get no approval nudge of their own.** `EphemeralCommandSink` posts to a `response_url` and carries no `chat_id`/`web_base` to build a deep link from, so it stays silent on `approval_request`. In practice those sessions also carry a `SlackSinkBridge`, which does post the nudge.
 - **The approval gate sees every tool call, under the `docker` provider only.** One catch-all PreToolUse matcher routes each call through `app/chat/runner.py::_BUILTIN_GATES`. `Bash` goes to the workspace file hook, unchanged. MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS` for the stdio `agnes` server, `_READ_ONLY_FOUNDATION_MCP_TOOLS` for the HTTP `agnes-foundation` server) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook has no opinion on any non-Bash tool). `ExitPlanMode` always asks and never consults the file hook. The rest of the CLI's builtins (`Read`/`Write`/`Edit`/`WebFetch`/…) are classified UNGATED and still run unasked: the bundled workspace hook has no opinion on any non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would still find them inert in cloud chat — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency). A builtin the table does not classify at all asks rather than runs. The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card.

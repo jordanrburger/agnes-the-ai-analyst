@@ -211,13 +211,25 @@ export function serverConfigApi(api: ApiClient) {
     removeChatGatewayKey: async (): Promise<void> => {
       await plain(api.DELETE('/api/admin/ai/chat-gateway/key'))
     },
-    testChatKey: async (viaGateway = false): Promise<{ ok: boolean; text: string }> => {
+    testChatKey: async (
+      viaGateway = false,
+      withoutClaude = false,
+    ): Promise<{ ok: boolean; text: string }> => {
       const result = await plain(api.POST('/admin/chat/secrets/test'))
       const key = result.anthropic_api_key
       const sandbox = result.docker_sandbox
       const upstream = viaGateway ? 'your LLM gateway' : 'the AI company'
+      if (withoutClaude && (!sandbox || sandbox.ok))
+        return {
+          ok: true,
+          text: sandbox
+            ? 'Chat’s sandbox works, and chat needs no Claude key here.'
+            : 'Chat needs no Claude key here.',
+        }
       const problems = [
-        !key.ok && `${upstream} turned it down (${key.detail || 'no reason given'})`,
+        !withoutClaude &&
+          !key.ok &&
+          `${upstream} turned it down (${key.detail || 'no reason given'})`,
         sandbox &&
           !sandbox.ok &&
           `the chat sandbox isn't working (${sandbox.detail || 'no reason given'})`,

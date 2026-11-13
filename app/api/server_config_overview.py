@@ -342,7 +342,7 @@ def _restart_state() -> RestartState:
 
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
-    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.config import _raw_str, _resolve_chat_enabled, _resolve_chat_provider
     from app.chat.llm_main import chat_llm_route
 
     section = merged.get("chat")
@@ -354,6 +354,7 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
+        harness=_raw_str(raw, "harness", "claude-code"),
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
         llm_provider=route.provider,
         follows_main=route.follows_main,
@@ -398,11 +399,21 @@ def _chat_main_stale(cfg: SimpleNamespace) -> str | None:
 
 
 def _chat_needs_key(cfg: SimpleNamespace) -> bool:
+    from app.chat.copilot_providers import chat_needs_claude
+
+    if not chat_needs_claude(cfg):
+        return False
     if cfg.follows_main:
         return cfg.llm_provider == "anthropic"
     if cfg.llm_provider == "gateway":
         return True
     return cfg.llm_provider != "vertex" and cfg.llm_auth != "workload_identity"
+
+
+def _claude_credential(cfg: SimpleNamespace) -> bool:
+    from app.chat.llm_main import claude_credential
+
+    return claude_credential(cfg)
 
 
 def _chat_key_set(cfg: SimpleNamespace) -> bool:
@@ -743,7 +754,12 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         signals = check(
             "the AI provider settings",
             lambda: read_signals(
-                merged, main_key=_ai_key_saved(), chat_key=_chat_key_stored(chat_cfg), chat_on=chat_on
+                merged,
+                main_key=_ai_key_saved(),
+                chat_key=_chat_key_stored(chat_cfg),
+                chat_on=chat_on,
+                claude=_claude_credential(chat_cfg),
+                claude_needed=_chat_needs_key(chat_cfg),
             ),
             None,
         )

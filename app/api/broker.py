@@ -2329,6 +2329,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         headers["x-api-key"] = await _main_provider_key(chat_cfg)
     else:
         headers["x-api-key"] = os.environ.get("ANTHROPIC_API_KEY", "")
+        if not headers["x-api-key"]:
+            await asyncio.to_thread(_refuse_without_claude)
 
     # Outbound path/body: identical to the inbound pair everywhere except
     # vertex mode. A native Vertex path is REBUILT from its parsed, validated
@@ -3244,6 +3246,15 @@ def _record_completion_timing(
         ttfb_ms=int((first_byte_at - started) * 1000),
         turn_id=turn_id,
     )
+
+
+def _refuse_without_claude() -> None:
+    from app.chat.llm_main import NO_CLAUDE, refusal_message, switch_on
+
+    if not switch_on():
+        return
+    logger.warning("broker: a Claude call reached the broker, but chat has no Claude credential")
+    raise HTTPException(status_code=503, detail={"code": NO_CLAUDE, "message": refusal_message(NO_CLAUDE, "")})
 
 
 async def _main_provider_key(chat_cfg: Any) -> str:
