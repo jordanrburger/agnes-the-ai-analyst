@@ -10363,7 +10363,7 @@ Channel principal get `404`.
   `shown_in_search`), `admitted_by`, `commit` and `joined_after_share` (admitted
   through a group the reader joined after the owner first shared with it). Read
   from the `shared_read` and `shared_searched` audit rows; never the query or
-  its hash. Newest first; `next_cursor`, passed back as `cursor`, pages to older reads (`422 invalid_cursor` for anything else).
+  its hash. Newest first; `next_cursor`, passed back as `cursor`, pages to older reads. A cursor is a position in the owner's own read log (`<timestamp>|<audit row id>`): one that is empty or not in that form answers `422 invalid_cursor`, and any well-formed one pages from that position.
 - `POST /api/v1/me/knowledge-repository/shares/stop` `{glob, person?, write_back?}`
   — `201 {stop, created}`. `glob` is a share exactly as `GET .../shares` lists
   it; `person` an email the share admits (named, or a member of a group it

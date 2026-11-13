@@ -344,7 +344,7 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _cursor(value: str | None) -> tuple[datetime, str] | None:
-    if not value:
+    if value is None:
         return None
     stamp, sep, row_id = value.partition("|")
     parsed = _parse_time(stamp)

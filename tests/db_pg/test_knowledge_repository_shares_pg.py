@@ -82,6 +82,9 @@ def test_the_owner_sees_what_they_share_and_who_was_shown_what(shared_world):
         f"{OWNER}/share-reads", params={"cursor": first["next_cursor"]}, headers=_bearer(w.tokens.owner)
     ).json()
     assert {r["how"] for r in older["reads"]} == {"shown_in_search"} and older["next_cursor"] is None
+    for bad in ("", "not-a-cursor", "2026-11-13T00:00:00Z|"):
+        refused = w.client.get(f"{OWNER}/share-reads", params={"cursor": bad}, headers=_bearer(w.tokens.owner))
+        assert refused.json()["detail"]["code"] == "invalid_cursor", bad
 
 
 def test_a_read_through_a_group_joined_after_the_share_is_flagged(shared_world):
