@@ -15,7 +15,8 @@
     "0549_artifact_content_kind",
     "0550_sheet_drafts",
     "0551_artifact_guests",
-    "0552_artifact_guest_observed"
+    "0552_artifact_guest_observed",
+    "0553_artifact_guest_reads"
   ],
-  "stamp": "0554_graph_match_key_sources"
+  "stamp": "0555_graph_match_key_sources"
 }
