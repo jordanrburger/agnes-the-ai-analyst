@@ -74,7 +74,7 @@ class TestSyncApiPartialFailureHandling:
         or the runtime call sites via ``patch.object`` on the imported
         names after the function has resolved them.
         """
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import MagicMock
         from app.api import sync as sync_mod
 
         # _run_sync now uses subprocess.Popen (with start_new_session=True

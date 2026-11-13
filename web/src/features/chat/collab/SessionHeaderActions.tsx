@@ -4,7 +4,7 @@ import type { ApiClient } from '../../../api/client'
 import { OverflowMenu, type OverflowMenuItem } from '../../../patterns'
 import type { Channel } from '../../channels/api'
 import { isManager } from '../channel/channelCopy'
-import { collabApi } from './collabApi'
+import { collabApi, useCollaborativeSessionsOn } from './collabApi'
 import { HarnessUsesPanel } from './HarnessUsesPanel'
 import { GuardRailsDialog, InviteDialog } from './SessionDialogs'
 
@@ -14,6 +14,8 @@ export const SessionHeaderActions = ({ api, channel }: { api: ApiClient; channel
   const client = useMemo(() => collabApi(api), [api])
   const [open, setOpen] = useState<Open>(null)
   const [usesOpen, setUsesOpen] = useState(false)
+  const enabled = useCollaborativeSessionsOn()
+  if (!enabled) return null
   const archived = channel.status === 'archived'
   const menu: OverflowMenuItem[] = [
     { label: 'Uses of what you lend', onSelect: () => setUsesOpen(true) },

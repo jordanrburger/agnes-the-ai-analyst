@@ -115,6 +115,10 @@ const SOURCE_LABELS: Record<string, string> = {
   auto: 'Auto-joined — everyone here is a member',
 }
 
+export function membershipSourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? `Added via ${source}`
+}
+
 export function accessHref(groupId?: string): string {
   return groupId ? `/admin/access?open=${encodeURIComponent(groupId)}` : '/admin/access'
 }
@@ -132,7 +136,7 @@ const membershipColumns: Column<Membership>[] = [
     header: 'How they got it',
     cell: (m) => (
       <>
-        <em>{SOURCE_LABELS[m.source] ?? `Added via ${m.source}`}</em>
+        <em>{membershipSourceLabel(m.source)}</em>
         {m.added_at && (
           <>
             {' · '}

@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from src.artifacts import asset_refs, covers, ids
 from src.artifacts.builder import derived_markdown_title, slides_mode
 from src.artifacts.editor_editability import REASON_SIZE, editor_editability
+from src.artifacts.embeds import carried_embed_flags, publish_notices
 from src.artifacts.errors import (
     ArtifactError,
     BaseNotHead,
@@ -166,9 +167,15 @@ class WorkingCopies:
         limit = self._copy_limit()
         size = len(markdown.encode("utf-8"))
         if size > limit:
+            limits = self.artifacts.limits
+            setting = (
+                "max_working_copy_bytes"
+                if int(limits["max_working_copy_bytes"]) < int(limits["max_html_bytes"])
+                else "max_html_bytes"
+            )
             raise TooLarge(
                 f"the document is {size} bytes, over the {limit} byte limit",
-                hint="split the document, or raise artifacts.limits.max_working_copy_bytes in /admin/server-config",
+                hint=f"split the document, or ask an admin to raise artifacts.limits.{setting} in /admin/server-config",
             )
 
     def _check_room(self, user_id: str) -> None:
@@ -814,8 +821,11 @@ class WorkingCopies:
     def publish_body(self, result: dict) -> dict:
         home = self.published_body(result)
         pages = []
+        written = [result["version"]]
         for page in result.get("pages") or []:
             receipt = page.get("receipt")
+            if receipt is not None:
+                written.append(receipt["version"])
             pages.append(
                 {
                     "working_copy_id": page["working_copy_id"],
@@ -825,7 +835,8 @@ class WorkingCopies:
                     "unpublished_changes": bool(page.get("unpublished_changes")),
                 }
             )
-        return {**home, "status": result.get("status", "complete"), "home": home, "pages": pages}
+        notices = publish_notices(carried_embed_flags(*written), result["artifact"])
+        return {**home, "status": result.get("status", "complete"), "home": home, "pages": pages, "notices": notices}
 
     def _page_pair(self, row: dict) -> dict:
         if row.get("artifact_id") is None:
@@ -1122,6 +1133,7 @@ class WorkingCopies:
         revision: int,
         number: int,
         outcome: str,
+        flags: dict[str, bool] | None = None,
     ) -> dict:
         try:
             attached = self.repo.attach_child(
@@ -1148,7 +1160,7 @@ class WorkingCopies:
         receipt = {
             "working_copy": attached,
             "artifact": artifact,
-            "version": {**(page_version or {"number": number}), "artifact_id": artifact_id},
+            "version": {**(page_version or {"number": number}), "artifact_id": artifact_id, **(flags or {})},
             "page": page,
             "page_id": child["planned_page_id"],
             "pinned": False,
@@ -1223,6 +1235,7 @@ class WorkingCopies:
             revision=revision,
             number=int(written["number"]),
             outcome="published",
+            flags=carried_embed_flags(written),
         )
 
     def _reconcile(self, user: Any, user_id: str, row: dict) -> dict:
@@ -1270,7 +1283,7 @@ class WorkingCopies:
             return self._publish_page(user, user_id, row, token, summary, keywords)
         if row["artifact_id"] is None:
             cfg = self.config
-            self.artifacts.create(
+            created = self.artifacts.create(
                 actor=actor,
                 title=row["title"] or None,
                 content={"markdown": markdown},
@@ -1287,7 +1300,7 @@ class WorkingCopies:
             version = self.artifact_repo.find_version_by_publish_token(token)
             if version is None:
                 raise NotFound("the published version is missing")
-            return version
+            return {**version, **carried_embed_flags(created)}
         artifact, level = self._editable_artifact(user, row["artifact_id"])
         base_number = row["base_version"]
         base = self.artifact_repo.get_version(artifact["id"], int(base_number)) if base_number is not None else None

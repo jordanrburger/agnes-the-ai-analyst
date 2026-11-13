@@ -1,15 +1,15 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { SCANNED, PRINCIPLE, loudCells } from './ux-detectors/exceptions-carry-marks'
 
 const SRC = join(__dirname, '..')
+
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const SCANNED = ['routes', 'features']
-const PRINCIPLE = 'exceptions-carry-marks'
+
 const KINDS = ['debt', 'status-board']
+
 const DEBT_CEILING = 16
-const SETTLED = new Set(['ready', 'scheduled', 'stopped', 'nothing-new'])
 
 interface Exemption {
   kind: string
@@ -23,33 +23,6 @@ function sourceFiles(dir: string): string[] {
     if (statSync(full).isDirectory()) return sourceFiles(full)
     return name.endsWith('.tsx') && !/\.(test|stories)\.tsx$/.test(name) ? [full] : []
   })
-}
-
-export function loudCells(source: string): number[] {
-  const sf = ts.createSourceFile('x.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const lines: number[] = []
-  const visit = (node: ts.Node, inCell: boolean): void => {
-    const cell = inCell || (ts.isPropertyAssignment(node) && node.name.getText(sf) === 'cell')
-    const head = ts.isJsxSelfClosingElement(node)
-      ? node
-      : ts.isJsxElement(node)
-        ? node.openingElement
-        : undefined
-    if (cell && head && head.tagName.getText(sf) === 'StatusMark') {
-      const attrs = new Map(
-        head.attributes.properties.flatMap((a) =>
-          ts.isJsxAttribute(a) ? [[a.name.getText(sf), a] as const] : [],
-        ),
-      )
-      const tone = attrs.get('tone')?.initializer
-      const literal = tone && ts.isStringLiteral(tone) ? tone.text : null
-      if (!attrs.has('quiet') && !attrs.has('bare') && (literal === null || SETTLED.has(literal)))
-        lines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
-    }
-    ts.forEachChild(node, (child) => visit(child, cell))
-  }
-  visit(sf, false)
-  return lines
 }
 
 let scanned: Map<string, number[]> | null = null

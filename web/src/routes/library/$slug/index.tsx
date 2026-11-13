@@ -1,14 +1,15 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { humanError } from '../../../api/errorMessages'
-import { chatHref, ConfirmAction, DetailPage } from '../../../patterns'
+import { chatHref, ConfirmAction, DetailPage, type OverflowMenuItem } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import { FilePreviewDialog } from '../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../features/share-dialog/ShareDialog'
 import { collectionApi } from '../../../features/library-collection/api'
+import { AddFilesButton } from '../../../features/library-collection/AddFilesButton'
 import { AskButton } from '../../../features/library-collection/AskButton'
 import { EditDetailsDialog } from '../../../features/library-collection/EditDetailsDialog'
 import { FilesBody } from '../../../features/library-collection/FilesBody'
@@ -22,10 +23,18 @@ import {
   askPrompt,
   deleteCollectionMessage,
   deleteFileMessage,
-  headerMeta,
-  isSingle,
-  pageDescription,
+  filesCount,
+  clashConfirm,
+  clashes,
+  clashMessage,
+  clashTitle,
+  folderName,
+  noun,
   pageTitle,
+  reopenIn,
+  sameNameTwice,
+  uploadedMessage,
+  type UploadTarget,
 } from '../../../features/library-collection/words'
 
 const FALLBACK_BACK = { href: '/library', label: 'Library' }
@@ -41,6 +50,7 @@ const text = (raw: unknown): string | undefined =>
 const validateSearch = (raw: Record<string, unknown>): CollectionSearch => ({
   q: text(raw.q),
   status: text(raw.status),
+  folder: text(raw.folder),
   files_page: positive(raw.files_page),
   facts_page: positive(raw.facts_page),
 })
@@ -60,8 +70,20 @@ function CollectionRoute() {
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const canChat = bootstrap.user.can_chat === true
 
-  const queryKey = ['library-collection', slug, search.q, search.status, search.files_page]
-  const query = useQuery({ queryKey, queryFn: () => client.page(slug, search) })
+  const queryKey = [
+    'library-collection',
+    slug,
+    search.q,
+    search.status,
+    search.folder,
+    search.files_page,
+  ]
+  const query = useQuery({
+    queryKey,
+    queryFn: () => client.page(slug, search),
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === slug ? previous : undefined,
+  })
   const facts = useQuery({
     queryKey: ['library-collection', slug, 'facts', search.facts_page],
     queryFn: () => client.facts(slug, search.facts_page),
@@ -85,26 +107,47 @@ function CollectionRoute() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['library-collection', slug] })
 
-  const searchHref = (next: CollectionSearch) => {
-    const params = new URLSearchParams()
-    if (next.q) params.set('q', next.q)
-    if (next.status) params.set('status', next.status)
-    if (search.facts_page) params.set('facts_page', String(search.facts_page))
-    const qs = params.toString()
-    return `/library/${encodeURIComponent(slug)}${qs ? `?${qs}` : ''}#files-section`
+  const folderHref = (path: string) => {
+    const qs = path ? `?${new URLSearchParams({ folder: path }).toString()}` : ''
+    return `/library/${encodeURIComponent(slug)}${qs}`
   }
 
   const onSearch = (next: CollectionSearch) =>
     void navigate({
       to: '/library/$slug',
       params: { slug },
-      search: { q: next.q, status: next.status, facts_page: search.facts_page },
+      search: {
+        q: next.q,
+        status: next.status,
+        folder: search.folder,
+      },
+      replace: true,
     })
 
+  const single = query.data?.single_file
+  const sawMany = useRef<string | null>(null)
+  if (query.data && !query.isPlaceholderData && query.data.files_total_all > 1)
+    sawMany.current = slug
+  const opensAsFile =
+    query.data?.opens_as_file === true &&
+    !query.isPlaceholderData &&
+    sawMany.current !== slug &&
+    single != null &&
+    !search.q &&
+    !search.status
+  useEffect(() => {
+    if (!opensAsFile || !single) return
+    void navigate({
+      to: '/library/$slug/f/$file_id',
+      params: { slug, file_id: single.id },
+      replace: true,
+    })
+  }, [opensAsFile, single, slug, navigate])
+
   const upload = useMutation({
-    mutationFn: (page: { id: string; files: File[] }) => client.upload(page.id, page.files),
-    onSuccess: (result) => {
-      toast(result.rejected ? 'Uploaded, some files were rejected' : 'Uploaded', 'success')
+    mutationFn: (target: UploadTarget) => client.upload(target.id, target.files, target.folder),
+    onSuccess: (result, target) => {
+      toast(uploadedMessage(target, result.rejected), 'success')
       return refresh()
     },
     onError: (error: Error) => toast(`Upload failed: ${humanError(error)}`, 'error'),
@@ -148,55 +191,92 @@ function CollectionRoute() {
 
   const back = detailBackFor(bootstrap, `/library/${slug}`) ?? FALLBACK_BACK
   const page = query.data
+  const canUpload = (p: CollectionPage) => p.can_edit && !p.source_managed_by
+  const [replacing, setReplacing] = useState<UploadTarget | null>(null)
+  const uploadFolder = (p: CollectionPage): string =>
+    search.q || search.status ? (search.folder ?? '') : (p.folder ?? '')
+  const startUpload = async (p: CollectionPage, files: File[]): Promise<void> => {
+    const folder = uploadFolder(p)
+    const place = folder ? folderName(folder) : pageTitle(p)
+    const twice = sameNameTwice(files)
+    if (twice) {
+      toast(`Two files are named “${twice}”. Add them one at a time.`, 'error')
+      return
+    }
+    const here = await client.filesIn(p.slug, folder).catch(() => p.files)
+    const target: UploadTarget = { id: p.id, files, folder, place, ...clashes(files, folder, here) }
+    if (target.replaced.length || target.copies.length) {
+      setReplacing(target)
+      return
+    }
+    await upload.mutateAsync(target).then(
+      () => undefined,
+      () => undefined,
+    )
+  }
+
+  const menu = (p: CollectionPage): OverflowMenuItem[] => [
+    ...(p.can_share ? [{ label: 'Share…', onSelect: () => setSharing(true) }] : []),
+    ...(p.can_manage && !p.source_managed_by
+      ? [{ label: 'Edit details', onSelect: () => setEditing(true) }]
+      : []),
+    ...(p.can_manage
+      ? [{ label: `Delete ${noun(p)}`, danger: true, onSelect: () => setDeleting(true) }]
+      : []),
+  ]
+
+  const shown = opensAsFile ? { data: undefined, isPending: true, isError: false } : query
 
   return (
     <DetailPage<CollectionPage>
-      query={query}
+      query={shown}
       header={(p) => ({
-        eyebrow: isSingle(p) ? 'File' : 'Collection',
+        eyebrow: 'Collection',
         title: pageTitle(p),
-        subtitle: (
+        subtitle: p.description ? (
           <>
-            {pageDescription(p)}
-            <span className="tw:block">{headerMeta(p)}</span>
+            {p.description}
+            <span className="tw:block">{filesCount(p.files_total_all)}</span>
           </>
+        ) : (
+          filesCount(p.files_total_all)
         ),
-        back,
-        kind: isSingle(p) ? 'doc' : 'collection',
+        back: { href: reopenIn(back.href, p.id), label: back.label },
+        kind: 'collection',
         secondaryAction: canChat ? (
           <AskButton href={chatHref(askPrompt(p))} brand={brand} />
         ) : undefined,
+        primaryAction: canUpload(p) ? (
+          <AddFilesButton busy={upload.isPending} onFiles={(files) => void startUpload(p, files)} />
+        ) : undefined,
+        menu: menu(p),
       })}
       sections={(p) =>
         mainSections(p, {
           files: (
             <FilesBody
-              key={`${p.q}|${p.status}`}
               page={p}
+              q={search.q}
+              searchedFrom={search.q && search.folder ? folderName(search.folder) : undefined}
+              dropTarget={uploadFolder(p) ? folderName(uploadFolder(p)) : pageTitle(p)}
               client={client}
               queryKey={queryKey}
               busyFileId={busyFileId}
-              searchHref={searchHref}
+              folderHref={folderHref}
               onSearch={onSearch}
               onPreview={setPreview}
               onReingest={(file) => reingest.mutate({ id: p.id, fileId: file.id })}
               onDelete={setDoomedFile}
+              canUpload={canUpload(p)}
+              uploading={upload.isPending}
+              onUpload={(files) => startUpload(p, files)}
             />
           ),
           facts: facts.data,
           factsPending: facts.isPending,
-          uploading: upload.isPending,
-          onUpload: (files) => upload.mutateAsync({ id: p.id, files }).then(() => undefined),
         })
       }
-      aside={(p) =>
-        asideSections(p, {
-          brand,
-          onShare: () => setSharing(true),
-          onEdit: () => setEditing(true),
-          onDelete: () => setDeleting(true),
-        })
-      }
+      aside={(p) => asideSections(p, { onShare: () => setSharing(true) })}
       stickyAside
       loading="Loading collection…"
       failed={<StateView state="failed" message="Failed to load this collection." />}
@@ -248,6 +328,18 @@ function CollectionRoute() {
           tone="danger"
           onCancel={() => setDeleting(false)}
           onConfirm={() => removeCollection.mutate(page.id)}
+        />
+      )}
+      {replacing && (
+        <ConfirmAction
+          open
+          title={clashTitle(replacing)}
+          body={clashMessage(replacing)}
+          confirmLabel={clashConfirm(replacing)}
+          busyLabel="Uploading…"
+          busy={upload.isPending}
+          onCancel={() => setReplacing(null)}
+          onConfirm={() => upload.mutate(replacing, { onSettled: () => setReplacing(null) })}
         />
       )}
       {page && (

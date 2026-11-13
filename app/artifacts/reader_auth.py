@@ -65,7 +65,7 @@ import re
 import secrets as _secrets
 import zlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -277,6 +277,9 @@ class ReaderContext:
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
     asset_binding: dict | None = None
+    opened_at: datetime | None = None
+    speculative: bool = False
+    current_version: int | None = None
 
     @property
     def share_id(self) -> str:
@@ -421,13 +424,13 @@ def reader_level(user: Any, artifact: dict) -> str | None:
     answer "no such artifact". ``external_access: deny`` collapses
     ``public`` down to ``instance``, so it opens nothing there.
     """
-    from app.artifacts.access import effective_level
+    from app.artifacts.access import effective_level, public_link_active
     from app.instance_config import artifacts_config
 
     level = effective_level(_without_admin(user), artifact)
     if level is not None:
         return level
-    if artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
+    if public_link_active(artifact) and artifacts_config().get("external_access") != "deny":
         return "read"
     return None
 
@@ -965,10 +968,13 @@ def resolve_reader_context(
     ``need="meta"`` waives the password gate (metadata is readable while
     locked); everything else is identical.
     """
-    from app.artifacts.access import at_least
+    from app.artifacts.access import at_least, public_link_active
     from app.instance_config import artifacts_config
+    from src.artifacts.recent_opens import speculative_request
+    from src.audit_context import request_started_at
     from src.repositories import artifacts_repo
 
+    opened_at = request_started_at()
     if request.method in _MUTATING:
         require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 
@@ -987,7 +993,7 @@ def resolve_reader_context(
     # Visibility gate. `public` with external access allowed is the only case
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
-    needs_identity = artifact["visibility"] != "public" or external_denied
+    needs_identity = not public_link_active(artifact) or external_denied
     if needs_identity and credentials.actor is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
@@ -1019,14 +1025,19 @@ def resolve_reader_context(
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
 
+    from src.artifacts.code_review import as_seen_at
+
     return ReaderContext(
-        artifact=artifact,
+        artifact=as_seen_at(artifact, credentials.level),
+        current_version=artifact.get("head_version"),
         actor=credentials.actor,
         level=credentials.level,
         unlocked=unlocked,
         read_only=credentials.read_only,
         binding=credentials.binding,
         user=credentials.user,
+        opened_at=opened_at,
+        speculative=speculative_request(request.headers),
     )
 
 
@@ -1037,7 +1048,7 @@ def resolve_space_members(
     *,
     repo: Any,
 ) -> dict[str, ReaderContext]:
-    from app.artifacts.access import effective_levels, human_id
+    from app.artifacts.access import effective_levels, human_id, public_link_active
     from app.instance_config import artifacts_config
     from src.artifacts.errors import ArtifactError
 
@@ -1048,7 +1059,7 @@ def resolve_space_members(
     for key, artifact in artifacts.items():
         level = levels.get(key)
         if user is not None:
-            if level is None and artifact.get("visibility") == "public" and external_allowed:
+            if level is None and public_link_active(artifact) and external_allowed:
                 level = "read"
             if level is None:
                 continue
@@ -1195,6 +1206,7 @@ class DataContext:
     user: dict
     level: str
     claims: dict
+    current_version: int | None = None
 
     @property
     def artifact_id(self) -> str:
@@ -1324,6 +1336,10 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
+    from src.artifacts.code_review import reader_view
+
+    current_version = artifact.get("head_version")
+    artifact = reader_view(artifact)
     if str(claims.get("art") or "") != str(artifact["id"]):
         raise ArtifactError("invalid_data_token", 403, "this data token is for another artifact")
     if int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0):
@@ -1375,7 +1391,9 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
         from src.source_access.principal import with_read_actor
 
         reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
-    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
+    return DataContext(
+        artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version
+    )
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
@@ -1501,12 +1519,13 @@ def public_snapshot_allowed(artifact: dict) -> bool:
     one reader. The backing account's audience rule is checked by the
     caller, exactly as for a token.
     """
+    from app.artifacts.access import public_link_active
     from app.instance_config import artifacts_config
 
     return (
         bool(artifact.get("public_snapshot_allowed"))
         and (artifact.get("data_mode") or "none") == "shared"
-        and artifact.get("visibility") == "public"
+        and public_link_active(artifact)
         and artifact.get("status") != "trashed"
         and not password_active(artifact)
         and artifacts_config().get("external_access") != "deny"

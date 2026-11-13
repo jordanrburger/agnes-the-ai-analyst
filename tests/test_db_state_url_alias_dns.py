@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-import pytest
 
 
 def test_alias_detects_hostname_vs_resolved_ip() -> None:

@@ -21,7 +21,12 @@ def _owner_label(pub: dict) -> str:
 def _people(svc: Any, artifact_id: str) -> list[dict]:
     try:
         return [
-            {"user_id": g["user_id"], "name": g.get("name") or g.get("email") or g["user_id"], "level": g["level"]}
+            {
+                "user_id": g["user_id"],
+                "name": g.get("name") or g.get("email") or g["user_id"],
+                "level": g["level"],
+                "ended": bool(g.get("ended")),
+            }
             for g in svc.repo.user_grants_for(artifact_id)
         ]
     except Exception:  # noqa: BLE001
@@ -229,6 +234,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "imported_first": original_dates.imported_first(pub),
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
+        "quick_share_enabled": bool(switch_value("artifact_quick_share")),
         "space_reader_enabled": reader_enabled(),
         "is_space": is_space,
         "has_pages": has_pages,

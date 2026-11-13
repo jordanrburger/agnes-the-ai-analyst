@@ -9,6 +9,7 @@ import {
   type ComponentType,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
 } from 'react'
@@ -920,6 +921,7 @@ function MapCanvas({
 }
 
 const DOUBLE_CLICK_MS = 220
+const LONG_PRESS_MS = 500
 
 function Legend({
   groups,
@@ -940,15 +942,26 @@ function Legend({
 }) {
   const env = useMotionEnv()
   const pending = useRef<number | null>(null)
+  const holding = useRef<number | null>(null)
+  const held = useRef(false)
   useEffect(
     () => () => {
       if (pending.current !== null) window.clearTimeout(pending.current)
+      if (holding.current !== null) window.clearTimeout(holding.current)
     },
     [],
   )
   if (groups.length === 0) return null
   const isolating = Boolean(onOnly) && groups.length > 1
+  const release = () => {
+    if (holding.current !== null) window.clearTimeout(holding.current)
+    holding.current = null
+  }
   const press = (key: string) => {
+    if (held.current) {
+      held.current = false
+      return
+    }
     if (!isolating) return onToggle(key)
     if (pending.current !== null) window.clearTimeout(pending.current)
     pending.current = window.setTimeout(() => {
@@ -960,6 +973,22 @@ function Legend({
     if (pending.current !== null) window.clearTimeout(pending.current)
     pending.current = null
     onOnly?.(key)
+  }
+  const hold = (event: ReactPointerEvent<HTMLButtonElement>, key: string) => {
+    held.current = false
+    if (!isolating || event.pointerType === 'mouse') return
+    release()
+    holding.current = window.setTimeout(() => {
+      holding.current = null
+      held.current = true
+      isolate(key)
+    }, LONG_PRESS_MS)
+  }
+  const shortcut = (event: ReactKeyboardEvent<HTMLButtonElement>, key: string) => {
+    held.current = false
+    if (!isolating || event.key !== 'Enter' || !event.shiftKey) return
+    event.preventDefault()
+    isolate(key)
   }
   return (
     <ul
@@ -978,11 +1007,20 @@ function Legend({
               aria-pressed={!off}
               title={
                 isolating
-                  ? `${off ? 'Show' : 'Hide'} ${group.label.toLowerCase()}. Double-click to show only them.`
+                  ? `${off ? 'Show' : 'Hide'} ${group.label.toLowerCase()}. To show only them, double-click, press Shift+Enter or press and hold.`
                   : undefined
               }
+              aria-keyshortcuts={isolating ? 'Shift+Enter' : undefined}
               onClick={() => press(group.key)}
               onDoubleClick={isolating ? () => isolate(group.key) : undefined}
+              onKeyDown={(event) => shortcut(event, group.key)}
+              onPointerDown={(event) => hold(event, group.key)}
+              onPointerUp={release}
+              onPointerLeave={release}
+              onPointerCancel={release}
+              onContextMenu={(event) => {
+                if (held.current || holding.current !== null) event.preventDefault()
+              }}
             >
               <span className="knowledge-map__key" data-off={off ? '' : undefined}>
                 <span

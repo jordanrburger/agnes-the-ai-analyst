@@ -21,7 +21,7 @@ from src.repositories.graph_pg import (
 PROPOSAL_EDGE_TYPE = "possible_duplicate_of"
 NODE_SLOT = "node"
 
-_CLAIM_COLUMNS = "corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash, document_date, audience, created_at"
+_CLAIM_COLUMNS = "corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash, document_date, audience, created_at, document_status"
 
 
 class MergeRefused(ValueError):
@@ -61,6 +61,7 @@ def _claim_content(row: Any) -> dict[str, Any]:
         "document_date": row["document_date"].isoformat() if row["document_date"] else None,
         "audience": row["audience"],
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+        "document_status": row["document_status"],
     }
 
 
@@ -198,10 +199,11 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
         sa.text(
             "INSERT INTO claims "
             "(id, fact_id, edge_id, corpus_file_id, corpus_id, file_sha256, attrs, quote, "
-            " quote_hash, document_date, audience, created_at) "
+            " quote_hash, document_date, audience, created_at, document_status) "
             "SELECT :id, :fact_id, :edge_id, f.id, f.corpus_id, "
             "       CAST(:file_sha256 AS VARCHAR), CAST(:attrs AS JSONB), "
-            "       :quote, :quote_hash, CAST(:document_date AS DATE), :audience, CAST(:created_at AS TIMESTAMPTZ) "
+            "       :quote, :quote_hash, CAST(:document_date AS DATE), :audience, CAST(:created_at AS TIMESTAMPTZ), "
+            "       CAST(:document_status AS TEXT) "
             "FROM corpus_files f WHERE f.id = :corpus_file_id "
             "AND f.sha256 IS NOT DISTINCT FROM CAST(:file_sha256 AS VARCHAR) "
             "ON CONFLICT DO NOTHING"
@@ -218,6 +220,7 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
             "document_date": _parse_document_date(claim.get("document_date")),
             "audience": claim.get("audience"),
             "created_at": claim.get("created_at"),
+            "document_status": claim.get("document_status"),
         },
     )
     return bool(result.rowcount)
@@ -296,6 +299,24 @@ def _evidence_counts(conn: Connection, node_id: str, *, excluding_edges: Sequenc
         ).scalar()
         or 0
     )
+
+
+def _refuse_merging_away_a_listed_organisation(conn: Connection, merged_id: str) -> None:
+    from src.source_anchors import source_node_key
+
+    listed = conn.execute(
+        sa.text(
+            "SELECT EXISTS (SELECT 1 FROM node_aliases "
+            "WHERE fact_id = :id AND type = 'organisation' AND starts_with(natural_key, :listed))"
+        ),
+        {"id": merged_id, "listed": source_node_key("organisation", "")},
+    ).scalar()
+    if listed:
+        raise MergeRefused(
+            "listed_organisation",
+            f"Node {merged_id} is a row of the Entity List, and each row stays its own Organisation. Merge other "
+            "Nodes into it, or correct the list.",
+        )
 
 
 def _check_node_corrections(
@@ -399,6 +420,7 @@ class GraphMergePgRepository:
                 "type_mismatch",
                 f"merge_nodes requires matching types, got {nodes[canonical_id]!r} vs {nodes[merged_id]!r}",
             )
+        _refuse_merging_away_a_listed_organisation(conn, merged_id)
 
         collections = evidence_collections(conn, [canonical_id, merged_id])
         canonical_collections = collections.get(canonical_id, frozenset())

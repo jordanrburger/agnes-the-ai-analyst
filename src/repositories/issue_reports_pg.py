@@ -290,6 +290,9 @@ _SHARED_WITH = "r.id IN (SELECT p.issue_id FROM issue_participants p WHERE p.use
 
 def _row(mapping: Any) -> dict[str, Any]:
     d = dict(mapping)
+    tracker_resolver = d.pop("external_resolved_by", None)
+    if d.get("resolved_by") is None:
+        d["resolved_by"] = tracker_resolver
     ctx = d.get("context_json")
     if isinstance(ctx, str):
         d["context_json"] = json.loads(ctx)
@@ -1698,6 +1701,7 @@ class IssueReportsPgRepository:
         external_replies_closed: bool = False,
         decline: Decline | None = None,
         participants: Sequence[Mapping[str, Any]] | None = None,
+        resolved_by: str | None = None,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
@@ -1794,6 +1798,7 @@ class IssueReportsPgRepository:
                         external_key,
                     )
                     decline = None
+                    resolved_by = None
                     status = prior["status"]
             if decline is not None:
                 status = "open"
@@ -1823,9 +1828,11 @@ class IssueReportsPgRepository:
                                WHEN :is_resolved THEN COALESCE(resolved_at, :updated_at)
                                ELSE NULL
                            END,
-                           -- The payload names nobody, and inventing a
-                           -- resolver would put a false name on the record.
                            resolved_by = CASE WHEN :is_resolved THEN resolved_by ELSE NULL END,
+                           external_resolved_by = CASE
+                               WHEN :is_resolved THEN COALESCE(external_resolved_by, :resolved_by)
+                               ELSE NULL
+                           END,
                            -- Cleared on the way out with the rest of the
                            -- resolution. Left behind, a note written for an
                            -- earlier resolution reads as if it explained the
@@ -1865,6 +1872,7 @@ class IssueReportsPgRepository:
                     "category": external_category,
                     "updated_at": external_updated_at,
                     "replies_closed": external_replies_closed,
+                    "resolved_by": resolved_by,
                 },
             ).rowcount
             if not applied:
@@ -3478,7 +3486,7 @@ class IssueReportsPgRepository:
         reopened = conn.execute(
             sa.text(
                 "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
-                "resolution_note = NULL WHERE id = :id AND status = 'resolved'"
+                "external_resolved_by = NULL, resolution_note = NULL WHERE id = :id AND status = 'resolved'"
             ),
             params,
         ).rowcount

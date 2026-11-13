@@ -11,6 +11,7 @@ import { testSharePoint } from './sharepoint'
 import { connectionRefusal, type Confirmations, type SfRefusal } from './snowflake'
 import { kindLabel } from './model'
 import type { DataSource, SourceConnection } from './types'
+import { humanError } from '../../api/errorMessages'
 
 export type SecretKind = 'storage' | 'master'
 
@@ -595,7 +596,7 @@ export function useSourceActions(
               state={groups.isError ? 'failed' : 'loading'}
               message={
                 groups.isError
-                  ? `Failed to load groups: ${groups.error.message}`
+                  ? `Failed to load groups: ${humanError(groups.error)}`
                   : 'Loading groups…'
               }
             />

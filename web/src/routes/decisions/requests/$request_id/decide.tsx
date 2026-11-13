@@ -250,7 +250,15 @@ function DecideRequestRoute() {
       sections={(data) => [section(data)]}
       loading="Loading the request"
       failed={
-        <StateView state="failed" message="This request does not exist or you cannot see it." />
+        query.error instanceof ApiError &&
+        (query.error.status === 404 || query.error.status === 403) ? (
+          <StateView
+            state="not_found"
+            message="This request does not exist or you cannot see it."
+          />
+        ) : (
+          <StateView state="failed" message="Failed to load the request. Reload to try again." />
+        )
       }
     />
   )

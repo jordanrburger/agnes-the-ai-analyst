@@ -191,6 +191,10 @@ def test_availability_reasons(ctx):
 
 
 def test_tile_candidates(ctx):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
     c, tok = ctx
     first = _artifact(c, tok, "a", "b", title="First")
     second = _artifact(c, tok, "c", title="Second")
@@ -201,7 +205,19 @@ def test_tile_candidates(ctx):
     other = _other_user()
     c.post("/api/me/home/pins", json={"artifact_id": first, "query_name": "b"}, headers=tok)
 
-    rows = c.get("/api/me/home/tile-candidates", headers=tok).json()["candidates"]
+    catalog_reads = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if "from table_registry" in statement.lower():
+            catalog_reads.append(statement)
+
+    engine = get_engine()
+    sa.event.listen(engine, "before_cursor_execute", capture)
+    try:
+        rows = c.get("/api/me/home/tile-candidates", headers=tok).json()["candidates"]
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", capture)
+    assert len(catalog_reads) == 1
     keys = [(r["artifact_id"], r["query_name"]) for r in rows]
     assert set(keys) == {(first, "a"), (first, "b"), (second, "c"), (hidden, "h")}
     assert keys.index((second, "c")) < keys.index((first, "a"))
@@ -422,4 +438,3 @@ def test_metric_that_is_not_one_number_comes_back_as_a_failing_number(state_back
     assert value["rows"] == [] and value["error"]
     refused = c.post("/api/me/home/pins/metric", json={"metric_id": "mrr_by_plan"}, headers=tok)
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "metric_not_a_number"
-

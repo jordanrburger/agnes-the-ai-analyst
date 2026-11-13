@@ -73,3 +73,17 @@ def test_a_retired_learned_item_leaves_its_topic(world):
     gone = world.approve("Invoices go out on Fridays.", domains=["md_company"], title="Invoices go out weekly")
     world.retire(gone)
     assert set(_topics(world)["invoices-go-out"]["memory"]) == {monthly, yearly}
+
+
+def test_an_old_learned_item_stays_in_its_topic_past_any_page_size(world, monkeypatch):
+    monkeypatch.setattr("app.api.knowledge_memory.MAX_ITEMS", 2)
+    monkeypatch.setattr("app.api.knowledge_memory.PAGE_SIZE", 2)
+    monkeypatch.setattr("app.api.knowledge_topics.PAGE_SIZE", 2)
+    oldest = world.approve("Expenses are filed by the 5th.", domains=["md_company"], title="Expenses are filed monthly")
+    older = world.approve(
+        "Expenses are filed with a receipt.", domains=["md_company"], title="Expenses are filed with receipts"
+    )
+    for n in range(4):
+        world.approve(f"Rule number {n} for desks.", domains=["md_company"], title=f"Desk rule {n}")
+    for user_id in (None, "sales1"):
+        assert set(_topics(world, user_id)["expenses"]["memory"]) == {oldest, older}

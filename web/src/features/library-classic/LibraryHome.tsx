@@ -1,3 +1,4 @@
+import { SectionTitle } from '../../patterns/RecordTitle'
 import {
   Fragment,
   useEffect,
@@ -220,9 +221,13 @@ function SectionHead({
   return (
     <div className="library-home__head">
       <div className="library-home__head-row">
-        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+        <SectionTitle
+          className="library-home__title"
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+        >
           {title}
-        </h2>
+        </SectionTitle>
         {action}
       </div>
       {hint && <p>{hint}</p>}

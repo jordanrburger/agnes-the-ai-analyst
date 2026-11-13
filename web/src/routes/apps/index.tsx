@@ -65,7 +65,7 @@ function AppsIndexRoute() {
   const client = useMemo(() => dataAppsApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const page = useQuery({ queryKey: ['data-apps'], queryFn: client.list })
+  const page = useQuery({ queryKey: ['data-apps'], queryFn: () => client.list() })
   const { term, setTerm } = useUrlSearchTerm()
   const [layout, setLayout] = useState<IndexView>('cards')
   const [creating, setCreating] = useState<NewAppKind | null>(null)

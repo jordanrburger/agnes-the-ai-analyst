@@ -439,6 +439,22 @@ _PHONE_RESULT = {
     "required": ["call_id", "outcome", "quotes", "processing_failed", "placement_uncertain"],
 }
 
+APP_JOB_CONTRACT = "app.run_job"
+APP_JOB_SWITCH = "data_app_jobs"
+APP_JOB_STATUSES = ("succeeded", "failed", "timed_out", "lost")
+_APP_JOB_RESULT = {
+    "type": "object",
+    "properties": {
+        "job_run_id": {"type": "string"},
+        "status": {"type": "string", "enum": list(APP_JOB_STATUSES)},
+        "exit_code": {"type": ["integer", "null"]},
+        "summary": {"type": "string"},
+        "started_at": {"type": ["string", "null"]},
+        "finished_at": {"type": ["string", "null"]},
+    },
+    "required": ["job_run_id", "status"],
+}
+
 EMAIL_SWITCH = "workflow_email_send"
 EMAIL_SENDER_BINDING = "sender_person"
 
@@ -504,6 +520,19 @@ _SWITCHED_CONTRACTS: tuple[ActionContract, ...] = (
         source_label="email_reply",
         switch=EMAIL_SWITCH,
         derived_sources=True,
+    ),
+    ActionContract(
+        name=APP_JOB_CONTRACT,
+        title="Service app: run its job and wait for the result",
+        provider="agnes",
+        effect="write",
+        credential_source="owner_service",
+        retry="once",
+        destinations=(),
+        inputs=(InputField("app"), InputField("job")),
+        output_schema=_APP_JOB_RESULT,
+        switch=APP_JOB_SWITCH,
+        asynchronous=True,
     ),
 )
 

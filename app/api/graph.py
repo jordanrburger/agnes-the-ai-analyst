@@ -2,10 +2,6 @@
 2+3+4 of
 docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md).
 
-All routes sit behind the ``facts`` feature flag
-(``app.auth.access.require_graph_enabled`` — router-level, so the whole
-``/api/graph*`` surface answers `404` when the flag is off):
-
 Read surface (build order steps 2+3), any authenticated caller:
 
 - ``POST /api/graph/search``          — typed subject search with
@@ -64,7 +60,7 @@ from app.auth.access import require_admin, require_graph_enabled, require_graph_
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope
 from src.audit_helpers import identity_for_audit, log_safe
-from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
+from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, type_map_counts
 from src.repositories import audit_repo, corpus_file_sources_repo, graph_ingest_runs_repo, graph_repo
 from src.repositories.graph_pg import (
     SubjectNotFound,
@@ -75,7 +71,12 @@ from src.repositories.graph_pg import (
     IngestUnresolvedDocIds,
 )
 from src.sharepoint_access import graph_aggregate, turn_marks
-from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
+from src.sharepoint_access.admin_surface import (
+    filter_corrections,
+    redact_ingest_runs,
+    shown_natural_keys,
+    subject_visible,
+)
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -209,6 +210,7 @@ class GraphAggregateRequest(BaseModel):
     limit: int = Field(default=graph_aggregate.DEFAULT_PAGE, ge=1, le=graph_aggregate.MAX_PAGE)
     rows_after: Optional[str] = Field(default=None, max_length=2000)
     groups_after: Optional[str] = Field(default=None, max_length=2000)
+    include_provisional: bool = False
 
 
 class GraphAggregateRow(BaseModel):
@@ -219,6 +221,7 @@ class GraphAggregateRow(BaseModel):
     dst: Optional[str] = None
     aliases: Optional[List[str]] = None
     attributes: Optional[Dict[str, Any]] = None
+    provisional: Optional[bool] = None
 
 
 class GraphAggregateGroup(BaseModel):
@@ -229,6 +232,7 @@ class GraphAggregateGroup(BaseModel):
     unparsed: int
     no_value: int
     no_via: Optional[int] = None
+    provisional: Optional[int] = None
 
 
 class GraphAggregateOut(BaseModel):
@@ -239,6 +243,8 @@ class GraphAggregateOut(BaseModel):
     unparsed: int
     no_value: int
     no_via: Optional[int] = None
+    provisional: Optional[int] = None
+    provisional_included: Optional[bool] = None
     exact_over: str
     scope_note: str
     rows: List[GraphAggregateRow]
@@ -315,8 +321,7 @@ def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]
     "edge_types": [{"type", "count"}]}``, both lists ordered by type.
     """
     try:
-        counts = graph_repo().count_visible_nodes_by_type(scope)
-        edge_counts = graph_repo().count_visible_edges_by_type(scope)
+        counts, edge_counts = type_map_counts(graph_repo(), scope)
     except GraphQueryTimeout as exc:
         raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     except LibraryReadTimeoutMisconfigured as exc:
@@ -1135,7 +1140,9 @@ def upsert_correction(
         "subject_id": subject_id,
         "verdict": body.verdict,
         "reason": body.reason,
-        "natural_keys": natural_keys if scope.admin_surface_open else None,
+        "natural_keys": shown_natural_keys(
+            scope, [{"subject_kind": subject_kind, "subject_id": subject_id, "natural_keys": natural_keys}]
+        )[0],
     }
 
 

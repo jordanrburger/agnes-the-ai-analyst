@@ -85,7 +85,7 @@ MAX_MANIFEST_NAME_LEN = 64
 #     rejected no longer ships an identity its catalog entry disagrees with.
 # v3: executable files keep their exec bit (ZIP external_attr 755 / git tree
 #     mode 100755) — same bytes, different packaging, so caches must roll.
-SERVED_FORMAT_VERSION = 3
+SERVED_FORMAT_VERSION = 4
 
 
 _FEATURE_GATED_PLUGINS: dict[tuple[str, str], str] = {
@@ -269,14 +269,16 @@ def everyone_required_plugin_keys() -> set[tuple[str, str]]:
     column and raises ``RequiresPostgresBackend``, which would take a page
     down on a DuckDB instance rather than answer it.
     """
+    from app.switches import switch_value
     from src.grant_scopes import carrier_group_id, reaches_everyone
 
     carrier = carrier_group_id()
+    any_tier = switch_value("everyone_plugins_automatic")
     keys: set[tuple[str, str]] = set()
     for r in resource_grants_repo().list_all(resource_type="marketplace_plugin"):
-        if (r.get("requirement") or "available") != "required":
-            continue
         if not reaches_everyone(r, carrier):
+            continue
+        if not any_tier and (r.get("requirement") or "available") != "required":
             continue
         resource_id = r.get("resource_id") or ""
         if "/" not in resource_id:
@@ -317,12 +319,18 @@ def required_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | 
     # ``list_for_groups`` returns for any caller — including one who belongs
     # to no group, which is why there is no early return on an empty group
     # set any more.
+    from app.auth.access import _reaches_everyone_scope
+    from app.switches import switch_value
+    from src.grant_scopes import carrier_group_id, reaches_everyone
+
     keys: set[tuple[str, str]] = set()
 
     group_ids = _user_group_ids(user_id, conn) if user_id else set()
     rows = resource_grants_repo().list_for_groups(list(group_ids), "marketplace_plugin")
+    carrier = carrier_group_id()
+    any_tier = switch_value("everyone_plugins_automatic") and bool(user_id) and _reaches_everyone_scope(user_id, conn)
     for r in rows:
-        if (r.get("requirement") or "available") != "required":
+        if (r.get("requirement") or "available") != "required" and not (any_tier and reaches_everyone(r, carrier)):
             continue
         resource_id = r.get("resource_id") or ""
         if "/" not in resource_id:

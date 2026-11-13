@@ -398,3 +398,51 @@ def test_a_refused_report_does_not_use_up_the_hourly_allowance(env, monkeypatch)
     assert _send(client, tokens["curator"], "glossary_term", term, "wrong").status_code == 201
     assert _send(client, tokens["curator"], "glossary_term", term, "wrong").status_code == 201
     assert _send(client, tokens["curator"], "glossary_term", term, "wrong").status_code == 429
+
+
+def test_resolving_a_report_closes_its_issue_the_way_the_admin_queue_does(env):
+    client, tokens, finance, _ = env
+    decision = _decision(client, tokens, finance)
+    stored = _send(client, tokens["reader"], "decision", decision["id"], "wrong", "Too short.").json()["stored_as"]
+    params = {"target_type": "decision", "target_id": decision["id"]}
+    report_id = client.get(SEND + "/open", params=params, headers=_h(tokens["owner"])).json()["reports"][0]["report_id"]
+    from src.repositories import audit_repo, issue_reports_repo
+
+    browsed, _ = audit_repo().query(action="knowledge_report.browse", limit=10)
+    assert browsed
+    assert client.post(f"{SEND}/{report_id}/resolution", headers=_h(tokens["owner"])).status_code == 200
+    issue = issue_reports_repo().get(stored["id"])
+    assert issue["status"] == "resolved" and issue["resolution_note"] == "Resolved from Knowledge"
+    closed, _ = audit_repo().query(action="issue.resolved", resource=stored["id"], limit=10)
+    assert len(closed) == 1
+    settled, _ = audit_repo().query(action="knowledge_report.resolved", limit=10)
+    assert len(settled) == 1
+    told = [r for r in _inbox("reader1") if r["kind"] == "knowledge_report_resolved"]
+    assert [r["title"] for r in told] == ["Owner resolved your report about Travel policy"]
+
+
+def test_a_report_still_resolves_when_its_issue_was_closed_already(env):
+    client, tokens, finance, _ = env
+    decision = _decision(client, tokens, finance)
+    stored = _send(client, tokens["reader"], "decision", decision["id"], "wrong", "Too short.").json()["stored_as"]
+    params = {"target_type": "decision", "target_id": decision["id"]}
+    report_id = client.get(SEND + "/open", params=params, headers=_h(tokens["owner"])).json()["reports"][0]["report_id"]
+    from src.repositories import issue_reports_repo
+
+    issue_reports_repo().resolve(stored["id"], resolved_by="admin@example.com", resolution_note="Done.")
+    assert client.post(f"{SEND}/{report_id}/resolution", headers=_h(tokens["owner"])).status_code == 200
+    assert client.get(SEND + "/open", params=params, headers=_h(tokens["owner"])).json()["reports"] == []
+
+
+def test_an_empty_undecided_report_does_not_put_the_item_name_in_the_question(env):
+    client, tokens, finance, _ = env
+    decision = _decision(client, tokens, finance)
+    sent = _send(client, tokens["reader"], "decision", decision["id"], "undecided", note="")
+    assert sent.status_code == 201, sent.text
+    from src.repositories import decision_requests_repo
+
+    request = decision_requests_repo().get(sent.json()["stored_as"]["id"])
+    assert "Travel policy" not in request["question"]
+    assert "Travel policy" in request["context"]
+    asked = _send(client, tokens["reader"], "decision", decision["id"], "undecided", note="Does it cover rail?")
+    assert decision_requests_repo().get(asked.json()["stored_as"]["id"])["question"] == "Does it cover rail?"

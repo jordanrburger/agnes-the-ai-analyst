@@ -85,6 +85,10 @@ export function artifactsFiltersApi(api: ApiClient) {
     trash: async (id: string): Promise<void> => {
       await unwrap(api.DELETE('/api/artifacts/{artifact_id}', artifactPath(id)))
     },
+    spaceMembers: (id: string): Promise<{ data: { id: string; title: string }[] }> =>
+      unwrap(api.GET('/api/artifacts/{artifact_id}/space-members', artifactPath(id))) as Promise<{
+        data: { id: string; title: string }[]
+      }>,
     restore: (id: string) =>
       unwrap(api.POST('/api/artifacts/{artifact_id}/restore', artifactPath(id))),
     watch: (id: string): Promise<ArtifactWatchData> =>

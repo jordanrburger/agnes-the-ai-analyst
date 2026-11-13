@@ -173,7 +173,9 @@ class TestCostKpi:
         assert data["tokens_total"] == 20_000
         assert data["cost_usd_total"] == pytest.approx(expected)
         # Both tiers are distinct, so a single-rate total cannot coincide.
-        assert data["cost_usd_total"] != pytest.approx(aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=20_000))
+        assert data["cost_usd_total"] != pytest.approx(
+            aggregate_cost_usd(model="claude-haiku-4-5", input_tokens=20_000)
+        )
 
     def test_empty_window_reports_zero_not_null(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
@@ -816,3 +818,23 @@ def test_a_split_session_total_is_rounded_once_not_per_model():
     assert basis == "per_model"
     assert all(m["cost_usd"] == 0 for m in models)
     assert cost == 0.000001
+
+
+@pytest.mark.parametrize("model", ["mixed", "routed"])
+def test_mixed_aggregate_usage_has_no_single_model_price(model):
+    from app.api.admin_sessions import _cost_basis_of, _split_pricing, _tokens_and_cost, _trend_points
+
+    counts = {"input_tokens": 1_000_000, "output_tokens": 200, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+    assert _tokens_and_cost({**counts, "primary_model": model}) == (1_000_200, None)
+    assert _cost_basis_of(model) == "unavailable"
+    cost, basis, priced_as, models = _split_pricing(
+        [
+            {**counts, "model": "claude-haiku-5-5"},
+            {**counts, "model": model},
+        ]
+    )
+    assert (cost, basis, priced_as) == (None, "unavailable", None)
+    assert models[1]["cost_usd"] is None
+    assert models[0]["cost_usd"] > 0
+    points = _trend_points([{**counts, "model": model, "bucket": "2026-11-01", "sessions": 1, "measured_sessions": 1}])
+    assert points[0]["cost_usd"] is None

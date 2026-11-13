@@ -18,6 +18,12 @@ export interface RailBell {
 
 interface RailUnread {
   sync: (counts: BellCounts, doc: Document) => void
+  hold?: (held: boolean) => void
+}
+
+function railUnread(doc: Document): RailUnread | undefined {
+  const view = doc.defaultView as (Window & { AgnesRailUnread?: RailUnread }) | null
+  return view?.AgnesRailUnread
 }
 
 const listeners = new Set<() => void>()
@@ -62,6 +68,9 @@ export function useRailBell(initial: RailBell): RailBell {
 export function syncRailBadge(counts: BellCounts, doc: Document = document): void {
   live = railBell(counts, doc)
   for (const listener of listeners) listener()
-  const view = doc.defaultView as (Window & { AgnesRailUnread?: RailUnread }) | null
-  view?.AgnesRailUnread?.sync(counts, doc)
+  railUnread(doc)?.sync(counts, doc)
+}
+
+export function holdRailBadgeRefresh(held: boolean, doc: Document = document): void {
+  railUnread(doc)?.hold?.(held)
 }

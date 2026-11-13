@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_chat_workdir.py",
+  "exception": "security"
+}

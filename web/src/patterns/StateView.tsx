@@ -41,9 +41,15 @@ export interface KeyHint {
   label: string
 }
 
-export function KeyHints({ hints }: { hints: KeyHint[] }) {
+export function KeyHints({
+  hints,
+  align = 'center',
+}: {
+  hints: KeyHint[]
+  align?: 'center' | 'start'
+}) {
   return (
-    <p className="state-hints">
+    <p className={align === 'start' ? 'state-hints state-hints--start' : 'state-hints'}>
       {hints.map((hint, index) => (
         <Fragment key={hint.label}>
           {index > 0 && (

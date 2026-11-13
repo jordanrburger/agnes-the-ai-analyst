@@ -39,6 +39,10 @@ PRUNE_INTERVAL_SECONDS = 3600.0
 RETENTION_DAYS = 30
 MAX_CELLS = 4000
 MAX_REJECTED_CELLS = 500
+MAX_OVERFLOW_CELLS = 50
+MAX_USER_AGENTS_PER_MINUTE = 20
+OTHER_USER_AGENTS = "(other)"
+OTHER_SCHEME = "other"
 UNKNOWN = ""
 
 assert len(BUCKET_UPPER_MS) + 1 == HISTOGRAM_BUCKETS
@@ -114,7 +118,8 @@ class _Cell:
 
 _lock = threading.Lock()
 _cells: dict[tuple[int, str, str], _Cell] = {}
-_rejected: dict[tuple[int, str, str, str], int] = {}
+_rejected: dict[tuple[int, str, str, str, str, str], int] = {}
+_agents: dict[int, set[str]] = {}
 _lock_waits: dict[int, tuple[int, int]] = {}
 _dropped = 0
 _last_warning = 0.0
@@ -159,12 +164,28 @@ def record_outcome(signal: str | None, outcome: str, timings: RequestTimings | N
         logger.debug("otlp outcome ledger: could not count an answer", exc_info=True)
 
 
-def record_rejected_token(token_id: str | None, user_id: str | None, reason: str) -> None:
+def _bounded_agent(minute: int, user_agent: str) -> str:
+    for stale in [m for m in _agents if m < minute - 60]:
+        del _agents[stale]
+    seen = _agents.setdefault(minute, set())
+    if user_agent in seen or len(seen) < MAX_USER_AGENTS_PER_MINUTE:
+        seen.add(user_agent)
+        return user_agent
+    return OTHER_USER_AGENTS
+
+
+def record_rejected_token(
+    token_id: str | None, user_id: str | None, reason: str, *, scheme: str = "", user_agent: str = ""
+) -> None:
     try:
-        key = (_minute(time.time()), token_id or UNKNOWN, user_id or UNKNOWN, reason)
         with _lock:
-            if key in _rejected or len(_rejected) < MAX_REJECTED_CELLS:
-                _rejected[key] = _rejected.get(key, 0) + 1
+            minute = _minute(time.time())
+            key = (minute, token_id or UNKNOWN, user_id or UNKNOWN, reason, scheme, _bounded_agent(minute, user_agent))
+            if key not in _rejected and len(_rejected) >= MAX_REJECTED_CELLS:
+                key = (minute, UNKNOWN, UNKNOWN, reason, UNKNOWN, OTHER_USER_AGENTS)
+                if key not in _rejected and len(_rejected) >= MAX_REJECTED_CELLS + MAX_OVERFLOW_CELLS:
+                    return
+            _rejected[key] = _rejected.get(key, 0) + 1
     except Exception:
         logger.debug("otlp outcome ledger: could not count a rejected token", exc_info=True)
 
@@ -180,7 +201,7 @@ def _replica() -> str:
 
 def _rows(
     cells: dict[tuple[int, str, str], _Cell],
-    rejected: dict[tuple[int, str, str, str], int],
+    rejected: dict[tuple[int, str, str, str, str, str], int],
     lock_waits: dict[int, tuple[int, int]],
 ):
     replica = _replica()
@@ -209,9 +230,11 @@ def _rows(
             "token_id": token_id,
             "user_id": user_id,
             "reason": reason,
+            "scheme": scheme,
+            "user_agent": user_agent,
             "requests": count,
         }
-        for (minute, token_id, user_id, reason), count in rejected.items()
+        for (minute, token_id, user_id, reason, scheme, user_agent), count in rejected.items()
     ]
     locks = [
         {
@@ -318,6 +341,7 @@ def reset() -> None:
     global _cells, _rejected, _lock_waits, _dropped
     with _lock:
         _cells, _rejected, _lock_waits, _dropped = {}, {}, {}, 0
+        _agents.clear()
 
 
 def pending() -> dict[str, int]:

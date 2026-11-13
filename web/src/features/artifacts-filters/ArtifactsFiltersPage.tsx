@@ -89,11 +89,13 @@ import {
 } from './ContentSystems'
 import { AppPreview } from './AppPreview'
 import { dataAppsApi } from '../data-apps-index/api'
+import { dataAppDetailApi } from '../data-app-detail/api'
 import { NewAppDialog, type NewAppKind } from '../data-apps-index/NewAppDialog'
 import {
   APP,
   KIND_HINTS,
   PAGE,
+  SPACE,
   appDetailsHref,
   appInPlace,
   appLabelsOn,
@@ -103,8 +105,10 @@ import {
   mergeTagCounts,
 } from './appRows'
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
-import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
+import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
+import { useRecentlyOpened } from './RecentlyOpened'
+import { recentArtifactsApi } from './recentApi'
 import { SearchModeBadge } from './SearchModeBadge'
 import {
   collapsedRows,
@@ -114,6 +118,7 @@ import {
   SEARCH_VISIBLE,
 } from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
+import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -155,6 +160,7 @@ import {
   isSentToMe,
   listQuery,
   originFacetQuery,
+  spaceFacetQuery,
   ownerIdsToNames,
   YOU,
   REPORT,
@@ -273,6 +279,16 @@ function useWidth(ref: { current: HTMLElement | null }): number | null {
   return width
 }
 
+export function spaceLabel(
+  id: string,
+  counted: readonly { space: string; title: string }[] | null | undefined,
+  known?: (id: string) => string,
+): string {
+  const title = counted?.find((s) => s.space === id)?.title ?? known?.(id)
+  if (title && title !== id) return title
+  return counted ? 'A space you can’t open' : id
+}
+
 function useFacets(api: FiltersApi, query: FacetQuery, enabled = true) {
   return useQuery({
     enabled,
@@ -290,8 +306,11 @@ export interface ArtifactsFiltersPageProps {
   isAdmin: boolean
   instanceName: string
   instanceSettings?: ArtifactSettings
+  appTrash?: boolean
   newArtifactRequest?: number
   canChat?: boolean
+  agentProfiles: boolean
+  recentlyOpened?: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
@@ -317,8 +336,11 @@ export function ArtifactsFiltersPage({
   isAdmin,
   instanceName,
   instanceSettings,
+  appTrash = false,
   newArtifactRequest = 0,
   canChat = false,
+  agentProfiles,
+  recentlyOpened = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const reportsOn = instanceSettings?.metric_governance === true
@@ -341,6 +363,9 @@ export function ArtifactsFiltersPage({
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
+  const isRecent = place === 'recent' && recentlyOpened
+  const recentApi = useMemo(() => recentArtifactsApi(client), [client])
+  const recent = useRecentlyOpened(recentApi, isRecent)
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
   const [layout, setLayout] = useLayout()
@@ -446,10 +471,16 @@ export function ArtifactsFiltersPage({
   const allPlace = useFacets(api, { view: 'all', include_trashed: false })
 
   const originOn = instanceSettings?.confluence_import_enabled === true
-  const effective = originOn ? search : { ...search, origin: undefined }
+  const isLibrary = place === 'systems'
+  const spacesOn = instanceSettings?.space_reader_enabled === true && !isLibrary
+  const effective = {
+    ...search,
+    origin: originOn ? search.origin : undefined,
+    space: spacesOn ? search.space : undefined,
+  }
   const query = listQuery(effective)
   const originCounts = useFacets(api, originFacetQuery(query), originOn)
-  const isLibrary = place === 'systems'
+  const spaceCounts = useFacets(api, spaceFacetQuery(query), spacesOn)
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
   const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
@@ -467,16 +498,23 @@ export function ArtifactsFiltersPage({
     },
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
-    enabled: !isLibrary,
+    enabled: !isLibrary && place !== 'recent',
   })
   const appsMerged = instanceSettings?.apps === true
   const appsPlace = appsMerged && ['all', 'mine', 'shared', 'instance'].includes(place)
   const appsClient = useMemo(() => dataAppsApi(client), [client])
+  const appDetailApi = useMemo(() => dataAppDetailApi(client), [client])
   const apps = useQuery({
     queryKey: ['data-apps'],
-    queryFn: appsClient.list,
+    queryFn: () => appsClient.list(),
     staleTime: 30_000,
     enabled: appsMerged,
+  })
+  const trashedApps = useQuery({
+    queryKey: ['data-apps', 'trashed'],
+    queryFn: () => appsClient.list(true),
+    staleTime: 30_000,
+    enabled: appTrash && place === 'trash',
   })
   const tags: TagCount[] = useMemo(
     () => mergeTagCounts(allPlace.data?.my_labels ?? [], apps.data?.apps ?? []),
@@ -492,8 +530,10 @@ export function ArtifactsFiltersPage({
         ? (apps.data?.apps ?? [])
             .filter((app) => appInPlace(place, app, me) && appMatches(app, search.q))
             .map(appToRow)
-        : [],
-    [apps.data, appsPlace, place, me, search.q],
+        : appTrash && place === 'trash'
+          ? (trashedApps.data?.apps ?? []).filter((app) => appMatches(app, search.q)).map(appToRow)
+          : [],
+    [apps.data, trashedApps.data, appsPlace, appTrash, place, me, search.q],
   )
   const placeTabs: Place[] = [
     'all',
@@ -518,6 +558,9 @@ export function ArtifactsFiltersPage({
       }
     }),
   })
+  const tabPlaces: Place[] = recentlyOpened
+    ? [...placeTabs.slice(0, 4), 'recent', ...placeTabs.slice(4)]
+    : placeTabs
   const placeCounts: Partial<Record<Place, number>> = {}
   placeTabs.forEach((target, i) => {
     const total = placeTotals[i]?.data?.total
@@ -618,9 +661,14 @@ export function ArtifactsFiltersPage({
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
   const appsOff = !appsMerged || apps.data?.enabled === false
-  const itemNoun = appsMerged ? 'page' : 'artifact'
+  const itemNoun = 'artifact'
   const kinds = lookNext || appsMerged
-  const kindOptions = [PAGE, ...(reportsOn ? [REPORT] : []), ...(appsOff ? [] : [APP])]
+  const kindOptions = [
+    PAGE,
+    ...(spacesOn ? [SPACE] : []),
+    ...(reportsOn ? [REPORT] : []),
+    ...(appsOff ? [] : [APP]),
+  ]
   const facets = rowFacets(
     me,
     place,
@@ -637,7 +685,7 @@ export function ArtifactsFiltersPage({
   )
     .filter(
       (f) =>
-        !(appsOff && !reportsOn && f.key === 'kind') &&
+        !(appsOff && !reportsOn && !spacesOn && f.key === 'kind') &&
         !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
     )
     .filter((f) => originOn || f.key !== 'origin')
@@ -650,7 +698,15 @@ export function ArtifactsFiltersPage({
               (originCounts.data?.origins ?? []).map((o) => [o.origin, o.count]),
             ),
           }
-        : f,
+        : f.key === 'space'
+          ? {
+              ...f,
+              counts: Object.fromEntries(
+                (spaceCounts.data?.spaces ?? []).map((s) => [s.space, s.count]),
+              ),
+              display: (id: string) => spaceLabel(id, spaceCounts.data?.spaces, f.display),
+            }
+          : f,
     )
   const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
   for (const row of baseRows) {
@@ -665,6 +721,8 @@ export function ArtifactsFiltersPage({
     vocabulary: {
       kinds: {
         page: PAGE,
+        artifact: PAGE,
+        ...(spacesOn ? { space: SPACE } : {}),
         report: reportsOn ? REPORT : PAGE,
         deck: PAGE,
         document: PAGE,
@@ -701,8 +759,11 @@ export function ArtifactsFiltersPage({
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
   const total = rows.length
-  const appsFailed = appsPlace && apps.isError && apps.data === undefined
-  const loading = list.isPending || (appsPlace && apps.isPending)
+  const trashAppsPlace = appTrash && place === 'trash'
+  const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
+  const appsFailed = (appsPlace && apps.isError && apps.data === undefined) || trashAppsFailed
+  const loading =
+    list.isPending || (appsPlace && apps.isPending) || (trashAppsPlace && trashedApps.isPending)
   const settled = !loading && !list.isPlaceholderData
   const failed = (list.isError && !list.isFetchNextPageError) || appsFailed
   const listError = list.error
@@ -837,6 +898,9 @@ export function ArtifactsFiltersPage({
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
   const [newSpaceOpen, setNewSpaceOpen] = useState(false)
+  const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
+  const spaceList = useSpaces(client, spacesOn)
+  const canAddToSpace = spacesOn && (!spaceList.isSuccess || canEditSomeSpace(spaceList.data))
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -952,9 +1016,13 @@ export function ArtifactsFiltersPage({
     onError: fail,
   })
   const restore = useMutation({
-    mutationFn: (row: ArtifactRowData) => api.restore(row.id),
-    onSuccess: () => {
-      toast.success('Restored as a draft')
+    mutationFn: async (row: ArtifactRowData) => {
+      if (row.app) await appDetailApi.restore(row.app.slug)
+      else await api.restore(row.id)
+    },
+    onSuccess: (_d, row) => {
+      toast.success(row.app ? 'Restored from trash' : 'Restored as a draft')
+      if (row.app) void queryClient.invalidateQueries({ queryKey: ['data-apps'] })
       return refresh()
     },
     onError: fail,
@@ -971,7 +1039,7 @@ export function ArtifactsFiltersPage({
   }
 
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
-  const scopeKey = JSON.stringify([listQuery(effective), selectionOf(search), search.status])
+  const scopeKey = JSON.stringify([listQuery(effective), selectionOf(search), search.status, place])
   useEffect(() => {
     setChecked(new Set())
   }, [scopeKey])
@@ -1203,6 +1271,7 @@ export function ArtifactsFiltersPage({
     modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
+    onAddToSpace: canAddToSpace ? (rows) => setSpacing(rows) : undefined,
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1249,7 +1318,7 @@ export function ArtifactsFiltersPage({
     if (place === 'mine')
       return {
         title: 'You haven’t made any artifacts yet',
-        message: 'Reports, decks and pages you or your agents publish land here.',
+        message: 'Reports, decks and other artifacts you or your agents publish land here.',
         action: (
           <>
             <NewReportButton />
@@ -1307,7 +1376,8 @@ export function ArtifactsFiltersPage({
         The artifact list could not be loaded.{' '}
         <ButtonInline
           onClick={() => {
-            if (appsFailed) void apps.refetch()
+            if (appsPlace && apps.isError) void apps.refetch()
+            if (trashAppsFailed) void trashedApps.refetch()
             void refresh()
           }}
         >
@@ -1551,7 +1621,7 @@ export function ArtifactsFiltersPage({
   }
   const viewTabs = (
     <ArtifactViewTabs
-      places={placeTabs}
+      places={tabPlaces}
       counts={placeCounts}
       utilities={['systems', 'trash']}
       activePlace={place}
@@ -1568,11 +1638,11 @@ export function ArtifactsFiltersPage({
       }
       onView={(view) => leaveDraft(() => openView(view))}
       onNew={
-        isLibrary || place === 'trash' || nothingAtAll
+        isLibrary || isRecent || place === 'trash' || nothingAtAll
           ? undefined
           : () => setEditor({ mode: 'create' })
       }
-      newDisabled={lookNext && (isLibrary || place === 'trash')}
+      newDisabled={lookNext && (isLibrary || isRecent || place === 'trash')}
       changedIds={changedIds}
       compact={docked || lookNext}
       narrow={narrow}
@@ -1607,7 +1677,7 @@ export function ArtifactsFiltersPage({
   )
   const ShownViewBar = lookNext ? ViewBar : ClassicViewBar
   const viewActions = {
-    open: !isLibrary && place !== 'trash' && viewChanged && !editor,
+    open: !isLibrary && !isRecent && place !== 'trash' && viewChanged && !editor,
     onSaveAs: () => setEditor({ mode: 'create' }),
     onSave: activeView ? saveActiveView : undefined,
     onReset: activeView ? resetActiveView : undefined,
@@ -1750,6 +1820,27 @@ export function ArtifactsFiltersPage({
                 >
                   Watch
                 </Button>
+                {canAddToSpace && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={
+                      bulk.isPending ||
+                      !checkedRows.some((row) => !row.app && row.status !== 'trashed')
+                    }
+                    disabledReason={
+                      checkedRows.some((row) => !row.app && row.status !== 'trashed')
+                        ? undefined
+                        : 'Apps and artifacts in the trash can’t go in a space.'
+                    }
+                    onClick={() =>
+                      setSpacing(checkedRows.filter((row) => !row.app && row.status !== 'trashed'))
+                    }
+                  >
+                    Add to space…
+                  </Button>
+                )}
                 {anyEditable && (
                   <Button
                     type="button"
@@ -1902,7 +1993,7 @@ export function ArtifactsFiltersPage({
       </div>
     ) : null
 
-  const bulkBar = lookNext ? nextBulkBar : classicBulkBar
+  const bulkBar = isRecent ? null : lookNext ? nextBulkBar : classicBulkBar
 
   const watchesButton = (
     <Button asChild variant="secondary">
@@ -2013,7 +2104,7 @@ export function ArtifactsFiltersPage({
                     hint: 'Opens a chat that drafts a report page with you.',
                   },
                   {
-                    label: appsMerged ? 'New page' : 'New artifact',
+                    label: 'New artifact',
                     onClick: openNewArtifactDialog,
                     hint: KIND_HINTS[PAGE],
                   },
@@ -2066,7 +2157,7 @@ export function ArtifactsFiltersPage({
                   ? !lookNext || designSystems.isPending || contentSystems.isPending
                     ? undefined
                     : designSystemRows.length + contentSystemRows.length
-                  : settled && !failed
+                  : settled && !failed && !isRecent
                     ? headingCount
                     : undefined
               }
@@ -2093,6 +2184,7 @@ export function ArtifactsFiltersPage({
               }
               secondaryAction={headerSecondary}
               primaryAction={headerPrimary}
+              menu={isRecent ? recent.menu : undefined}
             />
             {lookNext ? (
               <>
@@ -2129,7 +2221,7 @@ export function ArtifactsFiltersPage({
                         />
                         <DisplayMenu compact={docked || narrow} disabled />
                       </>
-                    ) : nothingAtAll ? null : (
+                    ) : nothingAtAll || isRecent ? null : (
                       <>
                         <AskSearchField
                           ready={askState.ready}
@@ -2169,6 +2261,7 @@ export function ArtifactsFiltersPage({
                   </div>
                 ) : (
                   !nothingAtAll &&
+                  !isRecent &&
                   !editor && (
                     <div
                       className="fbar fbar--ranked"
@@ -2192,7 +2285,9 @@ export function ArtifactsFiltersPage({
                 )}
               </>
             )}
-            {!isLibrary && instanceSettings?.web_editor && <WorkingCopiesSection client={client} />}
+            {!isLibrary && !isRecent && instanceSettings?.web_editor && (
+              <WorkingCopiesSection client={client} />
+            )}
             {isLibrary && (
               <SystemsList
                 design={designSystemRows}
@@ -2211,7 +2306,7 @@ export function ArtifactsFiltersPage({
                 onClearSearch={() => onSearch(placeSearch('systems'))}
               />
             )}
-            {!isLibrary && !nothingAtAll && (
+            {!isLibrary && !isRecent && !nothingAtAll && (
               <>
                 {lookNext && askState.ready && askState.intent && (
                   <AskSearchHint
@@ -2320,13 +2415,14 @@ export function ArtifactsFiltersPage({
               </p>
             )}
             {bulkBar}
-            {!isLibrary && (
+            {isRecent && recent.view}
+            {!isLibrary && !isRecent && (
               <div>
                 {searchMode && <SearchModeBadge mode={searchMode} />}
                 {body()}
               </div>
             )}
-            {nextBulkBar && lookNext && (
+            {nextBulkBar && lookNext && !isRecent && (
               <div
                 className="bulk-bar__clearance"
                 aria-hidden="true"
@@ -2384,6 +2480,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
+            agentProfiles={agentProfiles}
             canManage={watchTarget.canManage}
             onWatched={(channelId, isDefault, events) => {
               setNeedsChannel(false)
@@ -2454,6 +2551,9 @@ export function ArtifactsFiltersPage({
             window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
           }}
         />
+        {spacing && (
+          <AddToSpaceDialog api={client} artifacts={spacing} onDone={() => setSpacing(null)} />
+        )}
         {newSpaceOpen && instanceSettings?.space_reader_enabled && (
           <NewSpaceDialog
             client={client}
@@ -2484,8 +2584,6 @@ export function ArtifactsFiltersPage({
     </TooltipProvider>
   )
   return (
-    <NewArtifactContext.Provider value={openNewArtifactDialog}>
-      <PageWordsContext.Provider value={appsMerged}>{page}</PageWordsContext.Provider>
-    </NewArtifactContext.Provider>
+    <NewArtifactContext.Provider value={openNewArtifactDialog}>{page}</NewArtifactContext.Provider>
   )
 }

@@ -212,11 +212,55 @@ export function tileView(result: QueryResult, dataMode?: 'shared' | 'viewer'): T
   }
 }
 
+const ACRONYMS = new Set([
+  'aov',
+  'api',
+  'arr',
+  'cac',
+  'cpa',
+  'cpc',
+  'crm',
+  'csat',
+  'ctr',
+  'dau',
+  'gmv',
+  'kpi',
+  'ltv',
+  'mau',
+  'mrr',
+  'mtd',
+  'nps',
+  'qoq',
+  'roi',
+  'sla',
+  'wau',
+  'yoy',
+  'ytd',
+])
+
+const readableWord = (word: string) =>
+  ACRONYMS.has(word.toLowerCase()) ? word.toUpperCase() : word
+
 export function tileLabel(queryName: string, description: string | null | undefined): string {
   const short = description?.trim()
   if (short && short.length <= TITLE_MAX) return short
-  const words = queryName.replace(/_/g, ' ').trim()
+  const words = queryName
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .map(readableWord)
+    .join(' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+export function givesOneNumber(result: QueryResult): boolean {
+  if (result.error) return false
+  const rows = rowsOf(result)
+  const periods = new Set(rows.map((row) => String(row.period)))
+  const series =
+    rows.length > 1 && rows.every((row) => 'period' in row) && periods.size === rows.length
+  return (rows.length === 1 || series) && tileView(result).state.kind === 'ready'
 }
 
 export interface TileBlocked {

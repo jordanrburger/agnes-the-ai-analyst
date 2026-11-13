@@ -8,8 +8,6 @@ Tested: tests/test_spa_shell.py
 
 Key responsibilities:
 - Load the route records of ``web/pages/*.json`` and validate every entry (``SpaRoute``).
-- Mount one GET handler per ``spa: true`` route that renders a Jinja *shell*
-  (existing chrome + ``<div id="agnes-spa">`` + bootstrap JSON + bundle tags).
 - Read Vite's ``.vite/manifest.json`` to emit hashed ``<script>``/``<link>`` tags,
   or the dev-server tags when ``AGNES_SPA_DEV_SERVER`` is set.
 
@@ -30,7 +28,6 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cache
 from html.parser import HTMLParser
@@ -38,18 +35,17 @@ from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
-from starlette.routing import Match, compile_path
+from starlette.routing import BaseRoute, Match, compile_path
 
 from app.api_paths import API_PATH_PREFIXES
 from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
     bearer_token,
-    get_current_user,
     get_optional_user,
     is_local_dev_mode,
     require_session_token,
@@ -60,12 +56,16 @@ from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_admin_apps_status_marks_enabled,
+    get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
     get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
+    get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
+    get_data_app_trash_enabled,
+    get_inline_agent_output_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_logo_svg,
@@ -73,14 +73,17 @@ from app.instance_config import (
     get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_knowledge_enabled,
+    get_learned_check_results_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
-    get_knowledge_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
+    get_semantic_source_vault_token_enabled,
+    get_simple_agents_list_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
@@ -89,7 +92,7 @@ from app.instance_config import (
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
-from app.web.chrome_state import agent_panel_nav_enabled
+from app.web.chrome_state import agent_panel_nav_enabled, computers_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
@@ -100,17 +103,18 @@ from app.web.nav_availability import (
     issue_reporting_available,
     notifications_nav_enabled,
     personal_agent_conversation_agent_id,
+    workflow_authoring_available,
     workflows_available,
 )
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
-from app.web.rail_model import client_navigation_enabled, rail_model
+from app.web.rail_model import rail_model
 from app.web.route_helpers import access_view_target, detail_back, instance_initialized
 from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
-from src.request_memo import active as request_memo_active
-from src.request_memo import request_memo, request_memo_scope
+from src.request_memo import ensure_request_memo, request_memo_scope
+from src.service_accounts import is_service_account, service_accounts_v2_enabled
 
 log = logging.getLogger(__name__)
 
@@ -160,7 +164,7 @@ def _cant_answer_reports_available() -> bool:
 def _topic_findings_available() -> bool:
     from app.switches import switch_value
 
-    return _corporate_memory_available() and bool(switch_value("session_analysis_topic_findings"))
+    return _corporate_memory_available() and bool(switch_value("session_analysis"))
 
 
 def _review_counts_enabled() -> bool:
@@ -278,6 +282,30 @@ def _issue_triage_enabled() -> bool:
     return triage_on()
 
 
+def _collaborative_sessions_available() -> bool:
+    from src.chat_channels.config import channels_enabled, collaborative_sessions_enabled
+
+    return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
+
+
+def _agent_handoff_chains_available() -> bool:
+    from src.agent_handoffs.settings import chains_enabled
+
+    return get_agent_profiles_enabled() and chains_enabled()
+
+
+def _teams_bot_enabled() -> bool:
+    from services.teams_bot.config import teams_enabled
+
+    return teams_enabled()
+
+
+def _data_app_jobs_enabled() -> bool:
+    from src.data_apps.jobs import jobs_enabled
+
+    return jobs_enabled()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge": lambda: get_knowledge_enabled(),
     "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
@@ -286,6 +314,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
     "agent_panel": agent_panel_nav_enabled,
+    "computers": computers_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
@@ -306,18 +335,25 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "data_apps": data_apps_nav_enabled,
     "sharepoint": _sharepoint_available,
     "chat_channels": _chat_channels_available,
-    "agent_workflows": workflows_available,
+    "collaborative_sessions": _collaborative_sessions_available,
+    "agent_handoff_chains": _agent_handoff_chains_available,
+    "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
+    "service_accounts_v2": service_accounts_v2_enabled,
+    "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
     "issue_triage": _issue_triage_enabled,
+    "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
     "personal_artifact_agent": _personal_agent_available,
+    "agent_workflows": lambda _request, user: workflows_available(user),
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "teams_bot",
         "knowledge",
         "knowledge_decisions",
         "agnes_features",
@@ -328,6 +364,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "email_login",
         "data_apps",
         "agent_workflows",
+        "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
         "debug",
@@ -343,7 +380,6 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
     "memory_question_reader": _memory_question_reader_visible,
 }
-WALLET_ACCESS: Final = frozenset({"wallet", "wallet_settings"})
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 SpaRequires = Literal["admin", "transcript_access", "audit_log_access", "super_admin"]
 REQUIRES: Final[dict[str, Callable[..., Any]]] = {
@@ -732,13 +768,8 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "artifact_ask": _artifact_ask_redirect,
 }
 PERMANENT_REDIRECTS: Final = frozenset({"access_view"})
-_SHELL_TEMPLATES: Final = {
-    "admin": "spa_shell_admin.html",
-    "app": "spa_shell.html",
-    "bare": "spa_shell_bare.html",
-}
 _DOCUMENT_TEMPLATES: Final = {
-    "admin": "spa_shell_admin.html",
+    "admin": "spa_document.html",
     "app": "spa_document.html",
     "bare": "spa_document_bare.html",
 }
@@ -871,6 +902,17 @@ def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> 
 
     artifact = artifacts_repo().get(params["artifact_id"])
     return artifact is not None and effective_level(user, artifact) is not None
+
+
+def _artifact_access_request_exists(request_id: str, user: dict[str, Any]) -> bool:
+    from src.artifacts import access_requests
+    from src.artifacts.errors import ArtifactError
+
+    try:
+        access_requests.get_for_decider(request_id, user)
+    except ArtifactError:
+        return False
+    return True
 
 
 def _artifact_exists(artifact_id: str, user: dict[str, Any]) -> bool:
@@ -1089,19 +1131,31 @@ def _user_exists(user_id: str, user: dict[str, Any]) -> bool:
     return users_repo().get_by_id(user_id) is not None
 
 
+def _service_account_exists(service_account_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import users_repo
+
+    return is_service_account(users_repo().get_by_id(service_account_id))
+
+
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    return row is not None and row.get("state") != "linked_hidden"
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("state") == "linked_hidden":
+        return False
+    if row.get("trashed_at") is not None:
+        from app.api.data_apps import _trash_visible_to
+
+        return _trash_visible_to(user, row)
+    return True
 
 
 def _data_app_denied(slug: str, user: dict[str, Any]) -> str | None:
     from app.auth.data_app_viewer import can_view_data_app
     from src.repositories import data_apps_repo
 
-    row = data_apps_repo().get_by_slug(slug)
-    if row is None or can_view_data_app(user["id"], row):
+    row = data_apps_repo().get_by_slug(slug, include_trashed=True)
+    if row is None or row.get("trashed_at") is not None or can_view_data_app(user["id"], row):
         return None
     return f"not_shared:data app:{slug}"
 
@@ -1111,9 +1165,10 @@ def _workflow_readable(artifact_id: str, user: dict[str, Any]) -> bool:
 
     from app.artifacts.access import effective_level
     from src.repositories import artifacts_repo, workflow_authority_repo, workflows_repo
+    from src.workflows import exposure
 
     artifact = artifacts_repo().get(artifact_id)
-    if artifact is None or workflows_repo().get(artifact_id) is None:
+    if artifact is None or not exposure.can_see(user, workflows_repo().get(artifact_id)):
         return False
     if effective_level(user, artifact) is not None:
         return True
@@ -1435,6 +1490,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "user": EntityLookup(exists=_user_exists, not_found="User not found"),
+    "service_account": EntityLookup(exists=_service_account_exists, not_found="Service account not found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
@@ -1499,6 +1555,9 @@ ENTITIES: dict[str, EntityLookup] = {
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
     "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
     "artifact": EntityLookup(exists=_artifact_exists, not_found="artifact_not_found"),
+    "artifact_access_request": EntityLookup(
+        exists=_artifact_access_request_exists, not_found="access_request_not_found"
+    ),
     "artifact_ask": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_for_query=_artifact_ask_readable
     ),
@@ -1830,12 +1889,11 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/agent-avatar/main.ts",
         "src/islands/thinking-orb/main.tsx",
         "src/islands/ask-anywhere/main.ts",
-        "src/islands/chat-starters/main.ts",
         "src/islands/decision-panel/main.tsx",
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
-        "src/islands/agent-panel/main.tsx",
         "src/islands/space-map/main.tsx",
+        "src/islands/page-map/main.tsx",
     }
 )
 
@@ -1883,26 +1941,21 @@ def island_tags(entry: str) -> Markup:
 templates.env.globals["spa_island_tags"] = island_tags
 
 
-def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
+def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[str] = ()) -> list[str]:
     """Literal GET paths the server answers that `template` would also match.
 
-    The server serves them ahead of the template (`anchor_param_routes`, and the
-    guard in tests/test_spa_shell.py that no literal sibling comes after it), so
+    The server serves them ahead of the template, so
     `/admin/data-packages/new` is the builder, never package "new". The client
     router has no view of the server's other routes, so the bootstrap carries
     this list for it to honour the same precedence on a client-side transition.
     """
     regex = compile_path(server_path(template))[0]
-    return sorted(
-        {
-            path
-            for r in app_routes
-            if (path := getattr(r, "path", None))
-            and "{" not in path
-            and "GET" in (getattr(r, "methods", None) or ())
-            and regex.fullmatch(path)
-        }
-    )
+    served = {
+        path
+        for r in app_routes
+        if (path := getattr(r, "path", None)) and "{" not in path and "GET" in (getattr(r, "methods", None) or ())
+    }
+    return sorted(path for path in served.union(listed) if regex.fullmatch(path))
 
 
 def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
@@ -1911,21 +1964,20 @@ def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list
     key = (len(app_routes), param_paths)
     cached = getattr(app.state, "spa_literal_siblings", None)
     if cached is None or cached[0] != key:
-        cached = (key, {path: literal_siblings(app_routes, path) for path in param_paths})
+        listed = [r.path for r in routes if r.spa and "{" not in r.path and not is_splat(r.path)]
+        cached = (key, {path: literal_siblings(app_routes, path, listed) for path in param_paths})
         app.state.spa_literal_siblings = cached
     return cached[1]
 
 
-def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: bool = False) -> dict[str, Any]:
-    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
-    if layout:
-        entry["chrome"] = route.chrome
-        if route.title:
-            entry["title"] = route.title
-        if route.sheet:
-            entry["sheet"] = True
-        if route.full_width:
-            entry["full_width"] = True
+def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa, "chrome": route.chrome}
+    if route.title:
+        entry["title"] = route.title
+    if route.sheet:
+        entry["sheet"] = True
+    if route.full_width:
+        entry["full_width"] = True
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
     if route.section_tabs:
@@ -1985,7 +2037,7 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
         "requires": requires,
     }
     if look_next(request):
-        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name, user))}
+        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name))}
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
     return flags
 
@@ -2052,6 +2104,24 @@ def _instance_logo() -> dict[str, Any]:
     return {"has_logo": True} if get_instance_logo_svg() else {}
 
 
+def _listed_without_session(route: SpaRoute, request: Request | None) -> bool:
+    if route.admin:
+        return False
+    if route.guard in GUARDS:
+        return _flag(route.guard, GUARDS[route.guard])
+    if route.guard in REQUEST_GUARDS and request is not None:
+        return _flag(route.guard, lambda: REQUEST_GUARDS[route.guard](request, None))
+    return True
+
+
+def listed_routes(
+    routes: list[SpaRoute], current: SpaRoute, user: dict[str, Any] | None, request: Request | None = None
+) -> list[SpaRoute]:
+    if isinstance(user, dict):
+        return routes
+    return [r for r in routes if r.path == current.path or _listed_without_session(r, request)]
+
+
 def build_bootstrap(
     user: dict | None,
     csrf_token: str,
@@ -2061,7 +2131,6 @@ def build_bootstrap(
     can_chat: bool = False,
     request: Request | None = None,
     nav: Mapping[str, Any] | None = None,
-    off_page: Mapping[str, Any] | None = None,
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> dict[str, Any]:
@@ -2086,9 +2155,18 @@ def build_bootstrap(
             **_instance_logo(),
         },
         "route": route.path,
-        "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
+        "routes": [_route_entry(r, siblings or {}) for r in listed_routes(routes, route, raw_user, request)],
         "flags": client_flags(request, raw_user),
     }
+    from app.chat.config import foundation_mcp_enabled
+    from app.chat.copilot_background_runs import enabled as background_runs_enabled
+    from app.chat.copilot_policy import copilot_enabled
+    from app.chat.early_admission import enabled as early_admission_enabled
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    chat_config = getattr(request.app.state, "chat_config", None) if request is not None else None
+    copilot = copilot_enabled(chat_config)
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
         "knowledge": get_knowledge_enabled(),
@@ -2096,19 +2174,34 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
+        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),
+        "copilot_conversation_prewarm": (copilot and early_admission_enabled(chat_config) and foundation_mcp_enabled()),
+        "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
+        "learned_check_results": get_learned_check_results_enabled(),
         "watch_channel_edit": get_watch_channel_edit_enabled(),
+        "inline_agent_output": get_inline_agent_output_enabled(),
+        "agent_first_prompts": get_agent_first_prompts_enabled(),
+        "simple_agents_list": get_simple_agents_list_enabled(),
+        "compact_agent_panel": get_compact_agent_panel_enabled(),
+        "mcp_display_names": bool(switch_value("mcp_display_names")),
+        "sharepoint_parent_scope_proposal": bool(switch_value("sharepoint_parent_scope_proposal")),
+        "quick_search": bool(switch_value("quick_search")),
+        "person_initials_avatars": bool(switch_value("person_initials_avatars")),
+        "artifact_embeds": bool(switch_value("artifact_embeds")),
+        "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
+        "data_app_service_identity": bool(switch_value("data_app_service_identity")),
+        "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
+        "owned_groups": bool(switch_value("owned_groups")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
     if nav is not None:
-        bootstrap["client_navigation"] = True
         bootstrap["nav"] = dict(nav)
-    if off_page:
-        bootstrap["feature_off"] = dict(off_page)
     if error_page:
         bootstrap["error"] = dict(error_page)
     if not_found:
@@ -2174,8 +2267,12 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         roles["five_tabs"] = True
     if switch_value("review_status_column"):
         roles["review_status"] = True
+    if switch_value("memory_team_hint_scope"):
+        roles["team_hint"] = True
     if _cant_answer_reports_available():
         roles["data_requests"] = True
+    if _corporate_memory_available() and switch_value("memory_curator_routing"):
+        roles["curator_routing"] = True
     if curator_tools_on():
         curated = curated_domain_ids(user)
         roles = {**roles, "curator_tools": True, "curated_domain_ids": sorted(curated or [])}
@@ -2326,18 +2423,16 @@ def render_shell(
     user: dict | None,
     route: SpaRoute,
     routes: list[SpaRoute],
-    off_page: Mapping[str, Any] | None = None,
     error_page: Mapping[str, Any] | None = None,
     not_found: bool = False,
 ) -> Response:
-    with nullcontext() if request_memo_active() else request_memo():
+    with ensure_request_memo():
         token = get_or_mint_web_csrf(request)
         ctx = _build_context(request, user=user)
         dev_server = dev_server_from_env()
         siblings = literal_siblings_map(request.app, routes)
         serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-        client_navigation = client_navigation_enabled()
-        react_chrome = user is not None and route.chrome != "bare" and client_navigation
+        react_chrome = user is not None and route.chrome != "bare"
         chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
         nav = rail_model(ctx, admin_attention=True) if react_chrome else None
         ctx.update(
@@ -2357,25 +2452,22 @@ def render_shell(
                     siblings,
                     can_chat=bool(ctx.get("can_chat")),
                     request=request,
-                    off_page=off_page,
                     error_page=error_page,
                     nav=nav,
                     not_found=not_found,
                 )
             ),
             spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-            spa_skeleton=Markup("")
-            if serving_from_dev or off_page or not_found or error_page
-            else page_skeleton(route.path),
+            spa_skeleton=Markup("") if serving_from_dev or not_found or error_page else page_skeleton(route.path),
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )
         if _url_carries_link_token(request, route):
             ctx["custom_scripts"] = []
-        status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
+        status_code = error_page["code"] if error_page else 404 if not_found else 200
         response = templates.TemplateResponse(
             request,
-            (_DOCUMENT_TEMPLATES if client_navigation else _SHELL_TEMPLATES)[chrome],
+            _DOCUMENT_TEMPLATES[chrome],
             ctx,
             status_code=status_code,
         )
@@ -2391,7 +2483,6 @@ def render_state_shell(
     user: dict | None,
     title: str,
     chrome: str = "app",
-    off_page: Mapping[str, Any] | None = None,
     error_page: Mapping[str, Any] | None = None,
 ) -> Response:
     route = SpaRoute(
@@ -2402,7 +2493,7 @@ def render_state_shell(
         admin=False,
         private=True,
     )
-    return render_shell(request, user, route, SPA_ROUTES, off_page=off_page, error_page=error_page)
+    return render_shell(request, user, route, SPA_ROUTES, error_page=error_page)
 
 
 def entity_refusal(
@@ -2456,7 +2547,14 @@ def match_spa_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
         regex, convertors = _compiled_path(route.path)
         match = regex.match(path)
         if match:
-            return route, {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+            params = {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+            if is_splat(route.path) and not params[_SPLAT_PARAM]:
+                parent = route.path[: -len(_SPLAT)]
+                index = next((r for r in candidates if r.path == parent), None)
+                if index is None:
+                    continue
+                return index, {k: v for k, v in params.items() if k != _SPLAT_PARAM}
+            return route, params
     return None
 
 
@@ -2493,42 +2591,12 @@ def _login_redirect(request: Request) -> RedirectResponse:
     return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
 
 
-async def _checks_answer(
-    request: Request, user: dict[str, Any] | None, route: SpaRoute, routes: list[SpaRoute]
-) -> Response | None:
-    if route.guard in REQUEST_GUARDS:
-        if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
-            return RedirectResponse("/")
-    elif route.guard and not GUARDS[route.guard]():
-        off = feature_off(route.guard, user, request.url.path) if look_next(request) else None
-        if off is not None:
-            payload = off_payload(off, user, request.url.path)
-            return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
-        if route.guard in NOT_FOUND_GUARDS:
-            raise HTTPException(status_code=404, detail="Not found")
-        return RedirectResponse("/", status_code=302)
-    if route.access and not await run_in_threadpool(ACCESS[route.access], user):
-        off = (
-            feature_off("wallet", user, request.url.path)
-            if route.access in WALLET_ACCESS and look_next(request)
-            else None
-        )
-        if off is not None:
-            payload = off_payload(off, user, request.url.path)
-            return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
-        raise HTTPException(status_code=403, detail="Access denied")
-    refusal = await run_in_threadpool(entity_refusal, route, request.path_params, request.query_params, user)
-    if refusal is not None:
-        raise refusal
-    return None
-
-
-async def page_answer(
+async def serve_page(
     request: Request,
     user: dict[str, Any] | None,
     route: SpaRoute,
     routes: list[SpaRoute],
-) -> Response | None:
+) -> Response:
     if route.session_only:
         if user is None:
             if bearer_token(request.headers.get("authorization", "")):
@@ -2540,119 +2608,23 @@ async def page_answer(
         if target:
             status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
             return RedirectResponse(target, status_code=status)
-    return await _checks_answer(request, user, route, routes)
+    return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
 
-def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
-    dependency = (
-        REQUIRES[route.requires]
-        if route.admin
-        else get_optional_user
-        if route.public or route.session_only
-        else get_current_user
-    )
-
-    async def handler(
-        request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
-    ) -> Response:
-        answer = await page_answer(request, user, route, routes)
-        if answer is not None:
-            return answer
-        return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
-
-    # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
-    # left in place for a parameterized path — a name FastAPI accepts on a route
-    # but Python rejects as a function identifier.
-    handler.__name__ = re.sub(r"\W", "_", "spa_" + route.path.strip("/"))
-    return handler
-
-
-def anchor_param_routes(app: FastAPI) -> None:
-    """Move every parameterized SPA route to just before the first NON-SPA route
-    with the same path template.
-
-    `spa_router` is included ahead of `web_router` so a flipped path beats its
-    Jinja handler; for `/x/{id}` that would also beat the literal `/x/new` that
-    `web_router` declares earlier. Anchoring next to the Jinja twin keeps
-    web_router's own literal-before-param order.
-    """
-    # A route with no `.path` (e.g. a `Mount`) or no `.name` (an anonymous
-    # route) still carries the attribute set to `None`, which `getattr`'s
-    # default does not catch — only a MISSING attribute would.
-    routes = app.router.routes
-    spa = [
-        r for r in routes if (getattr(r, "name", "") or "").startswith("spa:") and "{" in (getattr(r, "path", "") or "")
-    ]
-    for route in spa:
-        routes.remove(route)
-        twin = next(
-            (
-                i
-                for i, r in enumerate(routes)
-                if _path_shape(r) == _path_shape(route) and not (getattr(r, "name", "") or "").startswith("spa:")
-            ),
-            None,
-        )
-        catch_all = next(
-            (i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"),
-            len(routes),
-        )
-        at = catch_all if twin is None else min(twin, catch_all)
-        if twin is None:
-            sample = {"type": "http", "method": "GET", "path": re.sub(r"\{[^}]+\}", "x", route.path)}
-            shadow = next(
-                (
-                    i
-                    for i, r in enumerate(routes[:at])
-                    if not _is_spa_route(r) and hasattr(r, "matches") and r.matches(sample)[0] == Match.FULL
-                ),
-                None,
-            )
-            if shadow is not None:
-                at = shadow
-        routes.insert(at, route)
-
-
-def _path_shape(route: Any) -> str | None:
-    regex = getattr(route, "path_regex", None)
-    return re.sub(r"\?P<\w+>", "", regex.pattern) if regex is not None else None
-
-
-def _is_spa_route(route: Any) -> bool:
-    return (getattr(route, "name", "") or "").startswith("spa:")
-
-
-def _serves_its_own_shell(route) -> bool:
-    responses = getattr(route, "responses", None) or {}
-    ok = responses.get(200) or responses.get("200") or {}
-    return "text/html" in (ok.get("content") or {})
-
-
-def anchor_literal_routes(app: FastAPI) -> None:
-    routes = app.router.routes
-    for route in [r for r in routes if _is_spa_route(r) and "{" not in (getattr(r, "path", "") or "")]:
-        at = routes.index(route)
-        twin = next(
-            (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
-            None,
-        )
-        if twin is not None and not _serves_its_own_shell(routes[twin]):
-            routes.remove(route)
-            routes.insert(twin, route)
-
-
-async def spa_catch_all(request: Request, full_path: str, user: dict | None = Depends(get_optional_user)) -> Response:
+async def spa_catch_all(
+    request: Request,
+    user: dict | None = Depends(get_optional_user),
+    _memo: None = Depends(request_memo_scope),
+) -> Response:
     path = request.url.path
-    if (
-        request.scope.get("agnes_artifacts_host")
-        or path.startswith(_SHELL_EXCLUDED_PREFIXES)
-        or "text/html" not in request.headers.get("accept", "")
-        or not client_navigation_enabled()
-    ):
+    if request.scope.get("agnes_artifacts_host"):
         raise HTTPException(status_code=404, detail="Page not found")
     matched = match_spa_route(path)
     if matched is not None:
         route, path_params = matched
+        if path != "/" and path.endswith("/") and not is_splat(route.path):
+            query = request.url.query
+            return RedirectResponse(path.rstrip("/") + (f"?{query}" if query else ""), status_code=308)
         request.scope[PAGE_TEMPLATE_SCOPE_KEY] = route.path
         request.scope["path_params"] = path_params
         if user is None and not (route.public or route.session_only):
@@ -2661,46 +2633,51 @@ async def spa_catch_all(request: Request, full_path: str, user: dict | None = De
             refusal = await run_in_threadpool(_requires_refusal, route, user)
             if refusal is not None:
                 raise refusal
-        answer = await page_answer(request, user, route, SPA_ROUTES)
-        if answer is not None:
-            return answer
-        return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES))
+        return await serve_page(request, user, route, SPA_ROUTES)
+    if path.startswith(_SHELL_EXCLUDED_PREFIXES) or "text/html" not in request.headers.get("accept", ""):
+        raise HTTPException(status_code=404, detail="Page not found")
     if user is None:
         return _login_redirect(request)
     route = SpaRoute(path=path, spa=False, title="Error 404", chrome="app", sheet=True)
     return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES, not_found=True))
 
 
-def install_shell_catch_all(app: FastAPI) -> None:
+def _add_shell_route(app: FastAPI, path: str) -> BaseRoute:
     app.add_api_route(
-        "/{full_path:path}",
+        path,
         spa_catch_all,
         methods=["GET"],
         response_class=HTMLResponse,
         include_in_schema=False,
         name="spa:*",
     )
+    return app.router.routes.pop()
+
+
+def _serves_its_own_shell(route: Any) -> bool:
+    responses = getattr(route, "responses", None) or {}
+    ok = responses.get(200) or responses.get("200") or {}
+    return "text/html" in (ok.get("content") or {})
+
+
+def _claimed_by(routes: list[Any], path: str) -> Any | None:
+    scope = {"type": "http", "method": "GET", "path": re.sub(r"\{[^}]+\}", "x", path)}
+    first = next((r for r in routes if hasattr(r, "matches") and r.matches(scope)[0] == Match.FULL), None)
+    if first is None or getattr(first, "endpoint", None) is spa_catch_all or _serves_its_own_shell(first):
+        return None
+    return first
+
+
+def install_shell_catch_all(app: FastAPI) -> None:
     routes = app.router.routes
-    route = routes.pop()
+    catch_all = _add_shell_route(app, "/{full_path:path}")
     at = next((i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"), len(routes))
-    routes.insert(at, route)
-
-
-def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
-    router = APIRouter(tags=["web-spa"])
-    for route in routes:
-        if not route.spa:
-            continue
-        router.add_api_route(
-            server_path(route.path),
-            _make_handler(route, routes),
-            methods=["GET"],
-            response_class=HTMLResponse,
-            include_in_schema=False,
-            name=f"spa:{route.path}",
-        )
-    return router
+    routes.insert(at, catch_all)
+    for spa_route in SPA_ROUTES:
+        path = server_path(spa_route.path)
+        claimed = _claimed_by(routes, path) if spa_route.spa else None
+        if claimed is not None:
+            routes.insert(routes.index(claimed), _add_shell_route(app, path))
 
 
 SPA_ROUTES: Final = load_spa_routes()
-spa_router = build_spa_router(SPA_ROUTES)

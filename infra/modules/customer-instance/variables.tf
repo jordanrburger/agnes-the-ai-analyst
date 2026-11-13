@@ -131,6 +131,8 @@ variable "prod_instance" {
     # limit, so an under-sized cap OOM-kills uvicorn mid-WAL-write).
     app_mem_limit       = optional(string, "auto")
     scheduler_mem_limit = optional(string, "auto")
+    postgres_mem_limit  = optional(string, "")
+    caddy_mem_limit     = optional(string, "")
     # Container CPU caps written to /opt/agnes/.env and read by
     # docker-compose.yml (cpus: $${AGNES_APP_CPUS:-2.0}). Raise app_cpus on
     # hosts with more cores (e.g. "3.0" on a 4-core VM) for headroom under
@@ -490,6 +492,11 @@ variable "prod_instance" {
     error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
   }
 
+  validation {
+    condition     = alltrue([for v in [var.prod_instance.postgres_mem_limit, var.prod_instance.caddy_mem_limit] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))])
+    error_message = "prod_instance.postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
+  }
+
 }
 
 variable "dev_instances" {
@@ -506,19 +513,6 @@ variable "dev_instances" {
   type = list(object({
     name         = string
     machine_type = optional(string, "e2-small")
-    # Disk sizes, per dev VM. MUST be declared on the object type — Terraform
-    # silently drops attributes absent from the type during conversion, so a
-    # caller's `data_disk_gb = 60` never reached the merge with dev_defaults
-    # and every dev VM was stuck at the default. Same defaults as
-    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place resize
-    # and leaves the VM running. The startup script grows the filesystem onto
-    # the bigger device, but only at boot, and this resource ignores
-    # `metadata_startup_script` changes — so a VM provisioned before that
-    # script version needs a replacement (`-replace`) to pick it up. On a
-    # running VM, `resize2fs /dev/disk/by-id/google-data` claims the space
-    # immediately and without an outage. A smaller value is not an in-place
-    # shrink: the provider plans a replacement of `google_compute_disk.data`,
-    # which destroys the instance's state.
     disk_size_gb = optional(number, 30)
     data_disk_gb = optional(number, 20)
     image_tag    = optional(string, "dev")
@@ -556,6 +550,8 @@ variable "dev_instances" {
     # See prod_instance for the rationale; same defaults ("auto").
     app_mem_limit       = optional(string, "auto")
     scheduler_mem_limit = optional(string, "auto")
+    postgres_mem_limit  = optional(string, "")
+    caddy_mem_limit     = optional(string, "")
     app_cpus            = optional(string, "2.0")
     scheduler_cpus      = optional(string, "1.0")
     dispatcher_enabled  = optional(bool, false)
@@ -709,6 +705,11 @@ variable "dev_instances" {
   validation {
     condition     = alltrue([for d in var.dev_instances : !try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)])
     error_message = "dev_instances[*].kai_agent_broker_otlp_enabled requires kai_agent_enabled = true on the same VM — it configures the engine, which this VM does not run."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for d in var.dev_instances : [for v in [try(d.postgres_mem_limit, ""), try(d.caddy_mem_limit, "")] : can(regex("^([1-9][0-9]*([kmgKMG][bB]?|[bB])?)?$", v))]]))
+    error_message = "dev_instances[*].postgres_mem_limit and caddy_mem_limit must be \"\" (no limit) or a Docker memory size such as \"20g\" or \"256m\"."
   }
 
 }

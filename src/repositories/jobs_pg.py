@@ -74,6 +74,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+PRUNE_STATEMENT_TIMEOUT_MS = 60_000
+
 
 def insert_job_row(
     conn: sa.engine.Connection,
@@ -275,13 +277,7 @@ class JobsPgRepository:
                     # never retry the insert (retrying would just re-lose to
                     # the same false guard, or worse, race the new holder).
                     return None
-                # Lost the INSERT race: another transaction holds a
-                # queued/running row for this key (NULL keys never
-                # conflict — the partial index excludes them — so this
-                # only happens when idempotency_key is not None). Look up
-                # the winner's row to return it unchanged.
-                assert idempotency_key is not None
-                row = select_live_job_by_key(conn, idempotency_key)
+                row = select_live_job_by_key(conn, idempotency_key) if idempotency_key is not None else None
                 if row is not None:
                     deduped = True
                     break
@@ -298,14 +294,27 @@ class JobsPgRepository:
                 if attempt > max_fallback_retries:
                     raise RuntimeError(
                         f"enqueue: exhausted {max_fallback_retries} fallback retries for "
-                        f"idempotency_key={idempotency_key!r} — repeated concurrent churn "
-                        "on this key prevented both insert and lookup from succeeding"
+                        f"kind={kind!r} idempotency_key={idempotency_key!r} — repeated concurrent "
+                        "churn prevented both insert and lookup from succeeding"
                     )
                 row = _try_insert(conn)
                 # If this retry succeeds, `row` is a fresh insert (RETURNING
                 # *), so `deduped` correctly stays False; if it misses again,
                 # the loop re-enters and either sets deduped=True via the
                 # SELECT above or raises past max_fallback_retries.
+            if deduped and row["status"] == "queued" and row["priority"] < priority:
+                row = (
+                    conn.execute(
+                        sa.text(
+                            "UPDATE jobs SET priority = :priority "
+                            "WHERE id = :id AND status = 'queued' AND priority < :priority RETURNING *"
+                        ),
+                        {"priority": priority, "id": row["id"]},
+                    )
+                    .mappings()
+                    .first()
+                    or row
+                )
         assert row is not None  # inserted (first try or a retry), or the conflicting row was found
         result = self._decode(dict(row))
         result["deduped"] = deduped
@@ -692,6 +701,21 @@ class JobsPgRepository:
                 },
             ).first()
         return mutated is not None
+
+    def prune_finished(self, *, before: datetime, limit: int, keep_kinds: Sequence[str]) -> int:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {PRUNE_STATEMENT_TIMEOUT_MS}"))
+            return conn.execute(
+                sa.text(
+                    """DELETE FROM jobs WHERE id IN (
+                           SELECT id FROM jobs
+                           WHERE status IN ('done', 'failed') AND finished_at < :before
+                             AND kind <> ALL(:keep_kinds)
+                           LIMIT :limit
+                       )"""
+                ),
+                {"before": before, "limit": limit, "keep_kinds": list(keep_kinds)},
+            ).rowcount
 
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'``.

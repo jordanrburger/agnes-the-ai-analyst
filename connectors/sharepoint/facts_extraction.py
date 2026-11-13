@@ -128,7 +128,7 @@ import secrets
 import threading
 import time
 import unicodedata
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -139,9 +139,17 @@ from connectors.sharepoint.document_dates import document_date
 from connectors.sharepoint.document_dates import now_iso as _now_iso
 from connectors.sharepoint.facts_counts import count_pending_documents, facts_document_counts  # noqa: F401
 from connectors.sharepoint.facts_ledger import is_up_to_date
-from connectors.sharepoint.facts_exclusions import collection_ids_for, excluded_path_filter, included_files
+from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
+from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
+from connectors.sharepoint import facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
+from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
+from connectors.sharepoint.facts_quotes import node_key as _node_key
+from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
+from connectors.sharepoint.facts_retry import merge_retry_facts
+from connectors.sharepoint.facts_quotes import empty_quote_stats, quote_length_bucket
+from connectors.sharepoint.facts_quotes import retry_listing_entry, trim_evidence_quote_markup
 from connectors.sharepoint.facts_pass_limits import (
     PASS_STOP_REASONS,
     STOP_DOCUMENT_LIMIT,
@@ -1964,20 +1972,6 @@ _FENCE_BEGIN = "<<<UNTRUSTED_SOURCE_DATA"
 _FENCE_END = "<<<END_UNTRUSTED_SOURCE_DATA"
 
 
-def build_system_prompt(prompt_text: str, ontology_text: str) -> str:
-    """The system message: rules, then the ontology, in that order.
-
-    Byte-identical for every document of a run, which is the shape a prompt
-    cache can actually serve — see :func:`_create` for the breakpoint.
-    """
-    return (
-        prompt_text.strip()
-        + "\n\n---\n\nThe ontology (authoritative, do not deviate):\n\n```\n"
-        + ontology_text.strip()
-        + "\n```\n"
-    )
-
-
 def build_user_message(metadata: Dict[str, Any], text: str) -> str:
     """The per-document turn: the metadata row, then the fenced text."""
     sentinel = secrets.token_hex(8)
@@ -2029,6 +2023,7 @@ def parse_streams(reply_text: str) -> Tuple[List[dict], List[dict], int]:
         if not isinstance(obj, dict):
             parse_errors += 1
             continue
+        trim_evidence_quote_markup(obj)
         if section == "edges" or ("src" in obj and "dst" in obj):
             edges.append(obj)
         elif section == "nodes" or "id" in obj:
@@ -2173,17 +2168,6 @@ def verbatim_failures(
 QUOTE_LENGTH_BUCKETS: Tuple[int, ...] = (40, 80, 160, 240, 320, 400)
 
 
-def _quote_length_bucket(length: int) -> str:
-    for edge in QUOTE_LENGTH_BUCKETS:
-        if length <= edge:
-            return f"<={edge}"
-    return f">{QUOTE_LENGTH_BUCKETS[-1]}"
-
-
-def empty_quote_stats() -> Dict[str, Any]:
-    return {"count": 0, "chars": 0, "max": 0, "buckets": {}}
-
-
 def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
     """Fold every evidence quote's LENGTH in ``facts`` into ``stats``, in place.
 
@@ -2214,7 +2198,7 @@ def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
             stats["chars"] = int(stats.get("chars", 0)) + length
             if length > int(stats.get("max", 0)):
                 stats["max"] = length
-            bucket = _quote_length_bucket(length)
+            bucket = quote_length_bucket(length, QUOTE_LENGTH_BUCKETS)
             buckets = stats.setdefault("buckets", {})
             buckets[bucket] = int(buckets.get(bucket, 0)) + 1
 
@@ -2304,13 +2288,6 @@ def duplicated_overlap_chars(chunk_texts: Sequence[str]) -> int:
                 total += size
                 break
     return total
-
-
-def _node_key(fact: dict) -> str:
-    try:
-        return json.dumps(fact, sort_keys=True, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return repr(fact)
 
 
 # --------------------------------------------------------------------------
@@ -2632,7 +2609,7 @@ class _Extractor:
             return self._client, (self._call_model or self.model)
 
     def _create(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> Any:
-        from src.observability import llm_context, trace_generation
+        from src.observability import current_llm_context, llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
         client, model = self._ensure_client()
@@ -2658,7 +2635,7 @@ class _Extractor:
             trace_generation(
                 provider=provider_label(self.provider),
                 model=model,
-                purpose="facts_extraction",
+                purpose=current_llm_context().purpose or "facts_extraction",
                 subject_id=subject_id,
             ) as cap,
         ):
@@ -2874,12 +2851,13 @@ def _deadline_expired(deadline: Any) -> bool:
 def _retry_message(base_user_message: str, failures: Sequence[Tuple[dict, str]]) -> str:
     """The ONE corrective retry: the model is shown exactly which quotes
     failed, and asked to re-emit only those facts."""
-    listing = "\n".join(f"- {_node_key(fact)[:200]}\n  failing quote: {quote[:120]!r}" for fact, quote in failures)
+    listing = "\n".join(retry_listing_entry(fact, quote) for fact, quote in failures)
     return (
         base_user_message + "\n\nYour previous output contained facts whose evidence quotes were NOT verbatim "
         "substrings of the document text (or of one whole component of its path/filename), "
-        "or were missing entirely. Re-emit ONLY these facts, corrected — fix the quote to an "
-        "exact substring, or drop the fact if you cannot:\n\n" + listing
+        "were too fragmentary to count as evidence, or were missing entirely; a listed reason "
+        "says which. Re-emit ONLY these facts, corrected — fix the quote to an exact "
+        "substring, or drop the fact if you cannot:\n\n" + listing
     )
 
 
@@ -2906,7 +2884,7 @@ def _bound_failures_for_retry(
     overflow: List[Tuple[dict, str]] = []
     used = 0
     for fact, quote in failures:
-        entry_len = len(f"- {_node_key(fact)[:200]}\n  failing quote: {quote[:120]!r}\n")
+        entry_len = len(retry_listing_entry(fact, quote)) + 1
         if included and used + entry_len > char_budget:
             overflow.append((fact, quote))
             continue
@@ -2972,7 +2950,8 @@ class _Report:
     facts is counted under exactly one reason — the same "nothing goes
     un-indexed invisibly" rule the crawl report follows."""
 
-    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None) -> None:
+    def __init__(self, ontology_models: Optional[List[Dict[str, Any]]] = None, *, connection_id: str = "") -> None:
+        self.connection_id = connection_id
         self.started = time.monotonic()
         self.started_at = _now_iso()
         self.docs_seen = 0
@@ -2986,9 +2965,8 @@ class _Report:
         #: entry from before this change is treated as stale and
         #: re-extracted, never counted here again.
         self.docs_skipped_tabular = 0
-        self.docs_skipped_no_text = 0
-        self.docs_skipped_not_indexed = 0
-        self.docs_skipped_excluded = 0
+        self.docs_skipped_no_text = self.docs_skipped_not_indexed = self.docs_skipped_excluded = 0
+        self.docs_skipped_before_since = 0
         self.facts_dropped_off_ontology = 0
         self.ontology_vocabulary = None if ontology_models is None else ontology_vocabulary(ontology_models)
         #: A document skipped OUTRIGHT — never sent to the model at all —
@@ -3004,6 +2982,7 @@ class _Report:
         #: general-ledger/EDI-shaped export to be worth extracting.
         self.docs_skipped_too_large_tabular = 0
         self.docs_truncated = 0
+        self.docs_in_parts = self.document_parts = self.table_parts_empty = 0
         self.facts_failed = 0
         #: Per-document PERMANENT model-call failures
         #: (:class:`FactsDocumentError`), keyed by their short reason class
@@ -3013,9 +2992,7 @@ class _Report:
         #: `FactsDocumentError` branch, :func:`_requeue_or_fail`'s
         #: `permanent=True` branch).
         self.facts_failed_reasons: Dict[str, int] = {}
-        self.facts_quotes_dropped = 0
-        self.facts_quotes_repaired = 0
-        self.facts_retries = 0
+        self.facts_quotes_dropped = self.facts_quotes_repaired = self.facts_retries = 0
         #: Documents (or retries) served from the content-hash LLM
         #: response cache instead of a model call — cost-levers spec
         #: 2026-09-02, lever B. A first-pass hit and a retry hit on the
@@ -3057,8 +3034,7 @@ class _Report:
         #: corrected before shipping, never that anything was lost.
         self.facts_evidence_doc_id_rewritten = 0
         self.parse_errors = 0
-        self.nodes_emitted = 0
-        self.edges_emitted = 0
+        self.nodes_emitted = self.edges_emitted = 0
         self.claims_written = 0
         self.claims_rejected = 0
         #: Edges the ingest chokepoint skipped because their src/dst fact
@@ -3067,6 +3043,7 @@ class _Report:
         #: (`EdgeEndpointMissing` in `src/repositories/graph_pg.py`), never
         #: a fault in what THIS pass produced.
         self.edges_skipped_missing_endpoint = 0
+        self.document_status_routes: Counter[str] = Counter()
         self.ingest_batches = 0
         self.ingest_failures: List[Dict[str, Any]] = []
         self.interrupted = False
@@ -3079,8 +3056,7 @@ class _Report:
         #: fell back to sync (``retry_transport: sync``) still counts as
         #: ``docs_via_batch``, its INITIAL (and dominant-cost) completion.
         #: Sync-mode passes leave `docs_via_batch` at 0.
-        self.docs_via_batch = 0
-        self.docs_via_sync = 0
+        self.docs_via_batch = self.docs_via_sync = 0
         #: Subjects (facts/edges) removed by THIS PASS's own end-of-pass
         #: orphan sweep (TCRD-296 C.12 — live finding, 2026-09: with
         #: `sweep_orphans()` running per BATCH, 7 parallel passes deleted
@@ -3194,9 +3170,14 @@ class _Report:
             "docs_skipped_no_text": self.docs_skipped_no_text,
             "docs_skipped_not_indexed": self.docs_skipped_not_indexed,
             "docs_skipped_excluded": self.docs_skipped_excluded,
+            "docs_skipped_before_since": self.docs_skipped_before_since,
             "docs_skipped_garbled_text": self.docs_skipped_garbled_text,
             "docs_skipped_too_large_tabular": self.docs_skipped_too_large_tabular,
             "docs_truncated": self.docs_truncated,
+            "docs_in_parts": self.docs_in_parts,
+            "document_parts": self.document_parts,
+            "table_parts_empty": self.table_parts_empty,
+            **coverage.render(self),
             "facts_failed": self.facts_failed,
             "facts_failed_reasons": dict(self.facts_failed_reasons),
             "facts_quotes_dropped": self.facts_quotes_dropped,
@@ -3215,6 +3196,7 @@ class _Report:
             "claims_written": self.claims_written,
             "claims_rejected": self.claims_rejected,
             "edges_skipped_missing_endpoint": self.edges_skipped_missing_endpoint,
+            "document_status_routes": dict(self.document_status_routes),
             "ingest_batches": self.ingest_batches,
             "ingest_failures": self.ingest_failures,
             "docs_via_batch": self.docs_via_batch,
@@ -3411,6 +3393,7 @@ class _BatchShipper:
         self._report.claims_written += int(result.get("claims_written") or 0)
         self._report.claims_rejected += len(result.get("claims_rejected") or [])
         self._report.edges_skipped_missing_endpoint += int(result.get("edges_skipped_missing_endpoint") or 0)
+        self._report.document_status_routes.update(result.get("document_status_routes") or {})
         self._correct_ledger(result)
         self._reset()
 
@@ -3460,6 +3443,7 @@ class _BatchShipper:
         give up with a terminal ``"failed"`` entry rather than retry
         forever.
         """
+        coverage.discard(self._report, file_id, entry)
         retries = int(entry.get("retry_count") or 0) + 1
         if retries >= MAX_LEDGER_RETRY_ATTEMPTS:
             self._docs_state[file_id] = {
@@ -3610,6 +3594,7 @@ def _fold_accepted_result(
         "seconds": result.seconds,
         "at": _now_iso(),
     }
+    coverage.note_done(report, work, result, docs_state[work.file_id])
 
 
 class _Work:
@@ -3631,6 +3616,8 @@ class _Work:
         "mapping",
         "path",
         "overlap_chars",
+        "part",
+        "parts",
         "sent_chars",
         "sha256",
         "tabular",
@@ -3652,7 +3639,11 @@ class _Work:
         tabular: bool = False,
         sent_chars: int = 0,
         overlap_chars: int = 0,
+        parts: Optional[List["_Work"]] = None,
+        part: Optional[table_parts.TablePart] = None,
     ) -> None:
+        self.parts = parts
+        self.part = part
         self.file_id = file_id
         self.doc_id = doc_id
         self.collection_id = collection_id
@@ -3739,6 +3730,7 @@ def _plan_documents(
     max_prompt_tokens: int = DEFAULT_MAX_PROMPT_TOKENS,
     partition: Optional[Tuple[int, int]] = None,
     compare_version: bool = False,
+    table_part_limits: Optional[Tuple[int, int]] = None,
 ) -> Any:
     """Yield the documents that actually need a model call — the SAME walk
     for BOTH transports (:func:`run_facts_extraction`'s sync loop and
@@ -3768,10 +3760,8 @@ def _plan_documents(
     """
     for collection_id in collection_ids_for(connection):
         rows = files_repo.list_for_corpus(collection_id)
-        for file_row in included_files(rows, connection, report, partition, docs_state):
+        for file_row in included_files(rows, connection, report, partition, docs_state, named=bool(wanted_doc_ids)):
             file_id = str(file_row["id"])
-            if partition is not None and partition[1] > 1 and _partition_of(file_id, partition[1]) != partition[0]:
-                continue
             mapping = sources_repo.get(file_id) or {}
             doc_id = mapping.get("source_doc_id")
             if not doc_id:
@@ -3868,7 +3858,7 @@ def _plan_documents(
                 "path": path,
                 "collection_id": collection_id,
             }
-            yield _Work(
+            work = _Work(
                 file_id=file_id,
                 doc_id=doc_id,
                 collection_id=collection_id,
@@ -3882,6 +3872,7 @@ def _plan_documents(
                 sent_chars=len(text),
                 overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
             )
+            yield table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits)
 
 
 def extract_one(
@@ -3908,9 +3899,13 @@ def extract_one(
     travel back through the future; the caller decides which are
     per-document and which stop the pass.
     """
+    if work.parts:
+        part_kwargs = {"retry_mode": retry_mode, "fingerprint": fingerprint, "cache": cache}
+        return table_parts.extract_in_parts(extract_one, extractor, work, **part_kwargs)
     started = time.time()
     cache_hits = 0
-    reply = _cache_lookup(cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint)
+    suffix, retry_suffix = table_parts.cache_suffix_of(work), table_parts.cache_suffix_of(work, retry=True)
+    reply = _cache_lookup(cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix=suffix)
     if reply is not None:
         cache_hits += 1
     else:
@@ -3925,7 +3920,7 @@ def extract_one(
         # the cached answer for others.
         if not meta.get("truncated"):
             _cache_store(
-                cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix="", reply=reply
+                cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix=suffix, reply=reply
             )
     nodes, edges, parse_errors = parse_streams(reply)
     # See `_normalize_evidence_doc_ids`'s docstring: a cache hit replays a
@@ -3986,7 +3981,7 @@ def extract_one(
         else:
             bounded_failures = list(retry_failures)
         retry_reply = _cache_lookup(
-            cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix="retry"
+            cache, sha256=work.sha256, model=extractor.model, fingerprint=fingerprint, suffix=retry_suffix
         )
         if retry_reply is not None:
             cache_hits += 1
@@ -4008,28 +4003,22 @@ def extract_one(
                     sha256=work.sha256,
                     model=extractor.model,
                     fingerprint=fingerprint,
-                    suffix="retry",
+                    suffix=retry_suffix,
                     reply=retry_reply,
                 )
         retry_nodes, retry_edges, retry_parse_errors = parse_streams(retry_reply)
         evidence_doc_id_rewritten += _normalize_evidence_doc_ids(retry_nodes, retry_edges, work.doc_id)
         parse_errors += retry_parse_errors
-        failed_keys = {_node_key(fact) for fact, _ in retry_failures}
-        nodes = [n for n in nodes if _node_key(n) not in failed_keys]
-        edges = [e for e in edges if _node_key(e) not in failed_keys]
-        recovered = 0
-        for fact in [*retry_nodes, *retry_edges]:
-            if verbatim_failures([fact], **kwargs):
-                continue
-            (edges if "src" in fact and "dst" in fact else nodes).append(fact)
-            recovered += 1
-        # The facts the retry did NOT rescue. Counted HERE, not inferred
-        # from the final set: after the retry those facts are simply gone,
-        # so a count taken later reports 0 and the drop becomes invisible —
-        # which is exactly the silent loss `facts_quotes_dropped` exists to
-        # make visible. Clamped at zero because a retry may legitimately
-        # return more facts than it was asked to fix.
-        dropped += max(0, len(failed_keys) - recovered)
+        nodes, edges = _filter_kept(nodes, edges, retry_failures)
+        nodes, edges, retry_dropped = merge_retry_facts(
+            nodes,
+            edges,
+            [*retry_nodes, *retry_edges],
+            _failed_identities(retry_failures),
+            passes_gate=lambda fact: not verbatim_failures([fact], **kwargs),
+            listed=[fact for fact, _ in retry_failures],
+        )
+        dropped += retry_dropped
 
     # Whatever is still not verbatim is DROPPED and counted — never shipped
     # for the server to reject, which would show up as somebody else's
@@ -4063,18 +4052,6 @@ def extract_one(
     )
 
 
-# --------------------------------------------------------------------------
-# Batch-transport gate helpers — the SAME verbatim-gate / one-corrective-
-# retry contract `extract_one` applies to a LIVE reply, generalized to a
-# reply that may arrive asynchronously (an already-collected Batches API
-# result) instead. Deliberately NOT shared code with `extract_one` itself —
-# that function's own call site stays untouched, so the synchronous
-# transport's tested behaviour carries zero risk from this addition; these
-# three functions duplicate its filtering/merging RULES, verified against
-# the same fixtures `extract_one`'s own tests use.
-# --------------------------------------------------------------------------
-
-
 def _filter_kept(
     nodes: List[dict], edges: List[dict], failures: Sequence[Tuple[dict, str]]
 ) -> Tuple[List[dict], List[dict]]:
@@ -4093,31 +4070,27 @@ def _merge_retry_reply(
     work: "_Work",
     kept_nodes: List[dict],
     kept_edges: List[dict],
-    failed_count: int,
+    failed_identities: Sequence[str] | None,
+    failed_count: int = 0,
     retry_reply_text: str,
     parse_errors: int,
 ) -> Tuple[List[dict], List[dict], int, int]:
-    """Merge a corrective-retry's reply into the facts that already passed
-    the gate (``kept_nodes``/``kept_edges`` — the ORIGINAL reply already
-    filtered of its failures via :func:`_filter_kept`). ``failed_count`` is
-    how many facts the retry needed to recover — the same denominator
-    `extract_one` counts against. Returns ``(nodes, edges, dropped,
-    parse_errors)``, applying the SAME final safety net `extract_one` does:
-    whatever is STILL not verbatim after the merge is dropped and counted,
-    never shipped for the server to reject.
-    """
     retry_nodes, retry_edges, retry_parse_errors = parse_streams(retry_reply_text)
     parse_errors += retry_parse_errors
     kwargs = {"chunk_texts": work.chunk_texts, "filename": work.filename, "path": work.path}
-    nodes = list(kept_nodes)
-    edges = list(kept_edges)
-    recovered = 0
-    for fact in [*retry_nodes, *retry_edges]:
-        if verbatim_failures([fact], **kwargs):
-            continue
-        (edges if "src" in fact and "dst" in fact else nodes).append(fact)
-        recovered += 1
-    dropped = max(0, failed_count - recovered)
+
+    def passes_gate(fact: dict) -> bool:
+        return not verbatim_failures([fact], **kwargs)
+
+    nodes, edges, dropped = merge_retry_facts(
+        list(kept_nodes),
+        list(kept_edges),
+        [*retry_nodes, *retry_edges],
+        failed_identities or [],
+        passes_gate=passes_gate,
+    )
+    if failed_identities is None:
+        dropped = max(0, failed_count - sum(map(passes_gate, [*retry_nodes, *retry_edges])))
 
     still_bad = verbatim_failures([*nodes, *edges], **kwargs)
     dropped_keys = {_node_key(fact) for fact, _ in still_bad}
@@ -4156,7 +4129,7 @@ def _finalize_gate(
         work=work,
         kept_nodes=kept_nodes,
         kept_edges=kept_edges,
-        failed_count=len(failures),
+        failed_identities=_failed_identities(failures),
         retry_reply_text=retry_reply,
         parse_errors=parse_errors,
     )
@@ -4230,17 +4203,22 @@ def _group_pending_into_batches(
     """
     groups: List[List["_Work"]] = []
     current: List["_Work"] = []
-    current_bytes = 0
+    current_bytes = current_requests = 0
     for work in works:
-        nbytes = _estimate_request_bytes(
-            system_prompt=system_prompt, user_message=work.user_message, max_output_tokens=max_output_tokens
+        requests = table_parts.requests_of(work)
+        nbytes = sum(
+            _estimate_request_bytes(
+                system_prompt=system_prompt, user_message=r.user_message, max_output_tokens=max_output_tokens
+            )
+            for r in requests
         )
-        if current and (len(current) >= batch_size or current_bytes + nbytes > MAX_BATCH_API_BYTES):
+        if current and (current_requests + len(requests) > batch_size or current_bytes + nbytes > MAX_BATCH_API_BYTES):
             groups.append(current)
             current = []
-            current_bytes = 0
+            current_bytes = current_requests = 0
         current.append(work)
         current_bytes += nbytes
+        current_requests += len(requests)
     if current:
         groups.append(current)
     return groups
@@ -4266,13 +4244,13 @@ def _submit_batch(
 
     requests = [
         Request(
-            custom_id=work.file_id,
+            custom_id=table_parts.custom_id_of(work),
             params=MessageCreateParamsNonStreaming(
                 model=model,
                 max_tokens=max_output_tokens,
                 thinking={"type": "disabled"},
                 system=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": messages_by_file[work.file_id]}],
+                messages=[{"role": "user", "content": messages_by_file[table_parts.custom_id_of(work)]}],
             ),
         )
         for work in works
@@ -4470,6 +4448,7 @@ def _load_work_for_file(
     max_doc_chars: int,
     system_prompt_tokens: int = 0,
     max_prompt_tokens: int = DEFAULT_MAX_PROMPT_TOKENS,
+    table_part_limits: Optional[Tuple[int, int]] = None,
 ) -> Optional[Tuple["_Work", bool]]:
     """Re-derive one document's ``_Work`` FRESH from the database at
     collection time, rather than caching what :func:`_plan_documents` built
@@ -4524,7 +4503,7 @@ def _load_work_for_file(
         sent_chars=len(text),
         overlap_chars=duplicated_overlap_chars(chunks_within(chunk_texts, len(text))),
     )
-    return work, truncated
+    return table_parts.with_table_parts(work, text=text, metadata=metadata, limits=table_part_limits), truncated
 
 
 def _requeue_or_fail(
@@ -4807,7 +4786,7 @@ def run_facts_extraction(
     from connectors.sharepoint.facts_prompt import prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, prompt_origin = resolve_extraction_prompt()
-    system_prompt = build_system_prompt(prompt_text, ontology_text)
+    system_prompt = build_system_prompt(prompt_text, ontology_text, table_relationships=table_relationships_enabled())
     fingerprint = prompt_fingerprint(system_prompt)
 
     model = _model()
@@ -4857,6 +4836,7 @@ def run_facts_extraction(
             partition[1],
         )
         mode = "sync"
+    table_part_limits = table_parts.resolve_limits()
     if mode == "batch":
         # Same precedence as the sync loop below: an explicit `retry_mode`
         # (the test seam) wins, else the connection's override, else the
@@ -4880,6 +4860,7 @@ def run_facts_extraction(
             max_prompt_tokens=resolved_max_prompt_tokens,
             reread=reread,
             max_documents=max_documents,
+            table_part_limits=table_part_limits,
         )
 
     # Explicit param (the test seam, same precedence as `concurrency` below)
@@ -4916,7 +4897,7 @@ def run_facts_extraction(
 
     llm_cache = _resolve_llm_cache()
 
-    report = _Report(ontology_models)
+    report = _Report(ontology_models, connection_id=connection_id)
     state, docs_state = _load_facts_state_for_partition(connection_id, partition)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit
@@ -5094,6 +5075,7 @@ def run_facts_extraction(
             max_prompt_tokens=resolved_max_prompt_tokens,
             partition=partition,
             compare_version=bool(reread or wanted_doc_ids),
+            table_part_limits=table_part_limits,
         ):
             # Checked between SUBMISSIONS: everything already in flight is
             # drained below rather than abandoned, because those calls are
@@ -5115,7 +5097,7 @@ def run_facts_extraction(
             inflight.append(
                 (
                     executor.submit(
-                        extract_one,
+                        second_pass.wrap(extract_one, extractor, report, deadline),
                         extractor,
                         work,
                         retry_mode=resolved_retry_mode,
@@ -5234,6 +5216,7 @@ def _run_batch_pass(
     max_prompt_tokens: Optional[int] = None,
     reread: bool = False,
     max_documents: Optional[int] = None,
+    table_part_limits: Optional[Tuple[int, int]] = None,
 ) -> Dict[str, Any]:
     """The Batches-API transport's own pass — dispatched from
     :func:`run_facts_extraction` when ``extraction.facts.transport`` (or
@@ -5261,7 +5244,7 @@ def _run_batch_pass(
     """
     from src.repositories import corpus_file_sources_repo, corpus_files_repo
 
-    report = _Report(ontology_models)
+    report = _Report(ontology_models, connection_id=connection_id)
     state = load_state(connection_id)
     gate = PassGate(resolve_document_limit(max_documents))
     report.document_limit = gate.document_limit
@@ -5353,6 +5336,7 @@ def _run_batch_pass(
             parse_errors=parse_errors,
             seconds=0.0,
         )
+        second_pass.before_batch_fold(report, result, client, resolved_model, system_prompt, deadline, _record_usage)
         _fold_accepted_result(
             report=report, shipper=shipper, docs_state=docs_state, result=result, model=model, fingerprint=fingerprint
         )
@@ -5413,19 +5397,10 @@ def _run_batch_pass(
     # is deferred to a follow-up batch (`retry_transport: batch`) — flushed
     # into ONE retry-batch submission right after the initial batch that
     # produced them finishes collecting.
-    pending_retries: List[Tuple["_Work", List[dict], List[dict], List[Tuple[dict, str]], int]] = []
+    pending_retries: List[table_parts.PendingRetry] = []
 
     def _finalize_initial(work: "_Work", reply_text: str) -> None:
-        nodes, edges, parse_errors = parse_streams(reply_text)
-        kwargs = {"chunk_texts": work.chunk_texts, "filename": work.filename, "path": work.path}
-        failures = verbatim_failures([*nodes, *edges], **kwargs)
-        repaired = 0
-        if failures:
-            from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
-
-            repaired = repair_verbatim_failures(failures, document_text=CHUNK_JOIN_SEPARATOR.join(work.chunk_texts))
-            if repaired:
-                failures = verbatim_failures([*nodes, *edges], **kwargs)
+        nodes, edges, parse_errors, failures, repaired = table_parts.gate_initial_reply(work, reply_text)
         if not failures:
             _accept(work, nodes, edges, 0, False, repaired, parse_errors)
             return
@@ -5446,13 +5421,10 @@ def _run_batch_pass(
             # set) still drives `_finalize_gate`'s accounting below, so an
             # overflow entry is correctly counted dropped, never silently
             # lost and never double-counted.
-            retry_char_budget = max(
-                0,
-                _token_char_budget(system_prompt_tokens, resolved_max_prompt_tokens, tabular=work.tabular)
-                - len(work.user_message),
+            message = table_parts.bounded_retry_message(
+                work, failures, system_prompt_tokens=system_prompt_tokens, max_prompt_tokens=resolved_max_prompt_tokens
             )
-            bounded_failures, _overflow = _bound_failures_for_retry(failures, char_budget=retry_char_budget)
-            retry_reply = _sync_retry(_retry_message(work.user_message, bounded_failures), subject_id=work.file_id)
+            retry_reply = _sync_retry(message, subject_id=work.file_id)
             final_nodes, final_edges, dropped, retried, parse_errors2 = _finalize_gate(
                 work=work,
                 nodes=nodes,
@@ -5474,7 +5446,7 @@ def _run_batch_pass(
         # retry_transport == "batch": defer to the follow-up batch this
         # initial batch's collection submits once every result is seen.
         kept_nodes, kept_edges = _filter_kept(nodes, edges, failures)
-        pending_retries.append((work, kept_nodes, kept_edges, failures, parse_errors))
+        pending_retries.append((work, kept_nodes, kept_edges, [(work, failures)], parse_errors))
 
     def _finalize_retry(work: "_Work", entry: Dict[str, Any], reply_text: str) -> None:
         kept_nodes = entry.get("kept_nodes") or []
@@ -5485,11 +5457,45 @@ def _run_batch_pass(
             work=work,
             kept_nodes=kept_nodes,
             kept_edges=kept_edges,
+            failed_identities=entry.get("failed_identities"),
             failed_count=failed_count,
             retry_reply_text=reply_text,
             parse_errors=parse_errors,
         )
         _accept(work, final_nodes, final_edges, dropped, True, 0, parse_errors2)
+
+    load_kwargs: Dict[str, Any] = {
+        "files_repo": files_repo,
+        "sources_repo": sources_repo,
+        "max_doc_chars": max_doc_chars,
+        "system_prompt_tokens": system_prompt_tokens,
+        "max_prompt_tokens": resolved_max_prompt_tokens,
+    }
+
+    def _record_message(file_id: str, message: Any) -> str:
+        return table_parts.record_batch_message(
+            file_id, message, report=report, provider=provider, model=resolved_model, record_usage=_record_usage
+        )
+
+    split_collector = table_parts.SplitBatchCollector(
+        report=report,
+        accept=_accept,
+        requeue=_requeue,
+        sync_retry=_sync_retry,
+        record_message=_record_message,
+        load_work=lambda file_id, limits: _load_work_for_file(file_id, table_part_limits=limits, **load_kwargs),
+        limits=table_part_limits,
+        pending_retries=pending_retries,
+        docs_state=docs_state,
+        batch_attempts=batch_attempts,
+        retry_mode=retry_mode,
+        retry_transport=retry_transport,
+        deadline=deadline,
+        system_prompt_tokens=system_prompt_tokens,
+        max_prompt_tokens=resolved_max_prompt_tokens,
+        provider=provider,
+        model=resolved_model,
+    )
 
     def _collect_batch(batch_id: str) -> None:
         started = time.monotonic()
@@ -5503,6 +5509,12 @@ def _run_batch_pass(
         results = _collect_batch_results(client, batch_id)
         succeeded = requeued = failed = 0
         for file_id, entry in entries:
+            if entry.get("parts"):
+                outcome = split_collector.collect(file_id, entry, results)
+                succeeded += outcome == "succeeded"
+                requeued += outcome == "requeued"
+                failed += outcome == "failed"
+                continue
             phase = entry.get("phase", "initial")
             result = results.get(file_id)
             if result is None:
@@ -5515,14 +5527,7 @@ def _run_batch_pass(
                 continue
             result_type = getattr(result, "type", None)
             if result_type == "succeeded":
-                loaded = _load_work_for_file(
-                    file_id,
-                    files_repo=files_repo,
-                    sources_repo=sources_repo,
-                    max_doc_chars=max_doc_chars,
-                    system_prompt_tokens=system_prompt_tokens,
-                    max_prompt_tokens=resolved_max_prompt_tokens,
-                )
+                loaded = _load_work_for_file(file_id, **load_kwargs)
                 if loaded is None:
                     # The model answered and the tokens were really spent --
                     # only the document is gone. The ledger records what was
@@ -5544,35 +5549,7 @@ def _run_batch_pass(
                 restore_recorded_measurements(entry, work)
                 if truncated:
                     report.docs_truncated += 1
-                message = getattr(result, "message", None)
-                from src.anonymization_ner import _reply_text
-                from src.observability import llm_context, record_generation
-                from src.observability.llm_tracing import provider_label
-
-                reply_text = _reply_text(message)
-                if getattr(message, "stop_reason", None) == "max_tokens":
-                    # Same silent-truncation hole the sync transport closes
-                    # in `_Extractor.call` (cost-levers spec §3.1) — a
-                    # batch result cut off at max_tokens parses as if it
-                    # were complete too.
-                    report.facts_replies_truncated += 1
-                    logger.warning(
-                        "facts extraction (batch transport): document %s — reply cut off at max_tokens; "
-                        "the facts after the cut are lost, not merely unparsed",
-                        file_id,
-                    )
-                with llm_context(workload="extraction"):
-                    record_generation(
-                        provider=provider_label(provider),
-                        model=resolved_model,
-                        purpose="facts_batch",
-                        usage=getattr(message, "usage", None),
-                        subject_id=file_id,
-                        batch=True,
-                        model_response=getattr(message, "model", None),
-                        stop_reason=getattr(message, "stop_reason", None),
-                    )
-                _record_usage("batch", getattr(message, "usage", None))
+                reply_text = _record_message(file_id, getattr(result, "message", None))
                 if phase == "retry":
                     _finalize_retry(work, entry, reply_text)
                 else:
@@ -5610,7 +5587,7 @@ def _run_batch_pass(
             client,
             model=resolved_model,
             system_prompt=system_prompt,
-            works=works,
+            works=[request for w in works for request in table_parts.requests_of(w)],
             messages_by_file=messages_by_file,
             max_output_tokens=max_output_tokens,
         )
@@ -5632,6 +5609,7 @@ def _run_batch_pass(
                 "sent_chars": w.sent_chars,
                 "overlap_chars": w.overlap_chars,
             }
+            table_parts.note_submitted(w, docs_state[w.file_id])
         save_state(connection_id, state)
         logger.info(
             "facts extraction: connection %s — batch %s submitted (%s, %d document(s))",
@@ -5683,6 +5661,7 @@ def _run_batch_pass(
             system_prompt_tokens=system_prompt_tokens,
             max_prompt_tokens=resolved_max_prompt_tokens,
             compare_version=bool(reread or wanted_doc_ids),
+            table_part_limits=table_part_limits,
         )
         limit = gate.document_limit
         pending_works = list(islice(plan, limit + 1)) if limit is not None else list(plan)
@@ -5703,7 +5682,7 @@ def _run_batch_pass(
             stop = gate.stop_reason(report.docs_submitted)
             if stop:
                 break
-            batch_id = _submit_and_track(group, {w.file_id: w.user_message for w in group}, phase="initial")
+            batch_id = _submit_and_track(group, table_parts.messages_of(group), phase="initial")
             report.docs_submitted += len(group)
             queue.append(batch_id)
         stop = stop or (STOP_DOCUMENT_LIMIT if over_limit else None)
@@ -5740,57 +5719,27 @@ def _run_batch_pass(
                     # dropped now — their INITIAL reply already shipped what
                     # passed the gate, and no more budget remains this pass to
                     # ship a follow-up batch for the rest.
-                    for work, kept_nodes, kept_edges, failures, parse_errors in pending_retries:
-                        _accept(work, kept_nodes, kept_edges, len(failures), False, 0, parse_errors)
+                    for work, kept_nodes, kept_edges, retry_parts, parse_errors in pending_retries:
+                        dropped = sum(len(failures) for _, failures in retry_parts)
+                        _accept(work, kept_nodes, kept_edges, dropped, False, 0, parse_errors)
+
                     pending_retries.clear()
                     break
-                retry_works = [w for w, *_ in pending_retries]
-                # Bound each retry's failing-quote listing to the SAME token
-                # budget the document text itself was bounded to — see
-                # `_bound_failures_for_retry`'s docstring. `failures` (the FULL
-                # set) is still what `docs_state[...]["failed_count"]` below
-                # records, so `_merge_retry_reply`'s dropped-accounting at
-                # collection time is unaffected by the bound.
-                messages_by_file = {
-                    w.file_id: _retry_message(
-                        w.user_message,
-                        _bound_failures_for_retry(
-                            failures,
-                            char_budget=max(
-                                0,
-                                _token_char_budget(system_prompt_tokens, resolved_max_prompt_tokens, tabular=w.tabular)
-                                - len(w.user_message),
-                            ),
-                        )[0],
-                    )
-                    for w, _, _, failures, _ in pending_retries
-                }
-                retry_batch_id = _submit_batch(
-                    client,
-                    model=resolved_model,
-                    system_prompt=system_prompt,
-                    works=retry_works,
-                    messages_by_file=messages_by_file,
-                    max_output_tokens=max_output_tokens,
+                retry_batch_id = table_parts.submit_retry_batch(
+                    pending_retries,
+                    docs_state,
+                    submit=lambda works, messages: _submit_batch(
+                        client,
+                        model=resolved_model,
+                        system_prompt=system_prompt,
+                        works=works,
+                        messages_by_file=messages,
+                        max_output_tokens=max_output_tokens,
+                    ),
+                    submitted_at=_now_iso(),
+                    system_prompt_tokens=system_prompt_tokens,
+                    max_prompt_tokens=resolved_max_prompt_tokens,
                 )
-                submitted_at = _now_iso()
-                for w, kept_nodes, kept_edges, failures, parse_errors in pending_retries:
-                    docs_state[w.file_id] = {
-                        "status": "batch-submitted",
-                        "batch_id": retry_batch_id,
-                        "custom_id": w.file_id,
-                        "submitted_at": submitted_at,
-                        "phase": "retry",
-                        # See the initial submit above: what was SENT, so a
-                        # document edited mid-flight is not measured at its
-                        # new length when this batch is collected.
-                        "sent_chars": w.sent_chars,
-                        "overlap_chars": w.overlap_chars,
-                        "kept_nodes": kept_nodes,
-                        "kept_edges": kept_edges,
-                        "failed_count": len(failures),
-                        "parse_errors": parse_errors,
-                    }
                 save_state(connection_id, state)
                 docs_planned += len(pending_retries)
                 logger.info(

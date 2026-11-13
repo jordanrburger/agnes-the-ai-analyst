@@ -1,5 +1,5 @@
 import { chatColumn, useLookNext } from '../../patterns'
-import { Badge, ModeChip, PromptInput } from '@keboola/design'
+import { Badge, Button, ModeChip, PROMPT_INPUT_CONTAINER, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
@@ -26,7 +26,11 @@ export interface ComposerProps {
   onValueChange: (value: string) => void
   onSend: (text: string) => void
   onStop: () => void
+  onSteer?: (text: string) => boolean
+  steeringPending?: boolean
   onFocus: () => void
+  quietPreparation?: boolean
+  preparationPending?: boolean
   onEscape: () => void
   textareaRef: RefObject<HTMLTextAreaElement | null>
   streaming: boolean
@@ -50,8 +54,11 @@ export interface ComposerProps {
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
+  model?: ReactNode
   dialog: UploadAction | null
   onDialogChange: (action: UploadAction | null) => void
+  sendWhileAnswering?: boolean
+  sendHeld?: boolean
 }
 
 const placeholderFor = (
@@ -72,7 +79,11 @@ export const Composer = ({
   onValueChange,
   onSend,
   onStop,
+  onSteer,
+  steeringPending = false,
   onFocus,
+  quietPreparation = false,
+  preparationPending = false,
   onEscape,
   textareaRef,
   streaming,
@@ -96,8 +107,11 @@ export const Composer = ({
   dragActive,
   idlePlaceholder,
   call,
+  model,
   dialog,
   onDialogChange,
+  sendWhileAnswering = false,
+  sendHeld = false,
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
@@ -109,7 +123,7 @@ export const Composer = ({
   return (
     <div
       style={chatColumn}
-      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      className={`chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-4 ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()
@@ -119,13 +133,20 @@ export const Composer = ({
         if (event.key === 'Escape') onEscape()
       }}
     >
-      <AiBeam active={streaming} ready={!streaming && (focused || value.length > 0)} radius={26}>
+      <AiBeam
+        active={streaming || (quietPreparation && preparationPending && !locked)}
+        ready={
+          !(quietPreparation && preparationPending) && !streaming && (focused || value.length > 0)
+        }
+        quiet={quietPreparation && preparationPending && !streaming}
+        radius={26}
+      >
         <PromptInput
           sendIcon={next ? 'arrow-up' : undefined}
           value={value}
           onValueChange={onValueChange}
           onSend={(text) => {
-            if ((!text.trim() && attachments.count === 0) || paused || overCap) return
+            if ((!text.trim() && attachments.count === 0) || paused || overCap || sendHeld) return
             onSend(text)
             onValueChange('')
           }}
@@ -136,6 +157,7 @@ export const Composer = ({
           textareaRef={textareaRef}
           status={streaming ? 'streaming' : 'ready'}
           busy={busy}
+          allowSendWhileBusy={sendWhileAnswering}
           disabled={readOnly || paused}
           blurOnEscape
           canSubmitEmpty={attachments.count > 0}
@@ -147,14 +169,14 @@ export const Composer = ({
           mentionInsert={(item) => `${item.value} `}
           mentionsGroupHeading={mentionGroupHeading}
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
-          disableSubmit={overCap}
-          onPasteFiles={attachments.addFiles}
+          disableSubmit={overCap || sendHeld}
+          onPasteFiles={sendHeld ? undefined : attachments.addFiles}
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}
-                disabled={locked}
+                disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
                   if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
@@ -175,6 +197,7 @@ export const Composer = ({
                 ))}
             </div>
           }
+          suffix={model}
           attachments={
             attachments.count > 0 || hasContext ? (
               <div className="tw:flex tw:flex-col tw:gap-1">
@@ -189,6 +212,38 @@ export const Composer = ({
           autoFocus
         />
       </AiBeam>
+      {streaming && onSteer && !waitingOn && (
+        <Button
+          variant="invisible"
+          size="small"
+          disabled={steeringPending}
+          disabledReason={
+            readOnly
+              ? 'This conversation is read-only'
+              : paused
+                ? 'Resume the agent before updating its answer'
+                : attachments.count > 0 || hasContext
+                  ? 'Send attachments and selected context as a follow-up'
+                  : !value.trim()
+                    ? 'Write a change to the current answer first'
+                    : undefined
+          }
+          title={
+            steeringPending
+              ? 'Waiting for the agent to confirm the update'
+              : attachments.count > 0 || hasContext
+                ? 'Send attachments and selected context as a follow-up'
+                : !value.trim()
+                  ? 'Write a change to the current answer first'
+                  : 'Send this change to the current answer; Send queues a follow-up'
+          }
+          onClick={() => {
+            if (onSteer(value)) onValueChange('')
+          }}
+        >
+          Update current answer
+        </Button>
+      )}
       {hint && (
         <p aria-live="polite" className="tw:mt-1 tw:px-1 tw:text-xs tw:text-muted-foreground">
           {hint}

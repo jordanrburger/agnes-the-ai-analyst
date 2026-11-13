@@ -288,6 +288,13 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             pinned = True
             env_var = "GOOGLE_CLIENT_ID"
 
+        if key == "email.from_address":
+            sender_env = next((v for v in ("SMTP_FROM", "EMAIL_FROM_ADDRESS") if os.environ.get(v)), None)
+            if sender_env:
+                pinned = True
+                env_var = sender_env
+                raw_value = os.environ[sender_env]
+
         if pinned and env_var:
             locked = True
             lock_reason = _env_reason(env_var)

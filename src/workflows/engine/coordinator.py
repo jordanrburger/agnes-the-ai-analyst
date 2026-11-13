@@ -7,11 +7,16 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from src.repositories.workflow_engine_pg import CancelPending, settle_pending_in
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+from src.repositories.workflow_engine_pg import CancelPending, merge_step_decision_in, settle_pending_in
 from src.workflows import contracts as contract_registry
 from src.workflows.dsl import BINDING_KINDS
 from src.workflows.engine import status as S
-from src.workflows.engine.evaluate import Scope, output_problems, resolve
+from src.workflows.run_record import record_finished_run
+from src.workflows.engine.evaluate import EvaluationError, Scope, output_problems, resolve
+from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.executors import (
     ExecutorRegistry,
     StepBlocked,
@@ -24,7 +29,10 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    FEATURE_DISABLED,
+    RUN_TIME_LIMIT,
     SWITCH_OFF_ERROR,
+    WORKFLOW_PAUSED,
     ActivationInactive,
     NestingTooDeep,
     RunCancelled,
@@ -34,6 +42,9 @@ from src.workflows.fence import Fence, LeaseLost
 
 logger = logging.getLogger(__name__)
 
+RETRIED_BY_THE_SWEEP = (LeaseLost, OperationalError, InterfaceError, PoolTimeout, ConnectionError, TimeoutError)
+
+STOP_UNCONFIRMED = "job_stop_unconfirmed"
 OPEN_STATES = ("queued", "running", "waiting_for_approval", "blocked", "outcome_unknown")
 TERMINAL_STATES = ("rejected", "failed", "cancelled", "succeeded")
 RESUMABLE_STATES = ("queued", "blocked", "waiting_for_approval", "outcome_unknown")
@@ -271,9 +282,9 @@ class Coordinator:
     def switch_on(self) -> bool:
         if self._switch is not None:
             return self._switch()
-        from app.instance_config import get_agent_workflows_enabled
+        from app.instance_config import get_agent_workflows_works
 
-        return get_agent_workflows_enabled()
+        return get_agent_workflows_works()
 
     def budget_port(self, run: dict[str, Any]) -> RunBudget:
         return RunBudget(self.budgets, run["root_run_id"], run["id"], self.fence)
@@ -316,7 +327,11 @@ class Coordinator:
         if row["version_digest"] != row["definition_digest"]:
             return S.failed("the saved definition no longer matches the activation's digest")
         if row["paused_at"] is not None:
-            return S.blocked(f"the workflow is paused ({row['paused_reason']})", self.after(S.BLOCKED_RECHECK_SECONDS))
+            return S.blocked(
+                f"the workflow is paused ({row['paused_reason']})",
+                self.after(S.BLOCKED_RECHECK_SECONDS),
+                WORKFLOW_PAUSED,
+            )
         if (
             row["activation_state"] != "active"
             or row["activation_epoch"] != row["current_epoch"]
@@ -360,10 +375,25 @@ class Coordinator:
 
     def tick(self, root_run_id: str) -> TickResult:
         try:
-            return self.run_tick(root_run_id)
+            try:
+                return self.run_tick(root_run_id)
+            except (CancelPending, *RETRIED_BY_THE_SWEEP):
+                raise
+            except Exception as exc:
+                logger.exception("workflow run %s: the tick raised, the run is failed", root_run_id)
+                return self.fail_unprocessable(root_run_id, exc)
         except CancelPending:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
+
+    def fail_unprocessable(self, root_run_id: str, exc: Exception) -> TickResult:
+        run = self.engine.get_run(root_run_id)
+        if run is None:
+            return TickResult(True, None, "missing")
+        if run["state"] in TERMINAL_STATES:
+            return TickResult(True, None, run["state"])
+        reason = f"the engine could not process this run: {type(exc).__name__}: {str(exc)[:200]}"
+        return self.conclude(root_run_id, run, S.failed(reason))
 
     def run_tick(self, root_run_id: str) -> TickResult:
         run = self.engine.get_run(root_run_id)
@@ -381,6 +411,7 @@ class Coordinator:
                 OPEN_STATES,
                 "blocked",
                 error=SWITCH_OFF_ERROR,
+                error_code=FEATURE_DISABLED,
                 fence=self.fence,
             )
             return TickResult(False, self.after(S.SWITCH_OFF_RECHECK_SECONDS), "blocked")
@@ -408,14 +439,14 @@ class Coordinator:
             info.run = run
         exhausted = self.time_budget_problem(info)
         if exhausted:
-            return self.conclude(root_run_id, run, S.failed(exhausted))
+            return self.conclude(root_run_id, run, S.failed(exhausted, RUN_TIME_LIMIT))
         result = Walk(self, info).execute()
         return self.conclude(root_run_id, run, result)
 
     def time_budget_problem(self, info: RunInfo) -> str | None:
         minutes = (info.definition.get("budget") or {}).get("minutes")
-        started = info.run["started_at"]
-        if minutes and started and self.now() > started + timedelta(minutes=int(minutes)):
+        deadline = S.deadline_after(info.run["started_at"], minutes)
+        if deadline is not None and self.now() > deadline:
             return f"the run used its {minutes} minute budget"
         return None
 
@@ -452,6 +483,7 @@ class Coordinator:
             OPEN_STATES,
             target,
             error=result.reason if target in ("failed", "rejected", "blocked", "outcome_unknown") else None,
+            error_code=result.code if target in ("failed", "blocked") else None,
             clear_error=target in ("running", "waiting_for_approval"),
             fence=self.fence,
         )
@@ -461,9 +493,12 @@ class Coordinator:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
         if result.kind in ("failed", "rejected"):
-            self.stop_open_work(root_run_id, result.kind)
+            if self.stop_open_work(root_run_id, result.kind) and result.kind == "failed":
+                result = S.failed(result.reason, STOP_UNCONFIRMED)
             self.reconcile_agent_costs(root_run_id)
         applied = self.apply(root_run_id, root_run_id, result)
+        if applied and (result.kind in ("failed", "rejected") or result.finished):
+            record_finished_run(root_run_id)
         fresh = self.engine.get_run(root_run_id) or run
         if fresh["cancel_requested_at"] is not None and fresh["state"] not in TERMINAL_STATES:
             self.finalize_cancel(root_run_id)
@@ -476,7 +511,11 @@ class Coordinator:
             self.release_leftovers(root_run_id, confirmed=True)
             return TickResult(True, None, "succeeded" if applied or fresh["state"] == "succeeded" else fresh["state"])
         if result.kind == "unknown":
+            if applied:
+                self.count_failure(run["artifact_id"])
             return TickResult(True, None, "outcome_unknown")
+        if result.kind == "blocked" and applied and (run["state"], run.get("error_code")) != ("blocked", result.code):
+            self.count_failure(run["artifact_id"])
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
         return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
 
@@ -494,6 +533,12 @@ class Coordinator:
     def resolve_orphans(self, root_run_id: str) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
             write = attempt["effect"] == "write"
+            recovered = recovered_result(
+                self.registry.action_executor(str(attempt["contract_name"])), root_run_id, attempt
+            )
+            if recovered is not None:
+                self.record_recovered(attempt, recovered)
+                continue
             if attempt["state"] == "sent" and write:
                 outcome, why = "unknown", "the worker that held this attempt was lost while sending"
             elif attempt["state"] == "claimed" and write and attempt["retry"] == "once":
@@ -516,6 +561,27 @@ class Coordinator:
                 if release
                 else None,
             )
+
+    def record_recovered(self, attempt: dict[str, Any], recovered: Recovery) -> None:
+        accepted = recovered.outcome == "accepted"
+
+        def in_txn(conn: Any, receipt: dict[str, Any]) -> None:
+            settle_pending_in(conn, attempt["invocation_id"], accepted)
+            if recovered.code and attempt.get("step_run_id"):
+                merge_step_decision_in(
+                    conn,
+                    attempt["step_run_id"],
+                    {"last_error": recovered.why, "last_error_code": recovered.code, "permanent": True},
+                )
+
+        self.dispatcher.record_result(
+            attempt["id"],
+            recovered.outcome,
+            provider_ref=recovered.provider_ref,
+            error=None if accepted else recovered.why,
+            fence=self.fence,
+            in_txn=in_txn,
+        )
 
     def async_action_executor(self, body: dict[str, Any]) -> Any:
         name = body.get("call") or body.get("action")
@@ -574,14 +640,18 @@ class Coordinator:
         self.release_leftovers(root_run_id, confirmed=confirmed)
         return confirmed
 
-    def stop_open_work(self, root_run_id: str, reason: str) -> None:
+    def stop_open_work(self, root_run_id: str, reason: str) -> bool:
         self.cleanup(root_run_id)
+        any_unconfirmed = False
         for step in self.engine.open_step_runs(root_run_id):
+            unconfirmed = bool((step.get("decision") or {}).get("stop_unconfirmed"))
+            any_unconfirmed = any_unconfirmed or unconfirmed
             self.engine.finish_step(
                 root_run_id,
                 step["id"],
                 "failed",
-                {"cancelled": True, "error": f"the run {reason}"},
+                {"cancelled": True, "error": f"the run {reason}"}
+                | ({"stop_unconfirmed": True, "error_code": STOP_UNCONFIRMED} if unconfirmed else {}),
                 None,
                 fence=self.fence,
                 respect_cancel=False,
@@ -591,6 +661,7 @@ class Coordinator:
                 self.engine.set_run_state(
                     root_run_id, run["id"], OPEN_STATES, "failed", error=f"the root run {reason}", fence=self.fence
                 )
+        return any_unconfirmed
 
     def reconcile_agent_costs(self, root_run_id: str) -> None:
         try:
@@ -615,7 +686,8 @@ class Coordinator:
     def finalize_cancel(self, root_run_id: str) -> None:
         self.resolve_orphans(root_run_id)
         self.cleanup(root_run_id)
-        self.engine.finalize_cancel(root_run_id, fence=self.fence)
+        if root_run_id in self.engine.finalize_cancel(root_run_id, fence=self.fence):
+            record_finished_run(root_run_id)
 
     def cancel_open_step(self, step: dict[str, Any]) -> bool:
         try:
@@ -710,6 +782,10 @@ class Coordinator:
                 "the nested workflow is not active at its pinned digest", self.after(S.BLOCKED_RECHECK_SECONDS)
             )
         try:
+            resolved_input = resolve(body.get("input") or {}, scope)
+        except EvaluationError as exc:
+            return walk.fail_step(sr, str(exc))
+        try:
             child, _ = self.runs.create_child_run(
                 parent_run_id=walk.run["id"],
                 parent_invocation_key=walk.full_key(sr),
@@ -725,7 +801,6 @@ class Coordinator:
         except ActivationInactive as exc:
             return S.blocked(exc.message, self.after(S.BLOCKED_RECHECK_SECONDS))
         root = walk.root_id
-        resolved_input = resolve(body.get("input") or {}, scope)
         marker = self.engine.ensure_step(root, child["id"], INPUT_STEP, "", 0, 1, fence=self.fence)
         if marker["finished_at"] is None:
             self.engine.finish_step(
@@ -764,7 +839,12 @@ class Coordinator:
             walk.finish(
                 sr,
                 "failed",
-                {"child_run_id": child["id"], "error": result.reason, "rejected": result.kind == "rejected"},
+                {
+                    "child_run_id": child["id"],
+                    "error": result.reason,
+                    "error_code": result.code,
+                    "rejected": result.kind == "rejected",
+                },
             )
             return result
         return result

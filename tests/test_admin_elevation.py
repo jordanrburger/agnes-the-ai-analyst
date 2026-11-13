@@ -13,6 +13,7 @@ import pytest
 
 from app.auth import access, elevation
 from src.db import get_system_db
+from tests._page_refusal import page_bootstrap
 
 
 def _auth(token):
@@ -329,28 +330,23 @@ class TestRequestIsNoninteractive:
 # instead of going quiet.
 
 
-@pytest.mark.usefixtures("server_rail")
 def test_the_admin_flag_is_effective_authority_not_raw_membership(seeded_app):
     """A paused admin renders as a non-admin, and says so."""
     c = seeded_app["client"]
     admin = seeded_app["admin_token"]
     html = {"Accept": "text/html"}
 
-    body = c.get("/library", headers={**_auth(admin), **html}).text
-    assert 'href="/admin"' in body, "an elevated admin has the rail's Admin row"
-    assert "Admin paused" not in body
+    shown = page_bootstrap(c, "/library", headers={**_auth(admin), **html})
+    assert shown["user"]["is_admin"] is True
+    assert (shown["nav"]["user"]["admin"], shown["nav"]["user"]["admin_paused"]) == (True, False)
 
     c.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
     try:
-        body = c.get("/library", headers={**_auth(admin), **html}).text
-        # Not one link into the subtree that would 403 — asserted on the
-        # RENDERED page, so a chrome consumer that gates on raw membership
-        # somewhere else on this page fails here too.
-        assert 'href="/admin"' not in body
-        # …replaced by an honest one pointing at the switch, which is NOT
-        # admin-gated — so pausing is always reversible from the UI.
-        assert "Admin paused" in body
-        assert 'href="/settings/access#admin-mode"' in body
+        shown = page_bootstrap(c, "/library", headers={**_auth(admin), **html})
+        assert shown["user"]["is_admin"] is False
+        assert shown["flags"]["requires"]["admin"] is False
+        assert (shown["nav"]["user"]["admin"], shown["nav"]["user"]["admin_paused"]) == (False, True)
+        assert shown["nav"]["admin"] is None
     finally:
         c.cookies.delete(elevation.ELEVATION_COOKIE)
 
@@ -419,13 +415,10 @@ DIRECT_ADMIN_CHECKS = ("is_user_admin", "is_admin_bypass")
 DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/access.py": 4,
     "app/api/admin.py": 1,
-    "app/api/agent_instructions.py": 1,
-    "app/api/agent_panel.py": 1,
-    "app/api/agent_runtime.py": 4,
     "app/api/agent_templates.py": 2,
-    "app/api/agent_voice.py": 1,
-    "app/api/agents_admin.py": 10,
+    "app/api/agents_admin.py": 2,
     "app/api/artifacts_admin.py": 1,
+    "app/api/artifacts_handover.py": 1,
     "app/api/collections.py": 1,
     "app/api/data_apps.py": 5,
     "app/api/data_apps_git.py": 1,
@@ -470,6 +463,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "src/artifacts/watches.py": 1,
     "src/audience_classes.py": 1,
     "src/content_systems/resolve.py": 1,
+    "src/repositories/workflow_authority_pg.py": 1,
     "src/sharepoint_access/scope.py": 1,
     "src/voice/instructions.py": 1,
 }

@@ -22,7 +22,7 @@ INT_SETTINGS: dict[str, tuple[int, int, int]] = {
 }
 
 LOCKED_KEYS = ("endpoint", "bucket", "instance_slug", "project_id")
-EDITABLE_KEYS = ("enabled", "include_recent", *LOCKED_KEYS, *INT_SETTINGS)
+EDITABLE_KEYS = ("enabled", "include_recent", "include_product_events", *LOCKED_KEYS, *INT_SETTINGS)
 
 
 class EndpointRefused(ValueError):
@@ -53,6 +53,12 @@ def enabled() -> bool:
         return False
 
 
+def include_product_events() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("ops_export_product_events"))
+
+
 def settings() -> dict[str, Any]:
     from app.instance_config import coerce_flag_value, get_value
 
@@ -63,18 +69,23 @@ def settings() -> dict[str, Any]:
         "instance_slug": _text("instance_slug").lower(),
         "project_id": _text("project_id"),
         "include_recent": coerce_flag_value(get_value(SECTION, "include_recent", default=None), True),
+        "include_product_events": include_product_events(),
     }
     for key, (default, low, high) in INT_SETTINGS.items():
         out[key] = _bounded(get_value(SECTION, key, default=default), default, low, high)
     return out
 
 
-def explicit_enabled() -> bool | None:
+def explicit_flag(key: str, section: str = SECTION) -> bool | None:
     from app.instance_config import coerce_flag_value, get_value, reset_cache
 
     reset_cache()
-    raw = get_value(SECTION, "enabled", default=None)
+    raw = get_value(section, key, default=None)
     return None if raw is None else coerce_flag_value(raw, False)
+
+
+def explicit_enabled(section: str = SECTION) -> bool | None:
+    return explicit_flag("enabled", section)
 
 
 def storage_hosts(endpoint: str) -> tuple[str, str]:

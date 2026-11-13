@@ -4,6 +4,8 @@ stub this wrapper, so its real filelock behavior was otherwise unpinned."""
 
 from pathlib import Path
 
+import pytest
+
 from cli.lib.push_lock import acquire_path_or_skip
 
 
@@ -44,3 +46,13 @@ def test_mkdir_failure_yields_none(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "mkdir", _boom)
     with acquire_path_or_skip(tmp_path / "x" / "update.lock") as lock:
         assert lock is None
+
+
+def test_an_error_inside_the_lock_propagates_and_releases_it(tmp_path):
+    lock_file = tmp_path / "push.lock"
+    with pytest.raises(OSError, match="config unreadable"):
+        with acquire_path_or_skip(lock_file) as lock:
+            assert lock is not None
+            raise OSError("config unreadable")
+    with acquire_path_or_skip(lock_file) as again:
+        assert again is not None

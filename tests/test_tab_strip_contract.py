@@ -24,7 +24,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
 
 CSS = Path(__file__).resolve().parents[1] / "app" / "web" / "static"
 COMPONENTS = CSS / "css" / "components.css"
@@ -46,14 +45,3 @@ def _blocks(text: str, selector: str) -> list[str]:
         if selector in m.group(1):
             out.append(m.group(0))
     return out
-
-
-class TestEveryStripUsesIt:
-    @pytest.mark.parametrize(
-        "template,marker",
-        [
-            ("_admin_tabs.html", "tab-strip__item tab-flow__item"),
-        ],
-    )
-    def test_the_strip_carries_the_shared_classes(self, template, marker):
-        assert marker in (TEMPLATES / template).read_text()

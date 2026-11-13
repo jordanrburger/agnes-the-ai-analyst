@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_admin_server_config_unset_and_locks.py",
+  "exception": "bug"
+}

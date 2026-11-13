@@ -1,6 +1,5 @@
 """Tests for #12 — personal access tokens (PAT)."""
 
-import os
 import tempfile
 import pytest
 
@@ -80,7 +79,6 @@ def test_access_token_repo_create_and_lookup(fresh_db):
 
 def test_access_token_repo_mark_used(fresh_db):
     import hashlib, uuid
-    from datetime import datetime, timezone
     from src.db import get_system_db, close_system_db
     from src.repositories.access_tokens import AccessTokenRepository
 

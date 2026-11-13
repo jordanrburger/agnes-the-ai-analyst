@@ -5,6 +5,9 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.super_admin import require_super_admin
+from app.chat.llm_gateway import KEY_SECRET as CHAT_GATEWAY_KEY_SECRET
+from app.chat.llm_gateway import PROVIDER as CHAT_GATEWAY_PROVIDER
+from app.chat.llm_gateway import gateway_enabled
 from app.secrets_vault import VaultKeyInvalidError, VaultKeyNotConfiguredError
 from connectors.llm.providers import PROVIDER_NAME, provider_key_secret
 from connectors.llm.routing import routing_enabled
@@ -14,6 +17,7 @@ from src.repositories import system_secrets_repo
 router = APIRouter(prefix="/api/admin/ai", tags=["admin"])
 
 AI_KEY_SECRET = "ai/api_key"
+CHAT_GATEWAY = "chat.llm.gateway"
 
 
 class AiKeyBody(BaseModel):
@@ -138,4 +142,68 @@ def remove_provider_key(name: str, admin: dict = Depends(require_super_admin)) -
         action="ai.key.update",
         resource="ai",
         params={"provider": name, "removed": ["api_key"]},
+    )
+
+
+class ChatGatewayKeyStatus(BaseModel):
+    """Whether chat's LLM gateway has its key saved, and whether `chat.llm.provider` is `gateway`. Never the key
+    itself."""
+
+    set: bool
+    configured: bool
+
+
+def _chat_gateway_switch_on() -> None:
+    if not gateway_enabled():
+        raise HTTPException(status_code=404, detail={"code": "chat_llm_gateway_disabled", "message": "Not found"})
+
+
+def _chat_gateway_configured() -> bool:
+    from app.instance_config import get_value
+
+    llm = get_value("chat", "llm", default={})
+    return isinstance(llm, dict) and str(llm.get("provider") or "").strip().lower() == CHAT_GATEWAY_PROVIDER
+
+
+@router.get("/chat-gateway/key", response_model=ChatGatewayKeyStatus)
+def chat_gateway_key_status(admin: dict = Depends(require_admin)) -> ChatGatewayKeyStatus:
+    """Whether chat's LLM gateway (`chat.llm.provider: gateway`) has its key saved, and whether the configuration
+    uses the gateway. Only while the chat_llm_gateway switch is on."""
+    _chat_gateway_switch_on()
+    present = system_secrets_repo().has(CHAT_GATEWAY_KEY_SECRET)
+    log_safe(user_id=admin.get("id"), action="ai.key.read", resource=CHAT_GATEWAY)
+    return ChatGatewayKeyStatus(set=present, configured=_chat_gateway_configured())
+
+
+@router.put("/chat-gateway/key", status_code=204)
+def set_chat_gateway_key(body: AiKeyBody, admin: dict = Depends(require_super_admin)) -> None:
+    """Store the key chat sends to its LLM gateway. Chat uses it on its next call, and no other AI provider ever
+    does. Only while the chat_llm_gateway switch is on."""
+    _chat_gateway_switch_on()
+    value = body.value.strip()
+    if not value:
+        raise HTTPException(status_code=422, detail="no key provided")
+    try:
+        system_secrets_repo().upsert(CHAT_GATEWAY_KEY_SECRET, value)
+    except (VaultKeyInvalidError, VaultKeyNotConfiguredError) as exc:
+        raise _vault_unavailable(exc) from exc
+    log_safe(
+        user_id=admin.get("id"),
+        action="ai.key.update",
+        resource=CHAT_GATEWAY,
+        params={"changed": ["api_key"]},
+    )
+
+
+@router.delete("/chat-gateway/key", status_code=204)
+def remove_chat_gateway_key(admin: dict = Depends(require_super_admin)) -> None:
+    """Remove the chat gateway's key. Chat on the gateway fails until a key is set again; it never falls back to
+    another key. Only while the chat_llm_gateway switch is on."""
+    _chat_gateway_switch_on()
+    system_secrets_repo().delete(CHAT_GATEWAY_KEY_SECRET)
+    log_safe(
+        user_id=admin.get("id"),
+        action="ai.key.update",
+        resource=CHAT_GATEWAY,
+        params={"removed": ["api_key"]},
     )

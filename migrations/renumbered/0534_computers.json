@@ -1,0 +1,10 @@
+{
+  "apply": [
+    "0534_google_chat",
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage",
+    "0537_workflow_job_links",
+    "0538_claims_document_status"
+  ],
+  "stamp": "0539_computers"
+}

@@ -141,7 +141,7 @@ From a terminal, `agnes collections reindex-folder <collection> <folder or link>
 
 ## Files and the knowledge graph
 
-Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+Files in a collection each have their own page: open the collection in the [Library](/library), open its folders the way you would on your computer, and click the file. The page shows the file itself: a document as text, a CSV as a table and a PDF in the viewer. To get the original file back, exactly as it was uploaded, choose **Download** in the file's **⋯** menu in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. A file that came in from a connected source such as SharePoint is stored as the Markdown copy Agnes works with, so its button reads **Download Markdown copy**, and next to it **Open in source** opens the original where it lives, in a new tab. The same link sits at the bottom of a file's citation panel in the chat, and the agent gives it when you ask for the file. A file synced before this link was kept gets it the next time the connection lists every folder again (a resync, which an admin starts from [Data sources](/admin/data-sources)) or when its content changes. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
 
 - the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
 - the relationships the file states, such as which client an engagement is for
@@ -157,6 +157,19 @@ The section shows only what you are allowed to see. If a file was shared with yo
 
 Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
 
+### Browsing entities by type
+
+When you ask for a type of Entity without a name or attribute filter, graph search
+returns a bounded page of the Entities you can read. Hidden Entities do not use
+up places on that page. A truncated result means more readable Entities exist;
+it does not reveal how many hidden Entities exist.
+
+### Entities shared by multiple documents
+
+When Documents are processed at the same time, repeated writes of the same Entity
+identifier reuse one Entity. Opposite-direction Relationships can be ingested
+concurrently. Different spellings may still need a reviewed merge.
+
 ### Exact numbers from the knowledge graph
 
 If an admin has turned on **Exact answers from the graph**, your agent and `agnes graph aggregate` can give an exact count, sum, average, median, minimum or maximum over one type of thing or one type of relationship. For example, how many clients use a tool, or the median price of projects above a size:
@@ -168,6 +181,8 @@ agnes graph aggregate avg --type client --attribute spend --divided-by revenue -
 ```
 
 The number covers only what you can read, so someone with more access can get a different one. It's never the company's total unless you can read everything.
+
+It also covers only what the graph holds. Extraction can miss a fact in a document, and it can record one company or person under two ids, which then count twice. So the number is exact for the graph, not proof of the true total; check a number that surprises you against the documents.
 
 It takes one value per thing per period. A value stated in two documents counts once. These are left out and counted next to the number, never guessed at:
 
@@ -184,6 +199,13 @@ agnes graph aggregate count --edge-type in_industry --dst <industry-id> --of src
 
 `--via` names the second relationship and the end of the first one it starts from, and `far.` in a filter or group-by reads the thing at the other end. A thing counts once if any of its second relationships passes. **No second hop** counts things with no second relationship you can read. When you group by the far end, one thing can sit in several groups, so the groups can add up to more than the number. `--row-attribute` shows a value on each row, such as a reason, without changing the number.
 
+If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
+
+- In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, and each piece of evidence you can read carries its document's status.
+- An exact answer leaves provisional values out and counts them next to the number as **provisional**. Add `--include-provisional` to count them; the answer then says so, and marks each provisional row.
+
+The status comes from the source when it reports one for the file. Otherwise it comes from the document itself: the status the graph read off it, a `Status:` line near the top, a status word in its first heading such as "(draft)", or one in its file name. A sentence in the body that mentions a draft doesn't count. A draft that says so nowhere in those places still goes unmarked. An admin sets which statuses count as provisional, and can turn off a place that marks final documents by mistake, such as file names on an instance with a `proposal-template` folder; each extraction pass reports how many documents each place marked.
+
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
 ### The knowledge map
@@ -196,7 +218,7 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 

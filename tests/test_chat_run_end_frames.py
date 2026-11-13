@@ -168,7 +168,8 @@ def test_the_recorder_ignores_frames_it_cannot_order(monkeypatch):
     assert agent_run_chat.record_turn_end_frame("s", None, {"type": "run_end", "turn_id": "t", "seq": 0}) is None
 
 
-def test_the_recorder_passes_the_final_count_and_a_validated_detail(monkeypatch):
+@pytest.mark.parametrize("engine", ["claude-code", "copilot"])
+def test_the_recorder_passes_the_final_count_and_a_validated_detail(monkeypatch, engine):
     from app.chat import agent_run_chat
 
     seen: dict = {}
@@ -182,17 +183,28 @@ def test_the_recorder_passes_the_final_count_and_a_validated_detail(monkeypatch)
     monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: _Repo())
     frame = {
         "type": "run_end",
-        "engine": "claude-code",
+        "engine": engine,
         "turn_id": "t1",
         "seq": 3,
-        "compactions": 0,
-        "facts": {"stop_reason": "end_turn", "errors": ["private text"], "terminal_observed": True},
+        "compactions": 1,
+        "facts": {
+            "stop_reason": "end_turn",
+            "errors": ["private text"],
+            "terminal_observed": True,
+            "compactions_complete": True,
+            "background_tasks_pending": 0,
+            "copilot_diagnostics": {"maintenance_failures": 1, "maintenance_attempt_id": "private-id"},
+        },
     }
     assert agent_run_chat.record_turn_end_frame("sess", "run-1", frame) == "written"
-    assert seen["compactions"] == 0
+    assert seen["compactions"] == 1
     assert seen["session_id"] == "sess" and seen["run_id"] == "run-1" and seen["turn_id"] == "t1"
     assert seen["end_detail"]["final"] is True
     assert seen["end_detail"]["seq"] == 3
+    assert seen["end_detail"]["compactions_complete"] is True
+    assert seen["end_detail"]["background_tasks_pending"] == 0
+    if engine == "copilot":
+        assert seen["end_detail"]["copilot_diagnostics"] == {"maintenance_failures": 1}
     assert "private" not in str(seen["end_detail"])
 
 

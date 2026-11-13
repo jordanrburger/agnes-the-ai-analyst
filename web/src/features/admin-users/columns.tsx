@@ -1,13 +1,16 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Avatar, Badge, Switch } from '@keboola/design'
+import { Badge, Switch } from '@keboola/design'
+import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   StatusMark,
   Timestamp,
+  TitleCell,
   type Column,
   type OverflowMenuItem,
   type RowAction,
 } from '../../patterns'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
+import { serviceAccountHref } from '../admin-service-account/api'
 import { ageInDays } from './format'
 import type { AdminUser, GroupBrief, ServiceAccount } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -28,7 +31,7 @@ function Person({ user }: { user: AdminUser }) {
   return (
     <AppLink className="tw:flex tw:items-center tw:gap-2" href={`/admin/users/${user.id}`}>
       <span aria-hidden="true">
-        <Avatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
+        <PersonAvatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
       </span>
       <span className="tw:flex tw:flex-col">
         <strong>{named ? user.name : user.email}</strong>
@@ -159,16 +162,27 @@ export function userRowClass(user: AdminUser): string | undefined {
 export interface ServiceAccountColumnContext {
   writing: readonly string[]
   audiences: Record<string, string[]>
+  linked: boolean
   onToggle: (account: ServiceAccount, active: boolean) => void
 }
 
 export function serviceAccountColumns({
   writing,
   audiences,
+  linked,
   onToggle,
 }: ServiceAccountColumnContext): Column<ServiceAccount>[] {
   return [
-    { id: 'name', header: 'Name', cell: (account) => account.name || account.email },
+    {
+      id: 'name',
+      header: 'Name',
+      cell: (account) =>
+        linked ? (
+          <TitleCell href={serviceAccountHref(account.id)} title={account.name || account.email} />
+        ) : (
+          account.name || account.email
+        ),
+    },
     { id: 'email', header: 'Email', cell: (account) => account.email },
     { id: 'tokens', header: 'Tokens', cell: (account) => account.token_count ?? 0 },
     {

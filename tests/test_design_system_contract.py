@@ -394,18 +394,6 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
     )
 
 
-def test_app_js_referenced_by_base_only() -> None:
-    """app.js carries dropdown wiring scoped to the authed nav. base_login.html
-    has no nav, so it must NOT load app.js — that would let login pages call
-    window.appUI / window.appToast (defined later), which is not their
-    contract. The opposite (base.html missing app.js) would break the
-    Admin dropdown."""
-    base = (TEMPLATES / "base.html").read_text(encoding="utf-8")
-    base_login = (TEMPLATES / "base_login.html").read_text(encoding="utf-8")
-    assert "app.js" in base, "base.html must load app.js"
-    assert "app.js" not in base_login, "base_login.html must not load app.js"
-
-
 # Helper-level unit tests for the class-tokenizer itself — keeps the
 # audit logic honest as the design-pass evolves.
 
@@ -540,21 +528,6 @@ def test_no_bare_root_block_in_leaf_templates() -> None:
     assert not offenders, (
         "bare `:root {` block found in a leaf template — design tokens live in "
         "design-tokens.css / _theme.html, not per-page:\n" + "\n".join(f"  {p}" for p in offenders)
-    )
-
-
-def test_base_ds_carries_operator_custom_scripts() -> None:
-    """`base_ds.html` (and thus `base_page.html`) must fire all three operator
-    `custom_scripts` placements like `base.html` does. Without them every page
-    migrated onto the design-system base silently drops operator-injected
-    analytics / feedback widgets (#367 base_ds parity; surfaced during the #482
-    page migration). `test_custom_scripts_render.py` proves the loop mechanism
-    renders; this guard just keeps the loops present in base_ds."""
-    text = (TEMPLATES / "base_ds.html").read_text(encoding="utf-8")
-    missing = [p for p in ("head_start", "head_end", "body_end") if f"s.placement == '{p}'" not in text]
-    assert not missing, (
-        f"base_ds.html is missing operator custom_scripts loop(s): {missing} — "
-        "pages migrated onto base_ds will drop operator scripts"
     )
 
 

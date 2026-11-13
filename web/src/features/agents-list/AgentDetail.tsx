@@ -3,6 +3,8 @@ import { ChevronLeftIcon, MessageSquarePlus } from '@keboola/design/icons'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from '../../patterns/toast'
+import { RunsOn } from '../computers/ComputerTab'
+import { useAgentComputer } from '../computers/api'
 import {
   AppLink,
   ActivityList,
@@ -957,10 +959,10 @@ export function AgentDetail({
       ? [
           {
             id: 'chats',
-            tone: runStatus(chatLast.status, chatLast.report_kind).tone,
+            tone: runStatus(chatLast.status, chatLast.report_kind, chatLast.end_reason).tone,
             title: 'From chats',
             context: 'Runs people started in a chat',
-            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind)}</b>,
+            outcome: <b>{runLabel(chatLast.status, chatLast.report_kind, chatLast.end_reason)}</b>,
             outcomeDetail: chatLast.started_at ? relativeAgo(chatLast.started_at) : undefined,
             open: openSchedules.has('chats'),
             onToggle: () => toggleSchedule('chats'),
@@ -996,7 +998,7 @@ export function AgentDetail({
           titleOf={(r) =>
             r.status === 'needs_input'
               ? `Asked ${ownerFirst} something`
-              : runLabel(r.status, r.report_kind)
+              : runLabel(r.status, r.report_kind, r.end_reason)
           }
           onOpen={openRunIn}
           onAll={() => setDrawer({ mode: 'history', filter: {} })}
@@ -1067,6 +1069,7 @@ export function AgentDetail({
   )
   const healthy = status.tone === 'ready' || status.tone === 'draft'
   const live = !draft && !paused
+  const computer = useAgentComputer(agent.id)
 
   const sectionHead = (
     label: string,
@@ -1238,6 +1241,7 @@ export function AgentDetail({
             {draft && recipient ? (
               <Muted>{ownerFirst} is still building it, so answers may change.</Muted>
             ) : null}
+            {computer && !recipient ? <RunsOn computer={computer} /> : null}
           </div>
           {note ? (
             <div className="agent-detail__note">

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,12 +44,9 @@ def _make_duckdb_repo(tmp_path):
     # the session timezone is pinned to UTC — keeps `tests/db_pg/`'s
     # `test_no_bare_duckdb_connect_in_production_code` regression guard
     # green on new files.
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.jobs import JobsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return JobsRepository(conn), conn
 
 
@@ -263,6 +261,25 @@ def test_enqueue_require_sql_false_wins_over_a_live_dedup_match_on_both_backends
     matches = repo.list_by_idempotency_prefix("guard-vs-dedup-key")
     assert len(matches) == 1
     assert matches[0]["id"] == first["id"]
+
+
+def test_enqueue_retries_when_the_guard_flips_true_between_insert_and_recheck(pg_engine_at_head, monkeypatch):
+    """Replays the 2026-10-30 production AssertionError: a keyless enqueue
+    whose ``require_sql`` guard was false for the INSERT and true by the
+    recheck (a worker claimed the queued projection in between). The guard
+    now allows the job, so the insert is retried instead of asserting on a
+    missing idempotency key."""
+    import sqlalchemy as sa
+
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("CREATE SEQUENCE guard_flip_seq"))
+
+    row = repo.enqueue("client-session-projection", {"session_id": "s1"}, require_sql="nextval('guard_flip_seq') > 1")
+
+    assert row is not None
+    assert row["deduped"] is False
+    assert [j["id"] for j in repo.list(kind="client-session-projection")] == [row["id"]]
 
 
 def test_list_filters_by_status(repo):
@@ -573,6 +590,47 @@ def test_complete_marks_done_for_owner(repo):
     assert row["status"] == "done"
     assert row["finished_at"] is not None
     assert row["lease_expires_at"] is None
+
+
+def _finished_job(repo, kind: str, *, failed: bool = False) -> str:
+    repo.enqueue(kind, {})
+    claimed = repo.claim_next(kinds=[kind], worker_id="w1")
+    if failed:
+        repo.fail(claimed["id"], "w1", claimed["lease_token"], "boom")
+    else:
+        repo.complete(claimed["id"], "w1", claimed["lease_token"])
+    return claimed["id"]
+
+
+def test_prune_finished_deletes_only_finished_jobs_older_than_the_cutoff_in_batches(repo, monkeypatch):
+    _stepping_clock(monkeypatch, repo)
+    old_done = _finished_job(repo, "old_done")
+    old_failed = _finished_job(repo, "old_failed", failed=True)
+    record = _finished_job(repo, "record_kind")
+    queued = repo.enqueue("waiting", {})["id"]
+    running = repo.enqueue("busy", {})["id"]
+    started_at = repo.claim_next(kinds=["busy"], worker_id="w1")["started_at"]
+    cutoff = started_at if started_at.tzinfo else started_at.replace(tzinfo=timezone.utc)
+    young = _finished_job(repo, "young_done")
+
+    pruned = [repo.prune_finished(before=cutoff, limit=1, keep_kinds=["record_kind"]) for _ in range(3)]
+    assert pruned == [1, 1, 0]
+    jobs = (old_done, old_failed, record, queued, running, young)
+    assert {job_id for job_id in jobs if repo.get(job_id) is not None} == {record, queued, running, young}
+
+
+def test_a_deduped_enqueue_raises_a_queued_jobs_priority_but_never_lowers_it(repo):
+    queued = repo.enqueue("ranked", {}, idempotency_key="ranked:1")
+    repo.enqueue("busy_ranked", {}, idempotency_key="ranked:2")
+    running = repo.claim_next(kinds=["busy_ranked"], worker_id="w1")
+
+    raised = repo.enqueue("ranked", {}, priority=10, idempotency_key="ranked:1")
+    repo.enqueue("ranked", {}, priority=5, idempotency_key="ranked:1")
+    repo.enqueue("busy_ranked", {}, priority=10, idempotency_key="ranked:2")
+
+    assert raised["id"] == queued["id"] and raised["deduped"] is True and raised["priority"] == 10
+    assert repo.get(queued["id"])["priority"] == 10
+    assert repo.get(running["id"])["priority"] == 0
 
 
 def test_complete_is_noop_for_wrong_token(repo):

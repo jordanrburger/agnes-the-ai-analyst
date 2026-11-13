@@ -88,6 +88,11 @@ if [ -f /opt/agnes/runtime-control/chat-runtime-host.json ]; then
     exec systemctl start agnes-chat-runtime-boot.service
 fi
 
+exec 9>/var/lock/agnes-auto-upgrade.lock
+if ! flock -w 1800 9; then
+    echo "WARN: an auto-upgrade tick still holds /var/lock/agnes-auto-upgrade.lock after 30 minutes; booting without waiting for it"
+fi
+
 # --- 0a. VM-derived sizing: container memory ceilings + Postgres tuning ---
 # Terraform's app_mem_limit / scheduler_mem_limit / extraction_worker_mem_limit
 # accept "auto" (the default) to defer sizing to the box this script actually
@@ -184,8 +189,9 @@ agnes_pg_max_parallel_workers_per_gather() {
 }
 
 agnes_pg_shm_size_mb() {
-    local ram_mb="$1"
-    agnes_clamp $(( ram_mb * 2 / 100 )) 256 999999
+    local ram_mb="$1" maintenance_mb
+    maintenance_mb=$(agnes_pg_maintenance_work_mem_mb "$ram_mb")
+    agnes_clamp $(( maintenance_mb + ram_mb * 2 / 100 )) 256 999999
 }
 
 # Per-replica Postgres connection budget for the `extraction-worker` service
@@ -912,6 +918,7 @@ else
     # sidecar, and the app's own gate refuses the ChatManager with the fix in
     # the log line rather than serving sessions that silently cannot egress.
     agnes_chat_egress_allowlist_active() { false; }
+    agnes_chat_docker_network() { echo agnes-apps; }
     echo "WARNING: $APP_DIR/scripts/ops/agnes-compose-file.sh missing from this image (AGNES_TAG predates the shared resolver?) — Cloud Logging overlay disabled" >&2
 fi
 
@@ -1257,24 +1264,28 @@ fi
 # Only when a base is configured: `*.` with an empty value is a site address
 # Caddy refuses to parse, taking the PRIMARY site down with it — the same way
 # an empty DOMAIN_ALIAS once did.
-#
-# The global options block must be FIRST in a Caddyfile, so it is prepended,
-# not appended. Guarded on its own marker because this script runs on EVERY
-# boot and a second copy is a file Caddy cannot parse. (The boot-time image
-# extract normally restores a pristine Caddyfile first; the guard covers the
-# paths that do not.)
-if [ -n "$APPS_SUBDOMAIN_BASE" ] && [ -f "$APP_DIR/Caddyfile" ]; then
-    if [ ! -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
-        echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
-    elif grep -q on_demand_tls "$APP_DIR/Caddyfile"; then
-        :  # already wired this boot — idempotent
-    else
-        {
-            printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n'
-            cat "$APP_DIR/Caddyfile"
+if [ -f "$APP_DIR/Caddyfile" ] && [ "$(head -n 1 "$APP_DIR/Caddyfile")" != "{" ]; then
+    APPS_WIRED=""
+    if [ -n "$APPS_SUBDOMAIN_BASE" ]; then
+        if [ -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
+            APPS_WIRED=1
+        else
+            echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
+        fi
+    fi
+    {
+        printf '{\n\tlog default {\n\t\toutput stderr\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>headers>Cf-Access-Jwt-Assertion replace REDACTED\n\t\t}\n\t}\n'
+        if [ -n "$APPS_WIRED" ]; then
+            printf '\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n'
+        fi
+        printf '}\n\n'
+        cat "$APP_DIR/Caddyfile"
+        if [ -n "$APPS_WIRED" ]; then
             printf '\n'
             cat "$APP_DIR/Caddyfile.apps-subdomain"
-        } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+        fi
+    } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+    if [ -n "$APPS_WIRED" ]; then
         echo "INFO: data-app subdomains wired for *.$APPS_SUBDOMAIN_BASE (per-app certs via on-demand TLS)"
     fi
 fi
@@ -1489,6 +1500,22 @@ fi
 # below.
 if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
+fi
+
+%{ if caddy_mem_limit != "" ~}
+printf 'services:\n  caddy:\n    mem_limit: %s\n' "${caddy_mem_limit}" > "$APP_DIR/docker-compose.caddy-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.caddy-memory.yml"
+%{ endif ~}
+%{ if postgres_mem_limit != "" ~}
+printf 'services:\n  postgres:\n    mem_limit: %s\n' "${postgres_mem_limit}" > "$APP_DIR/docker-compose.postgres-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.postgres-memory.yml"
+%{ endif ~}
+if command -v agnes_memory_limit_overlays >/dev/null 2>&1; then
+    COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE$(agnes_memory_limit_overlays "$APP_DIR" "$PERSISTED_BACKEND")"
+elif [ -f "$APP_DIR/docker-compose.caddy-memory.yml" ] || [ -f "$APP_DIR/docker-compose.postgres-memory.yml" ]; then
+    echo "WARNING: this image's compose-file resolver predates the memory-limit overlays — postgres_mem_limit / caddy_mem_limit are not applied; move the VM to an image that ships agnes_memory_limit_overlays" >&2
 fi
 
 %{ if dispatcher_enabled ~}
@@ -2545,6 +2572,11 @@ fi
     || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
 # --- kai-sandbox-metadata-hardening end ---
 %{ endif ~}
+CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$DATA_MNT/state")" || CHAT_SANDBOX_NETWORK=agnes-apps
+for sandbox_network in agnes-apps $([ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || printf '%s' "$CHAT_SANDBOX_NETWORK"); do
+    "$APP_DIR/scripts/ops/agnes-metadata-harden.sh" "$sandbox_network" "chat sandbox" \
+        || echo "WARN: chat-sandbox metadata hardening helper failed for $sandbox_network; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
+done
 %{ if kai_agent_enabled ~}
 # Now the engine, tolerantly: the base stack (incl. Caddy/TLS) is up, and the
 # sections below (auto-upgrade cron, watchdog) must install regardless of the

@@ -1,7 +1,18 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { PINS_KEY, type HomePin, type homeDashboardApi } from './api'
+import { PINS_KEY, type HomePin, type TileCandidate, type homeDashboardApi } from './api'
 
 type Client = ReturnType<typeof homeDashboardApi>
+
+export const candidateKey = (c: { artifact_id: string; query_name: string }) =>
+  `${c.artifact_id}:${c.query_name}`
+
+export const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = true) => ({
+  queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
+  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
+  enabled,
+  staleTime: 60_000,
+  retry: false,
+})
 
 export const usageTileKey = (key: string) => ['home-dashboard', 'usage', key]
 
@@ -35,12 +46,17 @@ export function tileQuery(client: Client, pin: HomePin) {
   }
 }
 
-export function useLivePins(client: Client): { pins: HomePin[]; settled: boolean } {
+export function useLivePins(client: Client): {
+  pins: HomePin[]
+  listed: boolean
+  settled: boolean
+} {
   const list = useQuery({ queryKey: PINS_KEY, queryFn: client.pins, retryOnMount: false })
   const pins = list.data?.pins ?? []
   const tiles = useQueries({ queries: pins.map((pin) => tileQuery(client, pin)) })
   return {
     pins: pins.map((pin, i) => ({ ...pin, last_value: tiles[i]?.data ?? pin.last_value })),
+    listed: !list.isPending,
     settled: !list.isPending && tiles.every((tile, i) => !pins[i]?.available || !tile.isPending),
   }
 }

@@ -2,13 +2,16 @@ import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { handoffsApi } from '../agent-handoffs/api'
 import type { UploadRow } from './attachments'
+import type { BadAnswerReason } from './badAnswer'
 import type { Citation, CitationOutcome } from './citation'
 import type { CreatedSession, HistoryMessage } from './model'
 import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
 
 export type SessionRow = components['schemas']['ChatSessionRow']
+export type ModelChoices = components['schemas']['ChatModelChoices']
 export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
 export type ThreadView = components['schemas']['ThreadOut']
@@ -49,6 +52,7 @@ const PickerAgentSchema = z.object({
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
   voice_enabled: z.boolean().nullish(),
+  model: z.string().nullish(),
   owner_name: z.string().nullish(),
   ownership: OwnershipSchema,
   card: z.object({ ownership: OwnershipSchema }).nullish(),
@@ -73,6 +77,7 @@ export const errorCode = (error: unknown): string => {
   if (isRecord(detail)) {
     if (typeof detail.kind === 'string') return detail.kind
     if (typeof detail.code === 'string') return detail.code
+    if (typeof detail.error === 'string') return detail.error
   }
   if (typeof body.error === 'string') return body.error
   return typeof detail === 'string' && !/\s/.test(detail) ? detail : ''
@@ -107,6 +112,7 @@ export const readsNewestFirst = (row: SessionRow | undefined) =>
 export const chatApi = (api: ApiClient) => {
   const path = (chatId: string) => ({ chat_id: chatId })
   return {
+    handoffs: handoffsApi(api),
     messages: async (chatId: string, newestFirst = false): Promise<HistoryPage> =>
       pageOf(
         await call(
@@ -279,11 +285,29 @@ export const chatApi = (api: ApiClient) => {
       turnId: string,
       verdict: 'up' | 'down',
       comment?: string,
+      reasons: readonly BadAnswerReason[] = [],
     ): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/feedback', {
           params: { path: path(chatId) },
-          body: { turn_id: turnId, verdict, ...(comment ? { comment } : {}) },
+          body: {
+            turn_id: turnId,
+            verdict,
+            ...(comment ? { comment } : {}),
+            ...(reasons.length > 0 ? { reasons: [...reasons] } : {}),
+          },
+        }),
+      )
+    },
+    reportWrongAnswer: async (question: string, comment: string): Promise<void> => {
+      await call(api.POST('/api/semantic-feedback', { body: { question, comment } }))
+    },
+    models: (): Promise<ModelChoices> => call(api.GET('/api/chat/models')),
+    setModel: async (chatId: string, model: string | null): Promise<void> => {
+      await call(
+        api.PUT('/api/chat/sessions/{chat_id}/model', {
+          params: { path: path(chatId) },
+          body: { model },
         }),
       )
     },
@@ -377,6 +401,12 @@ export const chatApi = (api: ApiClient) => {
             path: { agent_ref: agentRef },
             query: sessionId ? { session_id: sessionId } : undefined,
           },
+        }),
+      ),
+    runCard: (agentRef: string, runId: string) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/runs/{run_id}', {
+          params: { path: { agent_ref: agentRef, run_id: runId } },
         }),
       ),
     agentConversations: (agentRef: string) =>
@@ -474,8 +504,11 @@ export const chatApi = (api: ApiClient) => {
       const parsed = AgentToolsSchema.safeParse(body)
       return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
-    journeys: async (samples: JourneySample[]): Promise<number> => {
-      const { response } = await api.POST('/api/telemetry/web-journeys', { body: { samples } })
+    journeys: async (samples: JourneySample[], keepalive = false): Promise<number> => {
+      const { response } = await api.POST('/api/telemetry/web-journeys', {
+        body: { samples },
+        ...(keepalive ? { keepalive: true } : {}),
+      })
       return response.status
     },
   }

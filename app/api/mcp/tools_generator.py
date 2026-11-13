@@ -29,7 +29,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import validate_mcp_param_headers
-from mcp.types import CallToolResult, InitializeResult, ListToolsResult, ToolAnnotations
+from mcp.types import INVALID_PARAMS, CallToolResult, InitializeResult, ListToolsResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
 from starlette.concurrency import run_in_threadpool
 
@@ -46,6 +46,7 @@ from connectors.mcp.client import (
     call_tool_async,
     exc_summary,
 )
+from src.artifacts.recent_opens import PRIVATE_HISTORY_READ_TOOL_NAMES, PRIVATE_HISTORY_TOOL_NAMES
 from src.artifacts.action_dispatch import (
     DispatchGuard,
     DispatchRefused,
@@ -194,6 +195,8 @@ def _authorize_call(
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
         _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
+    if fresh.get("mutating") and _edge_call_is_active():
+        raise EdgeToolNotAllowed(str(fresh.get("exposed_name") or tool_id))
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
@@ -639,6 +642,39 @@ def _interactive_session_hidden_tool_names(caller_has_interactive_session_fn: Op
     return set(INTERACTIVE_SESSION_ONLY_TOOL_NAMES)
 
 
+def _person_agent_tools_open(caller_is_person_fn: Callable[[], bool] | None) -> bool:
+    from src.agent_chat_setup.switch import enabled
+
+    try:
+        return enabled() and caller_is_person_fn is not None and caller_is_person_fn()
+    except Exception:
+        logger.exception("person agent tools/list filtering failed; hiding agent_create and agent_update")
+        return False
+
+
+def _person_agent_hidden_tool_names(
+    caller_has_interactive_session_fn: Callable[[], bool] | None,
+    caller_is_person_fn: Callable[[], bool] | None,
+) -> set[str]:
+    from app.api.mcp.foundation_tools import PERSON_AGENT_TOOL_NAMES
+
+    session_hidden = _interactive_session_hidden_tool_names(caller_has_interactive_session_fn)
+    if _person_agent_tools_open(caller_is_person_fn):
+        return session_hidden - PERSON_AGENT_TOOL_NAMES
+    return session_hidden | (PERSON_AGENT_TOOL_NAMES - {"agent_duplicate"})
+
+
+def _agent_computer_hidden_tool_names(caller_is_person_fn: Callable[[], bool] | None) -> set[str]:
+    from app.api.mcp.foundation_tools import AGENT_COMPUTER_TOOL_NAMES
+
+    try:
+        if caller_is_person_fn is not None and caller_is_person_fn():
+            return set()
+    except Exception:
+        logger.exception("agent computer tools/list filtering failed; hiding the person-only computer tools")
+    return set(AGENT_COMPUTER_TOOL_NAMES)
+
+
 def _request_headers(context: Any) -> Any:
     try:
         headers = context.transport.headers
@@ -652,8 +688,46 @@ def _request_headers(context: Any) -> Any:
         return None
 
 
-def _foundation_visible(
-    all_tools: list[Any],
+class EdgeToolNotAllowed(MCPError):
+    def __init__(self, name: str) -> None:
+        super().__init__(INVALID_PARAMS, f"Unknown tool: {name}. This tool is not available to this client.")
+
+
+def _edge_call_is_active() -> bool:
+    from app.auth.mcp_edge_identity import current_call_is_edge
+
+    return current_call_is_edge()
+
+
+def _read_only_names(tools: list[Any]) -> frozenset[str]:
+    return frozenset(
+        tool.name for tool in tools if getattr(getattr(tool, "annotations", None), "read_only_hint", None) is True
+    )
+
+
+def _edge_allowed(read_only: frozenset[str], hidden: set[str]) -> frozenset[str]:
+    from app.auth.mcp_edge_identity import load
+
+    return (frozenset(load().tool_allowlist) & read_only) - _admin_hidden_tool_names(None) - hidden
+
+
+def _edge_audit_params(context: Any) -> dict[str, str]:
+    from app.auth.mcp_edge_identity import identity_from_scope
+
+    try:
+        scope = context.request_context.request.scope
+    except AttributeError:
+        return {}
+    identity = identity_from_scope(scope)
+    if identity is None:
+        return {}
+    params = {"edge_subject": identity.subject, "edge_request_id": identity.request_id}
+    if identity.client_ip:
+        params["edge_client_ip"] = identity.client_ip
+    return params
+
+
+def _foundation_hidden(
     caller_id_fn: Optional[Callable[[], Optional[str]]],
     caller_may_remember_fn: Optional[Callable[[], bool]],
     admin_closed_fn: Optional[Callable[[], bool]],
@@ -663,7 +737,8 @@ def _foundation_visible(
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
-) -> list[Any]:
+    caller_is_person_fn: Callable[[], bool] | None = None,
+) -> set[str]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
     except Exception:
@@ -685,10 +760,9 @@ def _foundation_visible(
     hidden |= _shared_knowledge_hidden_tool_names(caller_has_shared_notes_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
-    hidden |= _interactive_session_hidden_tool_names(caller_has_interactive_session_fn)
-    if hidden:
-        return [tool for tool in all_tools if tool.name not in hidden]
-    return all_tools
+    hidden |= _person_agent_hidden_tool_names(caller_has_interactive_session_fn, caller_is_person_fn)
+    hidden |= _agent_computer_hidden_tool_names(caller_is_person_fn)
+    return hidden
 
 
 def install_passthrough(
@@ -704,6 +778,7 @@ def install_passthrough(
     caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
     caller_has_interactive_session_fn: Optional[Callable[[], bool]] = None,
     caller_has_shared_notes_fn: Optional[Callable[[], bool]] = None,
+    caller_is_person_fn: Callable[[], bool] | None = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -718,9 +793,18 @@ def install_passthrough(
             return passthrough_caller_fn()
         return caller_id_fn() if caller_id_fn else None
 
+    def _passthrough_caller() -> Any:
+        caller = _caller()
+        if isinstance(caller, str) and _edge_call_is_active():
+            from app.api.mcp_policy import CallerAuthority
+
+            user_id = _active_caller(caller)
+            return CallerAuthority(user_id=user_id) if user_id else None
+        return caller
+
     def _passthrough_tools() -> list[MCPTool]:
         try:
-            caller = _caller()
+            caller = _passthrough_caller()
             caller_agent_id = caller_agent_fn() if caller_agent_fn else None
             catalog = passthrough_catalog(_is_foundation)
             rows = _visible_catalog_rows(catalog, caller, caller_agent_id)
@@ -742,9 +826,8 @@ def install_passthrough(
         names = {sid: str(source.get("name") or sid) for sid, source in catalog.sources.items()}
         return mcp_source_instructions.block_for(mcp_source_instructions.visible_sources(rows, names, prefixed=False))
 
-    def _list(all_tools: list[Any]) -> list[Any]:
-        return _foundation_visible(
-            all_tools,
+    def _hidden() -> set[str]:
+        return _foundation_hidden(
             caller_id_fn,
             caller_may_remember_fn,
             admin_closed_fn,
@@ -754,7 +837,31 @@ def install_passthrough(
             caller_may_read_repository_fn,
             caller_has_interactive_session_fn,
             caller_has_shared_notes_fn,
-        ) + (_passthrough_tools())
+            caller_is_person_fn,
+        )
+
+    def _visible(tools: list[Any]) -> list[Any]:
+        hidden = _hidden()
+        return [tool for tool in tools if tool.name not in hidden] if hidden else tools
+
+    def _edge_visible(tools: list[Any], read_only: frozenset[str]) -> list[Any]:
+        allowed = _edge_allowed(read_only, _hidden())
+        return [tool for tool in tools if tool.name in allowed]
+
+    def _edge_may_call(name: str, read_only: frozenset[str]) -> bool:
+        return name in _edge_allowed(read_only, _hidden())
+
+    def _list(all_tools: list[Any]) -> list[Any]:
+        if _edge_call_is_active():
+            served = all_tools + _passthrough_tools()
+            return _edge_visible(served, _read_only_names(served))
+        return _visible(all_tools) + (_passthrough_tools())
+
+    async def _edge_read_only(name: Optional[str] = None) -> frozenset[str]:
+        served = await sdk_list_tools()
+        if name is None or not _is_foundation(name):
+            served = served + await asyncio.to_thread(_passthrough_tools)
+        return _read_only_names(served)
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
@@ -769,7 +876,7 @@ def install_passthrough(
         try:
             return await _forward_with_gates(
                 arguments=arguments,
-                caller=_caller(),
+                caller=await asyncio.to_thread(_passthrough_caller),
                 tool_id=row["tool_id"],
                 caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
                 row=row,
@@ -783,6 +890,8 @@ def install_passthrough(
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
 
     async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
+        if _edge_call_is_active() and not await asyncio.to_thread(_edge_may_call, name, await _edge_read_only(name)):
+            raise EdgeToolNotAllowed(name)
         if _is_foundation(name):
             return await sdk_call_tool(name, arguments, context)
         try:
@@ -797,23 +906,16 @@ def install_passthrough(
     async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
         result = await call_next(ctx)
         if ctx.method in _INSTRUCTION_METHODS:
+            if _edge_call_is_active():
+                return result
             return await _add_source_instructions(result)
         if ctx.method != "tools/list":
             return result
 
+        read_only = await _edge_read_only() if _edge_call_is_active() else None
+
         def _hide(tools: list[Any]) -> list[Any]:
-            return _foundation_visible(
-                tools,
-                caller_id_fn,
-                caller_may_remember_fn,
-                admin_closed_fn,
-                caller_in_artifact_chat_fn,
-                caller_graph_disabled_fn,
-                caller_may_search_fn,
-                caller_may_read_repository_fn,
-                caller_has_interactive_session_fn,
-                caller_has_shared_notes_fn,
-            )
+            return _visible(tools) if read_only is None else _edge_visible(tools, read_only)
 
         if isinstance(result, ListToolsResult):
             return result.model_copy(update={"tools": await asyncio.to_thread(_hide, result.tools)})
@@ -900,7 +1002,8 @@ def install_tool_call_audit(
             driven_by = getattr(caller, "caller_user_id", None)
         except Exception:
             caller_user_id = None
-        if not caller_user_id or name in OWNER_ONLY_TOOLS:
+        edge = _edge_call_is_active()
+        if not caller_user_id or (not edge and (name in OWNER_ONLY_TOOLS or name in PRIVATE_HISTORY_READ_TOOL_NAMES)):
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
@@ -912,28 +1015,35 @@ def install_tool_call_audit(
         except BaseException as exc:
             # Includes a cancelled call (client gone mid-tool): that is a
             # call that did not complete, and the row should say so.
-            result_marker = f"error:{type(exc).__name__}"
+            result_marker = (
+                "error:tool_not_allowed" if isinstance(exc, EdgeToolNotAllowed) else f"error:{type(exc).__name__}"
+            )
             raise
         finally:
             duration_ms = int((time.perf_counter() - started) * 1000)
-            args_hash = hash_args(arguments)
+            private = name in PRIVATE_HISTORY_TOOL_NAMES
+            args_hash = None if private else hash_args(arguments)
             user_agent = _user_agent_of(context)
+            edge_params = _edge_audit_params(context) if edge else {}
 
             def _record() -> None:
-                client = _current_client_name()
+                client = _current_client_name() or ("edge" if edge else None)
                 log_safe(
                     user_id=caller_user_id,
                     action="mcp.tool_call",
                     resource=f"mcp_tool:{name}",
                     params={
                         "tool": name,
-                        "args_hash": args_hash,
+                        **({"args_hash": args_hash} if args_hash is not None else {}),
                         **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
                         **({"client": client} if client else {}),
+                        **edge_params,
                     },
                     result=result_marker,
                     duration_ms=duration_ms,
                 )
+                if private:
+                    return
                 _record_tool_called(
                     caller=caller,
                     caller_user_id=caller_user_id,

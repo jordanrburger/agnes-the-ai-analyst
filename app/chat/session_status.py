@@ -232,6 +232,10 @@ def read_session_status(chat_id: str) -> dict | None:
     except CoordinationUnavailable:
         logger.warning("session status snapshot unreadable for %s: coordination backend unavailable", chat_id)
         return None
+    return _decoded_status(raw, chat_id)
+
+
+def _decoded_status(raw: str | None, chat_id: str) -> dict | None:
     if raw is None:
         return None
     try:
@@ -240,6 +244,18 @@ def read_session_status(chat_id: str) -> dict | None:
         logger.warning("session status snapshot for %s is not valid JSON", chat_id)
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def read_session_statuses(chat_ids: list[str]) -> dict[str, dict | None]:
+    ids = list(dict.fromkeys(chat_ids))
+    if not ids:
+        return {}
+    try:
+        values = coordination().kv_get_many([f"{STATUS_KV_PREFIX}{chat_id}" for chat_id in ids])
+    except CoordinationUnavailable:
+        logger.warning("session status snapshots unreadable: coordination backend unavailable")
+        return {}
+    return {chat_id: _decoded_status(raw, chat_id) for chat_id, raw in zip(ids, values, strict=True)}
 
 
 def publish_executing_turn(chat_id: str, turn_id: str | None) -> None:

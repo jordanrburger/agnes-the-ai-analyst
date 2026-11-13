@@ -243,9 +243,16 @@ def test_sanitize_drops_first_party_only_betas():
     assert dropped == ("advisor-tool-2026-03-01",)
 
 
-def test_sanitize_keeps_vertex_supported_betas():
-    kept, dropped = bv.sanitize_beta_header("interleaved-thinking-2025-05-14, context-1m-2025-08-07")
-    assert kept == "interleaved-thinking-2025-05-14, context-1m-2025-08-07"
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("interleaved-thinking-2025-05-14, context-1m-2025-08-07", id="existing-thinking-and-context"),
+        pytest.param("thinking-binding-controls-2026-08-01", id="copilot-preserved-thinking"),
+    ],
+)
+def test_sanitize_keeps_vertex_supported_betas(value):
+    kept, dropped = bv.sanitize_beta_header(value)
+    assert kept == value
     assert dropped == ()
 
 
@@ -288,6 +295,21 @@ def test_sanitize_tolerates_whitespace_and_empty_items():
     ("thinking", "expected"),
     [
         ({"type": "adaptive", "display": "full", "block_binding": "x"}, {"type": "adaptive"}),
+        pytest.param(
+            {"type": "adaptive", "display": "full", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+            id="TEAG-1411-preserve-prefix-drop",
+        ),
+        pytest.param(
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "error"}},
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "error"}},
+            id="preserve-explicit-prefix-error",
+        ),
+        pytest.param(
+            {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block", "extra": True}},
+            {"type": "adaptive"},
+            id="drop-malformed-binding",
+        ),
         ({"type": "adaptive", "display": "full"}, {"type": "adaptive"}),
         ({"type": "adaptive"}, {"type": "adaptive"}),
         (

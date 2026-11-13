@@ -369,7 +369,7 @@ def test_runner_subprocess_roundtrip(tmp_path):
             proc.kill()
             err = (await proc.stderr.read())[:2000].decode(errors="replace")
             raise AssertionError(f"no runner_ready frame; runner stderr: {err}") from None
-        assert json.loads(line) == {"type": "runner_ready"}
+        assert json.loads(line) == {"type": "runner_ready", "harness": "fake", "relay_protocol_version": 2}
 
         # stale decision for an unknown request: must be silently dropped
         proc.stdin.write(
@@ -513,16 +513,8 @@ def test_cancelled_approval_does_not_leak_into_pending(tmp_path):
     hook = tmp_path / "hook.py"
     hook.write_text("import json\nprint(json.dumps({'permissionDecision': 'ask', 'permissionDecisionReason': 'r'}))\n")
 
-    gate = runner.ApprovalGate.__new__(runner.ApprovalGate)
-    gate._enabled = True
-    gate._disabled_reason = ""
-    gate._session_approved = set()
-    gate._pending = {}
-    gate._counter = 0
-    gate._hook_path = hook
-    gate.timeout_seconds = 30
     emitted: list[dict] = []
-    gate._emit = emitted.append
+    gate = runner.ApprovalGate(emitted.append, hook, timeout_seconds=30)
 
     async def drive():
         task = asyncio.create_task(gate.check({"tool_name": "Bash", "tool_input": {"command": "rm -rf x"}}, None, None))
@@ -557,16 +549,11 @@ def test_request_ids_are_unique_across_gate_instances(tmp_path):
     seen: list[str] = []
 
     def make_gate():
-        g = runner.ApprovalGate.__new__(runner.ApprovalGate)
-        g._enabled = True
-        g._disabled_reason = ""
-        g._session_approved = set()
-        g._pending = {}
-        g._counter = 0  # a fresh sandbox restarts it at zero
-        g._hook_path = hook
-        g.timeout_seconds = 0.05  # resolve fast; we only want the id
-        g._emit = lambda frame: seen.append(frame["request_id"]) if frame.get("type") == "approval_request" else None
-        return g
+        return runner.ApprovalGate(
+            lambda frame: seen.append(frame["request_id"]) if frame.get("type") == "approval_request" else None,
+            hook,
+            timeout_seconds=0.05,
+        )
 
     async def drive():
         for _ in range(3):  # three "sandbox lifetimes"
@@ -1070,6 +1057,22 @@ def test_exit_plan_mode_deny_says_stay_in_plan_mode(tmp_path):
     asyncio.run(_run())
 
 
+def test_a_plan_denied_with_a_change_tells_the_agent_what_to_change(tmp_path):
+    async def _run():
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=5)
+        task = asyncio.create_task(gate.check(_plan("do the thing"), None, {}))
+        req = await _wait_for_request(emitted)
+        gate.resolve(req["request_id"], "deny", "  skip step 3  ")
+        out = await task
+        assert _decision_of(out) == "deny"
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        assert "skip step 3" in reason
+        assert reason.count("skip step 3") == 1
+
+    asyncio.run(_run())
+
+
 def test_exit_plan_mode_timeout_says_the_plan_is_waiting(tmp_path):
     """Nobody answered: the plan was NOT approved, nothing may be
     implemented, and the turn-stop latch counts it like any other
@@ -1390,7 +1393,11 @@ def test_runner_subprocess_plan_roundtrip(tmp_path):
                 err = (await proc.stderr.read())[:2000].decode(errors="replace")
                 raise AssertionError(f"no {what} frame; runner stderr: {err}") from None
 
-        assert await _frame("runner_ready") == {"type": "runner_ready"}
+        assert await _frame("runner_ready") == {
+            "type": "runner_ready",
+            "harness": "fake",
+            "relay_protocol_version": 2,
+        }
 
         plan = "# Do the thing\n\n1. Do it\n2. Check it"
         proc.stdin.write(

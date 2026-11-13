@@ -1,24 +1,13 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { PRINCIPLE, manualPlurals } from './ux-detectors/plurals'
 
 const SRC = join(__dirname, '..')
-const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
-const PRINCIPLE = 'plurals'
-const DEBT_CEILING = 0
-const WORD_NAME = /^(one|many|other|singular|plural|noun|word)s?$/i
-const COMPARISON = new Set([
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-])
 
-const NEGATED = new Set([
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-])
+const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
+
+const DEBT_CEILING = 0
 
 interface Exemption {
   kind: string
@@ -33,100 +22,6 @@ function sourceFiles(dir: string): string[] {
       ? [full]
       : []
   })
-}
-
-function unwrap(expr: ts.Expression): ts.Expression {
-  return ts.isParenthesizedExpression(expr) ? unwrap(expr.expression) : expr
-}
-
-function isOne(expr: ts.Expression): boolean {
-  const e = unwrap(expr)
-  return ts.isNumericLiteral(e) && e.text === '1'
-}
-
-const COUNTED_ONE = /(^|[^\w.])1 [A-Za-z]/
-const NUMBER_WORDS = new Set([
-  'is are',
-  'was were',
-  'has have',
-  'it them',
-  'it they',
-  'its their',
-  'this these',
-  'that those',
-  'person people',
-])
-
-function pluralPair(a: string, b: string): boolean {
-  const [x, y] = [a.toLowerCase(), b.toLowerCase()]
-  if (x === y) return true
-  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
-  return (
-    long === `${short}s` ||
-    long === `${short}es` ||
-    (short.endsWith('y') && long === `${short.slice(0, -1)}ies`) ||
-    NUMBER_WORDS.has(`${x} ${y}`) ||
-    NUMBER_WORDS.has(`${y} ${x}`)
-  )
-}
-
-function pluralVariants(one: string, other: string): boolean {
-  if (one === other) return false
-  const words = (s: string) => s.split(/\s+/).map((w) => w.replace(/[.,:;!?]+$/, ''))
-  const [a, b] = [words(one), words(other)]
-  return a.length === b.length && a.every((w, i) => pluralPair(w, b[i] ?? ''))
-}
-
-function wordName(e: ts.Expression): boolean {
-  if (ts.isIdentifier(e)) return WORD_NAME.test(e.text)
-  if (ts.isPropertyAccessExpression(e)) return WORD_NAME.test(e.name.text)
-  return false
-}
-
-function literalText(e: ts.Expression): string | null {
-  if (ts.isStringLiteralLike(e)) return e.text
-  if (ts.isTemplateExpression(e))
-    return [e.head.text, ...e.templateSpans.map((s) => s.literal.text)].join(' ')
-  return null
-}
-
-function pickedWords(one: ts.Expression, other: ts.Expression): boolean {
-  const [x, y] = [unwrap(one), unwrap(other)]
-  if (wordName(x) || wordName(y))
-    return (wordName(x) || ts.isStringLiteralLike(x)) && (wordName(y) || ts.isStringLiteralLike(y))
-  if (ts.isStringLiteralLike(x) && ts.isStringLiteralLike(y))
-    return pluralVariants(x.text, y.text) || COUNTED_ONE.test(x.text)
-  const [tx, ty] = [literalText(x), literalText(y)]
-  if (tx === null || ty === null) return false
-  return COUNTED_ONE.test(tx) || COUNTED_ONE.test(ty)
-}
-
-export function manualPlurals(source: string): number[] {
-  const sf = ts.createSourceFile(
-    'file.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  )
-  const lines: number[] = []
-  const visit = (node: ts.Node): void => {
-    if (ts.isConditionalExpression(node)) {
-      const test = unwrap(node.condition)
-      if (
-        ts.isBinaryExpression(test) &&
-        COMPARISON.has(test.operatorToken.kind) &&
-        (isOne(test.left) || isOne(test.right)) &&
-        (NEGATED.has(test.operatorToken.kind)
-          ? pickedWords(node.whenFalse, node.whenTrue)
-          : pickedWords(node.whenTrue, node.whenFalse))
-      )
-        lines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return lines
 }
 
 let scanned: Map<string, number[]> | undefined

@@ -294,6 +294,24 @@ auth:
   # sso:
   #   group_sync_enabled: false
 
+# --- Google Workspace group source, admin-managed (optional) ---
+# Used only with the google_group_source rollout switch on (off by default;
+# with it off this section is ignored and Google group sync is configured by
+# the GOOGLE_ADMIN_SDK_SUBJECT, GOOGLE_ADMIN_SDK_SA_EMAIL,
+# AGNES_GOOGLE_GROUP_PREFIX and AGNES_GROUP_ADMIN_EMAIL environment
+# variables). Set it from /admin/server-config (Access, Google card) or
+# `agnes admin group-source google`, not by hand: the source is turned on only
+# after a passing test. Once `enabled` is present these keys replace the
+# environment variables. The service-account key is never stored here; it is
+# a vault row. See docs/auth-group-sources.md.
+# group_sources:
+#   google:
+#     enabled: false              # written by Turn on / Turn off
+#     subject: ""                 # Workspace admin email impersonated through domain-wide delegation
+#     sa_email: ""                # optional; keyless path only, ignored when a key is stored
+#     group_prefix: ""            # only groups whose email starts with this are mirrored; also the sign-in gate
+#     admin_group: ""             # Workspace group email whose members also hold the Admin role
+
 # --- Security (optional) ---
 # security:
 #   # Hostnames exempt from the private/reserved-network SSRF guard on admin-
@@ -486,11 +504,11 @@ auth:
 #                          # still honored; `interval` wins if both are set.
 #                          # SCHEDULER_SESSION_FACETS_INTERVAL (seconds)
 #                          # overrides both for one deployment without a
-#                          # config edit. The scheduler reads its job list
-#                          # once at start-up, so a change here — including
-#                          # turning `enabled` on — takes effect at the next
-#                          # restart. /admin/session-analysis has a "Run now"
-#                          # button that does not wait for either.
+#                          # config edit, and needs a restart. The scheduler
+#                          # re-reads this block on its periodic reconcile, so
+#                          # a change here — including turning `enabled` on —
+#                          # applies without one. /admin/session-analysis has a
+#                          # "Run now" button that does not wait for the next run.
 #   corpora: []            # empty = both; else a subset of [chat, analyst]
 #   max_conversations_per_run: 500   # per scheduler tick, per corpus. On the
 #                          # analyst corpus the platform-wide
@@ -512,9 +530,9 @@ auth:
 #     random_seed: 42         # same embeddings + seed + k => same topics
 #     max_embed_per_run: 2000 # per assign tick
 #
-# Turning this on registers the scheduler rows for the enabled corpora on the
-# next scheduler restart (hourly by default —
-# SCHEDULER_SESSION_FACETS_INTERVAL, in seconds). Both drivers can also be
+# Turning this on registers the scheduler rows for the enabled corpora at the
+# scheduler's next reconcile, at the cadence `interval` sets (hourly by
+# default). Both drivers can also be
 # triggered by hand: POST /api/admin/run-session-processor?processor=facets
 # (analyst) and POST /api/jobs with {"kind": "session-facets"} (chat).
 #
@@ -550,6 +568,7 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
+#   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
 
 # company_decisions:
 #   enabled: false
@@ -570,6 +589,15 @@ auth:
 #   llm_calls_days: 0                 # llm_calls rows (the LLM observability ledger), by created_at.
 #   artifact_visits_days: 365         # artifact_visits rows, by closed_at or, stranded open, last_report_at. The one trail here
 #                                      # with a non-zero default; 0 keeps them forever.
+#   artifact_recent_opens_days: 90    # Each person's Recently opened history of artifacts, by last open.
+#                                      # 1-3650, never forever: unlike the keys around it, 0 (or any value
+#                                      # that is not a positive whole number) means the default 90, with a
+#                                      # warning in the log; above 3650 means 3650. A person may choose a
+#                                      # shorter time for their own history. Also pruned when the person
+#                                      # opens the list.
+#   workflow_runs_days:               # Finished workflow run detail, by finished_at. Unset: instance
+#                                      # workflows 30 days, people's workflows forever; a number applies
+#                                      # to all, 0 keeps forever. A run's audit record stays.
 #   agent_scope_snapshots_days: 0     # agent_scope_snapshots rows, by created_at.
 #                                      # Never touches the live agents table.
 #   session_transcripts_days: 0       # Transcript files in the session store
@@ -1206,6 +1234,13 @@ ai:
 materialize:
   lock_ttl_seconds: 86400
 
+disk_guard:
+  floor_gib: 2
+  floor_pct: 10
+  transient_backoff_minutes: ["5", "15", "60"]
+  max_wait_minutes: 60
+  alert_reminder_hours: 24
+
 # --- Rolling state-DB recovery snapshot (optional) ---
 # system.duckdb.pre-migrate is captured once per migration transition and
 # never refreshed afterwards, so it goes stale within hours of normal
@@ -1315,11 +1350,25 @@ chat:
   # window): pause (default) keeps the session resumable; kill tears the
   # sandbox down immediately.
   # on_detach: pause
-  # Agent harness driving the in-sandbox session. "claude-code" is the
-  # only approved engine today; the id exists as the extension seam
-  # (app/chat/harness.py) so an alternative can plug in behind the same
-  # frame protocol. Unknown values refuse chat at boot.
   harness: "claude-code"
+  copilot:
+    routing:
+      max_changes: 8
+      light:
+        model: "claude-haiku-5-5"
+        reasoning_effort: "low"
+      standard:
+        model: "claude-sonnet-5-5"
+        reasoning_effort: "medium"
+      heavy:
+        model: "claude-opus-5-5"
+        reasoning_effort: "high"
+    conversation:
+      model: "claude-sonnet-5-5"
+      reasoning_effort: "low"
+    work:
+      model: "claude-opus-5-5"
+      reasoning_effort: "high"
   # How many conversations ONE person may have live at once, across every
   # surface. Admin-editable in /admin/server-config → Chat access, and the one
   # chat limit that does NOT need a restart: it is resolved per new
@@ -1405,12 +1454,26 @@ chat:
   #                               accept either model-id spelling
   #                               (claude-…-YYYYMMDD or claude-…@YYYYMMDD) —
   #                               they compare canonically.
+  #   gateway                     an Anthropic-compatible gateway you run
+  #                               (LiteLLM, a corporate AI gateway), behind the
+  #                               chat_llm_gateway switch. Every chat completion
+  #                               and token count goes to gateway.base_url, the
+  #                               address before /v1/messages, whose host must be
+  #                               on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Its key
+  #                               is the vault row chat/llm_gateway/api_key
+  #                               (`agnes admin ai-key set --chat-gateway`),
+  #                               never this file. Replaces the deprecated
+  #                               LLM_DISPATCHER_URL, which it ignores; boot
+  #                               refuses it next to llm.auth=
+  #                               workload_identity. See docs/llm-routing.md.
   # llm:
   #   auth: api_key
-  #   provider: anthropic         # anthropic (default) | vertex
+  #   provider: anthropic         # anthropic (default) | vertex | gateway
   #   vertex:
   #     project_id: my-gcp-project
   #     region: europe-west1      # or "global"
+  #   gateway:
+  #     base_url: https://llm-gateway.example.internal:4000
 
 # --- Session archive / analyst-sessions bridge (optional) ---
 # Web-chat sessions (`chat_messages`, the `chat:` block above) materialize
@@ -1559,6 +1622,12 @@ graph:
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
   exact_answers: false
+  document_status: false
+  document_status_attributes: ["document_status", "doc_status", "status"]
+  provisional_document_statuses: ["draft", "proposed", "superseded"]
+  document_status_routes: ["source", "node", "status_line", "heading", "filename"]
+  type_first_edges: false
+  source_anchors_document_mode: false
   aggregate_max_concurrent: 4
 
 
@@ -1906,6 +1975,7 @@ extraction:
     # switch); on with no amount caps nothing.
     # spend_cap_enabled: false
     # daily_spend_cap_usd: 50
+
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once
     # more when enumeration finishes), the built-in crawler enqueues a
@@ -2561,6 +2631,10 @@ studio:
 #     default_days: 14                # lead time (1-365) for artifacts that keep the default
 #     enforce: false                  # true = every artifact uses default_days; owners
 #                                      # cannot change or turn off the lead time
+#   access_end_reminder_hours: 72     # hours before an access end date (docs/artifacts.md →
+#                                      # "Access end dates") the artifact's owner is reminded,
+#                                      # once per date; 0 = off. Editable in /admin/server-config,
+#                                      # read per run (no restart)
 #   usage_telemetry:
 #     # Workspace usage telemetry: how artifacts are used, sent as OTLP/HTTP
 #     # JSON logs to one collector (docs/artifacts.md → "Workspace usage
@@ -2572,6 +2646,9 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   handover:                         # bulk reassign of a leaver's artifacts; editable in
+#                                     # /admin/server-config, read per call
+#     request_budget_s: 20            # seconds one request keeps starting new artifacts
 #   engagement:                       # time and scroll on public links of artifacts with Access
 #                                     # analytics on; editable in /admin/server-config, read per call
 #     idle_seconds: 60                # no input for this long stops active time
@@ -2597,7 +2674,7 @@ studio:
 #     # access_key_env: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY
 #     # secret_key_env: AGNES_ARTIFACTS_OBJECT_STORE_SECRET_KEY
 #   limits:
-#     max_html_bytes: 31457280
+#     max_html_bytes: 31457280   # editable in Server config, 1048576 to 104857600
 #     max_versions_per_day: 200
 #     max_comments_per_hour: 100
 #     form_response_max_bytes: 32768
@@ -2770,3 +2847,27 @@ studio:
 # /admin/server-config, read on every call.
 # session_telemetry:
 #   required_for_groups: ["Contractors"]
+
+
+# Identity from an identity-aware edge proxy (e.g. Cloudflare Access) in front
+# of the streamable MCP endpoint. Inert unless the `mcp_edge_identity` switch
+# (features.mcp_edge_identity) is on and jwks_url, issuer, audience and
+# allowed_email_domains are all set. Read on every request. See
+# docs/auth-mcp-edge-identity.md.
+# mcp_edge_identity:
+#   header: Cf-Access-Jwt-Assertion
+#   request_id_header: Cf-Ray
+#   jwks_url: https://<team>.cloudflareaccess.com/cdn-cgi/access/certs
+#   issuer: https://<team>.cloudflareaccess.com
+#   audience: <application AUD tag>
+#   allowed_email_domains: [example.com]
+#   tool_allowlist: [whoami]
+
+# Service account tokens (needs the service_accounts_v2 switch). A service
+# account's token minted without an expiry lasts default_token_ttl_days
+# (1-365); every admin gets one Needs you item expiry_warning_days (1-90)
+# before such a token expires. People's own tokens are not affected. Editable
+# in /admin/server-config, read on every call. See docs/RBAC.md#token-scopes.
+# service_accounts:
+#   default_token_ttl_days: 90
+#   expiry_warning_days: 14

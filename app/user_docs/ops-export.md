@@ -23,7 +23,7 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
   checks. Also the newest 2,000 chat turns (start, end, duration, how each ended,
-  call counts and cost) and, for the newest 200 failed calls, the turn and session
+  call counts, cost, the model and the token counts) and, for the newest 200 failed calls, the turn and session
   each ran in, how many calls of the same purpose that turn made and how many
   later succeeded. Turns of private conversations are left out; a failed call in
   one keeps its id and time but loses its link to the turn. Calls for a person's own
@@ -32,10 +32,20 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   off with `include_recent` and send totals only.
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
+- **The chat settings**, one row per day: the chat engine and provider, the daily spend
+  cap per person, the hourly message limit and whether the Copilot engine is on. These
+  are the values configured on the instance; a setting changed since the gateway last
+  started can show here before it applies.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
   format-check failures and of successful calls on the current cascade model.
+- **Product events**, only while `ops_export.include_product_events` is on (it is off
+  unless the operator's provisioning turned it on), product events are on and no receiver endpoint is
+  set: one row per event, with its time, name, client, tool name, outcome and the
+  kind of actor, to the table `agnes_event`. A person appears only as a one-way
+  hash of their e-mail address plus the e-mail domain, and `product_events.include_person`
+  removes even those. See [Privacy and your data](/documentation/privacy-and-your-data).
 - **The name of this instance**, on every row, so rows of different instances
   stay apart.
 
@@ -43,7 +53,9 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 
 - No prompt, answer, message, title, comment, query, file name or document.
 - No e-mail address, no account id and no person's name. Counts of people are
-  counts, never a list.
+  counts, never a list. The one exception is the hashed person id of product
+  events described above; it cannot be read back, but it can be matched by anyone
+  who holds the instance's list of e-mail addresses.
 - No credential. The Storage token is stored encrypted and is never shown,
   logged or sent anywhere except to the Storage service as its own sign-in.
 

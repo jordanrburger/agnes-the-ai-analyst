@@ -14,7 +14,8 @@ Every command runs from a checkout of this repository with its virtualenv active
   variable (`--api-key-env`).
 - **No paid run starts without spend approval.** A run prints its estimate and answer count before its first call.
   `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
-  what the last answers cost (see [Running a check](#running-a-check)). Paid runs go to Jordan through the brain coordinator
+  what the last answers cost (see [Running a check](#running-a-check)). `wide_company answer` differs: over its estimate it
+  warns and starts anyway, then stops at the cap with its answers kept. Paid runs go to Jordan through the brain coordinator
   first. `--provider scripted` replaces the judge only: the answers still come from the stack, so a run is free only on a
   stack whose chat engine is the model-free stub (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
   run stops once the stack reports its first spend, about 35 s after the first answer.
@@ -39,7 +40,7 @@ for tests and model-free runs: ten documents, fifteen facts, a split and a saved
 `run_eval check` does not start the stack. There are two:
 
 - **The paid stack**, `scripts/bench_memory/stack.sh up`, runs the real engine and needs an Anthropic key. It uses the
-  machine-wide `agnes-bench-*` containers and ports, and `stack.sh reset` drops a database shared across worktrees, so
+  `agnes-bench-*` containers and default ports unless `BENCH_PREFIX` and the `BENCH_*_PORT` variables move it, and `stack.sh reset` drops a database shared across worktrees, so
   run `docker ps --filter name=agnes-bench` first and check nothing else is using it.
 - **The free stack**, `scripts/bench_memory/stub_stack.sh up`, runs on its own ports (8775, 5445, 3015) and in its own
   `.bench-runs/stub/` directory, with Postgres from the virtualenv and `scripts/eval/stub_engine.py` as the engine. That
@@ -113,11 +114,61 @@ ignores period and qualifier, so read `period_kept` and `qualifier_kept` next to
 prompt's size, without touching a stack or a provider. `truncated_replies` and `truncated_documents` in the build's output
 and manifest name the documents whose facts ran past extraction's output cap.
 
+**Long tables.** A lock's `extraction_table_parts` (`max_rows`, `max_chars`) has the build split a long markdown table
+through the product's own `with_table_parts`, one call per part, whatever the `extraction_facts_table_parts` switch says
+in the harness process. The manifest records the limits, `documents_in_parts` and `table_parts`, and `sample-extraction`
+refuses a pinned build split at other limits. A lock without the key never splits.
+
+**Checkpoints don't see code changes.** A document's checkpoint is keyed by the extraction system prompt, the model, the
+provider and the table-part limits. A change to the quote check or to parsing leaves that key alone, so a rebuild meant to
+measure one replays the old replies for nothing: give it a new `--cache-dir`, holding only the ontology's
+`build/ontology-<key>.json` cost file when the ontology is reused.
+
+**Finding out why facts were lost.** The build saves only the facts that survive, not the replies or the quotes the product's
+quote check dropped. `sample-extraction` extracts a list of documents again on the same stack, with the pinned build's
+ontology. It refuses if the extraction prompt's fingerprint differs from the build's. It keeps every raw reply and names each
+failed quote's kind:
+
+- `in_text_but_rejected`: the quote is in the text but the check refused it, such as a table row starting with `|` or a bare
+  `$120`.
+- `spacing_changed`: the quote matches once runs of whitespace are collapsed, pipes kept.
+- `pipes_changed`: the quote matches only once pipes are ignored too, such as a pipe left out or added at a cell edge.
+  The product's repair step treats whitespace as flexible but a pipe as exact, so these are what it can't rescue.
+- `not_in_text`: a paraphrase.
+
+It also gives each truth fact of the document one of three outcomes: `kept`, `emitted_then_dropped` or `not_emitted`.
+`--documents` is a file with one document id per line. `--plan-only` prints the estimate first. A stopped run resumes from
+`sample.jsonl`.
+`--table-relationships` extracts as with the `extraction_facts_table_relationships` switch on: the fingerprint is still
+checked against the build's prompt, then the table-row rule is added, and `run.json` records it, so compare it with a
+sample of the same documents without the flag, in its own `--out`.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval sample-extraction --lock <pinned lock> --documents <ids.txt> --provider scripted --max-usd 0 --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance --out <dir>
+```
+
 **On a stack.** `prove` uploads and indexes every document on the stub stack, then times search. It's the check that the
 stack can take this size:
 
 ```bash
 .venv/bin/python -m scripts.eval.wide_company prove --base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance
+```
+
+**Answering.** `run_eval check` reads cases in the check's own format and always answers both arms, so it can't run this
+company's cases. `answer` asks one arm's agent the cases of the tiers you name, through the check's own `ArmRun`,
+checkpoint and spend limit, and keeps each answer in `--out/checkpoint.jsonl`. `--arm A`, the default, is the graph-off agent a room
+check needs; `--arm B` is the graph-on agent with today's tools, for stage 3, and `--arm C` the same agent with the aggregate tool. B turns
+`graph.exact_answers` off and C turns it on, and each checks the tool answers accordingly before asking. `--arm D` is C on a perfect graph: it needs a lock that pins
+the scripted build, the only paid run that accepts one, on a stack of its own, since `load-build` adds to a graph and
+never replaces it. Score each checkpoint as `B=PATH`, `C=PATH` or `D=PATH`. `stack.sh up` rewrites
+`instance.yaml`, which turns the graph off while the loaded graph stays in Postgres; `--arm B` refuses until it matches the
+pinned build again. Set `graph.enabled: true` again through the admin config, as `company_build.enable_graph` does.
+`--plan-only` prints the count and estimate first; the estimate is the lock's token guess, not a measure of these long
+answers. A stop at `--max-usd` keeps the answers, and a rerun resumes. `--stack scripted` is for the free stack and proves only
+the path, since the stub engine doesn't really answer.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company answer --lock <pinned lock> --tiers medium,wide --max-usd 15 --stack paid --base-url http://127.0.0.1:8765 --instance-dir .bench-runs/instance --out <dir>
 ```
 
 **Scoring.** `score` reads saved answers and writes `report.md`, `report.json` and `graded.jsonl` to `--out`. It takes any set of
@@ -170,6 +221,10 @@ the room check against `room_check` and what to do next. `answer_time_limit_s` i
 only if the answers record `elapsed_s`.
 
 ## Test B: the real sequence
+
+The November 2026 run on the wide company, with every command in order, the results archive and what went wrong, is in
+[Reproducing Test B on the wide company](test-b-wide-company-reproduce.md). Coverage rates with confidence intervals from a
+labelled document sample: [Coverage estimator](coverage-estimator.md).
 
 Test B compares an agent with the knowledge graph against the same agent without it, so it needs a graph. These steps
 run in order; each is a separate decision about spend.
@@ -353,3 +408,75 @@ A paid run names its judge credential and a cap:
 - **The free stack records no spend.** The stub engine writes no `llm_calls` rows, so the total stays at $0 and 0 calls. A
   stub run therefore proves the path and says nothing about the cap. On a scripted run a total of $0 is accepted. On a paid
   run, three reads in which new calls appear with the total still at $0 stop the run, because its spend can't be trusted.
+
+## Answer card format
+
+The answer card (TEAG-1522) shows a data answer with one headline number as a number tile. The model declares the tile in
+its `sources` trailer, `app/chat/answer_card.py` parses it, and `scripts/eval/card_format.py` measures it:
+
+```text
+kpi: Net revenue | 4.2M EUR | ↑ 6% vs Q2
+period: Q3 2026
+compare: Q2 2026
+filter: without intercompany | origin: judgment
+```
+
+A case with a `figure:` is a number case. Only the KPI value's first quantity counts, with its sign and a magnitude word or suffix (`4.2M`, `4.2 million`), and it must match the figure and appear in the answer's first prose sentence, headings skipped. `tests/fixtures/eval/outfitters/heldout/cards.yaml` holds eight: three rating and
+discount lookups from the regression set and five counts. As `--targets` in the comparison tier they run next to the whole
+regression set, whose cases have no figure and serve as the answers that must not get a card. When any case has a figure,
+`result.json` and `summary.md` carry a `card_format` block per arm:
+
+| Field | What it counts |
+|---|---|
+| `compliance` | Share of number answers whose trailer parses into a card with `kpi` and `period`, and whose `kpi` value is in the first sentence |
+| `figure_match` | Share of number answers whose `kpi` value is the case's `figure` |
+| `wrong_card` | Share of answers to cases without a figure that still carry a card |
+| `pass_rate`, `number_pass_rate` | The grader's pass rate over all answers and over number answers |
+| `correctness_kept` | Whether the candidate's pass rate is no more than the lock's `regression_drop` below the baseline's |
+| `failed`, `ungraded` | Answers that failed to ask, and answers without a grade. A failed answer counts as one without a card, and either kind makes the pass rate and `correctness_kept` unknown |
+
+The visible length stays measured by the answer-length line, which leaves the `sources` trailer out, so the card lines never
+count as prose.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval check --tier comparison --kind workspace_prompt --candidate <card section>.md \
+  --targets tests/fixtures/eval/outfitters/heldout/cards.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd <cap> --out <dir>
+```
+
+## Question cards
+
+When the model asks a clarifying question (`AskUserQuestion`, TEAG-1523), a one-shot ask through `/responses` has
+nobody to answer it, so the turn can't be graded. A case with an `ask:` tag runs through an interactive agent session
+instead: `POST /api/v1/agents/{slug}/sessions`, then `POST /api/v1/sessions/{id}/messages` with `interactive: true`. When
+a `QUESTION_REQUEST` arrives, the harness answers it through `POST /api/v1/sessions/{id}/questions/{request_id}` with the
+option whose label contains the case's `expected_choice`, ignoring case and the "(recommended)" mark. If no option
+matches, or the case has no `expected_choice`, it dismisses the card ("Skip, you choose"). The run then finishes and the
+grader grades the final answer as usual.
+
+| Case field | Meaning |
+|---|---|
+| `ask` | `ambiguous` (a good answer needs a question first) or `clear` (it doesn't) |
+| `expected_choice` | Words the right option's label contains, such as `rating`. Only with `ask` |
+
+`tests/fixtures/eval/outfitters/heldout/choices.yaml` holds six: three underspecified "How is the … store doing?" cases
+and three clear questions about the same stores. When any case has `ask`, `result.json` and `summary.md` carry a
+`question_choices` block per arm, read from each answer's tool calls:
+
+| Field | What it counts |
+|---|---|
+| `ask_rate.ambiguous`, `ask_rate.clear` | Share of answered runs per tag that called `AskUserQuestion`. High on the first, near zero on the second |
+| `asked` | Runs that asked |
+| `max_three` | Share of those runs whose every question offered 1 to 3 options |
+| `described` | Share of those runs whose every option has a description |
+| `expected_offered` | Share of runs with an `expected_choice` that asked and offered it |
+| `pass_rate`, `failed` | The grader's pass rate over tagged answers after the scripted answer, and runs that failed to ask. Any failed or ungraded answer makes the pass rate unknown |
+
+The free stub engine asks only on "How is the … doing?" questions, offering the store's review rating, operations lead
+and stocked products, and narrows its answer to the topic chosen.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval check --tier comparison --kind workspace_prompt --candidate <ask section>.md \
+  --targets tests/fixtures/eval/outfitters/heldout/choices.yaml --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd <cap> --out <dir>
+```

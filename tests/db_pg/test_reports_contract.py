@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 ANCHOR = date(2026, 6, 20)
 PREV = ANCHOR - timedelta(days=1)
@@ -31,12 +32,9 @@ def _ts(d: date, hour: int = 10, minute: int = 0) -> datetime:
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.reports import ReportsRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return ReportsRepository(conn), conn
 
 
@@ -575,13 +573,10 @@ def test_installs_flea_detail(reports_repo):
 
 
 def _make_duckdb_pair(tmp_path):
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
     from src.repositories.reports import ReportsRepository
     from src.repositories.usage import UsageRepository
 
-    conn = _open_duckdb(str(tmp_path / "duck2.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck2.duckdb"))
     return ReportsRepository(conn), UsageRepository(conn), conn
 
 

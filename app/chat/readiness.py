@@ -59,8 +59,13 @@ def secret_status(chat_config: Any) -> dict:
     # no Anthropic credential exists at all (Google ADC signs upstream calls).
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
+    follows_main = bool(getattr(chat_config, "follows_main", False))
     vertex_needed = enabled and llm_provider == "vertex"
-    anthropic_key_needed = enabled and llm_auth != "workload_identity" and not vertex_needed
+    gateway_needed = enabled and llm_provider == "gateway"
+    main_key_needed = enabled and follows_main and not vertex_needed
+    anthropic_key_needed = (
+        enabled and llm_auth != "workload_identity" and not vertex_needed and not gateway_needed and not follows_main
+    )
 
     jwt_val = os.environ.get(ENV_JWT, "")
     jwt_ok = len(jwt_val.encode()) >= _JWT_MIN_BYTES
@@ -99,6 +104,8 @@ def secret_status(chat_config: Any) -> dict:
             "required": vertex_needed,
         },
         "google_credentials": {"set": google_creds_ok, "required": vertex_needed},
+        **_gateway_secrets(llm_provider, enabled),
+        **({"main_ai_key": {"set": _main_key_set(), "required": main_key_needed}} if follows_main else {}),
     }
     missing = sorted(k for k, v in secrets.items() if v["required"] and not v["set"])
 
@@ -116,10 +123,30 @@ def secret_status(chat_config: Any) -> dict:
         "enabled": enabled,
         "provider": provider,
         "llm_provider": llm_provider,
+        "follows_main": follows_main,
         "secrets": secrets,
         "missing": missing,
         "ready": enabled and not missing,
         "unmetered_caps": unmetered,
+    }
+
+
+def _main_key_set() -> bool:
+    from app.chat.llm_main import main_anthropic_key
+
+    return bool(main_anthropic_key())
+
+
+def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
+    from app.chat.llm_gateway import PROVIDER, readiness, saved_provider
+
+    needed = enabled and llm_provider == PROVIDER
+    shown = llm_provider == PROVIDER or saved_provider() == PROVIDER
+    state = readiness() if shown else {"switch": False, "base_url": False, "key": False}
+    return {
+        "chat_llm_gateway_switch": {"set": state["switch"], "required": needed},
+        "chat_gateway_base_url": {"set": state["base_url"], "required": needed},
+        "chat_gateway_api_key": {"set": state["key"], "required": needed},
     }
 
 
@@ -258,7 +285,7 @@ def probe_model() -> str:
     return _TITLE_MODEL
 
 
-def _test_anthropic_sync(key: str, timeout: float) -> dict:
+def _test_anthropic_sync(key: str, timeout: float, base_url: str | None = None) -> dict:
     try:
         import anthropic
     except ImportError:
@@ -269,7 +296,7 @@ def _test_anthropic_sync(key: str, timeout: float) -> dict:
     from src.observability import llm_context, trace_generation
 
     try:
-        client = anthropic.Anthropic(api_key=key, timeout=timeout)
+        client = anthropic.Anthropic(api_key=key, base_url=base_url, timeout=timeout)
         with (
             llm_context(workload="readiness"),
             trace_generation(provider="anthropic", model=_TITLE_MODEL, purpose="probe") as cap,
@@ -284,7 +311,7 @@ def _test_anthropic_sync(key: str, timeout: float) -> dict:
             cap.set_output_from_anthropic(response)
     except Exception as exc:  # noqa: BLE001 — classify, never raise to the admin
         return {"ok": False, "detail": _classify(exc)}
-    return {"ok": True, "detail": "Anthropic API key valid"}
+    return {"ok": True, "detail": "the chat LLM gateway answered" if base_url else "Anthropic API key valid"}
 
 
 async def test_anthropic_key(api_key: str | None = None, *, timeout: float = 8.0) -> dict:
@@ -300,6 +327,18 @@ async def test_anthropic_key(api_key: str | None = None, *, timeout: float = 8.0
     import asyncio
 
     return await asyncio.to_thread(_test_anthropic_sync, key, timeout)
+
+
+async def test_gateway_credentials(*, timeout: float = 8.0) -> dict:
+    import asyncio
+
+    from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+    try:
+        gateway = await asyncio.to_thread(resolve)
+    except ChatGatewayUnavailable as exc:
+        return {"ok": False, "detail": str(exc)}
+    return await asyncio.to_thread(_test_anthropic_sync, gateway.api_key, timeout, gateway.base_url)
 
 
 def _test_wif_sync(timeout: float) -> dict:

@@ -106,6 +106,9 @@ class PolicyIdentityUnresolvable(Exception):
     refused, never silently treated as passthrough or bound to a guess.
     """
 
+    def detail(self) -> dict[str, Any]:
+        return {"reason": "policy_identity_unresolvable"}
+
 
 class PolicyMappingEmpty(Exception):
     """A ``policy_mapping`` table (§15) a policy joins against has zero

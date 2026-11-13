@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import closed_guard, refused_with
 from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
     FakeDesignSystemsRepo,
     _make_pub,
@@ -94,10 +95,8 @@ def test_anonymous_is_sent_to_login(web_client, fake_service, chat_on, on_pg):
 
 def test_a_non_reader_gets_the_normal_404(web_client, viewer_headers, fake_service, chat_on, on_pg, artifacts_guard):
     pub = _ask_pub(fake_service, visibility="instance", audience="shared")
-    r = _get(web_client, f"/artifacts/{pub['id']}/ask", viewer_headers)
-    assert r.status_code == 404
-    unknown = _get(web_client, "/artifacts/no-such-artifact/ask", viewer_headers)
-    assert unknown.status_code == 404
+    assert refused_with(web_client, f"/artifacts/{pub['id']}/ask", headers=viewer_headers) == 404
+    assert refused_with(web_client, "/artifacts/no-such-artifact/ask", headers=viewer_headers) == 404
 
 
 def test_a_public_link_opens_by_the_current_share_id_only(
@@ -107,8 +106,7 @@ def test_a_public_link_opens_by_the_current_share_id_only(
     by_share = _get(web_client, f"/artifacts/{pub['share_id']}/ask", viewer_headers)
     assert by_share.status_code == 302, by_share.text
     assert by_share.headers["location"] == f"/chat?artifact={pub['share_id']}&ask=1"
-    by_id = _get(web_client, f"/artifacts/{pub['id']}/ask", viewer_headers)
-    assert by_id.status_code == 404
+    assert refused_with(web_client, f"/artifacts/{pub['id']}/ask", headers=viewer_headers) == 404
 
 
 @pytest.mark.parametrize("v", ["9", "0", "abc", "-1", "2147483648", "99999999999999999999"])
@@ -116,8 +114,7 @@ def test_a_version_the_reader_cannot_read_is_a_404(
     web_client, owner_headers, fake_service, chat_on, on_pg, artifacts_guard, v
 ):
     pub = _ask_pub(fake_service)
-    r = _get(web_client, f"/artifacts/{pub['share_id']}/ask?v={v}", owner_headers)
-    assert r.status_code == 404
+    assert refused_with(web_client, f"/artifacts/{pub['share_id']}/ask?v={v}", headers=owner_headers) == 404
 
 
 def test_an_askable_artifact_redirects_into_the_chat(web_client, owner_headers, fake_service, chat_on, on_pg):
@@ -157,8 +154,7 @@ def test_on_the_duckdb_backend_ask_opens_the_unbound_discuss_conversation(
 def test_artifacts_off_goes_home(web_client, owner_headers, fake_service, fake_config, chat_on, on_pg):
     pub = _ask_pub(fake_service)
     fake_config["enabled"] = False
-    r = _get(web_client, f"/artifacts/{pub['share_id']}/ask", owner_headers)
-    assert r.status_code == 302 and r.headers["location"] == "/"
+    assert closed_guard(web_client, f"/artifacts/{pub['share_id']}/ask", headers=owner_headers) == "artifacts"
 
 
 # ---------------------------------------------------------------------------

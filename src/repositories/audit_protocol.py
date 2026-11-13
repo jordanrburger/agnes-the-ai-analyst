@@ -119,6 +119,7 @@ class AuditRepositoryProtocol(Protocol):
         self,
         resources: List[str],
         limit: int = 100,
+        actions: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """Activity timeline for one or more resource refs."""
         ...

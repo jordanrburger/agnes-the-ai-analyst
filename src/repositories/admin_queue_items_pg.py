@@ -112,7 +112,8 @@ _QUEUES: dict[str, _Queue] = {
         display="i.number AS number, i.title AS title, i.external_key AS external_key, "
         "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
         state=f"CASE WHEN i.status <> 'resolved' AND {_ISSUE_LINKED} THEN 'linked' ELSE i.status END AS state, "
-        f"{_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
+        f"COALESCE({_actor('i.resolved_by')}, i.external_resolved_by) AS actor, "
+        f"{_actor_id('i.resolved_by')} AS actor_id",
     ),
     "semantic_findings": _Queue(
         source="improvement_proposals p",

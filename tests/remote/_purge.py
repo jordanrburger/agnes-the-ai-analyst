@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from tests.remote._client import RemoteClient, brief, error_code, json_or_none
-from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, RUN_PREFIX_RE, load_config
+from tests.remote._config import ENV_RUN_ID, ENV_TOKEN, MISSING_ENV_REASON, RUN_PREFIX_RE, load_config
 from tests.remote._seed import CLEANUP_OK_STATUSES
 
 EXIT_CLEAN = 0
@@ -42,6 +42,7 @@ ARTIFACTS_UNAVAILABLE = (
     (503, "storage_unavailable"),
     (501, "requires_postgres_backend"),
 )
+ADMIN_REQUIRED = "admin_required"
 KIND_UNAVAILABLE = ((503, "storage_unavailable"), (501, "requires_postgres_backend"))
 ROUTE_NOT_FOUND = 404
 DESIGN_SYSTEMS_LIMIT = 200
@@ -138,6 +139,13 @@ def _all_artifacts(admin: RemoteClient) -> list[dict]:
         response = admin.get(ARTIFACTS_PATH, params=params)
         if _unavailable(response, ARTIFACTS_UNAVAILABLE):
             return []
+        if response.status_code == 403 and error_code(response) == ADMIN_REQUIRED:
+            raise PurgeError(
+                f"cannot list {ARTIFACTS_PATH}: {ENV_TOKEN} is refused the instance-wide view (403 admin_required), "
+                "so it is not a full-surface admin token; a narrowed CLI token (agnes init or agnes auth login) "
+                "cannot purge other people's artifacts. Mint one with scripts/rc/mint_admin_pat.py; "
+                f"{brief(response)}"
+            )
         if response.status_code != 200:
             raise PurgeError(f"cannot list {ARTIFACTS_PATH}: {brief(response)}")
         body = json_or_none(response)

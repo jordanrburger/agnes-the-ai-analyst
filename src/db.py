@@ -4240,10 +4240,10 @@ def _v12_to_v13_finalize(conn: duckdb.DuckDBPyConnection) -> None:
             except Exception as e:
                 logger.warning("v13 ALTER users DROP COLUMN groups failed: %s", e)
 
-        conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
+    conn.execute("COMMIT")
 
 
 def _v13_to_v14_finalize(conn: duckdb.DuckDBPyConnection) -> None:
@@ -4339,10 +4339,10 @@ def _v13_to_v14_finalize(conn: duckdb.DuckDBPyConnection) -> None:
         )
         conn.execute("DROP TABLE resource_grants_v13_pre")
 
-        conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
+    conn.execute("COMMIT")
 
 
 def _v17_to_v18_finalize(conn: duckdb.DuckDBPyConnection) -> None:
@@ -4575,10 +4575,10 @@ def _v18_to_v19_finalize(conn: duckdb.DuckDBPyConnection) -> None:
                         list(row),
                     )
 
-        conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
+    conn.execute("COMMIT")
 
 
 def _seed_core_roles(conn: duckdb.DuckDBPyConnection) -> None:
@@ -6259,10 +6259,10 @@ def _v23_to_v24_finalize(conn: duckdb.DuckDBPyConnection) -> None:
                     "v24 migration: rewrote source_query for row %r",
                     row_id,
                 )
-        conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
         raise
+    conn.execute("COMMIT")
 
 
 def _v59_to_v60(conn: duckdb.DuckDBPyConnection) -> None:

@@ -2635,53 +2635,21 @@ def _manifest_policy_fingerprints(manifest: dict) -> dict:
 
 
 def _stale_policy_snapshot_names(workspace: Path, manifest: dict) -> set[str]:
-    """Local snapshot VIEW names (table access policies §3.4, §10.3; plan
-    Task 18) whose stored ``SnapshotMeta.policy_fingerprint`` no longer
-    matches the CURRENT fingerprint the manifest reports for that
-    snapshot's source table — the policy SQL changed, or the puller's own
-    group membership changed, since ``agnes snapshot create``/``refresh``
-    last ran.
-
-    Keyed off ``SnapshotMeta.name`` (the actual registered view name — may
-    differ from ``table_id`` under ``--as``), unlike ``_blocked_snapshot_
-    names`` above, which only ever withholds the bare ``table_id`` (the
-    one collision a nameless ``agnes snapshot create`` produces): a policy
-    can go stale under ANY snapshot name.
-
-    A snapshot with no recorded fingerprint (created before this feature
-    existed, or of a table that carried no policy at fetch time) compares
-    against ``None`` — so a policy newly ATTACHED to that table after the
-    fact also goes stale, not only an edited one. Both sides ``None`` (no
-    policy then, none now) compares equal and stays resolvable — the "no
-    policy = no behaviour change" invariant holds for snapshots too.
-
-    **The comparison only fires for a snapshot whose source table this
-    manifest actually describes.** Which table that is comes from
-    ``SnapshotMeta.policy_table_id`` (the ``X-Agnes-Policy-Table-Id``
-    ``/api/v2/scan`` stamps beside the fingerprint) when present, falling
-    back to ``table_id``. It has to: on the ``--from-query`` path —
-    ``agnes snapshot create <name> --from-query …`` and every ``agnes
-    query --remote --auto-snapshot`` — ``table_id`` holds the snapshot
-    NAME the caller passed positionally, never a registry id, so it
-    resolves to nothing in the manifest map. Treating that unresolvable
-    lookup as ``None`` and calling ``None != <stored hash>`` "stale"
-    withheld such a snapshot on EVERY subsequent pull, permanently, with
-    no way to recover it. Unknown is not stale: a snapshot whose source
-    table is absent from the map is left alone. Every snapshot that DOES
-    resolve stays fail-closed exactly as before — including one whose
-    table is present but now reports no fingerprint at all.
-    """
     snapshots_dir = workspace / "user" / "snapshots"
     if not snapshots_dir.exists():
         return set()
 
     current = _manifest_policy_fingerprints(manifest)
+    granted = _manifest_table_keys(manifest) if "data_packages" in manifest else None
     stale: set[str] = set()
     for meta in list_snapshots(snapshots_dir):
-        source_table = getattr(meta, "policy_table_id", None) or meta.table_id
-        if source_table not in current:
-            continue
-        if meta.policy_fingerprint != current[source_table]:
+        policy_table_id = meta.policy_table_id
+        source_table = policy_table_id or meta.table_id
+        if source_table in current:
+            is_stale = meta.policy_fingerprint != current[source_table]
+        else:
+            is_stale = bool(policy_table_id) and granted is not None and policy_table_id not in granted
+        if is_stale:
             stale.add(meta.name)
     return stale
 

@@ -492,6 +492,30 @@ class AgentsRepository:
                 [[agent_id, item_type, item_id] for item_type, item_id in items],
             )
 
+    def add_scope_item(self, agent_id: str, item_type: str, item_id: str, granted_by: Optional[str] = None) -> bool:
+        held = self.conn.execute(
+            "SELECT 1 FROM agent_scope WHERE agent_id = ? AND item_type = ? AND item_id = ?",
+            [agent_id, item_type, item_id],
+        ).fetchone()
+        if held:
+            return False
+        self.conn.execute(
+            "INSERT INTO agent_scope (agent_id, item_type, item_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            [agent_id, item_type, item_id],
+        )
+        return True
+
+    def remove_scope_item(self, agent_id: str, item_type: str, item_id: str) -> bool:
+        held = self.conn.execute(
+            "SELECT 1 FROM agent_scope WHERE agent_id = ? AND item_type = ? AND item_id = ?",
+            [agent_id, item_type, item_id],
+        ).fetchone()
+        self.conn.execute(
+            "DELETE FROM agent_scope WHERE agent_id = ? AND item_type = ? AND item_id = ?",
+            [agent_id, item_type, item_id],
+        )
+        return bool(held)
+
     def get_scope(self, agent_id: str) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT item_type, item_id, NULL AS granted_by FROM agent_scope "

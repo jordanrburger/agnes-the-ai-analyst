@@ -553,6 +553,21 @@ services:
       - KAI_STUB_STEP_DELAY=${KAI_STUB_STEP_DELAY:-0.35}
     restart: unless-stopped
 
+  computers-runner:
+    build: .
+    command: python -m services.computers_runner
+    profiles: ["computers"]
+    volumes:
+      - data:/data
+      - /var/lib/incus/unix.socket:/var/lib/incus/unix.socket
+    group_add:
+      - "${INCUS_GID:-65534}"
+    environment:
+      - APPS_RUNNER_TOKEN=${APPS_RUNNER_TOKEN:-}
+      - DATA_DIR=/data
+      - COMPUTERS_HOST_DATA_DIR=${COMPUTERS_HOST_DATA_DIR:-}
+    restart: unless-stopped
+
   telegram-bot:
     build: .
     command: python -m services.telegram_bot

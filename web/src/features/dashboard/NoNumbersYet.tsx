@@ -5,10 +5,12 @@ const noNumbersMessage = (brand: string, canAsk: boolean) =>
     canAsk ? `Ask ${brand} to build one above, or ask` : 'Ask'
   } an artifact’s owner or editor to turn on live data in its Data panel.`
 
+export const NEEDS_CHAT = 'Building a new number needs chat. Ask your admin for access.'
+
 const nothingToPickMessage = (brand: string, canAsk: boolean) =>
   canAsk
     ? `Tell ${brand} what you want to follow, like weekly sales or open support tickets, and it sets up a number you can pin here.`
-    : 'A number shows up here once someone sets one up from data you can see. Ask a colleague who works with that data, or your admin.'
+    : `Nothing to pin yet. ${NEEDS_CHAT}`
 
 export function NoNumbersYet({
   guided,

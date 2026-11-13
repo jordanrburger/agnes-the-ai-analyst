@@ -26,6 +26,10 @@ snowflake = softwareSystem "Snowflake" "Attached through DuckDB's snowflake exte
     tags "Vendor" "DataSource"
 }
 
+claudeAnalytics = softwareSystem "Claude Enterprise Analytics API" "Anthropic REST API read with an Analytics API key: per-user token usage and engagement of a Claude Enterprise organization; no prompt content." {
+    tags "Vendor" "DataSource"
+}
+
 jira = softwareSystem "Atlassian Jira" "HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks." {
     tags "Vendor" "DataSource"
 }
@@ -70,7 +74,11 @@ searchModels = softwareSystem "Search model server" "Embedding and re-ranking mo
     tags "Vendor" "AI"
 }
 
-llmDispatcher = softwareSystem "LLM dispatcher" "Optional proxy the broker forwards /v1/messages to instead of Anthropic." {
+llmDispatcher = softwareSystem "LLM dispatcher" "Deprecated optional proxy the broker forwards /v1/messages to instead of Anthropic (LLM_DISPATCHER_URL); the LLM gateway replaces it." {
+    tags "Vendor" "AI"
+}
+
+llmGateway = softwareSystem "LLM gateway" "An Anthropic-compatible endpoint the instance's owner runs, such as a LiteLLM proxy, that chat sends its model calls to when chat.llm.provider is gateway." {
     tags "Vendor" "AI"
 }
 
@@ -110,6 +118,10 @@ gravatar = softwareSystem "Gravatar" "secure.gravatar.com: avatar images the bro
     tags "Vendor"
 }
 
+embedProviders = softwareSystem "Embed providers" "YouTube (www.youtube-nocookie.com), Vimeo (player.vimeo.com), Loom (www.loom.com), Figma (embed.figma.com, www.figma.com) and Google Sheets and Docs (docs.google.com): players and documents the reader's browser frames for links an author marks as embeds, only with the artifact_embeds switch on." {
+    tags "Vendor"
+}
+
 huggingFaceHub = softwareSystem "Hugging Face Hub" "Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image." {
     tags "Vendor" "AI"
 }
@@ -123,6 +135,14 @@ externalMcpServers = softwareSystem "Upstream MCP servers" "Admin-registered rem
 }
 
 slack = softwareSystem "Slack" "Events over HTTP or Socket Mode, threaded replies and artifact watch digests." {
+    tags "Vendor" "Messaging"
+}
+
+msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed activities from 1:1 chats with the Teams bot, and the bot's replies." {
+    tags "Vendor" "Messaging"
+}
+
+googleChat = softwareSystem "Google Chat" "Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only." {
     tags "Vendor" "Messaging"
 }
 
@@ -142,7 +162,7 @@ smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expir
     tags "Vendor" "Messaging"
 }
 
-publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies." {
+publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile." {
     tags "Vendor"
 }
 
@@ -183,6 +203,10 @@ clientApp = softwareSystem "Client application" "Calls a named agent profile wit
 }
 
 iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications." {
+    tags "Vendor"
+}
+
+edgeIdentityProxy = softwareSystem "Identity-aware edge proxy" "A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it." {
     tags "Vendor"
 }
 

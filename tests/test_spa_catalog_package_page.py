@@ -1,6 +1,8 @@
+import json
 import uuid
 
 from src.db import get_system_db
+from tests._page_refusal import page_refusal, refused_with
 
 
 def _auth(token: str) -> dict:
@@ -66,11 +68,10 @@ def test_granted_analyst_gets_the_spa_shell(seeded_app):
 
 def test_ungranted_analyst_gets_the_not_shared_door(seeded_app):
     _, slug = _seed_pkg()
-    resp = seeded_app["client"].get(f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 403
-    assert not _is_shell(resp)
-    assert slug in resp.text
-    assert f"Package {slug}" not in resp.text
+    error = page_refusal(seeded_app["client"], f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"]))
+    assert error is not None and error["code"] == 403
+    assert slug in json.dumps(error)
+    assert f"Package {slug}" not in json.dumps(error)
     api = seeded_app["client"].get(f"/api/data-packages/{slug}/detail", headers=_auth(seeded_app["analyst_token"]))
     assert api.status_code == 403
     assert api.json()["detail"] == f"not_shared:data package:{slug}"
@@ -80,17 +81,14 @@ def test_draft_package_is_hidden_from_an_analyst_but_not_an_admin(seeded_app):
     pkg_id, slug = _seed_pkg(status="draft")
     _grant_everyone(pkg_id)
     client = seeded_app["client"]
-    analyst = client.get(f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"]))
-    admin = client.get(f"/catalog/p/{slug}", headers=_auth(seeded_app["admin_token"]))
-    assert analyst.status_code == 404
-    assert admin.status_code == 200
-    assert _is_shell(admin)
+    assert refused_with(client, f"/catalog/p/{slug}", headers=_auth(seeded_app["analyst_token"])) == 404
+    assert refused_with(client, f"/catalog/p/{slug}", headers=_auth(seeded_app["admin_token"])) is None
 
 
 def test_unknown_slug_is_404(seeded_app):
-    resp = seeded_app["client"].get("/catalog/p/does-not-exist", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 404
-    assert not _is_shell(resp)
+    assert (
+        refused_with(seeded_app["client"], "/catalog/p/does-not-exist", headers=_auth(seeded_app["admin_token"])) == 404
+    )
 
 
 def test_anonymous_visitor_is_sent_to_sign_in(seeded_app):

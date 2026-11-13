@@ -44,7 +44,8 @@ from app.api.artifacts_models import (
     ArtifactCommentThread,
     ArtifactMentionablePeopleResponse,
 )
-from app.artifacts.access import effective_level, human_id, require_artifact_level, require_artifacts_enabled
+from app.artifacts import access
+from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
 from src.artifacts.selectors import MAX_BODY_CHARS as _MAX_REPLY_CHARS
@@ -119,7 +120,7 @@ def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: 
     """``{id, share_id, title, status, head_version, url}`` for the artifact
     a reader link points at — only when the caller may read it."""
     pub = svc.repo.get_by_share_id(share_id)
-    if pub is None or effective_level(user, pub) is None:
+    if pub is None or access.effective_level(user, pub) is None:
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return {
         "id": pub["id"],

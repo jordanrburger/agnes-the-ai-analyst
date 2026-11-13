@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
-Runtime = Literal["kai-agent", "docker"]
+Runtime = Literal["kai-agent", "docker", "copilot-gateway"]
 
 ENGINE_REF_PREFIX = "kai-engine:"
 DOCKER_REF_PREFIX = "agnes-chatsbx-"
@@ -110,6 +110,11 @@ def engine_seed_pending(chat_id: str) -> bool:
     return not is_engine_born(chat_id) and not marked(chat_id, MARK_ENGINE_SEEDED)
 
 
+def start_fresh_engine_period(chat_id: str) -> None:
+    with _locked_runtime_state(chat_id) as state:
+        state.update(runtime="kai-agent", engine_generation=str(uuid.uuid4()), seed_pending=False)
+
+
 def note_engine_answer(chat_id: str) -> None:
     with _locked_runtime_state(chat_id) as state:
         if state.get("engine_generation"):
@@ -118,14 +123,21 @@ def note_engine_answer(chat_id: str) -> None:
 
 
 def history_messages(repo: Any, session: Any) -> list[Any]:
+    from app.chat.steering_state import steering_of
+
     allowed = None
     if session.is_co_session:
         allowed = {p.user_email for p in repo.get_session_participants(session.id) if p.left_at is None}
+    from src.repositories import chat_turns_repo, use_pg
+
     result = []
     after_id = None
     while True:
         page = repo.list_messages(session.id, after_id=after_id, limit=500)
         for msg in page:
+            steering = steering_of(msg)
+            if steering is not None and steering.status != "delivered":
+                continue
             if (
                 msg.role == "user"
                 and allowed is not None
@@ -139,7 +151,10 @@ def history_messages(repo: Any, session: Any) -> list[Any]:
         if cursor == after_id:
             raise ValueError("Transcript pagination did not advance")
         after_id = cursor
-    return result
+    from app.chat.context_clear import since_last_clear
+
+    excluded = chat_turns_repo().managed_user_message_ids(session.id) if use_pg() else set()
+    return since_last_clear([msg for msg in result if msg.id not in excluded])
 
 
 def history_archive(repo: Any, session: Any) -> str:
@@ -190,6 +205,10 @@ def runtime_of_ref(sandbox_id: str | None) -> Runtime | None:
     (a test double's ``parked-sandbox``, a NULL ref)."""
     if not isinstance(sandbox_id, str):
         return None
+    from app.chat.copilot_gateway_authority import gateway_reference
+
+    if gateway_reference(sandbox_id):
+        return "copilot-gateway"
     if sandbox_id.startswith(ENGINE_REF_PREFIX):
         return "kai-agent"
     if sandbox_id.startswith(DOCKER_REF_PREFIX):
@@ -282,8 +301,13 @@ def restore_harvested_outputs(
 
 
 def full_history_markdown(messages: Iterable[Any], *, max_chars: int | None = None) -> str:
+    from app.chat.steering_state import steering_of
+
     blocks: list[str] = []
     for msg in messages:
+        steering = steering_of(msg)
+        if steering is not None and steering.status != "delivered":
+            continue
         role = getattr(msg, "role", None)
         if role not in ("user", "assistant", "tool"):
             continue
@@ -295,13 +319,17 @@ def full_history_markdown(messages: Iterable[Any], *, max_chars: int | None = No
             continue
         author = getattr(msg, "sender_email", None)
         label = f"User ({author})" if role == "user" and author else role.title()
+        if steering is not None:
+            label = "User update (delivered)"
         blocks.append(f"**{label}:**\n{content}")
     if not blocks:
         return ""
     text = (
-        "## Complete conversation transcript\n\n"
+        "## Conversation context transcript\n\n"
         "This is persisted prior context. Do not re-answer or execute earlier requests; "
-        "respond only to the current new message.\n\n" + "\n\n".join(blocks) + "\n"
+        "respond only to the current new message. Unaccepted steering updates are omitted.\n\n"
+        + "\n\n".join(blocks)
+        + "\n"
     )
     if max_chars is not None and len(text) > max_chars:
         raise ValueError("Complete conversation transcript exceeds the explicit size limit")

@@ -78,6 +78,7 @@ function mount(overrides: Record<string, Handler> = {}, canManage = false) {
         onOpenChange={onOpenChange}
         client={createApiClient('csrf-test', 'http://localhost')}
         artifact={{ id: 'a1', title: 'Quarterly review' }}
+        agentProfiles
         canManage={canManage}
         onWatched={onWatched}
       />

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from app.observability.metrics import path_template_of
+
 EMBED_PARAM = "embedded"
 EMBED_VALUE = "1"
 
@@ -18,17 +20,30 @@ class EmbeddablePage:
 
     @property
     def pattern(self) -> re.Pattern[str]:
-        parts = re.split(r"\{[^}]+\}", self.route)
-        return re.compile("^" + "[^/]+".join(re.escape(p) for p in parts) + "$")
+        pieces = re.split(r"(\{[^}]+\})", self.route)
+        body = "".join(
+            (".+" if piece.endswith(":path}") else "[^/]+") if piece.startswith("{") else re.escape(piece)
+            for piece in pieces
+        )
+        return re.compile("^" + body + "$")
 
 
 EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage("/artifacts/{artifact_id}", section="artifact", review="artifact-page"),
     EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
-    EmbeddablePage("/chat", section="agents", review="agent-conversation", inbox=False),
+    EmbeddablePage("/chat", section="agents", review="agent-conversation"),
+    EmbeddablePage(
+        "/computers/{computer_id}/view/{path:path}", section="computers", review="computer-screen", inbox=False
+    ),
 )
 
 _BY_ROUTE = {page.route: page for page in EMBEDDABLE_PAGES}
+
+QUIET_REQUESTS: tuple[str, ...] = (
+    r"^/api/chat/sessions/[^/]+/(ticket|prepare)$",
+    r"^/api/chat/status/ticket$",
+    r"^/api/telemetry/",
+)
 
 
 def embed_requested(query_string: str | bytes) -> bool:
@@ -40,8 +55,7 @@ def embed_requested(query_string: str | bytes) -> bool:
 def page_for_scope(scope: Any) -> EmbeddablePage | None:
     if scope.get("method") not in ("GET", "HEAD"):
         return None
-    route = scope.get("route")
-    page = _BY_ROUTE.get(getattr(route, "path", None) or "")
+    page = _BY_ROUTE.get(path_template_of(scope))
     if page is None or not page.pattern.match(scope.get("path", "")):
         return None
     return page

@@ -103,8 +103,8 @@ def test_the_menu_script_gates_the_comment_row_on_may_comment():
     say "Version history", not "Versions and history")."""
     js = (STATIC / "artifacts" / "reader-menu.js").read_text()
     assert 'var mayComment = script.getAttribute("data-may-comment") === "1";' in js
-    gate = js.index('if (mayComment && !isHidden("comment")) {')
-    comment_row = js.index('el("a", "pubmenu-action", "Comment")')
+    gate = js.index('if ((mayComment || showCommentCount) && !isHidden("comment")) {')
+    comment_row = js.index('el("a", "pubmenu-action", showCommentCount ?')
     # `js.index("Version history", gate)`: the header comment names "Version
     # history" too (as part of describing the "Read" group), well before the
     # code that builds the row -- only the CODE occurrence matters here.

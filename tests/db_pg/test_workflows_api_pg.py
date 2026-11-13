@@ -24,13 +24,19 @@ def _artifacts_env(monkeypatch):
 def switch(monkeypatch):
     from app import switches
 
-    state = {"on": True}
+    state = {"on": True, "engine": False}
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name, *a, **k: state["on"] if name == "agent_workflows" else real(name, *a, **k),
-    )
+
+    def value(name, *a, **k):
+        if name == "agent_workflows":
+            return state["on"]
+        if name == "agent_workflows_engine":
+            return state["engine"]
+        if name == "data_app_jobs":
+            return True
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(switches, "switch_value", value)
     return state
 
 
@@ -165,11 +171,55 @@ def test_turning_the_switch_off_between_two_calls_stops_the_second(state_backend
 
 
 @pytest.mark.pg_only
-def test_the_route_gate_reads_the_switch_at_call_time(state_backend, seeded_app_both, switch, monkeypatch):
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
-    r = c.get("/api/workflows/dsl", headers=tok)
-    assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled")
+def test_engine_only_shows_admins_only_instance_workflows_and_users_nothing(state_backend, seeded_app_both, switch):
+    import uuid
+
+    import sqlalchemy as sa
+
+    from app.api.mcp.foundation_tools import WORKFLOW_TOOL_NAMES, feature_hidden_tool_names
+    from src.db_pg import get_engine
+    from src.repositories import users_repo
+
+    c = seeded_app_both["client"]
+    user, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    instance = c.post("/api/workflows", json={"yaml": _yaml()}, headers=user).json()["artifact_id"]
+    personal = c.post("/api/workflows", json={"yaml": _yaml()}, headers=user).json()["artifact_id"]
+    agnes_id = str(uuid.uuid4())
+    users_repo().create(agnes_id, "agnes@system.local", "Agnes")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflows SET owner_user_id = :o WHERE artifact_id = :a"), {"o": agnes_id, "a": instance}
+        )
+
+    switch["on"], switch["engine"] = False, True
+
+    assert c.get("/api/workflows", headers=admin).json()["data"] == []
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE users SET kind = 'system' WHERE id = :id"), {"id": agnes_id})
+
+    listed = c.get("/api/workflows", headers=admin)
+    assert listed.status_code == 200, listed.text
+    assert [row["artifact_id"] for row in listed.json()["data"]] == [instance]
+    assert [row["artifact_id"] for row in c.get("/api/workflows?limit=1", headers=admin).json()["data"]] == [instance]
+    refusal = "/api/page-data/refusal?path=/workflows/"
+    assert c.get(f"{refusal}{instance}", headers=admin).json()["error"] is None
+    assert c.get(f"{refusal}{personal}", headers=admin).json()["error"]["code"] == 404
+    assert c.get(f"/api/workflows/{instance}", headers=admin).status_code == 200
+    for method, path, body, tok in (
+        ("get", f"/api/workflows/{personal}", None, admin),
+        ("post", "/api/workflows", {"yaml": _yaml()}, admin),
+        ("get", "/api/workflows/dsl", None, admin),
+        ("post", "/api/workflows/validate", {"yaml": _yaml()}, admin),
+        ("get", "/api/workflow-tasks", None, admin),
+        ("get", "/api/workflow-approvals", None, admin),
+        ("get", "/api/workflows", None, user),
+        ("get", f"/api/workflows/{instance}", None, user),
+        ("get", f"/api/workflows/{personal}", None, user),
+        ("get", f"/api/workflows/{personal}/readiness", None, user),
+    ):
+        r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))
+        assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled"), (path, tok is admin)
+    assert WORKFLOW_TOOL_NAMES <= feature_hidden_tool_names()
 
 
 @pytest.mark.pg_only
@@ -396,3 +446,99 @@ def test_a_restore_that_fails_validation_or_the_lineage_write_saves_nothing(
     with pytest.raises(RuntimeError):
         _restore(c, tok, wf_id, 1, 3)
     assert head() == (3, 3)
+
+
+_INSTANCE_YAML = """
+workflow: data-sync
+goal: Start the nightly data sync
+trigger:
+  schedule: every 15m
+budget:
+  usd: 1
+  minutes: 9
+do:
+  - sync:
+      call: app.run_job
+      approval: none
+      input:
+        app: data-sync
+        job: sync
+"""
+
+
+@pytest.mark.pg_only
+def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    import uuid
+
+    from src.repositories import data_app_jobs_repo, data_apps_repo, users_repo
+    from src.workflows.job_grants import check_job_start
+
+    c = seeded_app_both["client"]
+    user, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    switch["on"], switch["engine"] = False, True
+    body = {"yaml": _INSTANCE_YAML, "instance": True}
+
+    assert c.post("/api/workflows", json=body, headers=user).status_code == 404
+    assert c.post("/api/workflows/validate", json=body, headers=admin).status_code == 200
+    assert users_repo().get_by_email("agnes@system.local") is None
+    refused = c.post("/api/workflows", json={"yaml": _yaml(), "instance": True}, headers=admin)
+    assert refused.status_code == 422, refused.text
+    assert {e["code"] for e in refused.json()["detail"]["errors"]} >= {"instance_definition_refused"}
+    created = c.post("/api/workflows", json=body, headers=admin)
+    assert created.status_code == 201, created.text
+    wf = created.json()["artifact_id"]
+    shown = c.get(f"/api/workflows/{wf}", headers=admin).json()
+    assert shown["instance"] is True and shown["owner_email"] == "agnes@system.local"
+    assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
+
+    account_id = str(uuid.uuid4())
+    users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
+    apps = data_apps_repo()
+    app_id = apps.create(slug="data-sync", name="data-sync", owner_user_id="admin1")
+    apps.set_data_identity("data-sync", f"service_account:{account_id}")
+    data_app_jobs_repo().replace_jobs(
+        app_id,
+        [{"name": "sync", "command": "python sync.py", "schedule": "manual", "timeout_s": 600, "position": 0}],
+        deployment_id=None,
+        sha="abc",
+    )
+
+    grant_path = f"/api/workflows/{wf}/job-grant"
+    assert c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=user).status_code == 403
+    granted = c.put(grant_path, json={"app": "data-sync", "job": "sync"}, headers=admin)
+    assert granted.status_code == 200, granted.text
+    assert granted.json()["service_account_id"] == account_id
+    assert check_job_start(wf, app_id, "sync") is None
+    assert check_job_start(wf, app_id, "report") == "job_not_granted"
+
+    activated = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
+    assert activated.status_code == 200, activated.text
+    assert (activated.json()["activated_by"], activated.json()["owner_user_id"]) == ("admin1", shown["owner_user_id"])
+    assert c.post(f"/api/workflows/{wf}/activation", json={}, headers=user).status_code == 404
+    paused = c.post(f"/api/workflows/{wf}/pause", headers=admin)
+    assert (paused.status_code, paused.json()["by"]) == (200, "instance_admin"), paused.text
+    assert c.post(f"/api/workflows/{wf}/resume", headers=admin).json()["by"] == "instance_admin"
+    assert c.post(f"/api/workflows/{wf}/pause", headers=user).status_code == 404
+
+    users_repo().update(id=account_id, active=False)
+    assert check_job_start(wf, app_id, "sync") == "service_account_inactive"
+    apps.set_data_identity("data-sync", "owner")
+    assert check_job_start(wf, app_id, "sync") == "service_account_changed"
+    assert c.delete(grant_path, headers=admin).status_code == 204
+    assert check_job_start(wf, app_id, "sync") == "job_not_granted"
+
+    switch["on"] = True
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo
+
+    with get_engine().begin() as conn:
+        artifacts_repo().upsert_user_grant_in(conn, wf, "analyst1", "manage", actor_id="admin1")
+    assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
+    assert c.get(f"/api/workflows/{wf}/runs", headers=user).status_code == 404
+    personal = c.post("/api/workflows", json={"yaml": _yaml()}, headers=user).json()["artifact_id"]
+    assert c.post(f"/api/workflows/{personal}/pause", headers=admin).status_code in (403, 404)
+    agnes_id = users_repo().get_by_email("agnes@system.local")["id"]
+    handed = c.post(f"/api/workflows/{personal}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
+    assert handed.status_code in (400, 409), handed.text

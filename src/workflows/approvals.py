@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
 
+from src.job_priority import PERSON_STARTED
 from src.workflows import rework as rework_rules
 from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
@@ -461,12 +462,12 @@ class WorkflowApprovalGate:
         self._clock = clock or _now
 
     def evaluate(self, ctx: StepContext, invocation: Mapping[str, Any], plan: EffectPlan) -> ApprovalState:
-        from app.instance_config import get_agent_workflows_enabled
+        from app.instance_config import get_agent_workflows_works
         from src.repositories import workflow_approvals_repo
 
         if not plan.approvals:
             return ApprovalState("not_required")
-        if not get_agent_workflows_enabled():
+        if not get_agent_workflows_works():
             return ApprovalState("pending", detail={"reason": "workflows are switched off"})
         escalating = any(spec.escalate_person or spec.offer_escalation for spec in plan.approvals)
         if escalating and not rework_rules.rework_enabled():
@@ -1112,7 +1113,7 @@ def _wake(root_run_id: str) -> None:
     try:
         from src.workflows.engine.jobs import kick_run
 
-        kick_run(root_run_id)
+        kick_run(root_run_id, priority=PERSON_STARTED)
     except Exception:
         logger.warning("the run %s could not be woken after an approval was decided", root_run_id, exc_info=True)
 

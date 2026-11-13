@@ -13,6 +13,7 @@ whether that is a retry or a skip.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -168,6 +169,7 @@ class Facets:
             "tool_count_by_name": dict(det.tool_count_by_name),
             "tool_error_count": det.tool_error_count,
             "tool_error_count_by_name": dict(det.tool_error_count_by_name),
+            "failure_signatures": {code: list(tools) for code, tools in det.failure_signatures.items()},
             "last_message_role": det.last_message_role,
             "assistant_responded_after_last_tool": det.assistant_responded_after_last_tool,
             "final_assistant_message_complete": det.final_assistant_message_complete,
@@ -210,6 +212,13 @@ class Facets:
             "total_tokens": rec.total_tokens,
             "total_cost": rec.total_cost,
         }
+
+
+def rendered_prompt_hash(
+    record: ConversationRecord, *, knowledge_signals: bool, model: str, owner_source: str | None
+) -> str:
+    prompt = build_prompt(record, compute_deterministic(record), knowledge_signals=knowledge_signals)
+    return hashlib.sha256(f"{model}\n{owner_source or ''}\n{prompt}".encode()).hexdigest()[:32]
 
 
 def extract_facets(

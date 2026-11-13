@@ -1,4 +1,5 @@
 import { formatTimestamp } from '../../patterns'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
@@ -12,13 +13,21 @@ import {
   type SettingKind,
   type SettingValue,
 } from '../../patterns/settingsParts'
-import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
+import type {
+  ApiSetting,
+  HistoryResponse,
+  OverviewResponse,
+  SaveResponse,
+  SettingsResponse,
+} from './api'
+import { isChatSetting, placeChatSetting } from './aiProviders/chatModels'
 import {
   ALIAS_OPTIONS,
   CARD_COPY,
   DOMAIN,
   EXAMPLES,
   OPTION_LABELS,
+  OWN_WORK_MODEL,
   SHOWS_IN,
   UPLOADS,
 } from './copy'
@@ -101,6 +110,7 @@ function lockReason(s: ApiSetting): string | null {
 }
 
 export function toItems(data: SettingsResponse): SettingItem[] {
+  const listed = providerListOn(data)
   const items = data.settings.map((s) => {
     const item: SettingItem = {
       key: s.key,
@@ -131,7 +141,9 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
     if (item.control === 'upload' && UPLOADS[s.key]) item.upload = UPLOADS[s.key]
-    return item
+    if (!listed) return item
+    if (s.key === 'ai.model') return { ...item, ...OWN_WORK_MODEL }
+    return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
   for (const s of data.settings) {
@@ -150,7 +162,9 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       text:
         values.length === 1 && values[0] === true
           ? `“${switchItem.label}” is on`
-          : `${switchItem.label} is ${named.join(' or ')}`,
+          : listed && PROVIDER_LIST_SETTINGS.includes(rule.key)
+            ? `the main provider is ${named.join(' or ')}`
+            : `${switchItem.label} is ${named.join(' or ')}`,
     }
   }
   return items
@@ -159,6 +173,20 @@ export function toItems(data: SettingsResponse): SettingItem[] {
 export function locator(data: SettingsResponse) {
   const at = new Map(data.settings.map((s) => [s.key, { section: s.section, path: s.path }]))
   return (key: string) => at.get(key)
+}
+
+export const AI_SETTINGS_REDESIGN = 'features.ai_settings_redesign'
+
+export const PROVIDER_LIST_SETTINGS: readonly string[] = [
+  'ai.provider',
+  'ai.base_url',
+  'ai.vertex.project_id',
+  'ai.vertex.region',
+  'ai.providers',
+]
+
+export function providerListOn(data: SettingsResponse): boolean {
+  return data.settings.some((s) => s.key === AI_SETTINGS_REDESIGN && s.value === true)
 }
 
 export const CARD_SETTINGS: Record<string, string> = {
@@ -182,6 +210,10 @@ export function legacyTarget(data: SettingsResponse, hash: string): string | und
   const section = anchor.replace(/^cfg-s-/, '')
   const setting = data.settings.find((s) => s.section === section)
   return setting ? areaHref(setting.area) : undefined
+}
+
+function homeOf(data: SettingsResponse, area: string, key: string): string {
+  return providerListOn(data) && isChatSetting(key) ? 'ai' : area
 }
 
 function areaName(data: SettingsResponse, id: string | null | undefined): string | undefined {
@@ -272,7 +304,7 @@ export function pendingChanges(
     areaName: areaName(data, p.area) ?? p.area,
     savedAt: formatTimestamp(p.saved_at),
     savedBy: p.saved_by,
-    href: shown.has(p.key) ? areaHref(p.area, p.key) : undefined,
+    href: shown.has(p.key) ? areaHref(homeOf(data, p.area, p.key), p.key) : undefined,
   }))
 }
 
@@ -291,14 +323,16 @@ export function historyEntries(
     lines: h.changes?.length
       ? h.changes.map((c) => ({
           text: c.text,
-          href: c.key && c.area ? areaHref(c.area, c.key) : undefined,
+          href: c.key && c.area ? areaHref(homeOf(data, c.area, c.key), c.key) : undefined,
         }))
       : undefined,
   }))
 }
 
-export function searchIndex(data: SettingsResponse): SearchEntry[] {
-  const items = toItems(data)
+export function searchIndex(data: SettingsResponse, overview?: OverviewResponse): SearchEntry[] {
+  const listed = providerListOn(data)
+  const chatModels = !!overview?.ai_chat?.sets_models
+  const items = toItems(data).filter((i) => !listed || chatModels || !isChatSetting(i.key))
   return [
     ...items.map((i) => ({
       id: i.key,
@@ -309,7 +343,10 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
           : [areaName(data, i.area), 'Advanced', i.group].filter(Boolean).join(' › '),
       help: [i.help, ...(i.options ?? []).map((o) => o.label)].filter(Boolean).join(' '),
       value: i.kind === 'secret' ? undefined : shownValue(i, i.value) || undefined,
-      href: areaHref(i.area, i.key),
+      href:
+        listed && PROVIDER_LIST_SETTINGS.includes(i.key)
+          ? areaHref('ai', 'ai.api_key')
+          : areaHref(i.area, i.key),
       kind: 'setting' as const,
       essential: i.essential !== null && i.essential !== undefined,
     })),
@@ -346,4 +383,17 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
       kind: 'connection' as const,
     },
   ]
+}
+
+export function savedMessage(
+  count: number,
+  result: Pick<SaveResponse, 'sections_effect' | 'restart_targets'>,
+): string {
+  const saved = `Saved ${pluralize(count, 'change')}.`
+  const restart = Object.values(result.sections_effect ?? {}).some((e) => e !== 'live')
+  if (!restart) return saved
+  const applies = pluralWord(count, 'It applies', 'Some apply')
+  return result.restart_targets.length
+    ? `${saved} ${applies} after Agnes restarts.`
+    : `${saved} ${applies} only after whoever runs the server restarts it.`
 }

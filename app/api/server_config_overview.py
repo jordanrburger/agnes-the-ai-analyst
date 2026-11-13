@@ -5,11 +5,24 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.server_config_ai_providers import (
+    KIND_LABELS,
+    AiProviderRow,
+    ChatMain,
+    ChatModels,
+    ProviderSignals,
+    ai_provider_rows,
+    chat_main,
+    chat_models,
+    chat_target,
+    read_signals,
+)
 from app.api.server_config_layout import AREAS, FIELDS
 from app.switches import switch_value
 from src.sharepoint_access import read_model
@@ -60,6 +73,9 @@ _CARD_ACTIONS: dict[str, tuple[str, str]] = {
     "process.restart.request": ("server", "Restart requested"),
 }
 
+_RESOURCE_CARD_ACTIONS: dict[tuple[str, str], tuple[str, str]] = {
+    ("ai.key.update", "chat.llm.gateway"): ("chat", "LLM gateway key: updated"),
+}
 HISTORY_ACTIONS: list[str] = [_CONFIG_UPDATE, *_CARD_ACTIONS]
 
 
@@ -115,6 +131,9 @@ class ServerConfigOverviewResponse(BaseModel):
     setup: list[SetupStep]
     restart: RestartState
     chat_model: ChatModel | None = None
+    ai_providers: list[AiProviderRow] | None = None
+    ai_chat: ChatModels | None = None
+    ai_chat_main: ChatMain | None = None
 
 
 class HistoryChange(BaseModel):
@@ -324,17 +343,87 @@ def _restart_state() -> RestartState:
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.llm_main import chat_llm_route
 
     section = merged.get("chat")
     raw: dict[str, Any] = section if isinstance(section, dict) else {}
     enabled = _resolve_chat_enabled(raw)
+    raw_llm = raw.get("llm")
+    llm: dict[str, Any] = raw_llm if isinstance(raw_llm, dict) else {}
+    route = chat_llm_route(llm, merged.get("ai"))
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
-        llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").lower(),
-        llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").lower(),
+        llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
+        llm_provider=route.provider,
+        follows_main=route.follows_main,
+        main_kind=route.main_kind,
+        vertex_project_id=route.vertex_project_id,
+        vertex_region=route.vertex_region,
     )
     return enabled, cfg
+
+
+_GATEWAY_READINESS = ("chat_llm_gateway_switch", "chat_gateway_base_url", "chat_gateway_api_key")
+
+
+def _chat_main_refusal(cfg: SimpleNamespace) -> str | None:
+    from app.chat.llm_main import dispatcher_set, refusal, refusal_message, switch_on
+
+    if not cfg.follows_main:
+        return None
+    code = refusal(cfg.main_kind, llm_auth=cfg.llm_auth, dispatcher=dispatcher_set(), switch=switch_on())
+    return refusal_message(code, cfg.main_kind) if code else None
+
+
+def _chat_main_stale(cfg: SimpleNamespace) -> str | None:
+    from app.chat.manager import get_current_chat_manager
+
+    if not cfg.follows_main:
+        return None
+    manager = get_current_chat_manager()
+    running = getattr(manager, "config", None) if manager is not None else None
+    if running is None or not getattr(running, "follows_main", False):
+        return None
+    now = (cfg.llm_provider, cfg.vertex_project_id, cfg.vertex_region)
+    then = (
+        getattr(running, "llm_provider", ""),
+        getattr(running, "vertex_project_id", ""),
+        getattr(running, "vertex_region", ""),
+    )
+    if now == then:
+        return None
+    label = KIND_LABELS.get(then[0], then[0])
+    return f"{label} ({then[1]})" if then[0] == "vertex" and then[1] else label
+
+
+def _chat_needs_key(cfg: SimpleNamespace) -> bool:
+    if cfg.follows_main:
+        return cfg.llm_provider == "anthropic"
+    if cfg.llm_provider == "gateway":
+        return True
+    return cfg.llm_provider != "vertex" and cfg.llm_auth != "workload_identity"
+
+
+def _chat_key_set(cfg: SimpleNamespace) -> bool:
+    from app.chat.readiness import secret_status
+
+    if cfg.follows_main:
+        from app.chat.llm_main import main_anthropic_key
+
+        return cfg.llm_provider == "vertex" or (cfg.llm_provider == "anthropic" and bool(main_anthropic_key()))
+    secrets = secret_status(cfg)["secrets"]
+    if cfg.llm_provider == "gateway":
+        return all(secrets[name]["set"] for name in _GATEWAY_READINESS)
+    return bool(secrets["anthropic_api_key"]["set"])
+
+
+def _chat_key_stored(cfg: SimpleNamespace) -> bool:
+    from app.chat.readiness import secret_status
+
+    secrets = secret_status(cfg)["secrets"]
+    name = "chat_gateway_api_key" if cfg.llm_provider == "gateway" else "anthropic_api_key"
+    return bool(secrets[name]["set"])
 
 
 def _slack_connected() -> bool:
@@ -390,17 +479,16 @@ def _ai_ready() -> bool:
 
 
 def _ai_key_saved() -> bool:
+    from app.chat.llm_main import main_anthropic_key
     from app.instance_config import get_value
     from connectors.llm.factory import page_ai_key
 
+    if str(get_value("ai", "provider", default="anthropic") or "anthropic") not in _KEY_ONLY_PROVIDERS:
+        return bool(main_anthropic_key())
     if page_ai_key():
         return True
-    gateway = str(get_value("ai", "provider", default="anthropic") or "anthropic") in _KEY_ONLY_PROVIDERS
-    for leaf in ("api_key",) if gateway else ("api_key", "anthropic_api_key"):
-        value = get_value("ai", leaf, default="")
-        if isinstance(value, str) and value.strip() and not value.strip().startswith("${"):
-            return True
-    return False
+    value = get_value("ai", "api_key", default="")
+    return isinstance(value, str) and bool(value.strip()) and not value.strip().startswith("${")
 
 
 def _latest_chat_turn_model() -> dict[str, Any] | None:
@@ -449,14 +537,40 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+_SCALED_DISPLAY_STEP = Decimal("0.001")
+_MAX_PLAIN_NUMBER_LENGTH = 60
+_LONG_INTEGER_FORMAT = ".15g"
+
+
+def _plain_number(value: int | float | Decimal) -> str:
+    number = Decimal(str(value))
+    text = format(number, "f")
+    text = text.rstrip("0").rstrip(".") if "." in text else text
+    if len(text) <= _MAX_PLAIN_NUMBER_LENGTH:
+        return text
+    return str(value) if isinstance(value, float) else format(number, _LONG_INTEGER_FORMAT)
+
+
+def _scaled_number(value: int | float, scale: int | float) -> float | Decimal:
+    try:
+        scaled = Decimal(float(value) / scale)
+    except OverflowError:
+        return Decimal(value) / Decimal(scale)
+    try:
+        return float(scaled.quantize(_SCALED_DISPLAY_STEP, rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        return float(scaled)
+
+
 def _money(value: Any) -> str:
     try:
-        return f"${float(value):g}"
-    except (TypeError, ValueError):
+        number = value if isinstance(value, int | float) and not isinstance(value, bool) else float(value)
+        return f"${_plain_number(number)}"
+    except (TypeError, ValueError, OverflowError):
         return "No limit set"
 
 
-def _provider_attention(merged: dict) -> list[AttentionItem]:
+def _provider_attention(merged: dict, *, listed: bool = False) -> list[AttentionItem]:
     from connectors.llm.providers import base_url_host, named_providers, provider_status
     from connectors.llm.routing import routing_enabled
 
@@ -472,7 +586,7 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                     id=f"ai_provider_key_missing:{name}",
                     severity="bad",
                     text=f"Named provider {name} has no key, so calls routed to it fail. Set it on its card under "
-                    f"Connections, or with agnes admin ai-key set --provider {name}.",
+                    f"{'AI providers' if listed else 'Connections'}, or with agnes admin ai-key set --provider {name}.",
                     action="Add its key",
                     area="ai",
                     target=f"card:ai-provider-{name}",
@@ -486,12 +600,66 @@ def _provider_attention(merged: dict) -> list[AttentionItem]:
                     severity="bad",
                     text=f"Named provider {name} points at {host}, which the server refuses, so calls routed to it "
                     "fail. Whoever runs the server adds the host to AGNES_LLM_BASE_URL_HOST_ALLOWLIST.",
-                    action="See named providers",
+                    action="Open the provider" if listed else "See named providers",
                     area="ai",
-                    target="ai.providers",
+                    target=f"card:ai-provider-{name}" if listed else "ai.providers",
                 )
             )
     return items
+
+
+def _ai_summary(
+    merged: dict, signals: ProviderSignals, chat: ChatModels, *, own_ready: bool, last_chat: ChatModel | None
+) -> str:
+    section = merged.get("ai")
+    ai: dict[str, Any] = section if isinstance(section, dict) else {}
+    kind = str(ai.get("provider") or "anthropic").strip().lower() or "anthropic"
+    model = str(ai.get("model") or "").strip()
+    provider = KIND_LABELS.get(kind, kind)
+    if not own_ready:
+        own = "Agnes's own work has no AI key"
+    else:
+        own = f"Agnes's own work runs on {provider}" + (f", {_model_name(model)}" if model else "")
+    return f"{own}. {_chat_summary(merged, signals, chat, last_chat)}"
+
+
+def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last_chat: ChatModel | None) -> str:
+    if not signals.chat_on:
+        return "Chat is off"
+    kind = _effective_chat_kind(merged)
+    provider = KIND_LABELS.get(kind, kind)
+    main = "the main provider"
+
+    def named(label: str | None) -> str:
+        return main if signals.chat_follows_main and label in (None, provider) else (label or provider)
+
+    if chat.engine == "kai-agent":
+        if signals.chat_follows_main:
+            if last_chat:
+                return f"Chat runs on {main}, {last_chat.name}, set by whoever runs the server"
+            return f"Chat runs on {main}, with its model set by whoever runs the server"
+        if last_chat:
+            return f"Chat runs on {last_chat.name}, set by whoever runs the server"
+        return "Chat's model is set by whoever runs the server"
+    if chat.engine == "claude-code":
+        return f"Chat runs on {named(provider)} with Claude Code's default model"
+    target = chat_target(merged, chat)
+    if target.model is None and not target.runnable:
+        return "Chat picks its model automatically, but its model for simple messages can't run now"
+    if target.model is None:
+        return f"Chat runs on {named(target.provider_label)} and picks its model automatically"
+    if not target.runnable:
+        return f"Chat is set to {target.model}, which can't run now"
+    return f"Chat runs on {named(target.provider_label)}, {_model_name(target.model)}"
+
+
+def _effective_chat_kind(merged: dict) -> str:
+    from app.chat.llm_main import chat_llm_route
+
+    section = merged.get("chat")
+    chat: dict[str, Any] = section if isinstance(section, dict) else {}
+    route = chat_llm_route(chat.get("llm"), merged.get("ai"))
+    return route.main_kind if route.follows_main else route.provider
 
 
 def build_overview_response() -> ServerConfigOverviewResponse:
@@ -499,7 +667,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     from app.auth._common import smtp_configured
     from app.auth.provider_registry import probe_providers, provider_allowed
     from app.auth.providers import google
-    from app.chat.readiness import secret_status
     from app.instance_config import get_allowed_domains, get_value
 
     unchecked: list[str] = []
@@ -520,11 +687,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     ai_ready = bool(check("the AI key", _ai_ready, True))
     email_ready = bool(check("email", smtp_configured, True))
     chat_on, chat_cfg = _chat_enabled(merged)
-    chat_key_set = bool(
-        check("the chat key", lambda: secret_status(chat_cfg)["secrets"]["anthropic_api_key"]["set"], True)
-    )
-    chat_no_key = chat_on and chat_cfg.llm_provider != "vertex" and chat_cfg.llm_auth != "workload_identity"
-    chat_no_key = chat_no_key and not chat_key_set
+    chat_key_set = bool(check("the chat key", lambda: _chat_key_set(chat_cfg), True))
+    chat_no_key = chat_on and _chat_needs_key(chat_cfg) and not chat_key_set
     sources = _data_sources()
     slack = _slack_connected()
     chat_model = check("the chat model", _chat_model, None) if chat_on and chat_cfg.provider == "kai-agent" else None
@@ -543,7 +707,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="auth.allowed_domain",
             )
         )
-    if switch_value("graph_source_anchors") and read_model.current() == "document":
+    if (
+        switch_value("graph_source_anchors")
+        and read_model.current() == "document"
+        and not switch_value("graph_source_anchors_document_mode")
+    ):
         attention.append(
             AttentionItem(
                 id="source_anchors_document_mode",
@@ -565,14 +733,33 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="ai.api_key",
             )
         )
-    attention.extend(check("AI providers", lambda: _provider_attention(merged), []))
+    redesign = bool(switch_value("ai_settings_redesign"))
+    attention.extend(check("AI providers", lambda: _provider_attention(merged, listed=redesign), []))
+    ai_providers = None
+    ai_chat = None
+    ai_chat_main = None
+    signals = None
+    if redesign:
+        signals = check(
+            "the AI provider settings",
+            lambda: read_signals(
+                merged, main_key=_ai_key_saved(), chat_key=_chat_key_stored(chat_cfg), chat_on=chat_on
+            ),
+            None,
+        )
+    if signals is not None:
+        ai_providers = check("the list of AI providers", lambda: ai_provider_rows(merged, signals), None)
+        ai_chat = check("the models chat can run", lambda: chat_models(merged, signals), None)
+        ai_chat_main = check("whether chat can use the main provider", lambda: chat_main(merged, signals), None)
+
     if not email_ready:
         attention.append(
             AttentionItem(
                 id="email_relay",
                 severity="warn",
                 text="Agnes can't send email, so invitations and reminders won't arrive. "
-                "The mail server is set up by whoever runs the server.",
+                "Whoever runs the server needs to set SMTP_HOST, plus SMTP_USER and SMTP_PASSWORD "
+                "if the mail server asks for a login.",
                 action="See what's needed",
                 area="integrations",
                 target="email.from_address",
@@ -609,13 +796,53 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target=f"card:source-{chosen_source}",
             )
         )
-    if chat_no_key:
+    main_refusal = _chat_main_refusal(chat_cfg) if chat_on else None
+    if main_refusal:
+        attention.append(
+            AttentionItem(
+                id="chat_main_refused",
+                severity="bad",
+                text=f"Chat is set to use the main provider, but it can't start. {main_refusal}",
+                action="Open the main provider",
+                area="ai",
+                target="ai.api_key",
+            )
+        )
+    stale = _chat_main_stale(chat_cfg) if chat_on and not main_refusal else None
+    if stale:
+        attention.append(
+            AttentionItem(
+                id="chat_main_restart",
+                severity="warn",
+                text=f"The main provider changed, but chat keeps sending its Claude calls to {stale} until Agnes "
+                "restarts.",
+                action="Open the main provider",
+                area="ai",
+                target="ai.api_key",
+            )
+        )
+    if chat_no_key and chat_cfg.follows_main:
+        if ai_ready:
+            attention.append(
+                AttentionItem(
+                    id="chat_no_key",
+                    severity="warn",
+                    text="Chat runs on the main provider, which has no key yet.",
+                    action="Add the main AI key",
+                    area="ai",
+                    target="ai.api_key",
+                )
+            )
+    elif chat_no_key:
+        gateway = chat_cfg.llm_provider == "gateway"
         attention.append(
             AttentionItem(
                 id="chat_no_key",
                 severity="warn",
-                text="Chat is on but has no AI key.",
-                action="Add the chat key",
+                text="Chat is set to use an LLM gateway that is not set up yet."
+                if gateway
+                else "Chat is on but has no AI key.",
+                action="Finish the gateway setup" if gateway else "Add the chat key",
                 area="chat",
                 target=_CHAT_KEY_ITEM,
             )
@@ -662,7 +889,12 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     provider = str(get_value("ai", "provider", default="anthropic") or "anthropic")
     model = get_value("ai", "model", default="")
     provider_name = {"anthropic": "Anthropic", "vertex": "Google Cloud (Vertex AI)"}.get(provider, "Custom service")
-    if ai_ready:
+    if signals is not None and ai_chat is not None:
+        areas["ai"] = AreaStatus(
+            status="ok" if ai_ready else "bad",
+            summary=_ai_summary(merged, signals, ai_chat, own_ready=ai_ready, last_chat=chat_model),
+        )
+    elif ai_ready:
         areas["ai"] = AreaStatus(
             status="ok", summary=f"{provider_name}, {_model_name(str(model))}" if model else provider_name
         )
@@ -672,13 +904,24 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     if "chat.enabled" in pending_keys:
         areas["chat"] = AreaStatus(status="warn", summary="On after restart" if chat_on else "Off after restart")
     elif not chat_on:
-        needs_key = chat_cfg.llm_provider != "vertex" and chat_cfg.llm_auth != "workload_identity"
-        areas["chat"] = AreaStatus(
-            status="off",
-            summary="Off. Needs its own AI key before it can work" if needs_key and not chat_key_set else "Off",
-        )
+        needs_key = _chat_needs_key(chat_cfg)
+        if not (needs_key and not chat_key_set):
+            off = "Off"
+        elif chat_cfg.follows_main:
+            off = "Off. The main provider needs a key before chat can work"
+        else:
+            off = "Off. Needs its own AI key before it can work"
+        areas["chat"] = AreaStatus(status="off", summary=off)
+    elif main_refusal:
+        areas["chat"] = AreaStatus(status="bad", summary="On, but it can't use the main provider")
     elif chat_no_key:
-        areas["chat"] = AreaStatus(status="warn", summary="On, but has no key")
+        if chat_cfg.llm_provider == "gateway":
+            missing = "On, but the LLM gateway is not set up"
+        elif chat_cfg.follows_main:
+            missing = "On, but the main provider has no key"
+        else:
+            missing = "On, but has no key"
+        areas["chat"] = AreaStatus(status="warn", summary=missing)
     elif chat_model and not chat_model.current:
         areas["chat"] = AreaStatus(status="warn", summary=f"On, last turn on {chat_model.name}, not a current model")
     elif chat_model:
@@ -707,11 +950,11 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         summary="Session analysis on" if analysis_on else "Session analysis off",
     )
 
-    parts = (["Slack connected"] if slack else []) + ([] if email_ready else ["Email can't send"])
-    if parts:
+    parts = (["Slack connected"] if slack else []) + (["Email relay set up"] if email_ready else ["Email can't send"])
+    if slack or not email_ready:
         areas["integrations"] = AreaStatus(status="ok" if slack and email_ready else "warn", summary=", ".join(parts))
     else:
-        areas["integrations"] = AreaStatus(status="off", summary="Email works, nothing else connected")
+        areas["integrations"] = AreaStatus(status="off", summary="Email relay set up, nothing else connected")
 
     days = get_value("retention", "session_transcripts_days", default=0)
     try:
@@ -719,12 +962,14 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     except (TypeError, ValueError):
         days_n = 0
     if days_n <= 0:
-        areas["privacy"] = AreaStatus(status="off", summary="Conversations kept forever")
+        areas["privacy"] = AreaStatus(status="off", summary="Session transcripts kept forever")
     else:
-        areas["privacy"] = AreaStatus(status="ok", summary=f"Conversations kept {_plural(days_n, 'day')}")
+        areas["privacy"] = AreaStatus(status="ok", summary=f"Session transcripts kept {_plural(days_n, 'day')}")
 
     instance_name = str(get_value("instance", "name", default="") or "").strip()
     areas["look"] = AreaStatus(status="ok" if instance_name else "off", summary=instance_name or "No company name set")
+
+    areas["computers"] = _computers_area(chat_cfg)
 
     areas["server"] = (
         AreaStatus(status="warn", summary="Restart needed")
@@ -774,6 +1019,9 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         setup=setup,
         restart=restart,
         chat_model=chat_model,
+        ai_providers=ai_providers,
+        ai_chat=ai_chat,
+        ai_chat_main=ai_chat_main,
     )
 
 
@@ -799,8 +1047,9 @@ def _fmt_value(value: Any, meta: dict[str, Any] | None) -> str:
     scale = (meta or {}).get("display_scale")
     unit = (meta or {}).get("unit")
     if isinstance(value, int | float):
-        text = f"{(value / scale) if scale else value:g}"
-    text = text if len(text) <= 60 else text[:59] + "…"
+        text = _plain_number(_scaled_number(value, scale) if scale else value)
+    else:
+        text = text if len(text) <= 60 else text[:59] + "…"
     return f"{text} {unit}" if unit else text
 
 
@@ -836,6 +1085,9 @@ def _row_items(row: dict[str, Any]) -> list[tuple[str, str]]:
     action = row.get("action")
     if action == _CONFIG_UPDATE:
         return [(_area_for_path(i["path"]), _diff_sentence(i)) for i in _diff_items(row)]
+    on_resource = _RESOURCE_CARD_ACTIONS.get((str(action), str(row.get("resource") or "")))
+    if on_resource:
+        return [on_resource]
     if action in _CARD_ACTIONS:
         area, sentence = _CARD_ACTIONS[str(action)]
         if action == "process.restart.request":
@@ -929,6 +1181,7 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-sso-section": ("access", "Company sign-on"),
     "card-group-sources-section": ("access", "Okta group sync"),
     "card-entra-group-source-section": ("access", "Entra group sync"),
+    "card-google-group-source-section": ("access", "Google group sync"),
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
@@ -940,8 +1193,11 @@ _SOURCE_CONNECTION_ACTIONS = (
     "source_connection.secret.clear",
 )
 _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "setting-ai-api-key": (("ai.key.update",), ("ai.",)),
-    "card-chat-section": (("chat.secrets.update",), ("chat.provider",)),
+    "setting-ai-api-key": (("ai.key.update|ai",), ("ai.",)),
+    "card-chat-section": (
+        ("chat.secrets.update", "ai.key.update|chat.llm.gateway"),
+        ("chat.provider", "chat.llm.", "features.chat_llm_gateway_enabled"),
+    ),
     "card-source-keboola": (
         (
             "datasource.secret.set|datasource_secret:KEBOOLA_STORAGE_TOKEN",
@@ -965,7 +1221,7 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("artifact.usage_telemetry.headers.set", "artifact.usage_telemetry.headers.clear"),
         ("artifacts.usage_telemetry.",),
     ),
-    "card-cfg-s-artifacts": (("ai.key.update",), ("artifacts.code_review.", "ai.")),
+    "card-cfg-s-artifacts": (("ai.key.update|ai",), ("artifacts.code_review.", "ai.")),
     "card-sso-section": (
         (
             "sso.config.set",
@@ -997,6 +1253,17 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "group_source.state_change|group_source:entra",
         ),
         ("group_sources.entra.",),
+    ),
+    "card-google-group-source-section": (
+        (
+            "group_source.config_update|group_source:google",
+            "group_source.secret_set|group_source:google",
+            "group_source.secret_clear|group_source:google",
+            "group_source.enable|group_source:google",
+            "group_source.disable|group_source:google",
+            "group_source.state_change|group_source:google",
+        ),
+        ("group_sources.google.",),
     ),
     "card-artifacts-store-credentials-section": (
         ("artifact.store_credentials.set", "artifact.store_credentials.clear"),
@@ -1110,3 +1377,32 @@ def build_connection_tests_response() -> ConnectionTestsResponse:
         tested_at = latest[connection][1]
         result.stale = any(at > tested_at and _changes_connection(connection, change) for at, change in changes)
     return ConnectionTestsResponse(results=results)
+
+
+def _computers_area(chat_cfg: Any) -> AreaStatus:
+    if not switch_value("computers"):
+        return AreaStatus(status="off", summary="Off")
+    if str(getattr(chat_cfg, "provider", "") or "") != "docker":
+        return AreaStatus(
+            status="warn",
+            summary="On, but conversations run in computers only when the chat engine is docker",
+        )
+    from src.computers.runner_client import runner_client
+    from src.repositories import computers_repo
+
+    try:
+        runner_client().probe()
+    except Exception:
+        return AreaStatus(
+            status="warn",
+            summary="On. The server is still setting computers up; the first one takes about half an hour",
+        )
+    try:
+        rows = computers_repo().list_all()
+    except Exception:
+        return AreaStatus(status="ok", summary="On, ready")
+    running = sum(1 for row in rows if row.get("status") == "running")
+    return AreaStatus(
+        status="ok",
+        summary=f"On, {_plural(len(rows), 'computer')}, {running} running" if rows else "On, ready",
+    )

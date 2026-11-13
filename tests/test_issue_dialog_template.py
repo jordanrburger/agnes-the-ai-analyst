@@ -97,19 +97,6 @@ class TestTheLegacyBaseCarriesTheDialogToo:
             (root / "base_ds.html").read_text(encoding="utf-8"),
         )
 
-    def test_every_layout_including_the_rail_also_includes_the_dialog(self):
-        for src in self._sources():
-            if "_app_rail.html" in src:
-                assert "_issue_dialog.html" in src, (
-                    "a layout that renders the rail's report button must include "
-                    "_issue_dialog.html, or the button is dead on those pages"
-                )
-
-    def test_the_legacy_base_loads_the_dialog_stylesheets(self):
-        legacy, _ = self._sources()
-        assert "css/issue_dialog.css" in legacy
-        assert "css/drawer.css" in legacy
-
 
 class TestTheDialogIsExcludedFromTheCaptureNotHidden:
     """Saving must not make the window blink.

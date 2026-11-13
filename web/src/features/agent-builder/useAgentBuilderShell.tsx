@@ -1,5 +1,5 @@
 import { Button, Tooltip, TooltipProvider } from '@keboola/design'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -15,6 +15,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { BuilderShellProps } from '../../patterns/BuilderShell'
 import type { LeaveCopy } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
+import { computersAvailable, computersApi } from '../computers/api'
 import { agentStatus, agentStatusLabel } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
 import { AgentPane } from '../chat/AgentPane'
@@ -49,6 +50,7 @@ import { useAutonomy, type AutonomyTarget } from './useAutonomy'
 import { useHiddenSection } from './useHiddenSection'
 import { ActionPolicySection } from './ActionPolicySection'
 import { InstructionsArtifactSection, instructionsHidden } from './InstructionsArtifactSection'
+import { SharedApprovalsSection } from './SharedApprovalsSection'
 import { SpendingSection } from './SpendingSection'
 import { VoiceSection } from './VoiceSection'
 import { moreKey, useMoreWork } from './useMoreWork'
@@ -241,6 +243,14 @@ export function useAgentBuilderShell(
     ready && !builder.isNew && ready.agent.slug && ready.row?.ownership.kind !== 'shared'
       ? { id: ready.agent.id, slug: ready.agent.slug }
       : null
+  const ownComputer = useQuery({
+    queryKey: ['agent-own-computer', target?.slug ?? ''],
+    queryFn: () => computersApi.agentComputer(target?.slug ?? ''),
+    enabled: deleting && target !== null && computersAvailable(),
+    retry: false,
+  })
+  const ownComputerName =
+    ownComputer.data?.source === 'own' ? (ownComputer.data.computer?.name ?? null) : null
   const autonomy = useAutonomy(
     api,
     target,
@@ -502,7 +512,11 @@ export function useAgentBuilderShell(
       <ConfirmAction
         open={deleting}
         title={`Delete “${displayName(agent, 'Untitled')}”?`}
-        body={builder.deleteBody}
+        body={
+          ownComputerName
+            ? `${builder.deleteBody} Its own computer, ${ownComputerName}, is removed with it.`
+            : builder.deleteBody
+        }
         confirmLabel="Delete"
         busy={builder.deleting}
         onCancel={() => setDeleting(false)}
@@ -515,6 +529,8 @@ export function useAgentBuilderShell(
   const firstMore = firstIngredient + 4
   const ownerSpending = !!target && mineOwner && !!context.wallet
   const recipientSpending = !isNew && !!context.wallet && row?.ownership.kind === 'shared'
+  const recipientApprovals =
+    !isNew && !!context.switches.approval_levels && row?.ownership.kind === 'shared'
   const spendingAgent = {
     id: agent.id,
     slug: agent.slug ?? '',
@@ -530,7 +546,8 @@ export function useAgentBuilderShell(
   const voiceStart =
     firstMore +
     (target ? AUTONOMY_KEYS.length + (ownerSpending ? 1 : 0) : 0) +
-    (recipientSpending ? 1 : 0)
+    (recipientSpending ? 1 : 0) +
+    (recipientApprovals ? 1 : 0)
   const instructionsShown = mineOwner && voiceOn && !instructionsGone
   const voiceShown = mineOwner && voiceOn && !more.voice.hidden
   const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
@@ -618,6 +635,14 @@ export function useAgentBuilderShell(
                   client={more.client}
                   agent={spendingAgent}
                   wallet={context.wallet}
+                />
+              )}
+              {recipientApprovals && (
+                <SharedApprovalsSection
+                  key={`approvals-${agent.id}`}
+                  chrome={chrome('approvals', firstMore + (recipientSpending ? 1 : 0))}
+                  agentId={agent.id}
+                  client={autonomy.client}
                 />
               )}
               {instructionsShown && (

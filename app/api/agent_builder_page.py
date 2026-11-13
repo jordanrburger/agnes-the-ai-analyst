@@ -98,6 +98,7 @@ class BuilderSwitches(BaseModel):
     model_routing: bool = False
     agent_panel: bool = False
     chat_channels: bool = False
+    approval_levels: bool = False
 
 
 class BuilderViewer(BaseModel):
@@ -139,6 +140,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
         voice_page_state,
     )
     from connectors.llm.routing import routing_enabled
+    from app.chat.approval_level import enabled as approval_levels_enabled
     from src.chat_channels.config import channels_enabled
 
     knowledge = knowledge_sources_for(user)
@@ -164,6 +166,7 @@ def _page_context(app: Any, user: dict, template: str | None) -> AgentBuilderPag
             model_routing=routing_enabled(),
             agent_panel=agent_panel_nav_enabled(),
             chat_channels=channels_enabled(),
+            approval_levels=approval_levels_enabled(),
         ),
         wallet=WalletSpending.model_validate(w) if (w := wallet_spending(user["id"])) else None,
         daily_limit=DailySpendLimit.model_validate(d)

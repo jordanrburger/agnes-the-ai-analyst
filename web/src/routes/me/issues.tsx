@@ -305,7 +305,7 @@ function MyIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? detail.error.message : null}
+          error={detail.isError ? humanError(detail.error) : null}
           composer={composer}
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
           participantsPanel={participantsPanel}

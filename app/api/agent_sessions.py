@@ -103,6 +103,7 @@ from app.chat.agent_conversations import (
     refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.context_clear import ContextClearRefused, is_clear_command
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     CANCEL_TURN_CHANGED,
@@ -953,7 +954,7 @@ async def post_session_message(
         raise
 
     effective_input = body.input
-    if body.response_format is not None:
+    if body.response_format is not None and not is_clear_command(body.input):
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
 
     if lease_lost.is_set():
@@ -971,6 +972,12 @@ async def post_session_message(
         await manager.send_user_message(
             session_id, effective_input, sender_email=principal.user["email"], **output_kwargs
         )
+    except ContextClearRefused as exc:
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
     except ConcurrencyCapHit as exc:
         # TEAG-214: this send would have resumed an idle/awaiting-answer
         # session into a running turn while the sender is already at their
@@ -1058,6 +1065,7 @@ async def answer_session_approval(
     session_id: str,
     request_id: str,
     body: ApprovalDecisionBody,
+    request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> dict:
     """Answer one pending approval card raised during an interactive turn.
@@ -1085,8 +1093,14 @@ async def answer_session_approval(
     if decision not in APPROVAL_DECISIONS:
         raise HTTPException(status_code=400, detail={"code": "invalid_decision"})
     try:
+        from app.auth.critical_actions import is_person_credential
+
         result = await manager.deliver_approval_decision(
-            session_id, request_id, decision, sender_email=principal.user["email"]
+            session_id,
+            request_id,
+            decision,
+            sender_email=principal.user["email"],
+            by_person=is_person_credential(request, principal.user),
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor

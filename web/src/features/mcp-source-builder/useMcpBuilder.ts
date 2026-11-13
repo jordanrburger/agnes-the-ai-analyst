@@ -11,8 +11,7 @@ import {
   applyPatch,
   connectionKey,
   connectionPayload,
-  hostIdentifier,
-  isValidName,
+  filledName,
   type BuilderTool,
   type McpDraft,
   type McpPatch,
@@ -96,9 +95,7 @@ export function useMcpBuilder(
           connectionKey(current) === key
             ? {
                 ...current,
-                name: isValidName(current.name)
-                  ? current.name
-                  : hostIdentifier(current.url) || current.name,
+                name: filledName(current.name, current.url),
                 introspected: true,
                 tool_names: found.map((tool) => tool.name),
               }

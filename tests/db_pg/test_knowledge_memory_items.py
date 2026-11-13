@@ -292,8 +292,11 @@ def test_an_admin_sees_an_admin_only_conflict_that_a_curator_does_not(world):
     assert admin[one]["review_proposal_id"] == proposal_id and admin[one]["needs_action"] is True
     assert [s["id"] for s in admin[one]["conflicts_with"]] == [two]
     _, curator = _list(world, "cur1")
+    assert admin[one]["disputed"] is True
     assert curator[one]["needs_action"] is False and curator[one]["conflicts_with"] == []
-    assert curator[one]["disputed"] is True
+    assert curator[one]["disputed"] is False
+    _, member = _list(world, "data1")
+    assert member[one]["disputed"] is False
 
 
 def test_items_that_need_the_viewer_stay_listed_past_the_cap(world, monkeypatch):
@@ -328,7 +331,12 @@ def test_settled_by_falls_back_to_the_newest_decision_the_viewer_can_see(world):
             action="retire",
             subject="Fiscal start",
             target_id=item,
-            payload={"title": "Fiscal start", "statement": "x", "domain_ids": ["md_company"], "decision_id": decision_id},
+            payload={
+                "title": "Fiscal start",
+                "statement": "x",
+                "domain_ids": ["md_company"],
+                "decision_id": decision_id,
+            },
         )
     _, sales = _list(world, "sales1")
     assert sales[item]["settled_by"]["decision_id"] == visible

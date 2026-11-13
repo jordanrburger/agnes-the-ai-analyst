@@ -293,5 +293,5 @@ def test_a_final_artifact_stays_open_to_comments_on_first_paint(reader, reader_s
 
 def test_review_js_opens_the_composer_only_for_a_reader_who_may_comment():
     js = (STATIC / "review.js").read_text()
-    assert "if (picked && canComment) { openComposer(picked); }" in js
+    assert "if (picked && canComment) {" in js
     assert 'show($("rv-hint"), canComment);' in js

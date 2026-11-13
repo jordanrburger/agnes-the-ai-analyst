@@ -271,10 +271,50 @@ def _cant_answer_reports_enabled() -> bool:
     return bool(switch_value("cant_answer_reports"))
 
 
+def _metric_governance_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("metric_governance"))
+
+
+def _answer_card_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("answer_card"))
+
+
+def _short_answers_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("short_answers"))
+
+
+def _quick_choices_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("quick_choices"))
+
+
+def _agent_chat_setup_enabled() -> bool:
+    from src.agent_chat_setup.switch import available
+
+    return available()
+
+
 def _chief_of_staff_enabled() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
     return enabled()
+
+
+def _tool_search_enabled() -> bool:
+    try:
+        from app.chat.tool_search import tool_search_enabled
+
+        return tool_search_enabled()
+    except Exception:
+        logger.exception("CLAUDE.md render: chat tool search could not be resolved; leaving it out")
+        return False
 
 
 def _graph_enabled() -> bool:
@@ -459,10 +499,12 @@ def build_claude_md_context(
     for the former; template sections that need to say something different
     for a laptop workspace branch on this flag.
     """
+    from app.auth.public_url import shareable_origin
     from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 
     now = datetime.now(UTC) if now is None else now
     parsed = urlparse(server_url)
+    public_url = shareable_origin() or ("" if is_sandbox else server_url)
     reader = user if access_reader is None else access_reader
     tables = _list_tables(conn, user=reader)
     semantic_models = _semantic_layer_models(conn, user=reader)
@@ -474,6 +516,7 @@ def build_claude_md_context(
         "server": {
             "url": server_url,
             "hostname": parsed.hostname or "",
+            "public_url": public_url,
         },
         "sync_interval": get_sync_interval(),
         "data_source": {
@@ -499,6 +542,11 @@ def build_claude_md_context(
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "metric_governance": {"enabled": _metric_governance_enabled()},
+        "short_answers": {"enabled": _short_answers_enabled()},
+        "answer_card": {"enabled": _answer_card_enabled()},
+        "quick_choices": {"enabled": _quick_choices_enabled()},
+        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, reader),
@@ -516,6 +564,7 @@ def build_claude_md_context(
         "data_overview": {"shipped": bool(data_overview)},
         "user_memory": {"enabled": _user_memory_enabled()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
+        "tool_search": {"enabled": is_sandbox and has_cli and _tool_search_enabled()},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.

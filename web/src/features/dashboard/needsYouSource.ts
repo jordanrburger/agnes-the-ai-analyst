@@ -36,7 +36,10 @@ export function useNeedsYou(
   api: ApiClient,
   isAdmin: boolean,
   timing: NeedsYouTiming = {},
-  { agents: withAgents = true }: { agents?: boolean } = {},
+  {
+    agents: withAgents = true,
+    agentProfiles = true,
+  }: { agents?: boolean; agentProfiles?: boolean } = {},
 ) {
   const inbox = useMemo(() => notificationsApi(api), [api])
   const home = useMemo(() => homeDashboardApi(api), [api])
@@ -48,11 +51,13 @@ export function useNeedsYou(
     ...timing,
   })
   const counts = useQuery({ queryKey: COUNTS_KEY, queryFn: inbox.unreadCount, ...timing })
-  const agents = useQuery({ queryKey: AGENTS_KEY, queryFn: home.agents, enabled: withAgents })
+  const agentsOn = withAgents && agentProfiles
+  const agentsOff = withAgents && !agentProfiles
+  const agents = useQuery({ queryKey: AGENTS_KEY, queryFn: home.agents, enabled: agentsOn })
   const schedules = useQuery({
     queryKey: SCHEDULES_KEY,
     queryFn: home.schedules,
-    enabled: withAgents,
+    enabled: agentsOn,
   })
   const signals = useQuery({
     queryKey: SIGNALS_KEY,
@@ -64,8 +69,8 @@ export function useNeedsYou(
     [notifications.data],
   )
   const summary: HomeSummary = {
-    agents: agents.isError ? null : agents.data,
-    schedules: schedules.isError ? null : schedules.data,
+    agents: agentsOff ? [] : agents.isError ? null : agents.data,
+    schedules: agentsOff ? [] : schedules.isError ? null : schedules.data,
     connections: undefined,
     inbox: notifications.isError ? [] : items,
     signals: isAdmin && !signals.isError ? signals.data : [],
@@ -94,9 +99,12 @@ export function useNeedsYou(
     total: settled ? total : undefined,
     failed,
     retryAgents: () => {
+      if (!agentsOn) return
       void agents.refetch()
       void schedules.refetch()
     },
-    retrySchedules: () => void schedules.refetch(),
+    retrySchedules: () => {
+      if (agentsOn) void schedules.refetch()
+    },
   }
 }

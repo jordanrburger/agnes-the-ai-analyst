@@ -10,6 +10,7 @@ import asyncio
 import importlib.util
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -252,21 +253,32 @@ class _Tickets:
 def _push_frame(monkeypatch, *, agent_id, git_hosts) -> tuple[dict, list[str]]:
     import app.chat.manager as manager_mod
     import src.agent_credentials as creds_mod
+    from app.chat.config import ChatConfig
+    from app.chat.types import RELAY_PROTOCOL_VERSION, SessionState
 
     tickets = _Tickets()
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: tickets)
     monkeypatch.setattr(creds_mod, "agent_git_hosts", lambda aid: git_hosts if aid == "ag_1" else [])
     written: list[bytes] = []
     stdin = SimpleNamespace(write=written.append, drain=_anoop)
-    live = SimpleNamespace(
-        chat_id="c1", agent_id=agent_id, handle=SimpleNamespace(stdin=stdin), _stdin_lock=asyncio.Lock()
+    live = manager_mod.LiveSession(
+        chat_id="c1",
+        user_email="owner@example.com",
+        state=SessionState.ACTIVE,
+        agent_id=agent_id,
+        handle=SimpleNamespace(stdin=stdin),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
     )
-    fake_self = SimpleNamespace(
-        _provider=SimpleNamespace(provides_own_credentials=False),
-        _repo=SimpleNamespace(get_session=lambda cid: SimpleNamespace(agent_id=agent_id)),
-        _known_protocol_sessions=set(),
+    manager = manager_mod.ChatManager(
+        provider=SimpleNamespace(provides_own_credentials=False),
+        workdir_mgr=MagicMock(),
+        repo=SimpleNamespace(
+            get_session=lambda cid: SimpleNamespace(agent_id=agent_id, relay_protocol_version=RELAY_PROTOCOL_VERSION)
+        ),
+        config=ChatConfig(),
     )
-    asyncio.run(manager_mod.ChatManager._push_ticket_frame(fake_self, live))
+    asyncio.run(manager._push_ticket_frame(live))
     return json.loads(written[0]), tickets.minted
 
 

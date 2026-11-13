@@ -168,7 +168,7 @@ title: Request routing between roles
 kind: layers
 nodes: Caddy; scheduler; api replicas; gateway; apps-runner
 edges: Caddy -> gateway: chat, notifications, Slack; Caddy -> api replicas: everything else; scheduler -> api replicas: REST on cadence; gateway -> apps-runner: sandboxes (Docker provider)
-caption: Caddy sends /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api replicas. The scheduler only calls REST.
+caption: Caddy sends /api/chat/*, /api/notifications/ws, /api/slack/* and /api/teams/messages to the gateway and everything else to the api replicas. The scheduler only calls REST.
 ```
 
 ```diagram
@@ -179,7 +179,7 @@ edges: api replicas -> Postgres: enqueue job + NOTIFY; gateway -> Postgres: enqu
 caption: Workers claim jobs with SKIP LOCKED; the gateway holds a routing lease per chat and writes the chat-out stream. A single process runs all three roles with in-memory coordination; the role split adds Redis, Postgres and Caddy routing by path.
 ```
 
-**Topologies.** Single process (`docker-compose.yml`: `app` with all roles + `scheduler`, optional `caddy`, `extraction-worker`, `apps-runner`, egress proxies, `telegram-bot`) uses in-memory coordination. `docker-compose.postgres.yml` adds Postgres and a one-shot `migrate`. The role split (`docker-compose.mtier.yml`) runs two api replicas, a gateway, a worker, Redis and Caddy (`deploy/caddy/Caddyfile.mtier` routes `/api/chat/*`, `/api/notifications/ws` and `/api/slack/*` to the gateway). `app/startup_guards.py` refuses a multi-process topology unless app state is in Postgres, shared secrets are explicit and coordination is Redis.
+**Topologies.** Single process (`docker-compose.yml`: `app` with all roles + `scheduler`, optional `caddy`, `extraction-worker`, `apps-runner`, egress proxies, `telegram-bot`) uses in-memory coordination. `docker-compose.postgres.yml` adds Postgres and a one-shot `migrate`. The role split (`docker-compose.mtier.yml`) runs two api replicas, a gateway, a worker, Redis and Caddy (`deploy/caddy/Caddyfile.mtier` routes `/api/chat/*`, `/api/notifications/ws`, `/api/slack/*` and `/api/teams/messages` to the gateway). `app/startup_guards.py` refuses a multi-process topology unless app state is in Postgres, shared secrets are explicit and coordination is Redis.
 
 ## 3. Data plane
 

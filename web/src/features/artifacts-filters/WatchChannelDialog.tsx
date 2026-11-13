@@ -38,6 +38,7 @@ export interface WatchChannelDialogProps {
   onOpenChange: (open: boolean) => void
   client: ApiClient
   artifact: { id: string; title: string }
+  agentProfiles: boolean
   canManage?: boolean
   onWatched: (
     channelId: string,
@@ -55,6 +56,7 @@ export function WatchChannelDialog({
   onOpenChange,
   client,
   artifact,
+  agentProfiles,
   canManage = false,
   onWatched,
 }: WatchChannelDialogProps) {
@@ -70,7 +72,7 @@ export function WatchChannelDialog({
   const agents = useQuery({
     queryKey: WATCH_CHANNEL_KEYS.agents,
     queryFn: api.agents,
-    enabled: open,
+    enabled: open && agentProfiles,
     retry: false,
   })
   const watches = useQuery({
@@ -103,8 +105,12 @@ export function WatchChannelDialog({
               takenError={watches.error}
               retryTaken={() => void watches.refetch()}
               agents={agents.data}
-              agentsFailed={agents.isError || channels.data?.agent_runs_available === false}
-              refreshAgents={async () => (await agents.refetch()).data ?? []}
+              agentsFailed={
+                !agentProfiles || agents.isError || channels.data?.agent_runs_available === false
+              }
+              refreshAgents={async () =>
+                agentProfiles ? ((await agents.refetch()).data ?? []) : []
+              }
               refreshChannels={() => channels.refetch()}
               onCancel={() => onOpenChange(false)}
               onSecret={setSecret}

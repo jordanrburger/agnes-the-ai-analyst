@@ -440,6 +440,7 @@ def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depen
             token=body.token,
             project_id=body.project_id,
             interval_hours=body.interval_hours,
+            product_events=body.product_events,
         )
     except provision.Refused as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
@@ -451,6 +452,7 @@ def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depen
             "endpoint_host": urlsplit(body.endpoint).hostname,
             "bucket": body.bucket,
             "enabled_by_provision": result["enabled_by_provision"],
+            "product_events_enabled_by_provision": result["product_events_enabled_by_provision"],
         },
         client_kind="api",
     )

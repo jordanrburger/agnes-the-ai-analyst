@@ -7,7 +7,6 @@ Reads ``GET /api/my-stack``. To add or remove items use
 from __future__ import annotations
 
 import json
-from typing import Optional
 
 import typer
 

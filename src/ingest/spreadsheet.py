@@ -46,7 +46,7 @@ def _relation(path: Path | str, *, all_varchar: bool, sheet: str | None = None, 
     if sheet is not None:
         quoted_sheet = sheet.replace("'", "''")
         options += f", sheet='{quoted_sheet}'"
-    return f"(SELECT * FROM read_xlsx('{quoted}'{options}) WHERE list_count([COLUMNS(*)::VARCHAR]) > 0)"
+    return f"(SELECT * FROM read_xlsx('{quoted}'{options}) WHERE concat(*COLUMNS(*)) <> '')"
 
 
 def _scan_completes(conn, relation: str) -> None:

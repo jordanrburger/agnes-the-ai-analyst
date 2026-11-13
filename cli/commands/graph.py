@@ -494,6 +494,13 @@ def _parse_group_by(raw: str) -> dict:
     return {"attribute": attribute, "on": on} if separator else {"attribute": raw}
 
 
+def _provisional_note(data: dict) -> str:
+    if data.get("provisional") is None:
+        return ""
+    verb = "included" if data.get("provisional_included") else "left out"
+    return f", provisional {data['provisional']} ({verb})"
+
+
 @graph_app.command("aggregate")
 def facts_aggregate(
     metric: str = typer.Argument(..., help="count, sum, avg, median, min or max"),
@@ -525,13 +532,17 @@ def facts_aggregate(
     limit: int = typer.Option(50, "--limit", min=1, max=1000, help="Rows and groups per page (at most 1000)"),
     rows_after: str = typer.Option("", "--rows-after", help="Next-rows cursor from the last answer"),
     groups_after: str = typer.Option("", "--groups-after", help="Next-groups cursor from the last answer"),
+    include_provisional: bool = typer.Option(
+        False, "--include-provisional", help="Also count values from draft or other provisional documents"
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Give an exact number over one node or relationship type.
 
     It covers what YOU can read, so it isn't the company's true number. Facts left out are counted next to it, never guessed at: `conflicted`
     (two values for one subject, or several periods with none named),
-    `unparsed` (not a plain number, such as $90,000) and `no_value`. Rows and
+    `unparsed` (not a plain number, such as $90,000), `no_value` and, when the
+    instance tracks document status, `provisional` (only a draft's value). Rows and
     groups come in pages; the number and its counts always arrive whole.
     """
     body: dict = {"metric": metric, "limit": limit}
@@ -575,6 +586,8 @@ def facts_aggregate(
         raise typer.BadParameter("--far-type and --far need --via")
     if row_attribute:
         body["row_attributes"] = list(row_attribute)
+    if include_provisional:
+        body["include_provisional"] = True
 
     resp = api_post("/api/graph/aggregate", json=body)
     if resp.status_code != 200:
@@ -590,7 +603,9 @@ def facts_aggregate(
     typer.echo(f"{data['metric']}: {data['value']}")
     typer.echo(
         f"counted {data['counted']}, conflicted {data['conflicted']}, unparsed {data['unparsed']}, "
-        f"no value {data['no_value']}" + (f", no second hop {data['no_via']}" if "no_via" in data else "")
+        f"no value {data['no_value']}"
+        + (f", no second hop {data['no_via']}" if "no_via" in data else "")
+        + _provisional_note(data)
     )
     typer.echo(data["scope_note"], err=True)
     if data.get("groups_overlap"):
@@ -604,7 +619,8 @@ def facts_aggregate(
     for row in data.get("rows") or []:
         name = ", ".join(row.get("aliases") or [])
         shown = ", ".join(f"{key}={value}" for key, value in (row.get("attributes") or {}).items())
-        parts = (row["id"], row.get("value", ""), row.get("group", ""), name, shown)
+        marker = "provisional" if row.get("provisional") else ""
+        parts = (row["id"], row.get("value", ""), row.get("group", ""), name, shown, marker)
         lines.append("  ".join(str(part) for part in parts).rstrip())
     if lines:
         _echo_fenced(lines)

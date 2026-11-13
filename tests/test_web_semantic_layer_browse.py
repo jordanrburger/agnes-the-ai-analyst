@@ -18,9 +18,9 @@ from urllib.parse import quote
 
 import pytest
 
-from tests.metric_governance_helpers import enable_metric_governance
-
 from src.db import get_system_db
+from tests._page_refusal import refused_with
+from tests.metric_governance_helpers import enable_metric_governance
 
 _SLUG = "retail"
 
@@ -263,23 +263,28 @@ class TestAModelIdPinsWhichSameSlugRowOpens:
         other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]}, source="manual")
         path = f"dup?model_id={quote(other['id'])}"
         assert _overview(seeded_app, f"dup/overview?model_id={quote(other['id'])}").status_code == 404
-        r = seeded_app["client"].get(f"/semantic-layer/{path}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
+        assert (
+            refused_with(seeded_app["client"], f"/semantic-layer/{path}", headers=_auth(seeded_app["admin_token"]))
+            == 404
+        )
 
     def test_an_unknown_id_is_a_404_not_a_fall_back_to_the_slug(self, seeded_app):
         self._two_same_slug_rows()
         assert _overview(seeded_app, "dup/overview?model_id=manual/_/no-such-row").status_code == 404
-        r = seeded_app["client"].get(
-            "/semantic-layer/dup?model_id=manual/_/no-such-row", headers=_auth(seeded_app["admin_token"])
+        admin = _auth(seeded_app["admin_token"])
+        assert (
+            refused_with(seeded_app["client"], "/semantic-layer/dup?model_id=manual/_/no-such-row", headers=admin)
+            == 404
         )
-        assert r.status_code == 404
 
     def test_the_pin_does_not_bypass_read_access(self, seeded_app):
         older, _ = self._two_same_slug_rows()
         qs = f"model_id={quote(older['id'])}"
         assert _overview(seeded_app, f"dup/overview?{qs}", "analyst_token").status_code == 404
-        r = seeded_app["client"].get(f"/semantic-layer/dup?{qs}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 404
+        assert (
+            refused_with(seeded_app["client"], f"/semantic-layer/dup?{qs}", headers=_auth(seeded_app["analyst_token"]))
+            == 404
+        )
 
 
 class TestModelPageServesTheSpa:
@@ -289,13 +294,19 @@ class TestModelPageServesTheSpa:
         assert 'class="page-sheet"' in r.text
 
     def test_unknown_slug_is_404(self, seeded_app):
-        r = seeded_app["client"].get("/semantic-layer/does-not-exist", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
+        assert (
+            refused_with(
+                seeded_app["client"], "/semantic-layer/does-not-exist", headers=_auth(seeded_app["admin_token"])
+            )
+            == 404
+        )
 
     def test_non_admin_without_a_grant_gets_404(self, seeded_app):
         _seed_model()
-        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 404
+        assert (
+            refused_with(seeded_app["client"], f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["analyst_token"]))
+            == 404
+        )
 
     def test_non_admin_with_a_grant_gets_the_shell(self, seeded_app):
         row = _seed_model()
@@ -465,10 +476,9 @@ class TestModelOverviewTabs:
         assert body["detach_available"] is False
 
     def test_detach_is_available_on_the_pg_backend(self, seeded_app, monkeypatch):
+        import app.web.route_helpers as route_helpers
         import src.repositories as repos
         from app.services.semantic_model_overview import build_semantic_model_overview
-
-        import app.web.route_helpers as route_helpers
 
         row = _seed_model(id="manual/_/imp2", slug="imp_retail2", source="keboola_metastore")
         conn = get_system_db()
@@ -605,16 +615,13 @@ class TestObjectPageServesTheSpa:
     @pytest.mark.parametrize("object_id", ["bogus:orders", "dataset:does-not-exist"])
     def test_an_unknown_object_is_a_404_not_a_shell(self, seeded_app, object_id):
         _seed_model()
-        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}/{object_id}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-        assert 'id="agnes-spa"' not in r.text
+        path = f"/semantic-layer/{_SLUG}/{object_id}"
+        assert refused_with(seeded_app["client"], path, headers=_auth(seeded_app["admin_token"])) == 404
 
     def test_non_admin_without_a_grant_gets_404(self, seeded_app):
         _seed_model()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 404
+        path = f"/semantic-layer/{_SLUG}/dataset:orders"
+        assert refused_with(seeded_app["client"], path, headers=_auth(seeded_app["analyst_token"])) == 404
 
     def test_non_admin_with_a_grant_gets_the_shell(self, seeded_app):
         row = _seed_model()
@@ -641,10 +648,14 @@ class TestObjectPageServesTheSpa:
         other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]})
         c = seeded_app["client"]
         headers = _auth(seeded_app["admin_token"])
-        pinned = c.get(f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(older['id'])}", headers=headers)
-        mismatched = c.get(f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(other['id'])}", headers=headers)
-        assert pinned.status_code == 200
-        assert mismatched.status_code == 404
+        assert (
+            refused_with(c, f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(older['id'])}", headers=headers)
+            is None
+        )
+        assert (
+            refused_with(c, f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(other['id'])}", headers=headers)
+            == 404
+        )
 
     def test_an_object_name_with_a_slash_is_reachable(self, seeded_app):
         doc = {

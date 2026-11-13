@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Badge, Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { ListSearch, LongList, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
+import { mcpDisplayNamesOn } from '../mcp-sources/displayName'
 import type { Group } from '../mcp-sources/types'
 import {
   AUTH_METHODS,
@@ -32,6 +33,7 @@ export interface SourceFormProps {
   groupIds: string[]
   onGroupIdsChange: (ids: string[]) => void
   partialGroupIds?: string[]
+  accessUnsaved?: boolean
   pending: boolean
 }
 
@@ -96,6 +98,7 @@ function ConnectionSection({
   pending,
 }: Pick<SourceFormProps, 'draft' | 'onChange' | 'pending'>) {
   const stdio = draft.transport === 'stdio'
+  const displayNames = mcpDisplayNamesOn()
   return (
     <BuilderSection
       number={1}
@@ -103,11 +106,19 @@ function ConnectionSection({
       summary={draft.name || (stdio ? draft.command : draft.url) || 'not set yet'}
       defaultOpen
     >
-      <Field id="mcp-name" label="Name" hint="what it is called in the source list">
+      <Field
+        id="mcp-name"
+        label={displayNames ? 'Display name' : 'Name'}
+        hint={
+          displayNames
+            ? 'what people see in Agnes; the technical name is made from it when the source is added'
+            : 'what it is called in the source list'
+        }
+      >
         <TextInput
           id="mcp-name"
           value={draft.name}
-          placeholder="acme_crm"
+          placeholder={displayNames ? 'Acme CRM' : 'acme_crm'}
           disabled={pending}
           onValueChange={(name) => onChange({ ...draft, name })}
         />
@@ -353,6 +364,7 @@ function AccessSection({
   groupIds,
   onGroupIdsChange,
   partialGroupIds = [],
+  accessUnsaved = false,
   pending,
 }: Pick<
   SourceFormProps,
@@ -362,6 +374,7 @@ function AccessSection({
   | 'groupIds'
   | 'onGroupIdsChange'
   | 'partialGroupIds'
+  | 'accessUnsaved'
   | 'pending'
 >) {
   const [term, setTerm] = useState('')
@@ -373,7 +386,9 @@ function AccessSection({
     .filter((id) => !groupIds.includes(id))
     .map((id) => groups?.find((group) => group.id === id)?.name ?? id)
   const summary = groupIds.length
-    ? pluralize(groupIds.length, 'group')
+    ? accessUnsaved
+      ? `${pluralize(groupIds.length, 'group')}, Member Access off`
+      : pluralize(groupIds.length, 'group')
     : partial.length
       ? `${pluralize(partial.length, 'group')} with some tools`
       : signsInPerUser(draft)
@@ -381,10 +396,12 @@ function AccessSection({
         : 'admins only'
   return (
     <BuilderSection number={4} title="Access" summary={summary} defaultOpen>
-      <Note tone="neutral">
-        {signsInPerUser(draft)
-          ? 'Members of these groups can connect their own account. With no group chosen, everyone can.'
-          : 'These groups get the enabled tools once the source is registered.'}
+      <Note tone={accessUnsaved ? 'warn' : 'neutral'}>
+        {accessUnsaved
+          ? "Member Access is off, so members of these groups can't connect to this source yet. Save turns it on for the groups chosen here."
+          : signsInPerUser(draft)
+            ? 'Members of these groups can connect their own account. With no group chosen, everyone can.'
+            : 'These groups get the enabled tools once the source is registered.'}
       </Note>
       {partial.length > 0 && (
         <Note tone="neutral">

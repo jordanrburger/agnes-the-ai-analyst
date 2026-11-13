@@ -6,7 +6,6 @@ the caller has bypassed the registry and bypassed RBAC.
 
 Closes part of #160.
 """
-import time
 
 import pytest
 

@@ -13,12 +13,14 @@ the MCP response. One call, flat list — no follow-up fetches needed.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.access import _user_group_ids, is_user_admin
@@ -26,6 +28,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_marketplaces_dir
 from src import marketplace_filter
+from src.audit_helpers import identity_for_audit, log_safe
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _no_local_dir_reason,
@@ -53,6 +56,11 @@ class SkillEntry(BaseModel):
 
 class SkillsResponse(BaseModel):
     skills: List[SkillEntry]
+
+
+class SkillReadResponse(SkillEntry):
+    content_hash: str
+    total_chars: int
 
 
 def _body(text: str) -> str:
@@ -99,28 +107,42 @@ def _skills_for_plugin(
         return []
     out: List[SkillEntry] = []
     for skill_dir in sorted(skills_dir.iterdir()):
-        if escapes_base(skill_dir, plugin_bases) or not skill_dir.is_dir():
-            continue
-        skill_md = skill_dir / "SKILL.md"
-        if escapes_base(skill_md, plugin_bases) or not skill_md.is_file():
-            continue
-        try:
-            text = skill_md.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        fm = _parse_frontmatter(text)
-        out.append(
-            SkillEntry(
-                marketplace_id=marketplace_id,
-                plugin_name=plugin_name,
-                skill_name=skill_dir.name,
-                name=fm.get("name") or skill_dir.name,
-                description=fm.get("description"),
-                invocation=fm.get("invocation"),
-                body=_body(text),
-            )
-        )
+        skill_md = _skill_md(plugin_root, skill_dir.name)
+        entry = _read_entry(marketplace_id, plugin_name, skill_dir.name, skill_md) if skill_md else None
+        if entry is not None:
+            out.append(entry)
     return out
+
+
+def _skill_md(plugin_root: Path, skill_name: str) -> Path | None:
+    plugin_bases = [plugin_root.resolve()]
+    skills_dir = plugin_root / "skills"
+    if escapes_base(skills_dir, plugin_bases) or not skills_dir.is_dir():
+        return None
+    skill_dir = skills_dir / skill_name
+    if escapes_base(skill_dir, plugin_bases) or not skill_dir.is_dir():
+        return None
+    skill_md = skill_dir / "SKILL.md"
+    if escapes_base(skill_md, plugin_bases) or not skill_md.is_file():
+        return None
+    return skill_md
+
+
+def _read_entry(marketplace_id: str, plugin_name: str, skill_name: str, skill_md: Path) -> SkillEntry | None:
+    try:
+        text = skill_md.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    fm = _parse_frontmatter(text)
+    return SkillEntry(
+        marketplace_id=marketplace_id,
+        plugin_name=plugin_name,
+        skill_name=skill_name,
+        name=fm.get("name") or skill_name,
+        description=fm.get("description"),
+        invocation=fm.get("invocation"),
+        body=_body(text),
+    )
 
 
 def _accessible_plugins(user: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -175,3 +197,108 @@ async def list_skills(
         source = _resolve_raw(plugin.get("raw")).get("source")
         skills.extend(_skills_for_plugin(plugin["marketplace_id"], plugin["name"], source=source))
     return SkillsResponse(skills=skills)
+
+
+SKILL_READ_SWITCH = "mcp_skill_read"
+_MAX_AMBIGUOUS_CANDIDATES = 20
+_SKILL_NOT_FOUND = {"error": "skill_not_found", "message": "No skill with that name is readable for you."}
+
+
+def _require_skill_read_enabled(user: dict = Depends(get_current_user)) -> None:
+    from app.switches import switch_value
+
+    if not switch_value(SKILL_READ_SWITCH):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _segment(value: str | None, label: str) -> str | None:
+    if value is None:
+        return None
+    if value in ("", ".", "..") or any(ch in value for ch in ("/", "\\", "\x00")):
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid_name", "message": f"{label} must be one non-empty path segment"},
+        )
+    return value
+
+
+def _visible_matches(
+    plugins: list[dict[str, Any]], name: str, plugin: str | None, marketplace: str | None
+) -> dict[tuple[str, str], Path]:
+    matches: dict[tuple[str, str], Path] = {}
+    for row in plugins:
+        marketplace_id, plugin_name = row["marketplace_id"], row["name"]
+        if plugin is not None and plugin_name != plugin:
+            continue
+        if marketplace is not None and marketplace_id != marketplace:
+            continue
+        if (marketplace_id, plugin_name) in matches:
+            continue
+        source = _resolve_raw(row.get("raw")).get("source")
+        plugin_root = _contained_plugin_dir(Path(get_marketplaces_dir()), marketplace_id, plugin_name, source=source)
+        skill_md = _skill_md(plugin_root, name) if plugin_root is not None else None
+        if skill_md is not None and os.access(skill_md, os.R_OK):
+            matches[(marketplace_id, plugin_name)] = skill_md
+    return matches
+
+
+def _audit_read(user: Any, outcome: str, name: str, plugin: str | None, marketplace: str | None, **extra: Any) -> None:
+    requested = {
+        "name": name[:200],
+        "plugin": (plugin or "")[:200] or None,
+        "marketplace": (marketplace or "")[:200] or None,
+    }
+    log_safe(
+        user_id=identity_for_audit(user)[0],
+        action="marketplace.skill.read",
+        resource=f"{requested['marketplace'] or '*'}/{requested['plugin'] or '*'}/{requested['name']}",
+        params={"outcome": outcome, **requested, **extra},
+        result="success" if outcome == "read" else "denied",
+    )
+
+
+@router.get("/skill", response_model=SkillReadResponse, dependencies=[Depends(_require_skill_read_enabled)])
+def read_skill(
+    name: str = Query(..., description="Skill directory name, as `skill_name` in the skills listing."),
+    plugin: str | None = Query(None, description="Plugin name; omitted means any plugin."),
+    marketplace: str | None = Query(None, description="Marketplace id; omitted means any marketplace."),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Return one skill's full SKILL.md body (frontmatter stripped) with its sha256 ``content_hash``.
+
+    The skill is resolved by its directory name among the plugins the caller may
+    read, with the same access rules as ``GET /api/v2/marketplace/skills``. A
+    skill that does not exist or is not readable answers the same 404; a name
+    readable in more than one plugin answers 409 ``ambiguous`` with the
+    candidates, so the caller can pass ``plugin`` and ``marketplace``. Only
+    available while the ``mcp_skill_read`` switch is on.
+    """
+    name = _segment(name, "name") or ""
+    plugin = _segment(plugin, "plugin")
+    marketplace = _segment(marketplace, "marketplace")
+    plugins = _principal_plugins(conn, user) if isinstance(user, PRINCIPAL_TYPES) else _accessible_plugins(user)
+    matches = _visible_matches(plugins, name, plugin, marketplace)
+    if not matches:
+        _audit_read(user, "not_found", name, plugin, marketplace)
+        raise HTTPException(status_code=404, detail=_SKILL_NOT_FOUND)
+    if len(matches) > 1:
+        keys = sorted(matches)
+        _audit_read(user, "ambiguous", name, plugin, marketplace, candidates=len(keys))
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "ambiguous",
+                "message": "More than one plugin has a skill with that name; pass plugin and marketplace.",
+                "candidates": [{"marketplace_id": m, "plugin_name": p} for m, p in keys[:_MAX_AMBIGUOUS_CANDIDATES]],
+                "omitted": max(0, len(keys) - _MAX_AMBIGUOUS_CANDIDATES),
+            },
+        )
+    (marketplace_id, plugin_name), skill_md = next(iter(matches.items()))
+    entry = _read_entry(marketplace_id, plugin_name, name, skill_md)
+    if entry is None:
+        _audit_read(user, "not_found", name, plugin_name, marketplace_id)
+        raise HTTPException(status_code=404, detail=_SKILL_NOT_FOUND)
+    content_hash = hashlib.sha256(entry.body.encode("utf-8")).hexdigest()
+    _audit_read(user, "read", name, plugin_name, marketplace_id, content_hash=content_hash, total_chars=len(entry.body))
+    return SkillReadResponse(**entry.model_dump(), content_hash=content_hash, total_chars=len(entry.body))

@@ -43,6 +43,7 @@ export interface ResourcePickerProps {
   submitLabel: (count: number) => string
   busyLabel?: string
   empty?: string
+  single?: boolean
   onSubmit: (chosen: PickerItem[]) => Promise<void> | void
   onDismiss: () => void
   source?: string
@@ -132,6 +133,7 @@ export function ResourcePicker({
   submitLabel,
   busyLabel = 'Saving…',
   empty = 'Nothing to choose from yet.',
+  single = false,
   onSubmit,
   onDismiss,
   source = title,
@@ -181,7 +183,11 @@ export function ResourcePicker({
   }
   const toggle = (item: PickerItem, on: boolean) =>
     setChosen((now) =>
-      on ? [...now, item] : now.filter((other) => pickerKey(other) !== pickerKey(item)),
+      on
+        ? single
+          ? [item]
+          : [...now, item]
+        : now.filter((other) => pickerKey(other) !== pickerKey(item)),
     )
   const submit = async () => {
     setBusy(true)
@@ -307,6 +313,7 @@ export function ResourcePicker({
 
   const searchable =
     Boolean(current?.search) || server.active || rows.length > QUICK_FILTER_THRESHOLD || term !== ''
+  const firstOpen = rows.find((item) => !unavailable?.(item))
 
   return (
     <DialogShell
@@ -315,7 +322,9 @@ export function ResourcePicker({
       title={title}
       error={error}
       onDismiss={busy ? () => {} : close}
-      initialFocusId={searchable ? SEARCH_ID : undefined}
+      initialFocusId={
+        searchable ? SEARCH_ID : firstOpen ? `pick-${pickerKey(firstOpen)}` : undefined
+      }
       actions={
         <>
           <Button variant="invisible" onClick={close} disabled={busy}>
@@ -373,7 +382,7 @@ export function ResourcePicker({
           </div>
         </div>
       )}
-      {chosen.length > 0 && (
+      {(showAll || searchable) && chosen.length > 0 && (
         <div className="resource-picker__tray" aria-label="Chosen" role="group">
           {chosen.map((item) => (
             <Badge key={pickerKey(item)} variant="tag" color="gray-inverse">

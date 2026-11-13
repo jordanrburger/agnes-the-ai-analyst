@@ -393,9 +393,14 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     shr = env.share()
     sug = env.suggestion()
     iss, _ = env.issue()
+    by_tracker, _ = env.issue()
     env.run()
     env.sql("UPDATE store_entities SET verification_state = 'verified', verified_by = 'admin1' WHERE id = :id", id=ver)
     env.sql("UPDATE share_requests SET status = 'rejected', decided_by = 'admin1' WHERE id = :id", id=shr)
+    env.sql(
+        "UPDATE issue_reports SET status = 'resolved', external_resolved_by = 'Automation' WHERE id = :id",
+        id=by_tracker,
+    )
     env.sql(
         "UPDATE authoring_suggestions SET status = 'approved', resolved_by = 'admin@test.com' WHERE id = :id", id=sug
     )
@@ -427,6 +432,7 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     assert env.item_row(admin, "agent_share_requests", shr)["resolution"] == "Declined by Admin"
     assert env.item_row(admin, "studio_suggestions", sug)["resolution"] == "Approved by Admin"
     assert env.item_row(admin, "issue_reports", iss)["resolution"] == "Resolved by Admin"
+    assert "Automation" in env.item_row(admin, "issue_reports", by_tracker)["resolution"]
 
 
 def test_a_decision_keeps_the_id_of_the_admin_who_made_it(env):

@@ -7,6 +7,7 @@ const PendingSchema = z.array(
     text: z.string(),
     afterMessageId: z.string().nullable(),
     unsent: z.boolean(),
+    admission: z.boolean().optional(),
   }),
 )
 
@@ -44,13 +45,19 @@ export const settleAgainstRows = (
   rows: readonly HistoryMessage[],
   viewerEmail: string | undefined,
 ): PendingSubmit[] => {
+  const admitted = new Set(submits.filter((submit) => submit.admission).map((submit) => submit.id))
   const mine = rows.filter(
-    (r) => r.role === 'user' && (!r.sender_email || r.sender_email === viewerEmail),
+    (r) =>
+      r.role === 'user' &&
+      (!r.sender_email ||
+        r.sender_email === viewerEmail ||
+        (!!r.client_msg_id && admitted.has(r.client_msg_id))),
   )
   const byId = new Set(mine.flatMap((r) => (r.client_msg_id ? [r.client_msg_id] : [])))
   const loose = mine.filter((r) => !r.client_msg_id).map((r) => r.content ?? '')
   return submits.filter((submit) => {
     if (byId.has(submit.id)) return false
+    if (submit.admission) return true
     const at = loose.indexOf(submit.text)
     if (at === -1) return true
     loose.splice(at, 1)

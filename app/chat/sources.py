@@ -297,6 +297,10 @@ def normalize_origin(raw: str | None) -> str | None:
     return _ORIGIN_ALIASES.get(key)
 
 
+def is_claim_source(text: str) -> bool:
+    return bool(parse_claims(text.replace("`", "")))
+
+
 def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
     """``(statement, origin, why)`` out of one assumption line's body.
 
@@ -686,6 +690,7 @@ def verdict(
     tool_results: Iterable[Any] | None = None,
     *,
     chat_id: Any = None,
+    checked: bool = True,
 ) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
 
@@ -697,4 +702,7 @@ def verdict(
     body = extract_block(content)
     if body is None:
         return SourcesVerdict(declared=False)
-    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results, chat_id=chat_id))
+    claims = parse_claims(body)
+    if not checked:
+        return SourcesVerdict(declared=True, claims=claims)
+    return SourcesVerdict(declared=True, claims=verify(claims, tool_calls, tool_results, chat_id=chat_id))

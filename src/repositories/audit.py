@@ -249,8 +249,8 @@ class AuditRepository:
             if since is None:
                 where.append("timestamp >= ?")
                 params.append(datetime.now(timezone.utc) - timedelta(days=7))
-            where.append("CAST(params AS VARCHAR) LIKE ?")
-            params.append(f"%{q}%")
+            where.append("(CAST(params AS VARCHAR) LIKE ? OR action LIKE ? OR resource LIKE ?)")
+            params.extend([f"%{q}%"] * 3)
         return where, params
 
     def query(
@@ -432,6 +432,7 @@ class AuditRepository:
         self,
         resources: List[str],
         limit: int = 100,
+        actions: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """Activity timeline for one or more resource refs.
 
@@ -444,8 +445,15 @@ class AuditRepository:
         if not resources:
             return []
         placeholders = ",".join("?" for _ in resources)
-        sql = f"SELECT * FROM audit_log WHERE resource IN ({placeholders}) ORDER BY timestamp DESC LIMIT ?"
-        results = self.conn.execute(sql, list(resources) + [limit]).fetchall()
+        args: List[Any] = list(resources)
+        action_clause = ""
+        if actions:
+            action_clause = f" AND action IN ({','.join('?' for _ in actions)})"
+            args += list(actions)
+        sql = (
+            f"SELECT * FROM audit_log WHERE resource IN ({placeholders}){action_clause} ORDER BY timestamp DESC LIMIT ?"
+        )
+        results = self.conn.execute(sql, args + [limit]).fetchall()
         if not results:
             return []
         columns = [desc[0] for desc in self.conn.description]

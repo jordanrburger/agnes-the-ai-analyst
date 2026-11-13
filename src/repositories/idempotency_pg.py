@@ -22,6 +22,100 @@ class IdempotencyPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
+    def reserve_operation(
+        self,
+        key: str,
+        owner_user_id: str,
+        agent_id: str,
+        request_hash: str,
+        progress_body: str,
+        recovery_body: str,
+        lease_s: int,
+    ) -> dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        params = {
+            "key": key,
+            "owner": owner_user_id,
+            "agent": agent_id,
+            "hash": request_hash,
+            "body": progress_body,
+            "recovery": recovery_body,
+            "now": now,
+            "lease_until": now + timedelta(seconds=lease_s),
+        }
+        with self._engine.begin() as conn:
+            claimed = conn.execute(
+                sa.text(
+                    "INSERT INTO idempotency_keys "
+                    "(key, owner_user_id, agent_id, request_hash, response_body, created_at, expires_at) "
+                    "VALUES (:key, :owner, :agent, :hash, :body, :now, :lease_until) "
+                    "ON CONFLICT (key, owner_user_id, agent_id) DO UPDATE "
+                    "SET response_body=COALESCE(idempotency_keys.response_body, :recovery), expires_at=:lease_until "
+                    "WHERE idempotency_keys.request_hash=:hash AND idempotency_keys.status_code IS NULL "
+                    "AND (idempotency_keys.response_body IS NULL OR idempotency_keys.expires_at IS NULL "
+                    "OR idempotency_keys.expires_at < :now) "
+                    "RETURNING key"
+                ),
+                params,
+            ).fetchall()
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM idempotency_keys WHERE key=:key AND owner_user_id=:owner AND agent_id=:agent"
+                    ),
+                    params,
+                )
+                .mappings()
+                .one()
+            )
+        return {**dict(row), "claimed": bool(claimed), "claim": params["lease_until"] if claimed else None}
+
+    def renew_operation(
+        self,
+        key: str,
+        owner_user_id: str,
+        agent_id: str,
+        claim: datetime,
+        lease_s: int,
+        progress_body: str | None = None,
+    ) -> datetime | None:
+        renewed = datetime.now(timezone.utc) + timedelta(seconds=lease_s)
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "UPDATE idempotency_keys SET expires_at=:renewed, "
+                    "response_body=COALESCE(CAST(:body AS TEXT), response_body) "
+                    "WHERE key=:key AND owner_user_id=:owner AND agent_id=:agent AND status_code IS NULL "
+                    "AND expires_at=:claim RETURNING key"
+                ),
+                {
+                    "renewed": renewed,
+                    "body": progress_body,
+                    "key": key,
+                    "owner": owner_user_id,
+                    "agent": agent_id,
+                    "claim": claim,
+                },
+            ).fetchall()
+        return renewed if rows else None
+
+    def release_operation(self, key: str, owner_user_id: str, agent_id: str, claim: datetime) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE idempotency_keys SET expires_at=:now "
+                    "WHERE key=:key AND owner_user_id=:owner AND agent_id=:agent AND status_code IS NULL "
+                    "AND expires_at=:claim"
+                ),
+                {
+                    "now": datetime.now(timezone.utc),
+                    "key": key,
+                    "owner": owner_user_id,
+                    "agent": agent_id,
+                    "claim": claim,
+                },
+            )
+
     def reserve(
         self,
         key: str,

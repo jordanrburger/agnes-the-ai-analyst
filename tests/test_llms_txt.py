@@ -122,3 +122,42 @@ class TestLlmsTxtCodexVariant:
             body = client.get("/llms.txt", params=params).text
             assert "mkdir -p <FOLDER>" in body
             assert body.index("mkdir -p <FOLDER>") < body.index("agnes onboard --server-url")
+
+
+def _grok_bot_switch(enabled: bool) -> None:
+    import os
+    from pathlib import Path
+
+    import app.instance_config as ic
+
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"features:\n  grok_bot_skills: {str(enabled).lower()}\n")
+    ic.reset_cache()
+
+
+class TestLlmsTxtGrokBotVariant:
+    def test_grok_bot_variant_is_not_served_while_its_switch_is_off(self, seeded_app):
+        _grok_bot_switch(False)
+        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+        assert "(Grok Bot)" not in body and "grok-bot-update.pid" not in body
+        _grok_bot_switch(True)
+        assert "(Grok Bot)" in seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+
+    def test_grok_bot_variant_installs_inits_updates_and_schedules(self, seeded_app):
+        _grok_bot_switch(True)
+        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot", "skills": "1"}).text
+        assert "(Grok Bot)" in body
+        assert "/cli/install.sh | bash" in body
+        assert "agnes init --server-url" in body and "--setup-code <CODE>" in body
+        assert "agnes onboard --server-url" not in body
+        assert "sleep 300" in body and "--profile default update --quiet" in body and "grok-bot-update.pid" in body
+        assert "crontab" not in body
+        assert "~/agent-data/workflows" in body
+        assert body.index("touch ~/.agnes/grok-bot-skills") < body.index("## Step 3")
+        assert not _JWT_LOOKING.search(body)
+
+    def test_grok_bot_variant_without_skills_opts_the_bot_out(self, seeded_app):
+        _grok_bot_switch(True)
+        body = seeded_app["client"].get("/llms.txt", params={"agent": "grok-bot"}).text
+        assert "rm -f ~/.agnes/grok-bot-skills" in body and "touch ~/.agnes/grok-bot-skills" not in body

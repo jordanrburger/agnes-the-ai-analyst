@@ -16,12 +16,14 @@ import {
 import { WatchRow } from './WatchRow'
 import { WebhookForm } from './WebhookForm'
 import { WebhookRow } from './WebhookRow'
+import { humanError } from '../../api/errorMessages'
 
 export interface WebhooksSectionProps {
   client: ArtifactDetailApi
   apiClient: ApiClient
   artifact: { id: string; title: string }
   trashed: boolean
+  agentProfiles: boolean
   finalEventsEnabled?: boolean
 }
 
@@ -51,6 +53,7 @@ export function WebhooksSection({
   apiClient,
   artifact,
   trashed,
+  agentProfiles,
   finalEventsEnabled = false,
 }: WebhooksSectionProps) {
   const queryClient = useQueryClient()
@@ -142,7 +145,9 @@ export function WebhooksSection({
           <WebhookForm
             finalEventsEnabled={finalEventsEnabled}
             busy={create.isPending}
-            error={create.error ? `Could not create the webhook: ${create.error.message}` : null}
+            error={
+              create.error ? `Could not create the webhook: ${humanError(create.error)}` : null
+            }
             onTestUrl={(url, header) => client.testWebhookUrl(artifact.id, url, header)}
             onAdd={(body, reset) => create.mutate({ body, reset })}
           />
@@ -157,6 +162,7 @@ export function WebhooksSection({
         onOpenChange={setChannelOpen}
         client={apiClient}
         artifact={artifact}
+        agentProfiles={agentProfiles}
         canManage
         onWatched={(_channelId, _madeDefault, _events, kind) => {
           toast.success(WATCHED_TOAST[kind])
@@ -175,7 +181,7 @@ export function WebhooksSection({
           {...removeCopy(removing)}
           confirmLabel="Remove"
           busy={remove.isPending}
-          error={remove.error?.message}
+          error={remove.error ? humanError(remove.error) : undefined}
           onCancel={() => setRemoving(null)}
           onConfirm={() => remove.mutate(removing)}
         />

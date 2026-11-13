@@ -49,9 +49,91 @@ a trashed page's claims and writes them again if the page is restored, which cos
 the page's keywords and text. An entity ID the agent passed would have to be stored with the page's version to survive
 this.
 
-Page keywords exist only on `rnd` so far: `artifact_page_versions.keywords`, from migration `0475_artifact_page_metadata`.
-Until that reaches `main`, the match covers only keywords on an artifact's head version. After that, a subpage with no
-keywords gets no links. Text alone doesn't start a match, because that brings back the namesake problem above.
+Page keywords reached `main` on 5 Nov through #6675 (`artifact_page_versions.keywords`, migration `0485_artifact_page_metadata`),
+so a subpage with no keywords gets no links. Text alone doesn't start a match, because that brings back the namesake problem
+above.
+
+**Keyword test (9 Nov, TEAG-1539): too poor to build on as proposed.** Read-only, on the 819 artifacts one internal credential can
+read, against the CRM account table (6,990 rows) as a candidate list, judged by hand by one reader. Pages couldn't be measured,
+because `artifact_knowledge_spaces` is off on internal.
+
+- **Coverage:** 753 artifacts have head keywords, but only 45 match any row, because keywords are topics rather than companies. Only
+  8 artifacts, 1% of the 819, get a link that's right for "about this customer". So this would not cover most of the backfill.
+- **Precision:** among keywords matching exactly one row, with the name's capitals kept in the quote check, 21 links are written:
+  9 about this customer (43%), 18 the right company (86%), and 3 namesakes (14%). The other 9 right-company links name a company used
+  as a technology or competitor. Quote checks don't stop that, because the name really is in the text.
+- **Recall:** about 26% of about 35 keyword uses that name a listed company link correctly.
+- **Best keyword-only version:** a hand-curated list gives 7 of 7 right, on only 6 artifacts (0.7%).
+- **The optional entity ID** isn't needed for ambiguity on this sample. It's the only thing that could separate "about this customer"
+  from "uses this technology", and it would reach new publishes only.
+
+**Text test (9 Nov, same sample and list).** #6833's conservative mention rule over head title and text, with no keyword filter,
+writes 366 links on 175 artifacts (21%). About 95% name the right company and about 5% are namesakes or the wrong row, so namesakes
+are less of a problem than this ticket assumed. But only 2.5% of the links are to artifacts mainly about that customer. About 46% name
+a tool or vendor that's also a CRM account, about 28% are list entries, and about 18% are passing mentions. Recall on 36 known
+keyword-named uses is 14%. It also has failure modes of its own: inline base64 images, a lower-case row name matching inside URLs,
+and a legal-form match picking the wrong company. These figures are by class for the 10 biggest vendor names, not exact.
+
+So this answers "which artifacts mention this company?", not "which are about it?". The customer question in ticket 10 can't rest
+on either route as an "about" link.
+
+**Ruling (Jordan, 9 Nov): "about" links are replaced by artifact mentions of organisations, labelled as mentions,** after a read-only
+measurement on the curated entity list (ticket 05). Nothing is built until that's back. It reverses this ticket's "text alone
+doesn't start a match" for this one use, because namesakes turned out to be 2 to 5% under the conservative rule. Graph tool results
+are marked untrusted on MCP (`protect_graph_content`), and the same marking and directive scan apply to these claims.
+
+**Curated-list test (9 Nov).** Same 819 artifacts, #6833's rule with #6944's fix, title and head text with inline base64 stripped. The
+list was the ruled definition (customers, open opportunities and churned accounts, minus vendors), 488 to 514 rows depending on how
+vendors were dropped. No CRM field marks a vendor, so vendors had to be named by hand, and both versions gave the same links.
+
+| | Whole CRM table | Curated list | Curated, one-word names allowed |
+|---|---|---|---|
+| Links | 592 | 353 | 493 |
+| Artifacts with a link | 195 (24%) | 55 (7%) | 14% |
+| Right company | about 98% | 99% | 99% |
+| Recall of 36 known uses | 9 | 7 | 23 |
+| Review-list mentions | 26 | 0 | not measured |
+
+Two tracker artifacts held 72% of the curated list's links. Without them it's 100 links on 53 artifacts, of which 15 are mainly
+about the customer, 8 are list entries and 75 are passing mentions. Of the 29 misses, 12 were one-word names the rule refuses, 9
+were organisations outside the curated definition (one key partner alone was 7), 7 were cores under the 4-character floor and 1
+was a name that differs from its row.
+
+**Objection (Jordan, 12 Nov).** He didn't want another setting or a hand-built list. So the next test used the whole CRM table
+with no curation, and a common-word gate in place of the list.
+
+**Common-word gate (12 Nov, TEAG-1870).** Same data, re-read with no new pull. The rule is #6833's with one-word names allowed, over
+all 6,990 rows. A one-word core links only when the matched word is capitalised in the text and isn't a common word. "Common" means
+at or above Zipf 3.0 (about 1 per million words) on an English plus Czech frequency list. The same check covers memory entity
+names. Two lists were tried, wordfreq 3.1.1 and the Leipzig Corpora Collection news lists.
+
+| | Links | With a link | Right company | Recall of 36 | Vendors or tools |
+|---|---|---|---|---|---|
+| Artifacts, wordfreq | 930 | 335 (41%) | 98.7% | 14 | 42% |
+| Artifacts, Leipzig | 929 | 341 (42%) | 98.7% | 14 | 43% |
+| Artifacts, Leipzig, 2-character floor | 968 | 346 (42%) | 97.7% | 21 | 42% |
+| Skills + memory, wordfreq | 36 | 27 of 121 | 100% | n/a | 86% |
+| Skills + memory, Leipzig | 48 | 36 of 121 | 100% | n/a | 92% |
+
+- **Precision matches the curated list without a list or a setting.** Whole-CRM skills and memory with one-word names allowed and no
+  gate went from 33 links to 167, and about 70% of the added ones were wrong. With the gate there are no wrong ones.
+- **Recall is lower:** 14 or 21 of 36, against 23 on the curated list with one-word names allowed. The rest are names with an extra
+  non-generic word (10) and organisations with duplicate rows, which come out ambiguous on the whole table (5).
+- **Vendors stay.** About 42% of artifact links are tools or vendors, and three monitoring and developer tools make 29% of them. A
+  word list doesn't remove vendors, so if vendor links are unwanted, something else has to.
+- **The review list grows** from 25 to 340 mentions on artifacts and from 4 to 65 on skills and memory. 254 and 63 of those are the
+  instance's own company, which has 3 CRM rows. The rest are duplicate rows for tool vendors.
+- **Each list wrongly drops a different set of right brands.** wordfreq drops 73 links the shipped rule kept, mostly big tech brands
+  and Czech company names that are ordinary words. Leipzig drops 40, mostly big vendors and companies often in the news, and keeps
+  the ones wordfreq drops for web-markup reasons. That's also why a 2-character floor helps recall only with Leipzig.
+- **What still slips through:** a first name that is also an account name, a library name inside code, real namesakes, ordinary
+  multi-word phrases, and, with the 2-character floor, acronyms and two-character item labels.
+
+**Licence, open.** wordfreq's data is CC BY-SA 4.0 and includes a part under Twitter's developer terms. Leipzig's usage page says its
+downloadable corpora are CC BY, but the same page calls its data in general CC BY-NC. Legal has to confirm that a word list derived
+from either can ship on-prem before either is built in.
+
+Every figure here is one reader's judgement, read-only, with no LLM call and nothing written to the instance.
 
 Some connections need no declaring. An artifact's data queries already name the tables it
 reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can

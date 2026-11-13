@@ -923,6 +923,48 @@ def paginate_text(text: str, offset: int = 0, *, budget: int | None = None) -> d
     }
 
 
+def fit_text_part(
+    text: str,
+    offset: int,
+    build: Callable[[str, int | None], Any],
+    *,
+    budget: int | None = None,
+) -> Any | None:
+    """The longest part of ``text`` from ``offset`` whose BUILT response fits ``budget`` on the wire.
+
+    ``build(part, next_offset)`` assembles the full tool response around one
+    part; ``next_offset`` is ``None`` for the last part. The part is never
+    trimmed or marked, so the parts concatenate to ``text`` exactly. It ends
+    after the last newline that fits, or mid-line when none does, and always
+    holds at least one character. Returns ``None`` when not even one
+    character, or the empty last part, fits a positive budget; a budget of
+    ``0`` or less disables the check and returns the rest of ``text`` in one
+    part.
+    """
+    effective = search_max_chars() if budget is None else budget
+    remaining = len(text) - offset
+    whole = build(text[offset:], None)
+    if effective <= 0 or wire_size(whole) <= effective:
+        return whole
+    if remaining <= 1:
+        return None
+
+    def part(length: int) -> Any:
+        return build(text[offset : offset + length], offset + length)
+
+    if wire_size(part(1)) > effective:
+        return None
+    low, high = 1, min(remaining - 1, effective)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if wire_size(part(middle)) <= effective:
+            low = middle
+        else:
+            high = middle - 1
+    newline = text.rfind("\n", offset, offset + low)
+    return part(newline - offset + 1 if newline >= offset else low)
+
+
 #: Bounded retries for :func:`paginate_text_response` — the overshoot it
 #: corrects for (JSON-escaping plus a small wrapper) is always tiny relative
 #: to the page, so this converges in one or two iterations in practice; the
@@ -1148,9 +1190,12 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "connection_offer": "Show A Connection Card In Chat",
+    "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
+    "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
@@ -1224,6 +1269,10 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_get": "Read My Agent's Own Setup",
     "my_settings_update": "Update My Agent's Own Setup",
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
+    "agent_settings_update": "Update An Agent's Settings For Its Owner",
+    "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
+    "agent_secret_offer": "Show A Card That Opens A Secure Form For An Agent's Secret",
     "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
     "apify_fetch_actor_details": "Read Apify Actor Details",
@@ -1239,12 +1288,18 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_schedules": "List Your Scheduled Runs",
     "agent_schedule_propose": "Propose A Schedule Change For The Owner To Apply",
     "agent_schedule_list": "List This Agent's Schedules And Proposals",
+    "agent_computer": "Show The Computer An Agent Works On",
+    "computer_request_person": "Ask Your Owner To Take Over The Computer",
+    "agent_computer_start": "Start The Computer An Agent Works On",
+    "agent_computer_hibernate": "Hibernate The Computer An Agent Works On",
+    "computer_fill_login": "Fill A Saved Login In The Computer's Browser",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
     "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
     "graph_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",
     "skills": "List Skills",
+    "skill_read": "Read One Skill In Full, In Parts",
     "chat_skills": "List Chat Skills",
     "chat_suggestions": "List Suggested Chat Starters",
     "whoami": "Get Caller Identity",
@@ -1265,6 +1320,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "semantic_model_coverage_tag": "Add Resource Source Tag",
     "semantic_model_coverage_untag": "Remove Resource Source Tag",
     "semantic_mutes_list": "List Silenced Semantic Layer Checks",
+    "semantic_dataset_links_unmapped": "List Unmapped Semantic Datasets",
     "mute_semantic_check": "Silence Semantic Layer Check",
     "unmute_semantic_check": "Restore Semantic Layer Check",
     "semantic_layer_health": "Get Semantic Layer Health",
@@ -1286,6 +1342,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "marketplace_detail": "Get Marketplace Plugin Detail",
     "admin_store_lint_findings": "List Store Lint Findings",
     "admin_session_taxonomy": "Read The Conversation Taxonomy",
+    "admin_session_analysis_status": "Check Session Analysis Status",
     "agent_usage": "Get Agent Usage",
     "agent_tools": "List Your Agent Tools",
     "data_app_logs": "Get Data App Logs",
@@ -1294,11 +1351,16 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",
+    "data_app_trash": "Move Data App To Trash",
+    "data_app_restore": "Restore Data App From Trash",
     "data_app_file_put": "Upload Data App File",
     "data_app_deployment_rollback": "Deploy Earlier Data App Version (Rollback)",
     "data_app_deployment_approve": "Approve Data App Deployment",
     "data_app_deployment_note": "Set Data App Deployment Note",
     "data_app_deployment_unapprove": "Remove Data App Deployment Approval",
+    "data_app_jobs_list": "List Data App Jobs",
+    "data_app_job_run": "Run Data App Job Now",
+    "data_app_job_runs": "List Data App Job Runs",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
     "graph_aggregate": "Get Exact Number From Node Graph",

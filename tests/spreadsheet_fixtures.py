@@ -48,9 +48,11 @@ def write_blank_row_workbook(path: Path) -> Path:
     sheet = workbook.active
     sheet.append(["id", "name"])
     sheet.append([1, "a"])
+    sheet.append([2, None])
     sheet.append([None, None])
-    sheet.append([3, "c"])
-    for row in range(5, 2000):
+    sheet.append([None, "d"])
+    sheet.append([5, "e"])
+    for row in range(7, 2000):
         sheet.cell(row=row, column=1).number_format = "0.00"
     workbook.save(path)
     return path

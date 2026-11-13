@@ -1,0 +1,4 @@
+{
+  "file": "tests/test_otel_export.py",
+  "exception": "security"
+}

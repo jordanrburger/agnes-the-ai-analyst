@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,12 +10,13 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, require_person_credential
 from src.knowledge_topics import Area, Decision, Definition, Memory, build_topics, for_viewer
+from src.semantic.metric_names import metric_reader_name
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
-MAX_ROWS = 5000
+PAGE_SIZE = 1000
 
 
 class KnowledgeTopicOut(BaseModel):
@@ -30,6 +33,15 @@ class KnowledgeTopicOut(BaseModel):
 
 class KnowledgeTopicsOut(BaseModel):
     topics: list[KnowledgeTopicOut]
+
+
+def _paged(fetch: Callable[[int], list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    while True:
+        page = fetch(len(out))
+        out.extend(page)
+        if len(page) < PAGE_SIZE:
+            return out
 
 
 def _key(kind: str, ident: str) -> str:
@@ -52,7 +64,7 @@ def _definitions(user: dict, conn: duckdb.DuckDBPyConnection | None) -> tuple[li
             Definition(
                 key=key,
                 kind="metric",
-                name=m.get("display_name") or m.get("name") or m["id"],
+                name=metric_reader_name(m),
                 synonyms=tuple(
                     dict.fromkeys(
                         s.replace("_", " ")
@@ -66,7 +78,7 @@ def _definitions(user: dict, conn: duckdb.DuckDBPyConnection | None) -> tuple[li
         if _first_inaccessible_table(m, allowed) is None:
             visible.add(key)
     term_visible = glossary_term_filter(user)
-    for t in glossary_repo().list(limit=MAX_ROWS):
+    for t in _paged(lambda offset: glossary_repo().list(limit=PAGE_SIZE, offset=offset)):
         key = _key("term", t["id"])
         out.append(
             Definition(key=key, kind="term", name=t["term"], see_also=tuple(t.get("see_also") or ()), term_id=t["id"])
@@ -102,17 +114,19 @@ def _decisions(user: dict, names: dict[str, str]) -> tuple[list[Decision], set[s
 
     if not company_decisions_available():
         return [], set(), {}
-    rows = company_decisions_repo().list_visible(
-        statuses=["active", "pending"],
-        domain_id=None,
-        q=None,
-        limit=MAX_ROWS,
-        offset=0,
-        admin=True,
-        reach_domain_ids=None,
-        reach_domainless=True,
-        owned_domain_ids=set(),
-        party_user_id=None,
+    rows = _paged(
+        lambda offset: company_decisions_repo().list_visible(
+            statuses=["active", "pending"],
+            domain_id=None,
+            q=None,
+            limit=PAGE_SIZE,
+            offset=offset,
+            admin=True,
+            reach_domain_ids=None,
+            reach_domainless=True,
+            owned_domain_ids=set(),
+            party_user_id=None,
+        )
     )
     visible: set[str] = set()
     offset = 0
@@ -129,23 +143,21 @@ def _decisions(user: dict, names: dict[str, str]) -> tuple[list[Decision], set[s
 
 
 def _memory(user: dict, names: dict[str, str]) -> tuple[list[Memory], set[str]]:
-    from app.api.knowledge_memory import list_knowledge_memory_items
+    from app.api.knowledge_memory import all_items, visible_item_ids
     from src.corporate_memory.conflict_owner import contradicted_item_ids, is_conflict
     from src.corporate_memory.curator_queue import open_memory_proposals
     from src.corporate_memory.delivery import delivery_enabled
     from src.corporate_memory.scope import MemoryReader
-    from src.repositories import improvement_proposals_repo, memory_items_repo
+    from src.repositories import improvement_proposals_repo
     from src.repositories.memory_items_pg import ItemFilter
 
     if not delivery_enabled():
         return [], set()
     reader = MemoryReader.organisation()
-    items = memory_items_repo().page_items(
-        ItemFilter(status="active", visible_domain_ids=None), limit=MAX_ROWS, reader=reader
-    )
+    items = all_items(ItemFilter(status="active", visible_domain_ids=None))
     ids = [i["id"] for i in items]
     pairs: dict[str, set[str]] = {}
-    for proposal in open_memory_proposals(include_admin_only=True):
+    for proposal in open_memory_proposals(include_admin_only=False):
         if not is_conflict(proposal):
             continue
         sides = list(contradicted_item_ids(proposal))
@@ -162,8 +174,7 @@ def _memory(user: dict, names: dict[str, str]) -> tuple[list[Memory], set[str]]:
         )
         for i in items
     ]
-    visible = {row.id for row in list_knowledge_memory_items(user).items}
-    return out, visible
+    return out, visible_item_ids(user)
 
 
 @router.get(

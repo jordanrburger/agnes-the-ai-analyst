@@ -22,7 +22,7 @@ function MerchantCell({ m }: { m: Merchant }) {
             external
             aria-label={`Open ${m.origin} in a new tab`}
             title={`Open ${m.origin} in a new tab`}
-            className={`${MUTED} tw:inline-flex`}
+            className={`${MUTED} tw:inline-flex tw:size-6 tw:items-center tw:justify-center`}
           ></AppLink>
         )}
       </span>

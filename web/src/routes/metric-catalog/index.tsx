@@ -11,6 +11,7 @@ import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { attentionExplanation } from '../../features/metrics/state'
 import { metricPath } from '../../features/metrics/url'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { searchFlag } from '../../searchParams'
 
 const OWNERS = ['mine', 'unassigned'] as const
 const APPROVALS = ['attention', 'approved', 'lapsed', 'none'] as const
@@ -37,12 +38,7 @@ function validateSearch(raw: Record<string, unknown>): CatalogSearch {
     ...(textList(raw.domain) && { domain: textList(raw.domain) }),
     ...(textList(raw.source) && { source: textList(raw.source) }),
     ...(textList(raw.model) && { model: textList(raw.model) }),
-    ...(raw.no_model === true ||
-    raw.no_model === 'true' ||
-    raw.no_model === 1 ||
-    raw.no_model === '1'
-      ? { no_model: true }
-      : {}),
+    ...(searchFlag(raw.no_model) ? { no_model: true } : {}),
     ...(chatSessionId(raw.from_chat) && { from_chat: chatSessionId(raw.from_chat) }),
     ...(owner && { owner }),
     ...(approval && { approval }),

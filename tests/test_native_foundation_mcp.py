@@ -66,14 +66,14 @@ async def _raw_request(port: int, request: bytes) -> bytes:
     return data
 
 
-def _relay_roundtrip(request: bytes, *, tickets: dict | None = None):
+def _relay_roundtrip(request: bytes, *, tickets: dict | None = None, status: int = 200):
     captured: list = []
 
     async def _run():
         r = Relay(server_url="http://agnes:8000")
         r.set_tickets(**(tickets or {"main": "TOKMAIN", "mcp": "TOKMCP", "foundation_mcp": "TOKFOUND"}))
         port = await r.start()
-        r._client = _scripted_upstream(captured)
+        r._client = _scripted_upstream(captured, status=status)
         try:
             return await _raw_request(port, request)
         finally:
@@ -82,13 +82,22 @@ def _relay_roundtrip(request: bytes, *, tickets: dict | None = None):
     return asyncio.run(_run()), captured
 
 
-def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only():
-    body = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+@pytest.mark.parametrize(
+    "body,status",
+    [
+        pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}', 200, id="tools"),
+        pytest.param(b'{"jsonrpc":"2.0","id":1,"method":"server/discover"}', 200, id="discovery"),
+        pytest.param(b'{"jsonrpc":"2.0","method":"notifications/initialized"}', 202, id="notification"),
+    ],
+)
+def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only(body, status):
     response, captured = _relay_roundtrip(
         b"POST /agnes-foundation HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer sdk-dummy\r\n"
-        b"Content-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+        b"Content-Type: application/json\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body,
+        status=status,
     )
-    assert response.startswith(b"HTTP/1.1 200")
+    assert response.startswith(f"HTTP/1.1 {status}".encode())
+    assert b"\r\nConnection: close\r\n" in response
     assert len(captured) == 1
     call = captured[0]
     assert call["method"] == "POST"
@@ -113,6 +122,7 @@ def test_relay_refuses_every_foundation_path_but_the_exact_one(path):
     response, captured = _relay_roundtrip(f"POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{{}}".encode())
     assert captured == [], "nothing may reach the broker on a non-exact foundation path"
     assert not response.startswith(b"HTTP/1.1 200")
+    assert b"\r\nConnection: close\r\n" in response
 
 
 def test_relay_without_a_foundation_ticket_fails_closed():
@@ -121,6 +131,7 @@ def test_relay_without_a_foundation_ticket_fails_closed():
         tickets={"main": "TOKMAIN", "mcp": "TOKMCP"},
     )
     assert response.startswith(b"HTTP/1.1 503")
+    assert b"\r\nConnection: close\r\n" in response
     assert captured == []
 
 
@@ -211,8 +222,14 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
 
 
-def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
-    from app.chat.manager import ChatManager
+def _foundation_ticket_push():
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession
+    from app.chat.types import SessionState
+    from tests.chat_fakes import FakeProvider
 
     pushed = []
 
@@ -226,18 +243,25 @@ def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
     class _Handle:
         stdin = _Stdin()
 
-    class _Live:
-        chat_id = "chat_foundation_push"
-        handle = _Handle()
-        agent_id = None
-        _stdin_lock = asyncio.Lock()
+    repo = chat_session_repo()
+    session = repo.create_session(user_email="analyst@test.com", surface=Surface.WEB)
+    live = LiveSession(
+        chat_id=session.id,
+        user_email=session.user_email,
+        state=SessionState.ACTIVE,
+        handle=_Handle(),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
+    )
+    manager = ChatManager(provider=FakeProvider(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig())
+    asyncio.run(manager._push_ticket_frame(live))
+    assert len(pushed) == 1
+    return pushed[0]
 
-    manager = ChatManager.__new__(ChatManager)
-    manager._provider = object()
-    manager._known_protocol_sessions = set()
-    asyncio.run(manager._push_ticket_frame(_Live()))
 
-    frame = pushed[0]
+def test_the_manager_pushes_a_foundation_ticket_with_its_own_scope(e2e_env):
+    frame = _foundation_ticket_push()
+
     assert set(frame) >= {"main", "mcp", "data_apps", "foundation_mcp"}
     assert ticket_repo().resolve(frame["foundation_mcp"])["scope"] == "foundation_mcp"
     assert len({frame["main"], frame["mcp"], frame["data_apps"], frame["foundation_mcp"]}) == 4
@@ -249,8 +273,6 @@ def _native_session(email: str = "analyst@test.com", agent_id: str | None = None
 
 def _ticket(session_id: str, scope: str) -> dict:
     return {"Authorization": f"Bearer {ticket_repo().mint(session_id, scope, ttl_seconds=300)}"}
-
-
 
 
 @pytest.mark.parametrize("scope", ["main", "mcp", "data_apps", "git", "llm", "kai_mcp", "kai_session", "kai_otlp"])
@@ -288,15 +310,11 @@ def test_a_foundation_ticket_opens_no_other_broker_route(seeded_app, path, body)
     assert resp.status_code != 200
 
 
-
-
 def test_a_foundation_ticket_is_not_a_login_or_api_credential(seeded_app):
     session_id = _native_session()
     headers = _ticket(session_id, "foundation_mcp")
     for path in ("/api/me", "/api/catalog", "/api/mcp/http/"):
         assert seeded_app["client"].get(path, headers=headers).status_code in (401, 403, 404, 405), path
-
-
 
 
 @pytest.fixture
@@ -388,32 +406,7 @@ def test_the_switch_does_not_soften_the_scope_check(seeded_app, foundation_switc
 
 
 def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, foundation_switch_off):
-    from app.chat.manager import ChatManager
-
-    pushed = []
-
-    class _Stdin:
-        def write(self, data):
-            pushed.append(json.loads(data))
-
-        async def drain(self):
-            return None
-
-    class _Handle:
-        stdin = _Stdin()
-
-    class _Live:
-        chat_id = "chat_foundation_push_off"
-        handle = _Handle()
-        agent_id = None
-        _stdin_lock = asyncio.Lock()
-
-    manager = ChatManager.__new__(ChatManager)
-    manager._provider = object()
-    manager._known_protocol_sessions = set()
-    asyncio.run(manager._push_ticket_frame(_Live()))
-
-    frame = pushed[0]
+    frame = _foundation_ticket_push()
     assert "foundation_mcp" not in frame
     assert set(frame) >= {"main", "mcp", "data_apps"}
 
@@ -443,8 +436,6 @@ def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_
     assert user["admin_gate_closed"] is True
 
 
-
-
 def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app):
     from app.api import sandbox_foundation as foundation
 
@@ -457,10 +448,9 @@ def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_
     refused = client.get(admin_route, headers={"Authorization": f"Bearer {token}"})
     assert refused.status_code == 403
     from app.api import kai as kai_mod
+
     kai_token = kai_mod._mint_mcp_access_token(session_id)
     assert client.get(admin_route, headers={"Authorization": f"Bearer {kai_token}"}).status_code == 200
-
-
 
 
 def _make_user():

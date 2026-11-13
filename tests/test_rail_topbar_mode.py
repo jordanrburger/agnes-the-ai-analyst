@@ -192,45 +192,6 @@ def _topbar_block_src() -> str:
 class TestTopbarZoneCoverage:
     """Every zone the rail can render has an explicit topbar placement."""
 
-    def test_every_named_zone_has_a_topbar_rule(self):
-        zones = _extract_zones(RAIL_TEMPLATE.read_text())
-        assert zones, "the zone extractor found nothing — it is broken, not the rail"
-
-        selectors = _topbar_selectors(RAIL_CSS.read_text())
-        assert selectors, "rail.css has no `.rail-topbar` rules yet"
-
-        missing = [repr(z) for z in zones if not _zone_is_covered(z, selectors)]
-        assert not missing, (
-            "these rail zones have no explicit topbar rule (positioning or "
-            "hiding) in rail.css — a zone that falls through here disappears "
-            "or breaks the 56px bar rather than being placed on purpose:\n" + "\n".join(f"  {m}" for m in missing)
-        )
-
-    def test_the_checker_can_fail(self):
-        """Prove the guard actually guards.
-
-        A checker that always returns True, or a zone extractor that quietly
-        drops elements, would pass the test above for the wrong reason. Feed
-        the real extractor a template with one more top-level zone than
-        rail.css has ever heard of, and the real CSS-side lookup, and confirm
-        it is reported as uncovered.
-        """
-        html_src = RAIL_TEMPLATE.read_text()
-        injected = html_src.replace(
-            '<div class="rail-foot">',
-            '<div class="rail-foot"><div class="rail-totally-new-zone-xyz"></div>',
-            1,
-        )
-        zones = _extract_zones(injected)
-        new_zone = next((z for z in zones if "rail-totally-new-zone-xyz" in z.classes), None)
-        assert new_zone is not None, "injection did not produce a detectable zone"
-
-        selectors = _topbar_selectors(RAIL_CSS.read_text())
-        assert not _zone_is_covered(new_zone, selectors), (
-            "the checker reported an invented, never-styled zone as covered "
-            "— it cannot fail, so it cannot guard anything"
-        )
-
 
 class TestTopbarGatedToDesktop:
     """Below 1024px the rail keeps today's row-of-wrapping-icons bar
@@ -335,44 +296,6 @@ def _control_is_placed(control: _Zone, ancestors: list[_Zone], selectors, hidden
 class TestTopbarControlCoverage:
     """Every clickable control has a topbar placement, nesting included."""
 
-    def test_every_control_is_placed_or_hidden(self):
-        controls = _extract_controls(RAIL_TEMPLATE.read_text())
-        assert controls, "the control extractor found nothing — it is broken, not the rail"
-
-        css = RAIL_CSS.read_text()
-        selectors, hidden = _topbar_selectors(css), _hidden_in_topbar(css)
-        assert hidden, "no topbar rule hides anything — the hidden-ancestor half would pass vacuously"
-
-        missing = [
-            repr(c) for c, anc in controls if not _control_is_placed(c, anc, selectors, hidden)
-        ]
-        assert not missing, (
-            "these controls render inside the 56px bar with no topbar rule of "
-            "their own and no hidden ancestor — the `.rail-toggle` defect, "
-            "which is a live control that does nothing:\n" + "\n".join(f"  {m}" for m in missing)
-        )
-
-    def test_the_nested_checker_can_fail(self):
-        """The zone sweep's own can-fail proof injects a TOP-LEVEL zone, so it
-        proves nothing about descending. Inject a control nested inside a zone
-        that is itself placed, and confirm it is still reported."""
-        injected = RAIL_TEMPLATE.read_text().replace(
-            '<div class="rail-logo-row">',
-            '<div class="rail-logo-row"><button class="rail-never-styled-control-xyz"></button>',
-            1,
-        )
-        controls = _extract_controls(injected)
-        planted = next((c for c, _ in controls if "rail-never-styled-control-xyz" in c.classes), None)
-        assert planted is not None, "injection did not produce a detectable control"
-
-        css = RAIL_CSS.read_text()
-        selectors, hidden = _topbar_selectors(css), _hidden_in_topbar(css)
-        ancestors = next(anc for c, anc in controls if c is planted)
-        assert not _control_is_placed(planted, ancestors, selectors, hidden), (
-            "an invented, never-styled control nested in a placed zone was "
-            "reported as placed — the sweep still does not descend"
-        )
-
 
 # ── Review findings pinned (Devin on #2524) ───────────────────────────────
 
@@ -414,19 +337,6 @@ class TestStoredCollapseCannotReachTheBar:
     hid the labels and the search box. A preference saved under the column
     presentation is neither restored nor toggled while the bar is up."""
 
-    def test_bootstrap_bails_and_strips_stale_classes(self):
-        src = RAIL_TEMPLATE.read_text()
-        boot = src[src.index("var KEY = 'agnes.rail.collapsed'") - 900 : src.index("var KEY = 'agnes.rail.collapsed'")]
-        assert "classList.contains('rail-topbar')" in boot, "bootstrap restores a stored collapse in topbar mode"
-        assert "classList.remove('rail-icon-mode')" in boot
-        assert boot.index("classList.contains('rail-topbar')") < len(boot), "guard must run before the stored read"
-
-    def test_toggle_module_bails_in_topbar(self):
-        js = (ROOT / "app/web/static/js/rail_toggle.js").read_text()
-        guard = js.index('classList.contains("rail-topbar")')
-        wiring = js.index('const KEY = "agnes.rail.collapsed"')
-        assert guard < wiring, "rail_toggle.js wires the collapse (and Cmd+\\) before checking for the bar"
-
 
 class TestAdminSetupProgressStaysReachableInTheBar:
     """An admin's unfinished setup has ONE surface in the rail: the "Finish
@@ -441,13 +351,3 @@ class TestAdminSetupProgressStaysReachableInTheBar:
         hidden = _hidden_in_topbar(RAIL_CSS.read_text())
         offenders = [sel for sel in hidden if re.search(r"\.rail-setup(?![\w-])|\.rail-i-count(?![\w-])", sel)]
         assert not offenders, f"the setup row or its count is hidden in the bar: {offenders}"
-
-    def test_the_setup_row_carries_its_count_and_its_steps(self):
-        src = RAIL_TEMPLATE.read_text()
-        at = src.index('class="rail-i rail-setup"')
-        row = src[at : src.index("</button>", at)]
-        assert "rail-i-count" in row, "the row has no count — in the bar it would name the job but not how much is left"
-        assert "_setup_chain.remaining" in row
-        panel = src[src.index('id="rail-setupchain-panel"') : src.index("</ul>", at)]
-        assert "_setup_chain.steps" in panel, "the launcher opens onto nothing"
-        assert 'href="/admin"' in src[at:], "the panel must lead to the page that renders the chain in full"

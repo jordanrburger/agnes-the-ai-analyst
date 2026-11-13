@@ -47,7 +47,9 @@ Agent templates now live on the [Agents](/agents?from_template=1) page, in the N
   it works the same way.
 
 Some plugins are marked required by your admins. Those are always in your
-stack and cannot be removed.
+stack and cannot be removed. When your admins have switched on *Plugins
+granted to Everyone reach agents*, a plugin granted to Everyone is always on
+too, whatever its tier.
 
 If you expected to find something and it is not listed, you may not have
 been granted access — ask your admin rather than assuming it does not exist.
@@ -169,6 +171,13 @@ upload. Once a review has flagged the upload, Delete stays locked.
 
 Already have a packaged plugin (a `.zip`)? Upload it at
 [/store/new](/store/new), or attach it in the Builder's plugin flow.
+Claude Code installs a plugin only when `agents` in its `plugin.json` lists
+agent files (`"./agents/reviewer.md"`) and `hooks` names hooks files; a folder
+there is refused, so the upload is too. List the files, or drop the key:
+Claude Code reads `agents/` and `hooks/hooks.json` by default.
+
+If `agnes update` reports that a plugin in your stack fails to install, it
+prints the `agnes marketplace remove` command that takes it out of your stack.
 
 A skill with supporting files — a `SKILL.md` and, say, a `reference/` folder
 beside it — is also uploaded as a `.zip`, because the Builder's skill flow

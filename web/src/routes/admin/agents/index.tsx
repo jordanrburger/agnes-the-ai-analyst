@@ -39,6 +39,7 @@ import type { AdminAgentRow } from '../../../features/admin-agents/types'
 import { pluralWord, pluralize } from '../../../patterns/pluralize'
 import { humanError } from '../../../api/errorMessages'
 import { useUrlSearchTerm } from '../../../patterns/listState'
+import { searchFlag } from '../../../searchParams'
 
 const SUBTITLE =
   "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
@@ -50,7 +51,7 @@ const WAITING_ONLY: FacetSelection = { [WAITING_FACET_KEY]: [WAITING_FACET_VALUE
 function validateSearch(raw: Record<string, unknown>): { owner?: 'left'; pending?: 1 } {
   const search: { owner?: 'left'; pending?: 1 } = {}
   if (raw.owner === 'left') search.owner = 'left'
-  if (raw.pending === 1 || raw.pending === '1' || raw.pending === true) search.pending = 1
+  if (searchFlag(raw.pending)) search.pending = 1
   return search
 }
 

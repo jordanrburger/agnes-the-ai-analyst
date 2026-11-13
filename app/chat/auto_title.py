@@ -336,6 +336,7 @@ def _generate_title_sync(
     auth_token: str | None = None,
     vertex: tuple[str, str] | None = None,
     session_id: str | None = None,
+    base_url: str | None = None,
 ) -> str | None:
     """Synchronous Haiku call. Returns the trimmed title or ``None``.
 
@@ -364,7 +365,7 @@ def _generate_title_sync(
 
         client, model = build_messages_client(
             route_model("auto_title", default_tier="light"),
-            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex),
+            LlmCredentials(api_key=api_key, auth_token=auth_token, vertex=vertex, base_url=base_url),
             timeout=8.0,
         )
         from src.observability import llm_context, trace_generation
@@ -405,6 +406,7 @@ async def generate_title(
     llm_provider: str = "anthropic",
     vertex: tuple[str, str] | None = None,
     session_id: str | None = None,
+    follows_main: bool = False,
 ) -> str | None:
     """Ask Haiku for a short title for a conversation. Best-effort.
 
@@ -427,6 +429,20 @@ async def generate_title(
         return None
     import asyncio
 
+    if follows_main and llm_provider == "vertex" and (vertex is None or not all(vertex)):
+        _warn_no_credential(RuntimeError("chat follows a Vertex main provider without a project and region"))
+        return None
+    if follows_main and llm_provider != "vertex":
+        if llm_provider != "anthropic":
+            return None
+        from app.chat.llm_main import main_anthropic_key
+
+        main_key = await asyncio.to_thread(main_anthropic_key)
+        if not main_key:
+            _warn_no_credential(RuntimeError("chat follows the main AI provider, which has no key"))
+            return None
+        return await asyncio.to_thread(_generate_title_sync, user_message, api_key=main_key, session_id=session_id)
+
     if llm_provider == "vertex":
         # The caller (manager) passes chat.llm.vertex.* directly; fall back
         # to the server-side ai.vertex/env resolution for other callers.
@@ -443,6 +459,22 @@ async def generate_title(
             _warn_no_credential(RuntimeError("chat.llm.provider=vertex but no vertex project/region resolvable"))
             return None
         return await asyncio.to_thread(_generate_title_sync, user_message, vertex=vertex, session_id=session_id)
+
+    if llm_provider == "gateway":
+        from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
+
+        try:
+            gateway = await asyncio.to_thread(resolve)
+        except ChatGatewayUnavailable as exc:
+            logger.warning("auto-title model skipped: %s", exc)
+            return None
+        return await asyncio.to_thread(
+            _generate_title_sync,
+            user_message,
+            api_key=gateway.api_key,
+            base_url=gateway.base_url,
+            session_id=session_id,
+        )
 
     if llm_auth != "workload_identity":
         api_key = os.environ.get("ANTHROPIC_API_KEY")

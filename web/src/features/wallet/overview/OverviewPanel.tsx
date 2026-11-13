@@ -128,7 +128,9 @@ function Metrics({ overview }: { overview: WalletOverview }) {
           <MetricLabel id="signed_pending" />
           <span>{money(current.signed_pending_usd)}</span>
           <span>{purchasesText(current.signed_count)}</span>
-          <AppLink href={SIGNED_HREF}>View signed purchases</AppLink>
+          <AppLink href={SIGNED_HREF} className="tw:inline-flex tw:min-h-6 tw:items-center">
+            View signed purchases
+          </AppLink>
         </div>
       </MetricCard>
       <MetricCard

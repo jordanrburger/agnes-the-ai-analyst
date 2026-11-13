@@ -3,7 +3,7 @@ import { Markdown } from '../../patterns/markdown'
 import { useLookNext } from '../../patterns'
 import { DIAGRAM_LANGUAGES } from '../../patterns/diagramLanguages'
 import { useMemo } from 'react'
-import { SealedBlock } from './SealedBlock'
+import { SealedBlock, type BlockComponents } from './SealedBlock'
 import { useStreamSealing } from './streamSealing'
 import { stripTrailerFences } from './trailerFences'
 import { fenceRawSvg } from './rawSvgFence'
@@ -14,10 +14,12 @@ export const AnswerMarkdown = ({
   text,
   streaming,
   rawSvg = false,
+  components,
 }: {
   text: string
   streaming: boolean
   rawSvg?: boolean
+  components?: BlockComponents
 }) => {
   const next = useLookNext()
   const caretMoment = next && streaming ? 'writing' : undefined
@@ -37,10 +39,18 @@ export const AnswerMarkdown = ({
           key={index}
           source={block}
           caret={!shownTail && index === sealed.length - 1 ? caretMoment : undefined}
+          components={components}
         />
       ))}
       {shownTail && (
-        <Markdown.Block highlight sortable allowSvgFences diagramDownload caret={caretMoment}>
+        <Markdown.Block
+          highlight
+          sortable
+          allowSvgFences
+          diagramDownload
+          caret={caretMoment}
+          components={components}
+        >
           {shownTail}
         </Markdown.Block>
       )}

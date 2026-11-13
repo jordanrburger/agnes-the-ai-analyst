@@ -38,7 +38,7 @@ snapshot — never written to again. Analytics keep using their own
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 from sqlalchemy.engine import Engine
@@ -72,10 +72,14 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "data_app_jobs": ["app_id", "name"],
     "agent_channels": ["channel_id"],
     "agent_exchange_policies": ["owner_user_id"],
+    "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
     "workflow_event_webhooks": ["workflow_artifact_id"],
     "workflow_triggers": ["workflow_artifact_id"],
+    "workflow_job_grants": ["workflow_artifact_id"],
+    "workflow_job_links": ["root_run_id", "invocation_key"],
     "workflow_run_inputs": ["run_id"],
     "workflow_run_event_sequences": ["root_run_id"],
     "product_events": ["event_id"],
@@ -108,14 +112,16 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_revision_outlines": ["page_id", "revision"],
     "artifact_media_conversions": ["page_id", "publish_token"],
     "chat_turns": ["chat_id", "turn_id"],
+    "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "client_session_projections": ["session_id"],
     "telemetry_batches": ["received_on", "id"],
     "otlp_outcome_minutes": ["minute", "replica", "signal", "outcome"],
-    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason"],
+    "otlp_rejected_token_minutes": ["minute", "replica", "token_id", "user_id", "reason", "scheme", "user_agent"],
     "otlp_lock_wait_minutes": ["minute", "replica"],
     "private_client_sessions": ["client_session_id", "user_id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
+    "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
     "artifact_agent_content_grants": ["artifact_id", "agent_id"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],
@@ -126,9 +132,14 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "voice_call_transcript_chunks": ["call_id", "seq"],
     "agent_voice_settings": ["agent_id"],
     "user_preferences": ["user_id"],
+    "user_agent_approval_levels": ["user_id", "agent_id"],
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],
+    "teams_identities": ["user_id"],
+    "google_chat_bindings": ["user_id"],
+    "teams_binding_codes": ["tenant_id", "aad_object_id"],
+    "teams_threads": ["chat_id"],
     "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
     "workflows": ["artifact_id"],
@@ -141,6 +152,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "workflow_watch_items": ["run_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
+    "computer_assignments": ["agent_id"],
+    "knowledge_import_flows": ["nonce"],
+    "knowledge_import_items": ["import_id", "kind", "source_id"],
     "agent_pauses": ["agent_id"],
     "agent_priorities": ["agent_id"],
     "agent_avatars": ["agent_id"],
@@ -150,6 +164,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
     "chat_upload_conversions": ["upload_id"],
+    "chat_turn_outputs": ["session_id", "turn_id", "path"],
     "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
@@ -168,6 +183,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "data_app_files": ["app_id", "path"],
     "data_app_collaborators": ["app_id", "principal_type", "principal_id"],
     "data_app_usage_days": ["app_id", "day", "user_id"],
+    "data_app_path_usage_days": ["app_id", "day", "user_id", "path"],
     "sync_state": ["table_id"],
     "instance_templates": ["key"],
     "view_ownership": ["view_name"],
@@ -287,6 +303,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
+    "data_app_alert_settings": ["app_id"],
+    "data_app_alert_slack_channels": ["id"],
+    "data_app_alert_webhooks": ["id"],
+    "data_app_alert_events": ["id"],
+    "data_app_alert_deliveries": ["id"],
     "data_app_user_tags": ["user_id", "app_id", "tag"],
     # session facet extraction (0122) — PG-only with no DuckDB source; keyed
     # by (source, thread_id) so a chat thread and an analyst session id
@@ -301,6 +322,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "session_failure_issues": ["cluster_key"],
+    "session_failure_issue_conversations": ["issue_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
     "memory_item_domains": ["item_id", "domain_id"],
     "memory_item_dismissals": ["user_id", "item_id"],
@@ -312,6 +334,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_open_questions": ["question_key"],
     "memory_open_question_groups": ["question_key"],
     "agent_job_bindings": ["job_id"],
+    "copilot_background_runs": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
     "sp_drives": ["connection_id", "drive_id"],
     "sp_drive_folders": ["connection_id", "drive_id", "item_id"],
@@ -335,6 +358,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
     "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
     "artifact_follows": ["user_id", "artifact_id"],
+    "artifact_recent_opens": ["user_id", "artifact_id"],
     "personal_agent_settings": ["user_id"],
     "chat_channel_context_blocks": ["channel_id", "kind", "ref_id"],
     "chat_channel_context_policy": ["channel_id"],

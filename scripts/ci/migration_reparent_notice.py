@@ -4,9 +4,11 @@ Run after a migration lands on main. Every open, non-draft pull request into mai
 as data (its revision files are parsed with ast, never imported or executed); one whose
 own revisions no longer sit on main's head gets a comment with the exact
 renumber_migration.py plan, and one that reuses a revision id main now holds with other
-content gets a comment that asks for a person. A pull request gets one comment per push:
-while its head is unchanged the comment is edited to follow main, and a new one is posted
-only after the author pushed.
+content gets a comment that asks for a person. A pull request's own revisions are the files
+GitHub lists as changed against its merge base with main; any other revision on its head came
+from an older main and is left to the merge. A pull request gets one comment per push: while
+its head is unchanged the comment is edited to follow main, and a new one is posted only after
+the author pushed.
 """
 
 from __future__ import annotations
@@ -54,11 +56,13 @@ class Posted:
     sha: str
 
 
-def collision_notice(base: dict[str, Revision], branch: dict[str, Revision]) -> str | None:
+def collision_notice(base: dict[str, Revision], branch: dict[str, Revision], own_paths: frozenset[str]) -> str | None:
     clashes = sorted(
         rid
-        for rid in branch
-        if rid in base and (branch[rid].fingerprint, branch[rid].parents) != (base[rid].fingerprint, base[rid].parents)
+        for rid, rev in branch.items()
+        if rev.path in own_paths
+        and rid in base
+        and (rev.fingerprint, rev.parents) != (base[rid].fingerprint, base[rid].parents)
     )
     if not clashes:
         return None
@@ -72,9 +76,17 @@ def collision_notice(base: dict[str, Revision], branch: dict[str, Revision]) -> 
     )
 
 
-def notice(base: dict[str, Revision], branch: dict[str, Revision], reserved: frozenset[str], n: int) -> str | None:
+def notice(
+    base: dict[str, Revision],
+    branch: dict[str, Revision],
+    reserved: frozenset[str],
+    n: int,
+    own_paths: frozenset[str],
+) -> str | None:
     head = single_head(base, "the base branch")
-    collided = collision_notice(base, branch)
+    if not own_paths:
+        return None
+    collided = collision_notice(base, branch, own_paths)
     if collided:
         return collided
     if not any(rid not in base for rid in branch):
@@ -163,6 +175,17 @@ def fetch_heads(checkout: Path, prs: list[OpenPr]) -> set[int]:
         return fetched
 
 
+def own_revision_paths(repo: str, n: int) -> frozenset[str]:
+    rows = _gh(
+        "api",
+        "--paginate",
+        f"repos/{repo}/pulls/{n}/files?per_page=100",
+        "--jq",
+        '.[] | select(.status != "removed") | .filename',
+    )
+    return frozenset(path for path in rows.splitlines() if path.startswith(f"{VERSIONS_DIR}/"))
+
+
 def version_blobs(checkout: Path, ref: str) -> set[tuple[str, str]]:
     listing = _git(checkout, "ls-tree", f"{ref}:{VERSIONS_DIR}")
     return {(name, blob) for _mode, _kind, blob, name in (line.split(None, 3) for line in listing.splitlines())}
@@ -210,7 +233,8 @@ def run(
             if version_blobs(checkout, ref) <= base_blobs:
                 continue
             reserved = main_reserved | reserved_ids(checkout, ref)
-            text = notice(base_revs, base_revisions(checkout, ref), reserved, pr.number)
+            own_paths = own_revision_paths(repo, pr.number)
+            text = notice(base_revs, base_revisions(checkout, ref), reserved, pr.number, own_paths)
         except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
             print(f"#{pr.number}: skipped, {exc}", file=sys.stderr)
             continue
@@ -221,7 +245,12 @@ def run(
             action = "edit"
         if text is not None and reason:
             text = f"{reason}\n\n{text}"
-        if text is None:
+        if text is None and not own_paths:
+            text = (
+                f"Resolved: this pull request changes nothing under `{VERSIONS_DIR}/`, so it has no revision to "
+                "re-parent or repair. Its older copies come from an earlier main, and merging `main` takes main's."
+            )
+        elif text is None:
             text = f"Resolved: this pull request's revisions now sit on main's head `{head}`."
         body = f"{text}\n\n{MARKER.format(head=state, sha=pr.head_sha)}{FOOTER}"
         if action == "skip":

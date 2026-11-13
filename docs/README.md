@@ -38,6 +38,7 @@ Using the platform to analyze data.
 Deploying, configuring, and running an Agnes instance.
 
 - [`PLATFORM_SETUP.md`](PLATFORM_SETUP.md) — **the day-2 operator playbook** (marketplaces, scheduler cadence, telemetry, privacy posture, daily routine)
+- [`computers.md`](computers.md) — computers: the Incus host, the `computers-runner` sidecar, the image, kind and KVM, capacity, backups of the home volumes and the screen relay's security
 - [`ecosystem-map.md`](ecosystem-map.md) — bird's-eye view of all 5 tiers (OSS + infra + marketplace + initial-workspace + legacy)
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform deployment into a new GCP project
 - [`DEPLOYMENT.md`](DEPLOYMENT.md) — picks between the Terraform and Docker Compose paths
@@ -77,6 +78,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
 - [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured OIDC; the `entra` preset): setup checklist, trust model, identity capture
 - [`auth-sso-okta.md`](auth-sso-okta.md) — external SSO sign-in through Okta (the `okta` preset, and `generic` for any other OIDC issuer): Okta-side setup, issuer pinning, `sub` as the identity, how it combines with Google sign-in and the Okta group source
+- [`auth-mcp-edge-identity.md`](auth-mcp-edge-identity.md) — an identity-aware edge proxy (e.g. Cloudflare Access) in front of the MCP endpoint: assertion header, `mcp_edge_identity` keys, read-only tool profile, audit, trust model
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
 - [`auth-group-sources.md`](auth-group-sources.md) — Okta and Microsoft Entra ID group sources: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
