@@ -76,13 +76,14 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
   facts.push({
     label: 'URL',
     wide: true,
-    value: app.reachable ? (
-      <Link href={app.url} title={app.url}>
-        {app.url} ↗
-      </Link>
-    ) : (
-      <code title={app.url}>{app.url}</code>
-    ),
+    value:
+      app.reachable && !app.trashed_at ? (
+        <Link href={app.url} title={app.url}>
+          {app.url} ↗
+        </Link>
+      ) : (
+        <code title={app.url}>{app.url}</code>
+      ),
   })
   return facts
 }
