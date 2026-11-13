@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.chat.chart_image import chart_alt_text, chart_png
-from app.chat.reply_cards import Chart, Code, Divider, Element, Fields, Heading, ReplyCard, Table, Text
+from app.chat.reply_cards import Chart, Code, Divider, Element, Fields, Heading, Metric, Note, ReplyCard, Table, Text
 from app.chat.reply_text import chart_text, plain_cell
 from app.chat.table_columns import delta_columns, numeric_columns
 
@@ -33,6 +33,8 @@ CHART_IMAGE_MAX_BYTES = 18_000
 CHART_ALT_MAX_CHARS = 300
 CHART_TITLE_MAX_CHARS = 200
 CHART_LABEL_MAX_CHARS = 80
+METRIC_LABEL_MAX_CHARS = 200
+METRIC_VALUE_MAX_CHARS = 60
 CHART_COLORS = (
     "categoricalBlue",
     "categoricalTeal",
@@ -87,7 +89,7 @@ class CardMessage:
 
 
 def wants_card(card: ReplyCard) -> bool:
-    return bool(card.prompts) or any(isinstance(e, (Table, Chart)) for e in card.elements)
+    return bool(card.prompts) or any(isinstance(e, (Table, Chart, Metric)) for e in card.elements)
 
 
 def _inline(markdown: str) -> str:
@@ -164,6 +166,22 @@ def _preformatted(body: str, language: str = "") -> list[dict[str, Any]]:
 
 def _note(text: str) -> dict[str, Any]:
     return _text_block(text, isSubtle=True, size="Small")
+
+
+def _metric(metric: Metric) -> dict[str, Any]:
+    first, *more = metric.changes or ("",)
+    caption = " · ".join(p for p in (metric.label, metric.period) if p)
+    items = [
+        _text_block(plain_cell(caption, METRIC_LABEL_MAX_CHARS), isSubtle=True, size="Small"),
+        _text_block(
+            plain_cell(metric.value, METRIC_VALUE_MAX_CHARS), size="ExtraLarge", weight="Bolder", spacing="None"
+        ),
+    ]
+    if first:
+        items.append(_text_block(plain_cell(first, METRIC_LABEL_MAX_CHARS), size="Small", spacing="Small"))
+    if more:
+        items.append(_note(plain_cell(" · ".join(more), METRIC_LABEL_MAX_CHARS)))
+    return {"type": "Container", "style": "emphasis", "bleed": False, "items": items}
 
 
 def _table(table: Table, max_rows: int) -> dict[str, Any]:
@@ -359,6 +377,10 @@ def _piece(element: Element, image: str | None) -> list[dict[str, Any]]:
         return _preformatted(element.text, element.language)
     if isinstance(element, Divider):
         return [_text_block(" ", separator=True, spacing="Medium")]
+    if isinstance(element, Metric):
+        return [_metric(element)]
+    if isinstance(element, Note):
+        return [_note(teams_markdown(element.text))]
     return []
 
 

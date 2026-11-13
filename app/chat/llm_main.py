@@ -19,6 +19,11 @@ DISPATCHER = "chat_main_provider_dispatcher"
 NO_KEY = "chat_main_provider_no_key"
 NO_PROJECT = "chat_main_provider_no_project"
 SWITCH_OFF = "chat_main_provider_switch_off"
+NO_CLAUDE = "chat_no_claude_provider"
+NO_CLAUDE_FIX = (
+    "Pick a model from a named provider, or give chat a Claude provider first: chat's own Anthropic key, "
+    "or the main provider when it is Anthropic or Google Cloud (Vertex AI)."
+)
 
 
 @dataclass(frozen=True)
@@ -137,6 +142,8 @@ def refusal_message(code: str, kind: str) -> str:
         return "The main provider has no key yet. Add its key first."
     if code == NO_PROJECT:
         return "The main provider has no Google Cloud project yet. Set it first."
+    if code == NO_CLAUDE:
+        return f"Chat has no Claude provider, so it can't run a Claude model. {NO_CLAUDE_FIX}"
     if code == SWITCH_OFF:
         return (
             "Chat can use the main provider only while “Show AI providers as one list” is on "
@@ -144,6 +151,39 @@ def refusal_message(code: str, kind: str) -> str:
             "provider."
         )
     return code
+
+
+_START = {"refused_without_claude": False}
+
+
+def record_start_refused_without_claude() -> None:
+    _START["refused_without_claude"] = True
+
+
+def start_refused_without_claude() -> bool:
+    return _START["refused_without_claude"]
+
+
+FEDERATION_ENV = ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID")
+IDENTITY_TOKEN_ENV = ("ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE")
+
+
+def federation_env_missing() -> list[str]:
+    missing = [var for var in FEDERATION_ENV if not os.environ.get(var, "").strip()]
+    if not any(os.environ.get(var, "").strip() for var in IDENTITY_TOKEN_ENV):
+        missing.append("|".join(IDENTITY_TOKEN_ENV))
+    return missing
+
+
+def claude_credential(chat_config: object) -> bool:
+    provider = str(getattr(chat_config, "llm_provider", "") or "anthropic")
+    if provider in ("vertex", "gateway"):
+        return True
+    if getattr(chat_config, "follows_main", False):
+        return provider == "anthropic" and bool(main_anthropic_key())
+    if str(getattr(chat_config, "llm_auth", "") or "api_key") == "workload_identity":
+        return not federation_env_missing()
+    return bool(os.environ.get("ANTHROPIC_API_KEY", ""))
 
 
 def main_anthropic_key() -> str:

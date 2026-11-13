@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0545_jobs_finished_idx"
+    "0545_jobs_finished_idx",
+    "0546_support_pull_state"
   ],
-  "stamp": "0546_people_section"
+  "stamp": "0547_people_section"
 }

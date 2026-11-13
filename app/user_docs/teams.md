@@ -64,7 +64,11 @@ send `new` in a 1:1 chat, or start a new thread in a channel.
 Answers arrive as formatted text. An answer with a table or a chart arrives
 as a card: the table keeps its columns (up to 30 rows, with a note for the
 rest) and the chart is drawn by Teams itself, so it matches your theme and
-shows each value when you point at it. When {{ brand }} suggests follow-up
+shows each value when you point at it. Where the answer card is turned on,
+an answer whose result is one number shows it the way the web chat does: the
+number large, with its period and its change against the comparison, and a
+**Based on** line under the answer; a bullet that names its source links to
+that source in {{ brand }} on the web. When {{ brand }} suggests follow-up
 questions, they show as buttons under the answer; click one to ask it. The
 buttons work only for the person who asked and only in the current
 conversation: after `new`, or for someone else, the bot says so instead of

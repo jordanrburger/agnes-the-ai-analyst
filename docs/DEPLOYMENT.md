@@ -194,6 +194,14 @@ them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
 keys in `.env`, also by digest.
 
+The extraction lane's Redis (`extraction_worker_enabled = true`) runs
+`redis:7-alpine` unless `redis_image` names a digest-pinned reference, same
+grammar and digest rule as above, for example
+`<registry>/redis:7.4.12-alpine@sha256:<digest>`. The module writes it into
+the `docker-compose.extraction.yml` it renders, so an existing VM picks it up
+on its next recreate. The image must run `redis-server` and `redis-cli` like
+the official Alpine image at major version 7.
+
 ### Host monitoring with Datadog
 
 Off by default. `enable_datadog = true` makes the module install a pinned

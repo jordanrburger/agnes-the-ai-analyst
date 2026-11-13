@@ -1178,6 +1178,10 @@ _Avoid_: status code, result, response kind
 The worker job that rebuilds a telemetry session's usage rows (its turns, usage events and session summary) from the events received for it. With the `session_projection_incremental` switch on it re-reads only the events after the session's projection checkpoint, 15 minutes of event time behind the newest event it projected, and projects the whole session when it cannot prove the result equal; each job result names the path it took.
 _Avoid_: reprocess (the admin action that re-runs every projection), sync, rebuild
 
+**Usage Attribution**:
+Which marketplace item an invocation recorded in a session's usage events belongs to: a curated plugin, a Store Item, or built-in. It follows from the invoked name and what the marketplace holds when the Session Projection runs, so a marketplace change can move it; the marketplace usage reports derive it again from the invoked names every time they are rebuilt.
+_Avoid_: attribute (a value in the Knowledge Graph)
+
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
@@ -2124,6 +2128,10 @@ _Avoid_: cost forecast, cost simulation, projection
 The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat uses it only when an admin chooses **Use the main provider** (`chat.llm.provider: main`, an Anthropic or Vertex main provider only): chat's Claude calls then go here with the same key or Google Cloud project. Otherwise they go to chat's own provider, with the chat key.
 _Avoid_: default provider, primary provider
 
+**Chat's Claude Provider**:
+Where chat sends its Claude calls: chat's own Anthropic key, the server's workload identity, Google Cloud (Vertex AI), an LLM gateway, or the Main Provider when it is Anthropic or Vertex. On the Copilot chat engine chat can run without one when every model it picks by itself comes from a Named Provider; Claude models are then unavailable to chat.
+_Avoid_: Claude credential, Anthropic provider
+
 **Named Provider**:
 An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
@@ -2222,11 +2230,15 @@ _Avoid_: Macro, recording (the saved steps before they become a skill), record a
 
 ## Support Mirror
 
-An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back.
+An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back, or, for an instance it cannot reach, hands them over when the instance pulls.
 
 **Follow-up Ticket**:
 The ticket an issue report moves to when someone replies after support closed its ticket for good. The same report keeps its number and thread; the closed ticket stays linked to the new one, and the report shows the keys it moved through ("follows AGNES-17"). A ticket that is only resolved, not closed, takes the reply itself.
 _Avoid_: Reopened ticket (the closed ticket stays closed), new report (the report is the same), rebind (the contract operation's name, not a word for users)
+
+**Support Pull**:
+How an instance the support tracker cannot reach gets its tickets' changes: it asks the tracker for them every few minutes with its own outbound credentials, and applies them exactly as a push. The alternative to the tracker pushing them, which stays the default.
+_Avoid_: Pull alone (`agnes pull` syncs data), poll (the mechanism, not the mode), sync (the outbound retry job is support-sync)
 
 **Ignored Change**:
 A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0545_jobs_finished_idx"
+    "0545_jobs_finished_idx",
+    "0546_support_pull_state"
   ],
-  "stamp": "0549_agent_contact_backup_only"
+  "stamp": "0550_agent_contact_backup_only"
 }

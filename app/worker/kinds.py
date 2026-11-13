@@ -2839,6 +2839,12 @@ def _run_support_sync(payload: dict) -> dict | None:
     return run_support_sync(payload)
 
 
+def _run_support_pull(payload: dict) -> dict | None:
+    from app.worker.kinds_support_pull import run_support_pull
+
+    return run_support_pull(payload)
+
+
 def _run_report_action_start(payload: dict) -> dict:
     from src.artifacts.action_runs import retire_queued_start
 
@@ -2900,6 +2906,15 @@ def register_all_kinds() -> None:
             # deadline.
             name="support-sync",
             handler=_run_support_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="support-pull",
+            handler=_run_support_pull,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
