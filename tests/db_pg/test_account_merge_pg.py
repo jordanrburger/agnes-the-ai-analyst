@@ -489,6 +489,23 @@ def test_activate_refuses_merged_account(env):
     ] == [204, 204]
 
 
+def test_merged_account_stays_locked_after_its_survivor_is_deleted(env):
+    _switch_on(env)
+    pat = _mint_pat(env, "dup1", DUPLICATE)
+    assert _api_merge(env).status_code == 200
+    assert env.client.get("/api/me", headers=pat).status_code == 200
+
+    assert env.client.delete("/api/users/analyst1", headers=env.admin).status_code == 204
+
+    activated = env.client.patch("/api/users/dup1", json={"active": True}, headers=env.admin)
+    renamed = env.client.post("/api/users/dup1/email", json={"email": "other@example.com"}, headers=env.admin)
+    assert (activated.status_code, activated.json()["detail"]["code"]) == (409, "account_merged")
+    assert (renamed.status_code, renamed.json()["detail"]["code"]) == (409, "account_merged"), renamed.text
+    assert _account("dup1") == (TOMBSTONE, False)
+    assert env.client.get("/api/me", headers=pat).status_code == 401
+    assert env.client.get("/api/users/dup1", headers=env.admin).json()["merged_into"] is None
+
+
 def _mint_pat(env, user_id: str, email: str) -> dict:
     from app.auth.jwt import create_access_token
 

@@ -35,7 +35,7 @@ def require_person(user: dict[str, Any] | None) -> dict[str, Any]:
         raise AccountChangeRefused("user_not_found", "no account has this id", 404)
     if (user.get("kind") or HUMAN_KIND) != HUMAN_KIND:
         raise AccountChangeRefused("not_a_person", "this account is a service or system account, not a person")
-    if account_merges_repo().merged_into(user["id"]):
+    if account_merges_repo().is_merged(user["id"]):
         raise AccountChangeRefused("account_merged", "this account was merged into another account")
     return user
 

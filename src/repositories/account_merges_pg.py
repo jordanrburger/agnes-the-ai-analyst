@@ -55,12 +55,25 @@ class AccountMergesPgRepository:
                 {"id": user_id},
             ).scalar()
 
+    def is_merged(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM account_merges WHERE merged_user_id = :id"),
+                    {"id": user_id},
+                ).first()
+                is not None
+            )
+
     def merged_into_many(self, user_ids: list[str]) -> dict[str, str]:
         if not user_ids:
             return {}
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT merged_user_id, survivor_user_id FROM account_merges WHERE merged_user_id = ANY(:ids)"),
+                sa.text(
+                    "SELECT merged_user_id, survivor_user_id FROM account_merges WHERE merged_user_id = ANY(:ids) "
+                    "AND survivor_user_id IS NOT NULL"
+                ),
                 {"ids": list(user_ids)},
             ).all()
         return {row.merged_user_id: row.survivor_user_id for row in rows}

@@ -14,7 +14,9 @@ class AccountMerge(Base):
     __tablename__ = "account_merges"
 
     merged_user_id: Mapped[str] = mapped_column(Text, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    survivor_user_id: Mapped[str] = mapped_column(Text, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    survivor_user_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     merged_by: Mapped[str] = mapped_column(Text, nullable=False)
     merged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     kept_email: Mapped[str] = mapped_column(Text, nullable=False)

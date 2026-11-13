@@ -167,7 +167,11 @@ def _elapsed_ms(started: float) -> int:
     return int((time.monotonic() - started) * 1000)
 
 
-def _merged_elsewhere(survivor_id: str) -> AccountChangeRefused:
+def _merged_elsewhere(survivor_id: str | None) -> AccountChangeRefused:
+    if survivor_id is None:
+        return AccountChangeRefused(
+            "account_merged", "this account was merged into an account that has since been deleted"
+        )
     return AccountChangeRefused(
         "account_merged",
         f"this account was already merged into account {survivor_id}; to finish an unfinished files step, "

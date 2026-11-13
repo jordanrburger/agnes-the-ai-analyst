@@ -165,6 +165,15 @@ def _merged_into(user_id: str) -> str | None:
     return _merged_into_many([user_id]).get(user_id)
 
 
+def _is_merged(user_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        return account_merges_repo().is_merged(user_id)
+    except RequiresPostgresBackend:
+        return False
+
+
 def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str:
     """Derive a label for the response. ``admin`` if the user is in the Admin
     system group, otherwise ``user`` — the legacy 4-value enum collapsed to
@@ -562,7 +571,7 @@ async def update_user(
         updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:
-        if payload.active and merged_into:
+        if payload.active and _is_merged(target["id"]):
             raise HTTPException(
                 status_code=409,
                 detail={"code": "account_merged", "message": "this account was merged into another account"},
