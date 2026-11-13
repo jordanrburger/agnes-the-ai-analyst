@@ -551,7 +551,7 @@ def test_agent_session_token_minted_before_a_merge_stays_refused(env, monkeypatc
     from app.auth.access import mint_agent_session_jwt
     from app.auth.pat_resolver import resolve_token_to_user
     from app.chat.types import Surface
-    from src.repositories import chat_session_repo
+    from src.repositories import chat_session_repo, users_repo
 
     class _Earlier(datetime):
         @classmethod
@@ -570,7 +570,8 @@ def test_agent_session_token_minted_before_a_merge_stays_refused(env, monkeypatc
                 "UPDATE account_merges SET merged_at = merged_at - interval '30 seconds' WHERE merged_user_id = 'dup1'"
             )
         )
-    after = chat_session_repo().create_session(user_email=ORIGINAL, surface=Surface.API, agent_id="agent-dup")
+    survivor_email = users_repo().get_by_id("analyst1")["email"]
+    after = chat_session_repo().create_session(user_email=survivor_email, surface=Surface.API, agent_id="agent-dup")
     fresh = mint_agent_session_jwt(after.id)
 
     assert resolve_token_to_user(None, stale) == (None, "invalid_token")
