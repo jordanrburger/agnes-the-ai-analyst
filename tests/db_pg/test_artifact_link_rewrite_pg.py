@@ -201,6 +201,14 @@ def test_the_page_map_drops_trashed_pages_and_marks_a_page_no_link_reaches(state
     assert graph["home"] == home
     assert set(graph["edges"]) == {(home, made["one"]), (home, made["two"]), (made["one"], home), (alone, made["one"])}
     assert graph["unreachable"] == [alone]
+    assert graph["complete"] is True
+    from src.repositories import artifact_revision_links_repo
+
+    repo = artifact_revision_links_repo()
+    revision = next(row for row in artifact_pages_repo().list(made["id"]) if row["id"] == made["one"])["head_version"]
+    with repo.engine.begin() as conn:
+        assert repo.record(conn, made["id"], made["one"], int(revision), [], unreadable=True)
+    assert page_graph(made["id"], artifact_pages_repo().list(made["id"]))["complete"] is False
 
 
 def test_a_reader_cannot_tell_a_trashed_page_from_an_unknown_one(state_backend, seeded_app_both, monkeypatch):
