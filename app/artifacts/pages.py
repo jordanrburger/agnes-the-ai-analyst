@@ -1067,6 +1067,7 @@ def reader_menu_script_tag(
     page_id: str | None = None,
     pages_url: str | None = None,
     open_comments: int | None = None,
+    xlsx: bool = False,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1139,6 +1140,10 @@ def reader_menu_script_tag(
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
     Omitted when empty; the script then falls back to "Agnes".
+
+    ``xlsx`` marks the version being read as a Sheet, so the menu offers
+    "Download xlsx" (``/sheet.xlsx`` of that version). Omitted for every
+    other version.
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'
@@ -1176,6 +1181,8 @@ def reader_menu_script_tag(
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
         attrs += ' data-numbers="1"'
+    if xlsx:
+        attrs += ' data-xlsx="1"'
     if space_parent is not None:
         return_path = space_return_path(space_parent)
         attrs += f' data-space-title="{html.escape(space_parent["title"], quote=True)}"'
@@ -2447,6 +2454,7 @@ def guest_reader_page(
     presentable: bool,
     markdown_url: str,
     copy_url: str,
+    xlsx_url: str | None = None,
     theme: str = "blue",
     look_next: bool = False,
     theme_head: str = "",
@@ -2508,6 +2516,8 @@ def guest_reader_page(
         menu_items.append(
             f'<a role="menuitem" href="{html.escape(markdown_url, quote=True)}" download>Download as Markdown</a>'
         )
+    if xlsx_url and "xlsx" not in hidden:
+        menu_items.append(f'<a role="menuitem" href="{html.escape(xlsx_url, quote=True)}" download>Download xlsx</a>')
     if "copy_for_ai" not in hidden:
         menu_items.append('<button type="button" role="menuitem" data-gr="copy-ai">Copy for ChatGPT or Claude</button>')
     menu = (

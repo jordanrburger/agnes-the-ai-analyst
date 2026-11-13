@@ -445,6 +445,8 @@ class WorkingCopies:
         return head, False
 
     def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None, Any]:
+        if artifact.get("content_kind") == "sheet":
+            return "sheet", None, None
         page_id = normalize_page_id(page_id, artifact["id"])
         if page_id is not None:
             _page, closed = self._page_gate(artifact["id"], page_id)

@@ -1583,6 +1583,76 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_sheet_cells": {
+        "label": "Cells per Sheet",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many cells one Sheet workbook may hold across its tabs, 1 to 1,000,000. A change over it is "
+        "refused.",
+    },
+    "artifacts.limits.max_sheet_tabs": {
+        "label": "Tabs per Sheet",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many tabs one Sheet workbook may hold, 1 to 255. A change over it is refused.",
+    },
+    "artifacts.limits.max_sheet_import_bytes": {
+        "label": "Largest Sheet upload",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The largest xlsx file a Sheet import may upload, 64 KiB to 100 MiB. A file over it is refused before"
+        " it is opened.",
+    },
+    "artifacts.limits.max_sheet_unpacked_bytes": {
+        "label": "Largest unpacked Sheet upload",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes an uploaded xlsx may unpack to, 1 MiB to 1 GiB. A file over it is refused before "
+        "it is opened.",
+    },
+    "artifacts.limits.max_sheet_workbook_bytes": {
+        "label": "Largest Sheet workbook",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The largest saved Sheet workbook and its xlsx file, 64 KiB to 100 MiB. A change whose result is over"
+        " it is refused.",
+    },
+    "artifacts.limits.max_sheet_diff_bytes": {
+        "label": "Largest Sheet change",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The largest single change to a Sheet, 1 KiB to 16 MiB. A change over it is refused.",
+    },
+    "artifacts.limits.sheet_calc_seconds": {
+        "label": "Sheet calculation time",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many seconds one Sheet calculation may run, 1 to 120. A calculation over it is stopped and the "
+        "change refused.",
+    },
+    "artifacts.limits.sheet_calc_memory_mb": {
+        "label": "Sheet calculation memory",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How much memory one Sheet calculation may use, in MiB, 128 to 8,192. Calculations running at once in"
+        " every server process must fit the container together.",
+    },
+    "artifacts.limits.sheet_calc_concurrency": {
+        "label": "Concurrent Sheet calculations",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many Sheet calculations one server process runs at once, 1 to 16. Twice as many more may wait; "
+        "the rest are told to retry.",
+    },
     "artifacts.limits.max_versions_per_day": {
         "label": "Versions per artifact per day",
         "area": "server",
@@ -6195,6 +6265,16 @@ FIELDS: dict[str, _Field] = {
         "slides and page settings (fonts and width), and Agnes assistance in the editor: rewrites, summaries, slides, "
         "diagrams and a message box, which send the selected text and the document text to the AI model. Agents keep "
         "publishing as before.",
+        "control": "toggle",
+    },
+    "features.artifact_sheets": {
+        "label": "Sheets",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People and agents with edit access create spreadsheet artifacts with formulas, edit one shared draft "
+        "together and publish it as a read-only page with an xlsx download. Off: Sheets cannot be created or changed; "
+        "published Sheets stay readable.",
         "control": "toggle",
     },
     "features.data_app_query_cost": {

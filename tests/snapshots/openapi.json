@@ -13789,6 +13789,15 @@
             ],
             "title": "Comments Visible"
           },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
+          },
           "content_system_ref": {
             "anyOf": [
               {
@@ -15120,6 +15129,15 @@
             ],
             "title": "Comments Visible"
           },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
+          },
           "content_system_ref": {
             "anyOf": [
               {
@@ -16008,9 +16026,10 @@
           },
           "route": {
             "default": "editor",
-            "description": "editor: open the web editor (POST /api/artifacts/working-copies); agnes: open agnes_url instead.",
+            "description": "editor: open the web editor (POST /api/artifacts/working-copies); sheet: open the Sheet editor; agnes: open agnes_url instead.",
             "enum": [
               "editor",
+              "sheet",
               "agnes"
             ],
             "title": "Route",
@@ -17489,7 +17508,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -18224,6 +18244,15 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
           },
           "content_system_ref": {
             "anyOf": [
@@ -19509,6 +19538,15 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
           },
           "content_system_ref": {
             "anyOf": [
@@ -24697,6 +24735,16 @@
             "title": "Public Links",
             "type": "boolean"
           },
+          "sheet_engine_version": {
+            "default": "",
+            "title": "Sheet Engine Version",
+            "type": "string"
+          },
+          "sheets": {
+            "default": false,
+            "title": "Sheets",
+            "type": "boolean"
+          },
           "space_reader_enabled": {
             "default": false,
             "title": "Space Reader Enabled",
@@ -26729,6 +26777,66 @@
         "title": "Body_create_entity_api_store_entities_post",
         "type": "object"
       },
+      "Body_create_sheet_api_artifacts_sheets_post": {
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "instance_audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Audience"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "Body_create_sheet_api_artifacts_sheets_post",
+        "type": "object"
+      },
       "Body_dryrun_entity_api_store_entities_dryrun_post": {
         "properties": {
           "description": {
@@ -26839,6 +26947,30 @@
           "file"
         ],
         "title": "Body_import_metrics_api_admin_metrics_import_post",
+        "type": "object"
+      },
+      "Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post": {
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "expected_revision",
+          "generation"
+        ],
+        "title": "Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post",
         "type": "object"
       },
       "Body_logout_submit_auth_logout_post": {
@@ -95963,7 +96095,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -96351,7 +96484,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -96990,7 +97124,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -97154,7 +97289,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -124695,6 +124831,424 @@
         "title": "SharingBody",
         "type": "object"
       },
+      "SheetApplied": {
+        "properties": {
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/SheetChangedCell"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "changed_truncated": {
+            "title": "Changed Truncated",
+            "type": "boolean"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "replayed": {
+            "description": "True when this mutation_id was already stored and nothing was applied again.",
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "changed",
+          "changed_truncated",
+          "replayed"
+        ],
+        "title": "SheetApplied",
+        "type": "object"
+      },
+      "SheetApplyIn": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "cells": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SheetCellIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cells"
+          },
+          "diffs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Base64 of the editor's engine diff bytes.",
+            "title": "Diffs"
+          },
+          "engine_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The engine version the diffs were made with.",
+            "title": "Engine Version"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "mutation_id": {
+            "description": "Chosen by the client and kept across retries of the same change.",
+            "title": "Mutation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "generation",
+          "mutation_id"
+        ],
+        "title": "SheetApplyIn",
+        "type": "object"
+      },
+      "SheetCellIn": {
+        "properties": {
+          "cell": {
+            "description": "A cell address such as B7.",
+            "title": "Cell",
+            "type": "string"
+          },
+          "input": {
+            "description": "A value, or a formula starting with \"=\"; an empty string clears the cell.",
+            "title": "Input",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "The tab name, or its position from 0.",
+            "title": "Sheet"
+          }
+        },
+        "required": [
+          "sheet",
+          "cell",
+          "input"
+        ],
+        "title": "SheetCellIn",
+        "type": "object"
+      },
+      "SheetChangedCell": {
+        "properties": {
+          "cell": {
+            "title": "Cell",
+            "type": "string"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "sheet",
+          "cell"
+        ],
+        "title": "SheetChangedCell",
+        "type": "object"
+      },
+      "SheetChanges": {
+        "properties": {
+          "diffs": {
+            "description": "Base64 engine diffs in revision order, from_revision + 1 to to_revision.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Diffs",
+            "type": "array"
+          },
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "from_revision": {
+            "title": "From Revision",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "reload": {
+            "description": "True when the caller must reload the workbook instead of applying the diffs.",
+            "title": "Reload",
+            "type": "boolean"
+          },
+          "to_revision": {
+            "title": "To Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_revision",
+          "to_revision",
+          "generation",
+          "engine_version",
+          "reload",
+          "diffs"
+        ],
+        "title": "SheetChanges",
+        "type": "object"
+      },
+      "SheetCreated": {
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/ArtifactOut"
+          },
+          "import_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SheetImportReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the uploaded xlsx lost on import; null when the Sheet started empty."
+          }
+        },
+        "required": [
+          "artifact"
+        ],
+        "title": "SheetCreated",
+        "type": "object"
+      },
+      "SheetDraftMoved": {
+        "properties": {
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "base_version"
+        ],
+        "title": "SheetDraftMoved",
+        "type": "object"
+      },
+      "SheetDraftOut": {
+        "properties": {
+          "base_version": {
+            "description": "The latest live version the draft derives from.",
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "cell_count": {
+            "title": "Cell Count",
+            "type": "integer"
+          },
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "generation": {
+            "description": "Bumped by reset, replacement import, rebase and engine migration.",
+            "title": "Generation",
+            "type": "integer"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest live version of the artifact.",
+            "title": "Latest Version"
+          },
+          "published_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Revision"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/SheetTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "base_version",
+          "engine_version",
+          "tabs",
+          "cell_count"
+        ],
+        "title": "SheetDraftOut",
+        "type": "object"
+      },
+      "SheetErrorCell": {
+        "properties": {
+          "cell": {
+            "title": "Cell",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sheet",
+          "cell",
+          "error"
+        ],
+        "title": "SheetErrorCell",
+        "type": "object"
+      },
+      "SheetExpected": {
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "generation"
+        ],
+        "title": "SheetExpected",
+        "type": "object"
+      },
+      "SheetImportReport": {
+        "properties": {
+          "dropped": {
+            "description": "Workbook features the import dropped, such as charts or macros.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Dropped",
+            "type": "array"
+          },
+          "error_cell_count": {
+            "title": "Error Cell Count",
+            "type": "integer"
+          },
+          "error_cells": {
+            "description": "Up to 200 cells whose formula evaluates to an error.",
+            "items": {
+              "$ref": "#/components/schemas/SheetErrorCell"
+            },
+            "title": "Error Cells",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dropped",
+          "error_cells",
+          "error_cell_count"
+        ],
+        "title": "SheetImportReport",
+        "type": "object"
+      },
+      "SheetImported": {
+        "properties": {
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "import_report": {
+            "$ref": "#/components/schemas/SheetImportReport"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "base_version",
+          "import_report"
+        ],
+        "title": "SheetImported",
+        "type": "object"
+      },
       "SheetPreview": {
         "description": "One worksheet of an ``.xlsx`` preview \u2014 see ``src/office_preview.Sheet``.\n\n``rows`` is rectangular (every row padded to the widest), so the client\nrenders a grid without re-deriving the column count. ``truncated`` is per\nsheet: one small tab can sit beside a 50 000-row export in the same\nworkbook, and a modal-wide \"showing the first rows\" would be wrong about\nthe small one.",
         "properties": {
@@ -124723,6 +125277,148 @@
           "name"
         ],
         "title": "SheetPreview",
+        "type": "object"
+      },
+      "SheetPublished": {
+        "properties": {
+          "reader_visible": {
+            "description": "False when another version is pinned for readers.",
+            "title": "Reader Visible",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "reader_visible"
+        ],
+        "title": "SheetPublished",
+        "type": "object"
+      },
+      "SheetRange": {
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "range": {
+            "title": "Range",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/SheetRangeCell"
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sheet",
+          "range",
+          "rows",
+          "revision",
+          "generation"
+        ],
+        "title": "SheetRange",
+        "type": "object"
+      },
+      "SheetRangeCell": {
+        "properties": {
+          "formatted": {
+            "title": "Formatted",
+            "type": "string"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "formatted"
+        ],
+        "title": "SheetRangeCell",
+        "type": "object"
+      },
+      "SheetResetIn": {
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "generation",
+          "to_version"
+        ],
+        "title": "SheetResetIn",
+        "type": "object"
+      },
+      "SheetTab": {
+        "properties": {
+          "cols": {
+            "title": "Cols",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "rows",
+          "cols"
+        ],
+        "title": "SheetTab",
         "type": "object"
       },
       "SignalCount": {
@@ -196419,6 +197115,72 @@
         ]
       }
     },
+    "/api/artifacts/sheets": {
+      "post": {
+        "description": "Create a private Sheet, empty or from an uploaded xlsx file, with its first version and its draft.",
+        "operationId": "create_sheet_api_artifacts_sheets_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_sheet_api_artifacts_sheets_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Sheet",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/tags": {
       "get": {
         "description": "The caller's own artifact tags with how many artifacts carry each.\n\nTags are private: this only ever returns the caller's labels. The\n``_service`` dependency runs first so a DuckDB-backed instance answers\nthe same typed ``501`` as every other artifacts route.",
@@ -203765,6 +204527,704 @@
           }
         },
         "summary": "Rotate Link",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet": {
+      "get": {
+        "description": "The shared Sheet draft: revision, generation, base version, engine version and tabs. Editors only.",
+        "operationId": "get_sheet_draft_api_artifacts__artifact_id__sheet_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/apply": {
+      "post": {
+        "description": "Write cells or an editor diff to the draft, only against its exact current revision and generation.",
+        "operationId": "apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetApplyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetApplied"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Sheet Change",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/changes": {
+      "get": {
+        "description": "The draft changes after revision `since`, read in one snapshot; `reload` tells the editor to reload instead.",
+        "operationId": "get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Since",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetChanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Changes",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/import": {
+      "post": {
+        "description": "Replace the draft workbook with an uploaded xlsx file; starts a new generation.",
+        "operationId": "import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetImported"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Sheet Workbook",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/publish": {
+      "post": {
+        "description": "Publish the draft at exactly this revision and generation as a version; a retry returns the same version.",
+        "operationId": "publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetExpected"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetPublished"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/range": {
+      "get": {
+        "description": "Values, formatted text and formulas of up to 10,000 cells of the draft. Editors only.",
+        "operationId": "get_sheet_range_api_artifacts__artifact_id__sheet_range_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An A1 range such as B2:D7.",
+            "in": "query",
+            "name": "range",
+            "required": true,
+            "schema": {
+              "description": "An A1 range such as B2:D7.",
+              "maxLength": 32,
+              "minLength": 2,
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The tab name; the first tab when omitted.",
+            "in": "query",
+            "name": "sheet",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 31,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The tab name; the first tab when omitted.",
+              "title": "Sheet"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetRange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Range",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/rebase": {
+      "post": {
+        "description": "Keep the draft workbook and base it on the latest live version, so it can be published on top.",
+        "operationId": "rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetExpected"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetDraftMoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebase Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/reset": {
+      "post": {
+        "description": "Replace the draft with a live version's workbook, based on the latest live version. People with manage access only.",
+        "operationId": "reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetResetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetDraftMoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/workbook": {
+      "get": {
+        "description": "The draft workbook as engine bytes (native) or xlsx, with X-Sheet-Revision, X-Sheet-Generation and X-Sheet-Engine-Version from the same row.",
+        "operationId": "get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "native",
+              "enum": [
+                "native",
+                "xlsx"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {},
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Workbook",
         "tags": [
           "artifacts"
         ]
