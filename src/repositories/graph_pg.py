@@ -61,7 +61,7 @@ from src import graph_document_status, source_anchors as source_records, url_saf
 from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
-from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate
+from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search
 from src.sharepoint_access.scope import (
     ReadScope,
     Sql,
@@ -377,19 +377,6 @@ def _typed_statement_timeout(budget: _ReadBudget) -> Iterator[None]:
         if exceeded_statement_bound(exc):
             raise GraphQueryTimeout(budget.message, reason=budget.reason) from exc
         raise
-
-
-def _regex_literal(text: str) -> str:
-    """Escape ``text`` for use as a LITERAL inside a Postgres ARE pattern:
-    every ASCII non-alphanumeric character gets a backslash (in an ARE a
-    backslash before a non-alphanumeric character is that character,
-    verbatim), so a caller-supplied ``q`` can never contribute regex syntax.
-    Non-ASCII characters are left alone — none is regex syntax, and a
-    backslash before a locale-alphanumeric one would be an invalid escape.
-    The pattern this feeds is a fixed boundary class plus this literal, so
-    it is linear-time by construction (security playbook: no ReDoS surface
-    over untrusted text)."""
-    return "".join(("\\" + ch) if (ch.isascii() and not ch.isalnum()) else ch for ch in text)
 
 
 class IngestBatchTooLarge(RuntimeError):
@@ -2162,10 +2149,10 @@ class GraphPgRepository:
         so it can never reopen the S2 attribute oracle. It is a real FILTER
         (a fact without a matching alias never enters ``candidates`` at
         all — S6's shortfall rule: pre-limit, in SQL, never a Python
-        post-filter), not merely a sort key. The query is normalized
-        (casefolded, spaces -> hyphens) before matching so a natural-
-        language name like "Parts Authority" matches the
-        ``<type>:<kebab-slug>`` alias ``organization:parts-authority``.
+        post-filter), not merely a sort key. The query also matches once
+        slugged the way aliases are (``name_search.slug``), so "Parts
+        Authority" or "Aluminium Alloy (210D)" matches the alias
+        ``organization:parts-authority`` or ``material:aluminium-alloy-210d``.
         Matching is by substring, EXCEPT that a normalized ``q`` shorter
         than ``SHORT_Q_TOKEN_PREFIX_LENGTH`` must start a name TOKEN of the
         alias slug (the slug itself or a punctuation-delimited part of it:
@@ -2246,7 +2233,7 @@ class GraphPgRepository:
         q_clean = (q or "").strip()
         if q_clean and len(q_clean) < MIN_SEARCH_Q_LENGTH:
             raise ValueError(f"q must be at least {MIN_SEARCH_Q_LENGTH} characters")
-        q_norm = q_clean.casefold().replace(" ", "-") if q_clean else None
+        name = name_search.name_match(q_clean, SHORT_Q_TOKEN_PREFIX_LENGTH) if q_clean else None
 
         filter_clauses = []
         params: Dict[str, Any] = {
@@ -2270,23 +2257,9 @@ class GraphPgRepository:
                       AND co.verdict IN ('wrong', 'restricted')
                   )"""
         candidate_cap = max(limit * 4, SEARCH_CANDIDATE_CAP)
-        if q_norm is not None:
-            # ESCAPE '\' per the security playbook (F-series LIKE guidance):
-            # a literal '%'/'_' in the query must never act as a wildcard.
-            q_escaped = q_norm.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            params["q_norm"] = q_norm
-            params["q_prefix"] = f"{q_escaped}%"
+        if name is not None:
             params["candidate_cap_plus_one"] = candidate_cap + 1
-            if len(q_norm) < SHORT_Q_TOKEN_PREFIX_LENGTH:
-                # Token-start rule for very short queries (see the constant):
-                # a fixed boundary class + an escaped literal, matched
-                # against the slug only so `org` cannot match every
-                # `organization:` alias at position 0. Linear-time.
-                params["q_token_re"] = "(^|[^[:alnum:]])" + _regex_literal(q_norm)
-                alias_match_sql = "split_part(fa.natural_key, ':', 2) ~* :q_token_re"
-            else:
-                params["q_substr"] = f"%{q_escaped}%"
-                alias_match_sql = "fa.natural_key ILIKE :q_substr ESCAPE '\\'"
+            params.update(name.params)
             candidates_sql = f"""
             candidates AS MATERIALIZED (
                 -- Ranked + capped: the planner's hard cardinality ceiling
@@ -2300,13 +2273,13 @@ class GraphPgRepository:
                 FROM (
                     SELECT fa.fact_id,
                            MIN(CASE
-                                 WHEN split_part(fa.natural_key, ':', 2) = :q_norm THEN 0
-                                 WHEN split_part(fa.natural_key, ':', 2) ILIKE :q_prefix ESCAPE '\\' THEN 1
+                                 WHEN {name.exact_sql} THEN 0
+                                 WHEN {name.prefix_sql} THEN 1
                                  ELSE 2
                                END) AS match_tier,
                            MIN(LENGTH(fa.natural_key)) AS alias_len
                     FROM node_aliases fa
-                    WHERE {alias_match_sql}
+                    WHERE {name.match_sql}
                       AND {alias_readable}
                     GROUP BY fa.fact_id
                 ) m
@@ -2467,7 +2440,7 @@ class GraphPgRepository:
                 subject["claims"] = inline[r["subject_id"]]
             subjects.append(subject)
         result: Dict[str, Any] = {"subjects": subjects, "limit_applied": limit_applied}
-        if q_norm is not None and n_candidates > candidate_cap:
+        if name is not None and n_candidates > candidate_cap:
             # Additive, same convention as `collections_search`/knowledge
             # search: present only when true, so the default shape is
             # unchanged for existing callers.
