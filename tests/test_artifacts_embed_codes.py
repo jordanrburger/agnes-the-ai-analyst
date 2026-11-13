@@ -1033,7 +1033,9 @@ def test_a_view_code_minted_with_a_personal_token_is_a_read_only_preview(
     assert calls == [] and measured_visits.admitted == [] and "artifact.opened" not in events
 
 
-BRIDGE = f'<script src="/_static/view-bridge.js" data-origin="{MAIN_URL}" data-reader="https://{HOST}"></script>'.encode()
+BRIDGE = (
+    f'<script src="/_static/view-bridge.js" data-origin="{MAIN_URL}" data-reader="https://{HOST}"></script>'.encode()
+)
 
 
 def _presenter(body: bytes) -> str | None:
@@ -1044,9 +1046,7 @@ def _presenter(body: bytes) -> str | None:
 
 
 @pytest.mark.parametrize("presentation", ["available", "start", "off"])
-def test_a_view_frame_carries_the_bridge_and_a_presenter_only_the_viewer_starts(
-    hosts, instance_artifact, presentation
-):
+def test_a_view_frame_carries_the_bridge_and_a_presenter_only_the_viewer_starts(hosts, instance_artifact, presentation):
     instance_artifact["presentation"] = presentation
     body = _view(hosts["reader"], _view_code(hosts["main"])).content
     assert BRIDGE in body
