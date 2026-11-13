@@ -264,30 +264,41 @@ class TestConcurrentReloads:
 
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         overlay_path = _write_overlay(tmp_path, {"features": {"artifact_guests_enabled": True}})
-        entered, release = threading.Event(), threading.Event()
+        a_built, release_a, b_done = threading.Event(), threading.Event(), threading.Event()
+        results: dict = {}
         real_apply = ic._apply_config_endpoint_locks
 
-        def slow_first_publish(config):
-            if threading.current_thread().name == "loader-a":
-                entered.set()
-                release.wait(10)
+        def hold_loader_a_after_its_read(config):
+            if threading.current_thread().name == "loader-a" and not a_built.is_set():
+                a_built.set()
+                release_a.wait(30)
             return real_apply(config)
 
-        monkeypatch.setattr(ic, "_apply_config_endpoint_locks", slow_first_publish)
+        def load(name: str, done: threading.Event | None = None) -> None:
+            try:
+                results[name] = ic._load_instance_config()
+            finally:
+                if done is not None:
+                    done.set()
+
+        monkeypatch.setattr(ic, "_apply_config_endpoint_locks", hold_loader_a_after_its_read)
+        first = threading.Thread(target=load, args=("a",), name="loader-a")
+        second = threading.Thread(target=load, args=("b", b_done), name="loader-b")
         with patch("config.loader.load_instance_config", return_value={}):
-            first = threading.Thread(target=ic._load_instance_config, name="loader-a")
-            first.start()
-            assert entered.wait(10)
-            overlay_path.write_text(yaml.dump({"features": {"artifact_guests_enabled": False}}))
-            _bump_mtime(overlay_path)
-            second = threading.Thread(target=ic._load_instance_config, name="loader-b")
-            second.start()
-            second.join(0.5)
-            assert second.is_alive(), "a second reload must wait while another one is publishing"
-            release.set()
-            first.join(10)
-            second.join(10)
+            try:
+                first.start()
+                assert a_built.wait(30)
+                overlay_path.write_text(yaml.dump({"features": {"artifact_guests_enabled": False}}))
+                _bump_mtime(overlay_path)
+                second.start()
+                assert b_done.wait(30), "a reload must not wait for another reload's file read"
+                assert results["b"]["features"]["artifact_guests_enabled"] is False
+            finally:
+                release_a.set()
+                first.join(30)
+                second.join(30)
+            assert not first.is_alive() and not second.is_alive()
+            assert results["a"]["features"]["artifact_guests_enabled"] is False
             assert ic._overlay_cache_fingerprint == ic._overlay_fingerprint(overlay_path)
             assert ic._last_built_instance_config_id == id(ic._instance_config)
             assert ic._instance_config["features"]["artifact_guests_enabled"] is False
-            assert ic._load_instance_config()["features"]["artifact_guests_enabled"] is False
