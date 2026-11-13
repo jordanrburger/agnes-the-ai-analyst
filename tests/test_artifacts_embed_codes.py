@@ -824,6 +824,16 @@ def test_view_code_of_a_version_readers_do_not_see_carries_no_per_reader_data_to
     assert b"data-token" not in response.content
 
 
+def test_view_code_of_a_version_readers_do_not_see_keeps_form_responses(hosts, live_artifact):
+    live_artifact.update(data_mode="viewer", form_responses=True)
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
+    assert response.status_code == 200
+    assert b'data-form-responses="1"' in response.content
+    assert b"data-token" not in response.content
+
+
 def test_view_code_of_an_older_version_keeps_shared_data(hosts, live_artifact):
     code = _view_code(hosts["main"])
     live_artifact["head_version"] = 2

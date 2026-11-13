@@ -3556,7 +3556,10 @@ def version_embed(
         )
     elif mode == "view":
         per_reader = (ctx.artifact.get("data_mode") or "none") == "viewer"
-        data = None if per_reader and number != reader_version(ctx.artifact) else _data_tail(ctx, number)
+        if per_reader and number != reader_version(ctx.artifact):
+            data = _forms_only_tail(ctx, number)
+        else:
+            data = _data_tail(ctx, number)
         tail = (data or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
         body = _chain(body, tail)
         if _viewer_reads_as_self(ctx):
@@ -3580,6 +3583,13 @@ def version_embed(
         parent_origin=parent,
     )
     return response
+
+
+def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
+    if not ctx.artifact.get("form_responses"):
+        return None
+    tag = pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
+    return ("\n" + tag).encode("utf-8")
 
 
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
