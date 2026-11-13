@@ -24,6 +24,8 @@ import {
   unitLabel,
   type PeopleSearchRow,
   type RowChip,
+  ANSWERS_HEADER,
+  answersLabel,
 } from './model'
 
 export function rowHref(row: PeopleSearchRow, back?: string): string {
@@ -89,7 +91,7 @@ function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
   if (row.manager) facts.push({ label: 'Reports to', value: personName(row.manager) })
   const chips = rowChips(row, 3)
   if (chips.length > 0)
-    facts.push({ label: 'Answers for', value: chips.map((chip) => chip.text).join(', ') })
+    facts.push({ label: answersLabel(chips), value: chips.map((chip) => chip.text).join(', ') })
   if (row.agent_count > 0)
     facts.push({ label: 'Agents', value: pluralize(row.agent_count, 'agent') })
   return <FactList facts={facts} label={`About ${rowName(row)}`} />
@@ -178,7 +180,7 @@ export function peopleColumns(back?: string): Column<PeopleSearchRow>[] {
     },
     {
       id: 'answers_for',
-      header: 'Answers for',
+      header: ANSWERS_HEADER,
       cell: (row) => <AnswersFor row={row} />,
       col: { width: '280px' },
       compact: 'hide',

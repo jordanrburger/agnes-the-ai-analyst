@@ -80,7 +80,7 @@ The header says the title, whom they report to, how many people report to them,
 how many agents they run, and how many people their agents helped in the last
 ninety days. Below it:
 
-- **Answers for**: the lines of their Job Description, with a note and how often
+- **Responsibilities**: the lines of their Job Description, with a note and how often
   each comes up.
 - **Also owns in Agnes**: what the records say they own that you can see, such
   as a metric they are the owner of or a knowledge domain they decide for. A
@@ -110,7 +110,7 @@ the value you think is right; you hear back in your Inbox when they apply or
 decline it. A manager is given by email address. Reporting the same thing again
 while your first report is still open does not make a second one. You can send
 ten reports a day. A card with no Job Description says
-so under **Answers for**.
+so under **Responsibilities**.
 
 ## Your Job Description
 

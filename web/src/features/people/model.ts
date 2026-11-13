@@ -321,6 +321,18 @@ export function firstName(person: Pick<PersonRef, 'name' | 'email'>): string {
   return person.email.split('@')[0] ?? person.email
 }
 
+export function alsoOwnsEmpty(person: { is_self: boolean }, first: string): string {
+  return person.is_self
+    ? 'Nothing else in Agnes names you as its owner yet.'
+    : `Nothing else in Agnes names ${first} as its owner yet.`
+}
+
+export const ANSWERS_HEADER = 'Responsibilities and Capabilities'
+
+export function answersLabel(chips: readonly Pick<RowChip, 'kind'>[]): string {
+  return chips.some((chip) => chip.kind === 'capability') ? ANSWERS_HEADER : 'Responsibilities'
+}
+
 export function escalationLine(steps: readonly EscalationStep[]): string {
   return steps.map((step) => personName(step.person)).join(', then ')
 }

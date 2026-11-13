@@ -31,14 +31,22 @@ interface Line {
 const tooLong = (max: number) => (value: string) =>
   value.trim().length > max ? `Keep it to ${formatNumber(max)} characters.` : undefined
 
+export function responsibilityTextError(
+  value: string,
+  values: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  if (value.trim() !== '') return tooLong(RESPONSIBILITY_TEXT_MAX)(value)
+  const started = (values.note ?? '').trim() !== '' || (values.cadence ?? '').trim() !== ''
+  return started ? 'Say what you answer for.' : undefined
+}
+
 const COLUMNS: EditableColumn[] = [
   {
     id: 'text',
     header: 'Responsibility',
     kind: 'text',
     placeholder: 'Month-end close',
-    validate: (value) =>
-      value.trim() === '' ? 'Say what you answer for.' : tooLong(RESPONSIBILITY_TEXT_MAX)(value),
+    validate: responsibilityTextError,
   },
   {
     id: 'note',

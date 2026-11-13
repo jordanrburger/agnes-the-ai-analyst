@@ -27,6 +27,7 @@ import {
   type DirectoryPerson,
   type DirectoryPersonCard,
   type PersonAgent,
+  alsoOwnsEmpty,
 } from './model'
 
 export interface PersonActions {
@@ -195,7 +196,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
   if (person.responsibilities.length > 0)
     sections.push({
       id: 'answers-for',
-      title: `Answers for · written by ${first}`,
+      title: `Responsibilities · written by ${first}`,
       actions: person.is_self ? (
         <Button variant="inline" onClick={actions.onEditJobDescription}>
           Edit job description
@@ -207,7 +208,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
   else if (person.is_self)
     sections.push({
       id: 'answers-for',
-      title: 'Answers for',
+      title: 'Responsibilities',
       frame: false,
       body: (
         <StateView
@@ -224,7 +225,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
   else
     sections.push({
       id: 'answers-for',
-      title: 'Answers for',
+      title: 'Responsibilities',
       frame: false,
       body: <StateView state="empty" message="No Job Description yet." />,
     })
@@ -240,10 +241,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
     frame: false,
     body:
       person.also_owns.length === 0 ? (
-        <StateView
-          state="empty"
-          message={`Nothing else in Agnes names ${first} as its owner yet.`}
-        />
+        <StateView state="empty" message={alsoOwnsEmpty(person, first)} />
       ) : (
         <>
           {person.also_owns.map((item) => (
