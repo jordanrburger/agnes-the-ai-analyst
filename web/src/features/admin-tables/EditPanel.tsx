@@ -554,16 +554,16 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
           </Note>
         ) : null}
         {connections.isError ? (
-          <StateView
-            state="failed"
-            message="Couldn't load the source connections, so the table's connection can't be changed right now."
-            action={
-              <Button variant="secondary" onClick={() => void connections.refetch()}>
-                Try again
-              </Button>
-            }
-          />
-        ) : formReady ? (
+          <Note
+            tone="warn"
+            heading="Couldn't load the source connections"
+            action={{ label: 'Try again', onClick: () => void connections.refetch() }}
+          >
+            Other changes can still be saved; the table's connection can't be changed until the
+            list loads.
+          </Note>
+        ) : null}
+        {formReady ? (
           forms.body(section, row.id)
         ) : (
           <StateView state="loading" message="Loading table…" />
