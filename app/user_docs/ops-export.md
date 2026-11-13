@@ -23,7 +23,7 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
   checks. Also the newest 2,000 chat turns (start, end, duration, how each ended,
-  call counts and cost) and, for the newest 200 failed calls, the turn and session
+  call counts, cost, the model and the token counts) and, for the newest 200 failed calls, the turn and session
   each ran in, how many calls of the same purpose that turn made and how many
   later succeeded. Turns of private conversations are left out; a failed call in
   one keeps its id and time but loses its link to the turn. Calls for a person's own
@@ -32,6 +32,10 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   off with `include_recent` and send totals only.
 - **One row of state per day**: the {{ brand }} version and build, whether the
   instance reports itself healthy, and counts of accounts and active people.
+- **The chat settings**, one row per day: the chat engine and provider, the daily spend
+  cap per person, the hourly message limit and whether the Copilot engine is on. These
+  are the values configured on the instance; a setting changed since the gateway last
+  started can show here before it applies.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
