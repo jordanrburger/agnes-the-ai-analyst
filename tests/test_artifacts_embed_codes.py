@@ -815,12 +815,21 @@ def test_view_code_data_token_reads_as_the_reader_not_as_view_as(hosts, live_art
     assert [r["id"] for r in readers] == [OWNER] and not is_view_as(readers[0])
 
 
-def test_view_code_of_a_version_readers_do_not_see_carries_no_data_token(hosts, live_artifact):
+def test_view_code_of_a_version_readers_do_not_see_carries_no_per_reader_data_token(hosts, live_artifact):
+    live_artifact["data_mode"] = "viewer"
     code = _view_code(hosts["main"])
     live_artifact["head_version"] = 2
     response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
     assert response.status_code == 200
     assert b"data-token" not in response.content
+
+
+def test_view_code_of_an_older_version_keeps_shared_data(hosts, live_artifact):
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
+    assert response.status_code == 200
+    assert _data_token(response.content)
 
 
 def test_view_code_without_the_flag_and_flag_without_view_code_are_plain(hosts, live_artifact):
