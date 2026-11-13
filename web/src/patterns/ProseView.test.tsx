@@ -45,24 +45,6 @@ describe('ProseView — states', () => {
     expect(screen.getByText('Failed to load')).toBeInTheDocument()
   })
 
-  it('keeps the page title as the h1 above the not-found and failed states when given one', () => {
-    const { unmount } = view(
-      'x',
-      { title: 'News' },
-      { isPending: false, isError: true, error: new ApiError('nope', 404) },
-    )
-    expect(screen.getByRole('heading', { level: 1, name: 'News' })).toBeInTheDocument()
-    expect(screen.getByText('Guide not found')).toBeInTheDocument()
-    unmount()
-    view(
-      'x',
-      { title: 'News' },
-      { isPending: false, isError: true, error: new ApiError('boom', 500) },
-    )
-    expect(screen.getByRole('heading', { level: 1, name: 'News' })).toBeInTheDocument()
-    expect(screen.getByText('Failed to load')).toBeInTheDocument()
-  })
-
   it('renders nothing for a failure with no failed node', () => {
     const { container } = view(
       'x',

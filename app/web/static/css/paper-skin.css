@@ -54,11 +54,11 @@
     letter-spacing: -0.15px;
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.page-header__title, .agents-welcome__title, .actor-header__name) {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.page-header__title, .agents-welcome__title, .actor-header__name, .chat-landing__agent) {
     font-weight: var(--fw-700, 700);
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.agents-welcome__title, .actor-header__name) {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.agents-welcome__title, .actor-header__name, .chat-landing__agent) {
     letter-spacing: -0.6px;
 }
 
