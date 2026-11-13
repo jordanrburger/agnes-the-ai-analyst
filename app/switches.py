@@ -780,6 +780,43 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="support_pull_inbound",
+        purpose="rollout",
+        issue=7392,
+        introduced="2026-11-13",
+        config_keys=("features", "support_pull_inbound"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets support.inbound be set to pull: an instance the support tracker cannot reach asks it for "
+            "changes every support.pull_interval seconds (op changes) and applies them the way POST "
+            "/api/support/changes does, so the mirror works both ways with no inbound route. Needs a support "
+            "intake that answers op changes. Off: support.inbound is read as push, as before."
+        ),
+    ),
+    Switch(
+        name="support_inbound",
+        purpose="config",
+        config_keys=("support", "inbound"),
+        env_var="",
+        kind="select",
+        options=("push", "pull"),
+        default="push",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How support tracker changes reach this instance. push: the tracker calls POST "
+            "/api/support/changes, authenticated with the push secret. pull: this instance asks the tracker "
+            "for them every support.pull_interval seconds with the intake secret, and needs no push secret "
+            "or inbound route. pull takes effect only while the support_pull_inbound switch is on."
+        ),
+    ),
+    Switch(
         name="store_review_gates",
         purpose="rollout",
         issue=5854,
@@ -5391,8 +5428,52 @@ SWITCHES: tuple[Switch, ...] = (
             "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
             "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
             "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
-            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
-            "Postgres only. Read on every job."
+            "transcript merged in project in full unless `session_projection_merged_incremental` is on. Off: every "
+            "run projects the whole session, as before. Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="session_projection_reattribution",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-11-13",
+        config_keys=("features", "session_projection_reattribution"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Marketplace changes without full re-projections: when the marketplace lookup changed since a "
+            "session's projection checkpoint (a curated plugin added, a store entity approved, hidden or "
+            "archived), the incremental projection re-resolves `source` and `ref_id` of the session's stored "
+            "`usage_events` rows in place and stays incremental, instead of projecting the whole session again. "
+            "The rows are the same as a full projection. Each job result carries `reattributed`, the number of "
+            "stored rows it re-attributed in place (0 on a full run, which rewrites every row). Needs "
+            "`session_projection_incremental`. Off: a lookup change makes the next run of "
+            "every session a full one, as before. Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="session_projection_merged_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-11-13",
+        config_keys=("features", "session_projection_merged_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental projection for sessions with an uploaded transcript merged in: such a session keeps a "
+            "projection checkpoint, carrying the working directory of each agent, so the telemetry batches after "
+            "an upload are projected incrementally. A run falls back to the full projection while the "
+            "transcript's own events are still inside the window (`fallback` `file_window`); each upload is one "
+            "full run. Needs `session_projection_incremental`. Off: these sessions always project in full "
+            "(`fallback` `merged_upload`), as before. Postgres only. Read on every job."
         ),
     ),
     Switch(

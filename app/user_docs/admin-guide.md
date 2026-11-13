@@ -928,6 +928,23 @@ to turn on, and a saved model that no provider serves any more stays shown as
 the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
 
+Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
+or OpenAI-compatible provider as a named provider, turn on **Chat on models
+from other providers**, and pick its models for **Model for chat** and
+**Model for agent runs** (or leave either on **Automatic** and pick its models
+for the three models **Automatic** picks from). Chat then starts without an
+Anthropic key, and the **Chat key** card says no key is needed. While chat has
+no Claude provider, Claude models show as unavailable in every chat model
+picker, including **Models people can choose**, and a save that would put chat
+back on a Claude model, turn one of those switches off or change the chat
+engine is refused with the reason next to the setting. To use Claude models
+again, give chat a Claude provider first: chat's own Anthropic key, or the main
+provider when it is Anthropic or Google Cloud (Vertex AI).
+While a chat setting still uses a Claude model, the overview names it and
+offers to pick a named provider's model for it or to add the chat key. Once
+the last one is moved, the overview says chat starts only when {{ brand }}
+restarts, so ask whoever runs the server to restart it.
+
 ### Route AI calls by task
 
 By default every server-side AI call uses the model its own feature names, or

@@ -55,7 +55,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `replyMailbox` Reply mailbox — Reads replies to workflow emails, read-only
   - → `publicWeb` Public web sites — Reads public pages named by a workflow, only from its bound domains
   - → `webhookReceivers` Webhook receivers — Signed webhook deliveries and conversation export
-  - → `supportTracker` Support tracker — Mirrors problem reports
+  - → `supportTracker` Support tracker — Mirrors problem reports, and fetches their changes when the tracker cannot reach the instance
   - → `otlpCollector` OTLP collector — Exports LLM traces and artifact usage
   - → `usageReceiver` Usage receiver — Product events as JSON batches [HTTPS]
   - → `evmChain` EVM chain (Base) — Reads USDC state
@@ -1819,6 +1819,7 @@ Report-a-problem REST with attachments, mirrored to an external tracker (while a
   - → `wkProductJobs` Agent, support, voice and wallet jobs — Queues an issue-triage job with each new report while a rubric is on [job queue]
 - Used by:
   - ← `supportTracker` Support tracker — Status changes of mirrored reports [HTTPS + shared secret]
+  - ← `wkProductJobs` Agent, support, voice and wallet jobs — Applies fetched support changes through the receiver's code [in-process]
   - ← `cliMcp` Stdio MCP server — Issue tools [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — Support mirror secrets [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Issue reports [HTTPS]
@@ -2430,7 +2431,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `gwChatManager` ChatManager — agent_response runs a turn on the live ChatManager [in-process]
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [in-process or Redis]
-  - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, issue-triage and its sweep, voice and wallet jobs [in-process]
+  - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries and workflow-event-deliveries jobs [in-process]
   - → `wkPush` Push delivery — push-deliver jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
@@ -2465,12 +2466,14 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
 
 *Component · Python*
 
-Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-schedule-result-post, which rechecks live owner authority and publishes a saved scheduled answer into the owner main conversation without inference, with the message, sequence, privacy and permanent receipt in one transaction, coalescing an identical explicit result and deferring while disabled or paused; agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; issue-triage, which assigns a new issue report its responder once, from the report's own triage state, and sends it to the support mirror only when that responder is the support tracker, and issue-triage-sweep, which queues the job again for a report waiting more than ten minutes; voice-call-post and voice-call-sweep summaries, which also reconcile workflow phone calls, and workflow-phone-call-result, which publishes the outcome, summary and quotes of one workflow phone call; wallet-reconcile and wallet-catalog-sync.
+Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); agent-schedule-result-post, which rechecks live owner authority and publishes a saved scheduled answer into the owner main conversation without inference, with the message, sequence, privacy and permanent receipt in one transaction, coalescing an identical explicit result and deferring while disabled or paused; agent-notify-sweep, which sends the Slack direct message with a conversation title and link that an unattended agent post queued in the same transaction, from a claim-fenced outbox, retrying once and leaving a note in the conversation when the send fails or Slack is not set up; agent-task-sweep, which settles the agent tasks whose run ended (a confirmed failure is retried a bounded number of times, an unknown outcome never, a run stopped by a pause goes back to the queue without a failure), starts the next queued task of each agent in a new durable run created with its claim in one transaction, and reminds and then expires an unanswered agent question after working days in the addressee's time zone (the owner is told and the task continues without the answer); support-sync retries of the support mirror; support-pull, which fetches the support tracker's changes for an instance the tracker cannot reach and stores the cursor and the results it owes the tracker after applying them; issue-triage, which assigns a new issue report its responder once, from the report's own triage state, and sends it to the support mirror only when that responder is the support tracker, and issue-triage-sweep, which queues the job again for a report waiting more than ten minutes; voice-call-post and voice-call-sweep summaries, which also reconcile workflow phone calls, and workflow-phone-call-result, which publishes the outcome, summary and quotes of one workflow phone call; wallet-reconcile and wallet-catalog-sync.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
   - → `gwAgentExchanges` Agent exchanges and handoffs — Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep [in-process]
   - → `apiNotify` Notifications and operator mirrors — Retries undelivered support reports and comments [in-process]
+  - → `supportTracker` Support tracker — Fetches support changes for an instance the tracker cannot reach (support-pull) [HTTPS + shared secret]
+  - → `apiIssues` Issue reports and support mirror — Applies fetched support changes through the receiver's code [in-process]
   - → `wkLlmClient` LLM extraction client — Voice-call summary [in-process]
   - → `apiWalletAccess` Paid access adapters — Reconciles purchased access [in-process]
   - → `appState` App state — agent_job_protocol, agent_runs, historical scheduled-result messages and receipts, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, wallet and voice call rows [SQL]
@@ -2485,7 +2488,7 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
   - ← `apiWalletApi` Agent wallet API — Queues wallet-catalog-sync on demand [job queue]
   - ← `apiVoice` Voice calls — Queues the post-call summary and the sweep [job queue]
   - ← `gwAgentRuns` Agent runs — Queues agent_run jobs and bound background result publication at terminal close [job queue]
-  - ← `wkRuntime` Job runtime — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, issue-triage and its sweep, voice and wallet jobs [in-process]
+  - ← `wkRuntime` Job runtime — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs [in-process]
 
 ##### Personal artifact agent — `wkPersonalAgent`
 
@@ -4024,7 +4027,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
-- **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`.
+- **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`, `wkProductJobs`.
 - **OTLP collector** — `otlpCollector`: Admin-configured endpoint for LLM traces and artifact usage logs. Linked to: `agnes`, `apiArtifacts`, `apiBroker`, `apiLlmObservability`, `apiUsage`, `wkArtifactsJobs`.
 - **Usage receiver** — `usageReceiver`: The operator-configured HTTPS endpoint product events are sent to, such as a Keboola Stream source. Linked to: `agnes`, `apiProductEvents`, `wkProductEventsJobs`.
 - **EVM chain (Base)** — `evmChain`: JSON-RPC node for USDC state and wallet reconciliation. Linked to: `agnes`, `apiWalletPayments`, `wkProductJobs`.

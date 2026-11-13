@@ -230,6 +230,63 @@ def test_chat_without_key_warns_and_chat_off_does_not(seeded_app, quiet, monkeyp
     assert {s["id"]: s["done"] for s in body["setup"]}["chat_on"] is True
 
 
+_OPENAI = {"provider": "openai", "models": ["gpt-5-mini"]}
+_CLAUDE_FREE = ("ai_settings_redesign", "copilot_model_providers", "llm_model_routing", "inprocess_llm_runtime")
+
+
+@pytest.mark.parametrize(
+    ("work", "refused_at_start", "item", "target"),
+    [
+        pytest.param(
+            "claude-opus-5-5", False, "chat_no_key", "chat.copilot.work.model", id="agent-runs-still-on-claude"
+        ),
+        pytest.param("gpt-5-mini", True, "chat_start_restart", "card:chat-section", id="needs-a-restart"),
+    ],
+)
+def test_chat_without_a_claude_provider_says_what_stops_it(
+    seeded_app, quiet, monkeypatch, work, refused_at_start, item, target
+):
+    from app.api import admin
+
+    real_get, real_switch = (
+        __import__("app.instance_config", fromlist=["get_value"]).get_value,
+        __import__("app.switches", fromlist=["switch_value"]).switch_value,
+    )
+    config = {
+        **admin._load_current_instance_yaml(),
+        "ai": {"providers": {"oai": _OPENAI}},
+        "chat": {
+            "enabled": True,
+            "provider": "docker",
+            "harness": "copilot",
+            "copilot": {"conversation": {"model": "gpt-5-mini"}, "work": {"model": work}},
+        },
+    }
+
+    def get_value(*path, default=None):
+        if path[0] not in ("ai", "chat"):
+            return real_get(*path, default=default)
+        node = config
+        for part in path:
+            node = node.get(part) if isinstance(node, dict) else None
+        return default if node is None else node
+
+    def switch_value(name):
+        return True if name in _CLAUDE_FREE else real_switch(name)
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("app.api.admin._load_current_instance_yaml", lambda: config)
+    monkeypatch.setattr("app.instance_config.get_value", get_value)
+    monkeypatch.setattr("app.switches.switch_value", switch_value)
+    monkeypatch.setattr("app.api.server_config_overview.switch_value", switch_value)
+    monkeypatch.setattr("app.chat.llm_main.start_refused_without_claude", lambda: refused_at_start)
+    body = _overview(seeded_app)
+    attention = _attention(body)
+    assert attention[item]["target"] == target
+    assert ({"chat_no_key", "chat_start_restart"} - {item}) & set(attention) == set()
+    assert body["areas"]["chat"]["status"] == "warn"
+
+
 def test_attention_targets_exist_in_the_layout(seeded_app, monkeypatch):
     monkeypatch.setattr("app.instance_config.get_allowed_domains", list)
     monkeypatch.setattr("app.auth.providers.google.is_available", lambda: True)
@@ -1018,6 +1075,13 @@ _MIXED = {
             [*_CLAUDE, ("gemini-flash", "provider_kind"), ("gpt-5-mini", None), ("open-large", "listed_twice")],
             id="unservable-models-say-why",
         ),
+        pytest.param(
+            "copilot",
+            {"router": _ROUTER},
+            {"claude": False},
+            [(model, "chat_no_claude_provider") for model, _ in _CLAUDE] + [("open-large", None)],
+            id="claude-unavailable-without-a-claude-provider",
+        ),
     ],
 )
 def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expected):
@@ -1028,6 +1092,7 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
     assert chat.sets_models is (expected is not None)
     assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
     assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)
+    assert (chat.automatic_unavailable is None) is switches.get("claude", True)
 
 
 @pytest.mark.parametrize(

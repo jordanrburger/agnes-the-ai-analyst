@@ -3209,6 +3209,7 @@ JOB_POSTURE: dict[str, str] = {
     # Like sharepoint-acl-sync above: the generic row, but the handler also
     # writes its own `issue.external_filed` per successful send.
     "support-sync": "job.run",
+    "support-pull": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",

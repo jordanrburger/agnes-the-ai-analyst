@@ -51445,7 +51445,7 @@ export interface components {
         /** ChatModelOption */
         ChatModelOption: {
             /** Blocked */
-            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind") | null;
+            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind" | "chat_no_claude_provider") | null;
             /** Claude */
             claude: boolean;
             /** Id */
@@ -51459,6 +51459,8 @@ export interface components {
         };
         /** ChatModels */
         ChatModels: {
+            /** Automatic Unavailable */
+            automatic_unavailable?: string | null;
             /**
              * Engine
              * @enum {string}
@@ -51540,6 +51542,11 @@ export interface components {
             provider: string;
             /** Ready */
             ready: boolean;
+            /**
+             * Runs Without Claude
+             * @default false
+             */
+            runs_without_claude: boolean;
             /** Secrets */
             secrets: {
                 [key: string]: components["schemas"]["ChatSecretState"];
@@ -85270,6 +85277,17 @@ export interface components {
             /** Super Admins */
             super_admins: components["schemas"]["SuperAdminResponse"][];
         };
+        /** SupportInboundStatus */
+        SupportInboundStatus: {
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Error At */
+            last_error_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Mode */
+            mode: string;
+        };
         /** SupportSecretBody */
         SupportSecretBody: {
             /** Value */
@@ -85308,6 +85326,7 @@ export interface components {
          * @description What ``GET /api/admin/support-secrets`` answers.
          */
         SupportSecretsStatus: {
+            inbound: components["schemas"]["SupportInboundStatus"];
             /** Min Length */
             min_length: number;
             /** Secrets */

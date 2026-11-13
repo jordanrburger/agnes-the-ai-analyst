@@ -6701,7 +6701,7 @@ person runs at most two uploads at once (`429 too_many_uploads`). It is stored a
 spool, quotas and dedupe) with a lease held as `comment:<user id>` for a day. The comment body keeps the marker,
 `![alt](agnes-asset:<sha256>)`, never a host-specific URL. When the comment or reply is posted, inside its insert
 transaction, `link_comment` adds a ref with holder kind `comment_thread` or `comment_reply` (migration
-`0546_artifact_comment_asset_refs`) only for hashes the same author holds a live comment lease on; any other marker, an
+`0547_artifact_comment_asset_refs`) only for hashes the same author holds a live comment lease on; any other marker, an
 Editor's unpublished asset or another person's upload included, stays unresolved, so citing a hash never makes an asset
 visible. Deleting the thread releases the refs of the thread and its replies in the same transaction, and `gc_assets`
 prunes comment refs whose thread or reply is gone; the bytes then follow the normal grace period. The image is served

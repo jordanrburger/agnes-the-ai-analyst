@@ -135,7 +135,8 @@ const compact = (item: SettingItem): SettingItem => ({
   pickOnly: undefined,
 })
 
-function fixedModel(item: SettingItem, options: ChatOption[]): SettingItem {
+function fixedModel(item: SettingItem, chat: ChatModels): SettingItem {
+  const options = chat.options
   const claude = options.filter((o) => o.claude).map((o) => o.id)
   const current = shown(item)
   const automatic = claude.includes(current) ? current : textOf(item.defaultValue)
@@ -148,7 +149,12 @@ function fixedModel(item: SettingItem, options: ChatOption[]): SettingItem {
     pickOnly: true,
     value: current || null,
     options: [
-      { value: automatic, label: AUTOMATIC, description: AUTOMATIC_HELP },
+      {
+        value: automatic,
+        label: AUTOMATIC,
+        description: AUTOMATIC_HELP,
+        unavailable: chat.automatic_unavailable ?? undefined,
+      },
       ...named.map(optionOf),
       ...(current && !known ? [savedOption(current)] : []),
     ],
@@ -231,8 +237,8 @@ export function chatModelItems(
   const placed = ORDER.flatMap((key) => {
     const item = byKey.get(key)
     if (!item) return []
-    if (key === CONVERSATION) return [fixedModel(item, chat.options)]
-    if (key === WORK) return [compact(fixedModel(item, chat.options))]
+    if (key === CONVERSATION) return [fixedModel(item, chat)]
+    if (key === WORK) return [compact(fixedModel(item, chat))]
     if (key === CHOICE) return [choiceItem(item, chat.options)]
     const tier = TIERS.find((t) => key === tierModel(t) || key === tierEffort(t))
     if (tier && key === tierModel(tier)) return [compact(tierModelItem(item, chat.options))]
