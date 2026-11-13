@@ -797,6 +797,7 @@ Docker Compose service.
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling, `/status` command, notification script execution. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
+| `computers_runner` | `computers` | Always-on sidecar | Drives the host's Incus socket to create, start, hibernate, reset and remove the owner Computers that agent runs execute in, and relays their sessions, files and screen to the app (`services/computers_runner/`); see [`computers.md`](computers.md). |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
 | `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
@@ -1786,7 +1787,10 @@ apart so a 30-minute agent turn never holds up scheduled maintenance), and extra
 one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
-Each lane slot repeats `claim_next()` → runs the kind's
+Each lane slot repeats `claim_next()` (highest `priority` first, then the
+oldest `created_at`; most kinds enqueue at 0, background continuations at -1,
+SharePoint permission path refreshes and memory check requests at 10, and an
+artifact's security check, which a reader is waiting for, at 20) → runs the kind's
 handler on the worker's own thread pool (`agnes-worker-*` threads, one per
 slot, never the event loop's default executor that lease renewal and health
 probes share) while a heartbeat extends the lease →

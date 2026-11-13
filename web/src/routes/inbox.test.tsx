@@ -1181,6 +1181,9 @@ describe('Inbox', () => {
     await userEvent.click(await screenFindRow('Lucie wants access'))
     expect(await screen.findByRole('region', { name: 'Lucie wants access' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: 'Inbox' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual([
+      'Lucie wants access',
+    ])
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     await waitFor(() => expect(router.state.location.search).toEqual({}))
     expect(await screen.findByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument()

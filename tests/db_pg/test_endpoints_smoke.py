@@ -240,6 +240,35 @@ class TestDataAppLabelsSmoke:
 
 
 @pytest.mark.pg_only
+class TestRecentArtifactsSmoke:
+    def test_recent_artifacts_round_trip(self, seeded_app_both, monkeypatch):
+        from app import switches
+        from tests.artifacts.fakes import FakeObjectStore
+
+        store = FakeObjectStore()
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "artifact_recently_opened" else real(name)
+        )
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke"}, headers=h)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        assert c.post(f"/api/artifacts/{artifact_id}/opened", headers=h).status_code == 204
+        listed = c.get("/api/me/recent-artifacts", headers=h)
+        assert listed.status_code == 200 and [i["artifact_id"] for i in listed.json()["items"]] == [artifact_id]
+        assert c.get("/api/me/recent-artifacts/settings", headers=h).json()["server_retention_days"] == 90
+        assert c.put("/api/me/recent-artifacts/settings", json={"retention_days": 30}, headers=h).status_code == 200
+        assert (
+            c.post("/api/me/recent-artifacts/remove", json={"artifact_id": artifact_id}, headers=h).status_code == 204
+        )
+        assert c.delete("/api/me/recent-artifacts", headers=h).status_code == 204
+
+
+@pytest.mark.pg_only
 class TestDataAppTrashSmoke:
     def test_trash_hides_reserves_slug_and_restores(self, seeded_app_both, monkeypatch):
         from app import instance_config
@@ -373,6 +402,63 @@ class TestTeamsSecretsSmoke:
             assert "p" * 40 not in r.text
             assert c.delete(path, headers=h).status_code == 204
             assert c.put("/api/admin/teams-secrets/other", json={"value": "x"}, headers=h).status_code == 400
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestGoogleChatSmoke:
+    def test_key_round_trip_behind_the_switch(self, seeded_app_both, monkeypatch):
+        import json
+
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert c.get("/api/admin/google-chat", headers=h).json()["detail"] == {"kind": "google_chat_disabled"}
+        switch_on = {"sections": {"google_chat": {"enabled": True}}}
+        assert c.post("/api/admin/server-config", json=switch_on, headers=h).status_code == 200
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+
+            pem = (
+                rsa.generate_private_key(public_exponent=65537, key_size=2048)
+                .private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                )
+                .decode()
+            )
+            path = "/api/admin/google-chat/service-account-key"
+            key = {
+                "type": "service_account",
+                "client_email": "agnes-chat@example.iam.gserviceaccount.com",
+                "private_key": pem,
+                "private_key_id": "k-1",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+            bad = c.put(path, json={"value": json.dumps({**key, "token_uri": "https://evil.test/token"})}, headers=h)
+            assert bad.status_code == 422 and pem not in bad.text
+            not_pem = c.put(path, json={"value": json.dumps({**key, "private_key": "secret-material"})}, headers=h)
+            assert not_pem.status_code == 422 and "secret-material" not in not_pem.text
+            assert c.put(path, json={"value": json.dumps(key)}, headers=h).status_code == 200
+            r = c.get("/api/admin/google-chat", headers=h)
+            assert r.json() == {
+                "enabled": True,
+                "has_key": True,
+                "usable": True,
+                "client_email": "agnes-chat@example.iam.gserviceaccount.com",
+                "key_id": "k-1",
+            }
+            assert "PRIVATE KEY" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.get("/api/admin/google-chat", headers=h).json()["has_key"] is False
+            gone = c.delete("/api/admin/google-chat/bindings/no-such-user", headers=h)
+            assert gone.status_code == 404 and gone.json()["detail"] == {"kind": "user_not_found"}
         finally:
             _reset_ephemeral_key_for_tests()
 
@@ -611,6 +697,125 @@ class TestApprovalLevelSmoke:
         assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
         missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
         assert missing.status_code == 404
+
+
+class TestAgentComputerSmoke:
+    def test_closed_while_switched_off_and_read_behind_the_switch(self, seeded_app_both, monkeypatch):
+        import uuid
+
+        from src.repositories import agents_repo
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        agents_repo().create(
+            id=str(uuid.uuid4()), owner_user_id="analyst1", name="Smoke Watch", slug="smoke-watch", status="ready"
+        )
+        base = "/api/v1/agents/smoke-watch/computer"
+        off = c.get(base, headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+        read = c.get(base, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert read.status_code == 501
+            return
+        assert read.json() == {"computer": None, "source": "owner_default", "view_path": None}
+        assert c.get("/api/v1/agents/nope/computer", headers=h).status_code == 404
+        hibernate = c.post(f"{base}/hibernate", headers=h)
+        assert (hibernate.status_code, hibernate.json()["detail"]) == (404, "computer_not_found")
+
+
+class TestComputerLoginsSmoke:
+    def test_closed_while_switched_off_and_round_trips_behind_the_switches(self, seeded_app_both, monkeypatch):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        off = c.get("/api/v1/computers/x/logins", headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr(
+            "src.computers.config.switch_value",
+            lambda name: name in ("computers", "computer_browser", "computer_logins"),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert c.get("/api/v1/computers/x/logins", headers=h).status_code == 501
+            return
+        from cryptography.fernet import Fernet
+
+        from src.repositories import computers_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        row = computers_repo().create("analyst1", "smoke box", "vm", "agnes-computer/1", 2, 4096, 20, False)
+        base = f"/api/v1/computers/{row['id']}/logins"
+        assert c.get(base, headers=h).json() == []
+        added = c.post(base, json={"origin": "Example.com", "username": "me", "password": "s3cret-pass"}, headers=h)
+        assert added.status_code == 201
+        assert added.json()["origin"] == "https://example.com"
+        assert "s3cret-pass" not in added.text
+        listed = c.get(base, headers=h)
+        assert [r["username"] for r in listed.json()] == ["me"] and "s3cret-pass" not in listed.text
+        assert c.get(f"{base}/check", headers=h).json()["connected"] is False
+        assert c.post(f"{base}/fill", json={"site": "example.com"}, headers=h).status_code == 403
+        assert c.delete(f"{base}/{added.json()['id']}", headers=h).status_code == 204
+        assert c.delete(f"{base}/{added.json()['id']}", headers=h).status_code == 404
+
+
+class TestComputerTeachSmoke:
+    def test_closed_while_switched_off_and_records_behind_the_switches(self, seeded_app_both, monkeypatch):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        off = c.post("/api/v1/computers/x/teach/start", headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr(
+            "src.computers.config.switch_value",
+            lambda name: name in ("computers", "computer_browser", "computer_teach"),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert c.get("/api/v1/computers/x/teach", headers=h).status_code == 501
+            return
+        from cryptography.fernet import Fernet
+
+        from src.repositories import computers_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        row = computers_repo().create("analyst1", "teach box", "vm", "agnes-computer/1", 2, 4096, 20, False)
+        computers_repo().update(row["id"], status="running")
+        base = f"/api/v1/computers/{row['id']}"
+        refused = c.post(f"{base}/teach/start", headers=h)
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "screen_not_held")
+        assert c.post(f"{base}/take-control", headers=h).status_code == 200
+        started = c.post(f"{base}/teach/start", headers=h)
+        assert started.status_code == 201 and started.json()["status"] == "recording"
+        assert c.post(f"{base}/teach/start", headers=h).json()["detail"]["code"] == "recording_in_progress"
+        empty = c.post(f"{base}/teach/stop", json={"name": "empty-task"}, headers=h)
+        assert (empty.status_code, empty.json()["detail"]["code"]) == (409, "nothing_recorded")
+        assert c.post(f"{base}/hand-back", headers=h).status_code == 200
+        listed = c.get(f"{base}/teach", headers=h).json()
+        assert [(r["id"], r["status"], r["stop_reason"]) for r in listed] == [
+            (started.json()["id"], "stopped", "hand_back")
+        ]
+        assert c.get(f"{base}/teach/extension/poll", headers=h).status_code == 403
+
+
+class TestComputerScreensSmoke:
+    def test_closed_while_switched_off_and_the_store_lists_sites_only_behind_the_switch(
+        self, seeded_app_both, monkeypatch
+    ):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        off = c.get("/api/v1/computers/x/login-store", headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr(
+            "src.computers.config.switch_value",
+            lambda name: name in ("computers", "computer_browser", "computer_screens"),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert c.get("/api/v1/computers/x/login-store", headers=h).status_code == 501
+            return
+        from cryptography.fernet import Fernet
+
+        from src.repositories import computers_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        row = computers_repo().create("analyst1", "screens box", "vm", "agnes-computer/1", 2, 4096, 20, False)
+        base = f"/api/v1/computers/{row['id']}/login-store"
+        assert c.get(base, headers=h).json() == {"sites": [], "captured_at": None}
+        assert c.delete(base, headers=h).status_code == 204
+        assert c.get(f"{base}/extension/poll", headers=h).status_code == 403
+        assert c.post(f"{base}/capture", json={"sites": []}, headers=h).status_code == 403
 
 
 class TestPhonePinSmoke:
@@ -3908,6 +4113,31 @@ class TestAdminDashboardSmoke:
         assert body["setup"]["total"] == len(body["setup"]["steps"])
         assert seeded_app_both["client"].get("/api/admin/dashboard/overview").status_code in (401, 403)
 
+    def test_resources_gated_by_switch_and_shaped(self, seeded_app_both, monkeypatch):
+        from app import switches
+        from app.services.server_resources import invalidate_cache
+
+        client = seeded_app_both["client"]
+        headers = _admin_headers(seeded_app_both)
+        assert client.get("/api/admin/dashboard/resources", headers=headers).status_code == 404
+        assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is False
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "admin_server_resources" or real(name))
+        invalidate_cache()
+        r = client.get("/api/admin/dashboard/resources", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"disk", "extracts", "memory", "cpu"}
+        assert body["disk"]["data"]["total_bytes"] > 0
+        assert body["disk"]["status"] in ("ok", "warning", "error")
+        assert isinstance(body["extracts"]["sources"], list)
+        assert set(body["cpu"]) == {"logical_count", "quota_cores", "load_1m", "load_5m", "load_15m"}
+        assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is True
+        assert client.get("/api/admin/dashboard/resources").status_code in (401, 403)
+        invalidate_cache()
+
+
 
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)
@@ -5702,6 +5932,38 @@ class TestSemanticLayerSmoke:
         )
 
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
+        assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
+
+    def test_source_secret_set_and_clear(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.setattr("src.semantic.git_token.vault_token_enabled", lambda: True)
+        c = seeded_app_both["client"]
+        h = _admin_headers(seeded_app_both)
+        created = c.post(
+            "/api/admin/semantic-sources",
+            json={
+                "kind": "git",
+                "name": "private repo",
+                "adapter": "native",
+                "config": {"repo_url": "https://github.com/org/models.git"},
+            },
+            headers=h,
+        )
+        assert created.status_code == 201
+        assert created.json()["secret_stored"] is False
+        source_id = created.json()["id"]
+
+        assert (
+            c.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=h).status_code
+            == 204
+        )
+        shown = c.get(f"/api/admin/semantic-sources/{source_id}", headers=h)
+        assert shown.json()["secret_stored"] is True
+        assert "tok" not in shown.text
+        assert c.delete(f"/api/admin/semantic-sources/{source_id}/secret", headers=h).status_code == 204
+        assert c.get(f"/api/admin/semantic-sources/{source_id}", headers=h).json()["secret_stored"] is False
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 
     def test_scheduled_sweep_syncs_a_registered_source(self, seeded_app_both):

@@ -938,6 +938,25 @@ CATALOG: dict[str, AuditEvent] = {
     "teams.secret.read": AuditEvent(
         "teams.secret.read", "read", "The Microsoft Teams bot secrets' presence and settings status was read."
     ),
+    "google_chat.secret.set": AuditEvent(
+        "google_chat.secret.set", "mutation", "The Google Chat app's service account key was set/rotated in the vault."
+    ),
+    "google_chat.secret.clear": AuditEvent(
+        "google_chat.secret.clear", "mutation", "The Google Chat app's service account key was cleared from the vault."
+    ),
+    "google_chat.secret.read": AuditEvent(
+        "google_chat.secret.read", "read", "The Google Chat notifications' key presence and status was read."
+    ),
+    "google_chat.binding.clear": AuditEvent(
+        "google_chat.binding.clear",
+        "mutation",
+        "An admin made Agnes forget one person's Google Chat binding, so the next message looks them up again.",
+    ),
+    "google_chat.test": AuditEvent(
+        "google_chat.test",
+        "mutation",
+        "An admin sent themselves a Google Chat test message; params carry the outcome and its reason.",
+    ),
     "search.api_key.set": AuditEvent(
         "search.api_key.set", "mutation", "The API key sent to the search models was set/rotated in the vault."
     ),
@@ -987,6 +1006,11 @@ CATALOG: dict[str, AuditEvent] = {
         "user.artifact_comment_emails.update",
         "mutation",
         "A user chose which artifact comments email them: all, mentions only or none.",
+    ),
+    "user.google_chat_notifications.update": AuditEvent(
+        "user.google_chat_notifications.update",
+        "mutation",
+        "A user turned Google Chat direct messages from Agnes on or off.",
     ),
     "user.artifact_live_cursors.update": AuditEvent(
         "user.artifact_live_cursors.update",
@@ -1832,6 +1856,21 @@ CATALOG: dict[str, AuditEvent] = {
         "semantic_model.annotations_read",
         "read",
         "Someone listed the approved caveats and corrections served with a semantic model.",
+    ),
+    "semantic_dataset_link.set": AuditEvent(
+        "semantic_dataset_link.set",
+        "mutation",
+        "An admin linked a semantic model dataset to a registered table.",
+    ),
+    "semantic_dataset_link.clear": AuditEvent(
+        "semantic_dataset_link.clear",
+        "mutation",
+        "An admin removed the link between a semantic model dataset and a registered table.",
+    ),
+    "semantic_dataset_links.browse": AuditEvent(
+        "semantic_dataset_links.browse",
+        "read",
+        "An admin listed the table links of a semantic model's datasets, or the datasets that resolve to no table.",
     ),
     "semantic_model.detach": AuditEvent(
         "semantic_model.detach",
@@ -2705,6 +2744,12 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_model.update": AuditEvent("semantic_model.update", "mutation", "A semantic model document was updated."),
     "semantic_source.update": AuditEvent(
         "semantic_source.update", "mutation", "A semantic-layer source's configuration was updated."
+    ),
+    "semantic_source.secret.set": AuditEvent(
+        "semantic_source.secret.set", "mutation", "A semantic-layer git source's vault-stored token was set/rotated."
+    ),
+    "semantic_source.secret.delete": AuditEvent(
+        "semantic_source.secret.delete", "mutation", "A semantic-layer git source's vault-stored token was removed."
     ),
     "settings.dataset_update": AuditEvent(
         "settings.dataset_update", "mutation", "A caller's default dataset preference was updated."
@@ -4400,6 +4445,21 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.follow.remove": AuditEvent(
         "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
     ),
+    "artifact.recent.clear": AuditEvent(
+        "artifact.recent.clear",
+        "mutation",
+        "A person cleared their own Recently opened history of artifacts; params hold only how many entries went.",
+    ),
+    "artifact.recent.remove": AuditEvent(
+        "artifact.recent.remove",
+        "mutation",
+        "A person removed one artifact from their own Recently opened history; which one is not recorded.",
+    ),
+    "artifact.recent.settings_update": AuditEvent(
+        "artifact.recent.settings_update",
+        "mutation",
+        "A person changed how long their own Recently opened history is kept; params hold the new number of days.",
+    ),
     "chief_of_staff.bound": AuditEvent(
         "chief_of_staff.bound",
         "mutation",
@@ -5180,6 +5240,79 @@ CATALOG: dict[str, AuditEvent] = {
         "user.service_account_read",
         "read",
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
+    ),
+    "computer.create": AuditEvent("computer.create", "mutation", "A computer was created for a person."),
+    "computer.start": AuditEvent("computer.start", "mutation", "A computer was started."),
+    "computer.hibernate": AuditEvent("computer.hibernate", "mutation", "A computer was hibernated."),
+    "computer.reset": AuditEvent(
+        "computer.reset", "mutation", "A computer was recreated from its current image, keeping its home."
+    ),
+    "computer.remove": AuditEvent("computer.remove", "mutation", "A computer and its home were removed."),
+    "computer.assign": AuditEvent(
+        "computer.assign", "mutation", "An agent was assigned to, or unassigned from, a computer."
+    ),
+    "computer.hold": AuditEvent(
+        "computer.hold", "mutation", "The owner of a computer took control of its screen; its agents' browser waits."
+    ),
+    "computer.hand_back": AuditEvent(
+        "computer.hand_back", "mutation", "The owner of a computer handed it back to its agents."
+    ),
+    "computer.hand_request": AuditEvent(
+        "computer.hand_request", "mutation", "An agent asked the owner of its computer to take over."
+    ),
+    "computer.sites_update": AuditEvent(
+        "computer.sites_update", "mutation", "The owner of a computer changed which sites its browser may open."
+    ),
+    "computer.login_add": AuditEvent(
+        "computer.login_add", "mutation", "The owner of a computer saved a login for a site on it."
+    ),
+    "computer.login_remove": AuditEvent(
+        "computer.login_remove", "mutation", "The owner of a computer removed a saved login from it."
+    ),
+    "computer.login_fill": AuditEvent(
+        "computer.login_fill", "mutation", "An agent asked for a saved login to be filled in a computer's browser."
+    ),
+    "computer.login_use": AuditEvent(
+        "computer.login_use",
+        "mutation",
+        "A computer's browser asked for a saved login to fill; recorded with the outcome, released or refused.",
+    ),
+    "computer.snapshot": AuditEvent("computer.snapshot", "mutation", "The owner of a computer took a snapshot of it."),
+    "computer.snapshot_restore": AuditEvent(
+        "computer.snapshot_restore", "mutation", "The owner of a computer restored a snapshot, leaving it asleep."
+    ),
+    "computer.teach_start": AuditEvent(
+        "computer.teach_start", "mutation", "The owner of a computer started recording a task in its browser."
+    ),
+    "computer.teach_stop": AuditEvent(
+        "computer.teach_stop", "mutation", "The owner of a computer saved a recorded task as a draft skill."
+    ),
+    "computer.teach_test": AuditEvent(
+        "computer.teach_test", "mutation", "The owner of a computer ran a recorded task in its browser as a test."
+    ),
+    "computer.login_store_capture": AuditEvent(
+        "computer.login_store_capture",
+        "mutation",
+        "The sites an owner signed in to on a computer were captured into its login store; counts only, no values.",
+    ),
+    "computer.login_store_clear": AuditEvent(
+        "computer.login_store_clear", "mutation", "The owner of a computer cleared its login store."
+    ),
+    "computer.login_store_inject": AuditEvent(
+        "computer.login_store_inject",
+        "mutation",
+        "An agent's browser profile in a computer was given the login store's cookies and local storage; counts only.",
+    ),
+    "computer.service_stop": AuditEvent(
+        "computer.service_stop", "mutation", "A container inside a computer was stopped by its owner."
+    ),
+    "computer.admin_read": AuditEvent(
+        "computer.admin_read", "read", "An admin read another person's computer or the list of every computer."
+    ),
+    "computer.fallback": AuditEvent(
+        "computer.fallback",
+        "mutation",
+        "A conversation fell back to a temporary sandbox because the owner's computer was unavailable.",
     ),
     "user.lookup": AuditEvent(
         "user.lookup",

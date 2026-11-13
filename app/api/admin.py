@@ -1136,15 +1136,85 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         )
 
 
+def _chat_may_still_run_on_main() -> bool:
+    from app.api.server_config_overview import _restart_state
+    from app.chat.llm_main import CHAT_PROVIDER_KEY, running_route
+
+    running = running_route()
+    if running is not None and running.follows_main:
+        return True
+    return any(change.key == CHAT_PROVIDER_KEY for change in _restart_state().pending)
+
+
+def _validate_chat_main(before: dict, prospective: dict) -> None:
+    from app.chat.llm_main import (
+        NOT_CLAUDE,
+        PROVIDER,
+        SWITCH,
+        SWITCH_OFF,
+        WORKLOAD_IDENTITY,
+        dispatcher_set,
+        main_kind,
+        refusal,
+        refusal_message,
+    )
+    from app.instance_config import coerce_flag_value
+    from app.switches import switch_value
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    following = _chat_llm_provider(after_llm) == PROVIDER
+    raw_features = prospective.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+    was_on = bool(switch_value(SWITCH))
+    stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
+    if was_on and not stays_on and not following and _chat_may_still_run_on_main():
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "A change of chat's provider still waits for a restart, so chat may still run on the main provider, "
+            "which needs this switch on. Restart Agnes first, then turn it off.",
+        )
+    if not following:
+        return
+    before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))
+    introducing = _chat_llm_provider(before_llm) != PROVIDER
+    if not stays_on and introducing:
+        raise _ai_routing_refusal(SWITCH_OFF, "chat.llm.provider", refusal_message(SWITCH_OFF, after_kind))
+    if not stays_on and was_on:
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "Chat uses the main provider, which needs this switch on. Give chat its own provider first, restart "
+            "Agnes, then turn it off.",
+        )
+    if before_llm == after_llm and before_kind == after_kind:
+        return
+    code = refusal(after_kind, llm_auth=str(after_llm.get("auth") or "api_key"), dispatcher=dispatcher_set())
+    if not code:
+        return
+    if code == NOT_CLAUDE and not introducing and before_kind != after_kind:
+        field = "ai.provider"
+    elif code == WORKLOAD_IDENTITY:
+        field = "chat.llm.auth"
+    else:
+        field = "chat.llm.provider"
+    raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
     from app.chat.llm_gateway import PROVIDER, configured_base_url
+    from app.chat.llm_main import PROVIDER as MAIN
     from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
 
     before_ai = _ai_block(before)
     llm = _chat_llm_block(before)
+    main_identity = provider_identity(
+        str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")
+    )
+    chat_kind = _chat_llm_provider(llm)
     in_use = {
-        provider_identity(str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")),
-        provider_identity(_chat_llm_provider(llm), configured_base_url(llm)),
+        main_identity,
+        main_identity if chat_kind == MAIN else provider_identity(chat_kind, configured_base_url(llm)),
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
     known = {subprocessor_label(identity) for identity in in_use}
@@ -1764,10 +1834,23 @@ _DAILY_BACKUPS_DAYS_MIN = 1
 _DAILY_BACKUPS_DAYS_MAX = 99999
 
 
+def _validate_recent_opens_days(days: Any) -> None:
+    from app.instance_config import ARTIFACT_RECENT_OPENS_DAYS_MAX
+
+    if days is None:
+        return
+    if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= ARTIFACT_RECENT_OPENS_DAYS_MAX:
+        raise HTTPException(
+            status_code=422,
+            detail=f"retention.artifact_recent_opens_days must be a whole number from 1 to {ARTIFACT_RECENT_OPENS_DAYS_MAX}",
+        )
+
+
 def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
     retention = sections.get("retention")
     if not isinstance(retention, dict):
         return
+    _validate_recent_opens_days(retention.get("artifact_recent_opens_days"))
     days = retention.get("daily_backups_days")
     if days is None:
         return
@@ -2422,6 +2505,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_fetch_bytes",
         "max_fetch_run_bytes",
         "max_fetch_calls_per_day",
+        "max_fetch_page_concurrency",
     }
 )
 
@@ -2466,6 +2550,7 @@ _ARTIFACTS_FETCH_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_fetch_bytes": (65536, 67108864),
     "max_fetch_run_bytes": (65536, 268435456),
     "max_fetch_calls_per_day": (1, 10000000),
+    "max_fetch_page_concurrency": (1, 10),
 }
 
 _ARTIFACTS_MCP_FETCH_TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}/[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
@@ -4761,6 +4846,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "standing_instructions",
     "search",
     "service_accounts",
+    "computers",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -4804,7 +4890,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
         "artifacts.limits.max_html_bytes (the largest built page or Markdown source of one version) and "
         "artifacts.limits.max_fetches_per_artifact, max_fetch_pages, max_fetch_rows, max_fetch_bytes, "
-        "max_fetch_run_bytes and max_fetch_calls_per_day (MCP tool fetches in live data) and "
+        "max_fetch_run_bytes, max_fetch_calls_per_day and max_fetch_page_concurrency (MCP tool fetches in live data) and "
         "artifacts.mcp_fetch_tools (the MCP tools artifact fetches may call) and "
         "artifacts.reports.* (the recommended report design and content system) and "
         "artifacts.handover.request_budget_s (the time budget of one bulk reassign request); the artifacts switch "
@@ -4897,6 +4983,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_fetch_bytes"),
         ("limits", "max_fetch_run_bytes"),
         ("limits", "max_fetch_calls_per_day"),
+        ("limits", "max_fetch_page_concurrency"),
         ("mcp_fetch_tools",),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
@@ -5076,6 +5163,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "wallet": "live",
     "voice": "live",
     "teams": "live",
+    "google_chat": "live",
     "push": "live",
     "data_apps": "live",
     "agents": "live",
@@ -5086,6 +5174,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "chat_channels": "live",
     "agent_exchanges": "live",
     "agent_handoffs": "live",
+    "computers": "live",
     "standing_instructions": "live",
     "search": "live",
     "service_accounts": "live",
@@ -5483,14 +5572,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "provider": {
                     "kind": "select",
-                    "options": ["anthropic", "vertex", "gateway"],
+                    "options": ["anthropic", "vertex", "gateway", "main"],
                     "default": "anthropic",
                     "hint": (
                         "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
                         "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
                         "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
-                        "the gateway's own key; needs the chat_llm_gateway switch on. Read when Agnes starts, so a "
-                        "change applies after a restart."
+                        "the gateway's own key; needs the chat_llm_gateway switch on. main: the main AI provider "
+                        "(ai.provider, anthropic or vertex) with its key or its ai.vertex project and region; setting "
+                        "it needs the ai_settings_redesign switch on. Read when Agnes starts, so a change applies "
+                        "after a restart."
                     ),
                 },
                 "gateway": {
@@ -6668,6 +6759,73 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "computers": {
+        "backend": {
+            "kind": "select",
+            "options": ["incus"],
+            "default": "incus",
+            "hint": "Machine backend. Incus is the only one. Read on every call.",
+        },
+        "kind": {
+            "kind": "select",
+            "options": ["auto", "vm", "container"],
+            "default": "auto",
+            "hint": (
+                "Kind of a new computer: vm (a virtual machine), container (a system container) or auto "
+                "(a virtual machine where the host has KVM, else a container). Read on every call."
+            ),
+        },
+        "image": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Image alias new computers launch from. Blank: agnes-computer/<app version>, or the newest alias "
+                "of the same release on the host. Read on every call."
+            ),
+        },
+        "cpus": {"kind": "int", "default": 2, "hint": "CPUs per computer. Read on every call."},
+        "memory_mb": {"kind": "int", "default": 4096, "hint": "Memory per computer, in MiB. Read on every call."},
+        "disk_gb": {"kind": "int", "default": 20, "hint": "Disk per computer, in GiB. Read on every call."},
+        "max_running": {
+            "kind": "int",
+            "default": 5,
+            "hint": "Computers running at once on the instance; a start beyond it is refused. Read on every call.",
+        },
+        "max_per_owner": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "Computers one person may have, their agents' computers included; an agent whose owner is at the "
+                "limit works on the owner's My computer. Read on every call."
+            ),
+        },
+        "pool_min_free_gb": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Free space, in GiB, the host's storage pool keeps; below it no new agent computer is created and "
+                "the agent works on its owner's My computer. Read on every call."
+            ),
+        },
+        "idle_stop_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes without activity before a running computer goes to sleep. Read on every call.",
+        },
+        "terminate_idle_days": {
+            "kind": "int",
+            "default": 0,
+            "hint": (
+                "Days asleep before a computer's machine is deleted (its home folder is kept); 0 never deletes. "
+                "Read on every call."
+            ),
+        },
+        "runner_url": {
+            "kind": "string",
+            "default": "http://computers-runner:8791",
+            "hint": "Address of the computers runner sidecar. Read on every call.",
+        },
+    },
     "agent_handoffs": {
         "max_open": {
             "kind": "int",
@@ -7392,6 +7550,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the next run without a restart."
             ),
         },
+        "artifact_recent_opens_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days each person's Recently opened history of artifacts is kept, 1 to 3650. "
+                "A person may choose a shorter time for their own history, never a longer one. Older "
+                "entries are deleted by the daily retention-prune sweep and when the person opens the list. "
+                "Read fresh on every request."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,
@@ -7946,6 +8114,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 20000,
                     "hint": "MCP tool calls one artifact's fetches may make per day, every page counted (1 to 10000000).",
+                },
+                "max_fetch_page_concurrency": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "Most MCP tool calls all fetches of one reader's refresh make at once, pages included "
+                        "(1 to 10). Read per run."
+                    ),
                 },
                 "max_working_copy_bytes": {
                     "kind": "int",
@@ -8525,6 +8701,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
         },
+        "dataset_links_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "dataset_links_enabled", False),
+            "hint": "Let an admin link a semantic model dataset to a registered table and report unlinked datasets.",
+        },
     },
     "memory": {
         "rules_budget_tokens": {
@@ -8948,6 +9129,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": "Most device registrations one person can make per hour.",
         },
     },
+    "google_chat": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Google Chat notifications: Agnes sends people direct messages as the Agnes Chat app. Needs the Chat app installed for the organization and the service account key stored in the vault.",
+        },
+    },
     "teams": {
         "enabled": {
             "kind": "bool",
@@ -9158,6 +9346,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Exact counts, sums, averages and medians over what each caller can read, through REST, the CLI and the "
                 "graph_aggregate tool. OFF: all three answer as if they don't exist. Refused while "
                 "sharepoint.read_model is document."
+            ),
+        },
+        "document_status": {
+            "kind": "bool",
+            "default": _flag_default("graph", "document_status", False),
+            "hint": (
+                "Facts from a draft document are marked provisional: reads show it, a final value wins over a "
+                "provisional one, and exact answers leave provisional values out and say how many. OFF: reads ignore "
+                "document status."
+            ),
+        },
+        "document_status_attributes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Attributes of a document's own node that hold its status, tried in order, when the source reports "
+                "none. Empty means document_status, doc_status, status. Read on every ingest."
+            ),
+        },
+        "document_status_routes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Where a document's status may come from: source, node, status_line, heading, filename. Drop a route "
+                "that marks finals by mistake; each ingest and extraction pass counts the documents each route "
+                "marked in document_status_routes. Empty means all five. Read on every ingest."
+            ),
+        },
+        "provisional_document_statuses": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Words that make a document status provisional, matched as whole words in any case, so `DRAFT, not "
+                "approved` is provisional. Empty means draft, proposed, superseded. Read on every graph read."
             ),
         },
         "aggregate_max_concurrent": {
@@ -9510,6 +9735,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "extraction_facts_table_relationships switch). Off: no relationship from a row."
                     ),
                 },
+                "coverage_manifest_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "coverage_manifest_enabled"), False),
+                    "hint": (
+                        "Records a coverage manifest per extracted document: table rows no kept fact ties, "
+                        "and amounts, ids and person names no kept fact holds, as offsets only (the "
+                        "extraction_facts_coverage_manifest switch). Off: no manifest."
+                    ),
+                },
                 "table_part_rows": {
                     "kind": "int",
                     "default": 50,
@@ -9718,6 +9952,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "policied BigQuery or Databricks table is read through the same policied execution "
                 "`agnes query` uses, and a snapshot estimate with `from_query` prices that statement. OFF refuses "
                 "a non-admin's preview or snapshot of a policied live table, as before."
+            ),
+        },
+        "admin_server_resources": {
+            "kind": "bool",
+            "default": _flag_default("features", "admin_server_resources", False),
+            "hint": (
+                "Show server resources to admins: the data disk, the size of the synced extracts, memory and CPU "
+                "on the /admin dashboard and in `agnes admin resources`, and a Needs fixing row when the data "
+                "disk is at or below twice the disk guard floor. OFF by default: none of these exist."
             ),
         },
         "inprocess_llm_runtime_enabled": {
@@ -10547,6 +10790,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "semantic_source_vault_token_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "semantic_source_vault_token_enabled", False),
+            "hint": (
+                "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
+                "source's page or with `agnes admin semantic source set-secret`. OFF by default: only a server "
+                "environment variable named in token_env gives a source a credential."
+            ),
+        },
         "data_app_labels_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "data_app_labels_enabled", False),
@@ -11177,6 +11429,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "half-written comment on its passage when other text is selected (computer only). "
                 "Cmd/Ctrl+Enter sends and Esc closes an empty comment box. The reader menu of every document "
                 "shows the Open comments count. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "artifact_recently_opened": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_recently_opened", False),
+            "hint": (
+                "Keep each person's own Recently opened history of the artifacts they open in a browser, "
+                "visible only to them. OFF by default. Takes effect on the next open."
             ),
         },
         "artifact_live_cursors": {
@@ -14090,6 +14350,7 @@ def update_server_config(
         )
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
+        _validate_chat_main(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )
@@ -24465,7 +24726,9 @@ async def run_retention_prune(
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-    ``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of
+    ``web_journeys``, ``artifact_visits``, ``artifact_recent_opens`` (each person's Recently
+    opened history, never kept forever: its window is 1 to 3650 days, 90 by default),
+    ``session_transcripts`` (the transcript files of
     the session store, each removed together with the rows derived from it),
     ``client_sessions`` (sessions received over OTLP or uploaded, with their
     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
@@ -24499,6 +24762,7 @@ async def run_retention_prune(
 
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
+        get_artifact_recent_opens_retention_days,
         get_artifact_visits_retention_days,
         get_chat_feedback_retention_days,
         get_llm_calls_retention_days,
@@ -24522,6 +24786,7 @@ async def run_retention_prune(
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
         "artifact_visits": get_artifact_visits_retention_days(),
+        "artifact_recent_opens": get_artifact_recent_opens_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
         "client_sessions": get_session_transcripts_retention_days(),
         "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,

@@ -316,3 +316,52 @@ def test_a_chat_gateway_needs_its_switch_an_allowed_host_and_an_acknowledgement(
     assert same_host.status_code == 200, same_host.text
     named = {"provider": "openai_compat", "base_url": "https://gw.example.com:4000/v1", "models": ["mistral-large-2"]}
     assert save({"ai": {"providers": {"gw": named}}}).status_code == 200
+
+
+def test_chat_follows_the_main_provider_only_behind_its_switch_and_on_claude(seeded_app, monkeypatch):
+    monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "gw.example.com")
+    main = {"llm": {"provider": "main"}}
+    switch_on = {"features": {"ai_settings_redesign": True}}
+
+    def refused(sections: dict) -> tuple[int, str, str]:
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": sections},
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        detail = resp.json().get("detail") if resp.status_code != 200 else {}
+        return resp.status_code, detail.get("error", ""), detail.get("field", "")
+
+    assert refused({"chat": main}) == (422, "chat_main_provider_switch_off", "chat.llm.provider")
+    assert refused(
+        {"chat": main, "ai": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1"}, **switch_on}
+    )[:2] == (
+        422,
+        "chat_main_provider_not_claude",
+    )
+    assert refused({"chat": {"llm": {"provider": "main", "auth": "workload_identity"}}, **switch_on}) == (
+        422,
+        "chat_main_provider_workload_identity",
+        "chat.llm.auth",
+    )
+    monkeypatch.setenv("LLM_DISPATCHER_URL", "http://dispatcher:8600")
+    assert refused({"chat": main, **switch_on})[:2] == (422, "chat_main_provider_dispatcher")
+    monkeypatch.delenv("LLM_DISPATCHER_URL")
+    assert refused({"chat": main, **switch_on}) == (200, "", "")
+    assert refused({"features": {"ai_settings_redesign": False}}) == (
+        422,
+        "chat_main_provider_switch_off",
+        "features.ai_settings_redesign",
+    )
+    assert refused({"chat": {"llm": {"auth": "api_key"}}}) == (200, "", "")
+    assert refused({"ai": {"provider": "openai_compat", "base_url": "https://gw.example.com/v1"}}) == (
+        422,
+        "chat_main_provider_not_claude",
+        "ai.provider",
+    )
+    off = {"features": {"ai_settings_redesign": False}}
+    assert refused({"chat": {"llm": {"provider": "anthropic"}}}) == (200, "", "")
+    assert refused(off) == (422, "chat_main_provider_switch_off", "features.ai_settings_redesign")
+    assert refused({"chat": {"llm": {"provider": None}}}) == (200, "", "")
+    assert refused(off) == (200, "", "")

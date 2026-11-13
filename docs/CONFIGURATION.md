@@ -350,6 +350,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
 | Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
 | Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
+| Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
@@ -395,7 +396,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
 | Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
-| Chat LLM platform (`anthropic`/`vertex`/`gateway`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway (behind the `chat_llm_gateway` switch) sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
+| Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway (behind the `chat_llm_gateway` switch) sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
 | Vertex region for chat (`global` or a specific region; required when `chat.llm.provider: vertex`) | — | `chat.llm.vertex.region` | unset | `load_chat_config()` |
 | Chat LLM gateway address (required when `chat.llm.provider: gateway`): the Anthropic-compatible base URL before `/v1/messages`, its host on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`; its key is the vault row `chat/llm_gateway/api_key` (`agnes admin ai-key set --chat-gateway`), never part of the configuration. Read on every call | — | `chat.llm.gateway.base_url` | unset | `app/chat/llm_gateway.py::resolve()` |
@@ -646,6 +647,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `chat_message_feedback` retention (days, `0` = keep forever) | `retention.chat_feedback_days` | `0` | `get_chat_feedback_retention_days()` |
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `artifact_visits` retention (days, `0` = keep forever), by close or, for a visit stranded open, last report | `retention.artifact_visits_days` | `365` | `get_artifact_visits_retention_days()` |
+| Recently opened history retention (days, 1 to 3650; `0` or an invalid value in `instance.yaml` means the default 90, logged as a warning, and the admin write path refuses them with `422`), by last open; a person may choose shorter for their own history | `retention.artifact_recent_opens_days` | `90` | `get_artifact_recent_opens_retention_days()` |
 | Finished workflow run detail retention (days, `0` = keep forever), by `finished_at`; unset keeps instance workflow runs 30 days and people's workflow runs forever (`docs/workflows.md` → Run history) | `retention.workflow_runs_days` | unset | `get_workflow_runs_retention_days()` |
 | Time one bulk reassign of a person's artifacts may run before it reports the rest as not attempted (`docs/artifacts.md`) | `artifacts.handover.request_budget_s` | `20` | `_budget_s()` in `app/api/artifacts_handover.py`, every request |
 | Hours before an artifact access end date its owner is reminded, once per date; `0` is off (`docs/artifacts.md` → Access end dates) | `artifacts.access_end_reminder_hours` | `72` | `artifacts_config()["access_end_reminder_hours"]` |
@@ -690,6 +692,29 @@ ceiling or outside an allowlist. See [`agents.md`](agents.md).
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` / `max_run_minutes_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD / 30 minutes) | `get_agent_execution_config()` |
+
+### Computers
+
+A persistent machine per owner, with Docker inside, that the owner's agents
+work in. Behind the `computers` switch (`features.computers_enabled`). Every
+key is read on each call, so an admin changes it without a restart, on
+`/admin/server-config` (Server & operations → Computers) or in `instance.yaml`; reader:
+`src.computers.config.settings()`.
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `computers.backend` | `incus` | Machine backend. |
+| `computers.kind` | `auto` | `vm`, `container` or `auto` (a VM where the host allows it, else a system container). |
+| `computers.image` | `agnes-computer/<app version>`, or the newest alias of the same release on the host | Image alias a machine is launched from; a container computer adds `/container` unless the alias ends with it. See [`computers.md`](computers.md#image). |
+| `computers.cpus` | `2` | CPUs per machine. |
+| `computers.memory_mb` | `4096` | Memory per machine, in MiB. |
+| `computers.disk_gb` | `20` | Disk per machine, in GiB. |
+| `computers.max_running` | `5` | Machines running at once on the instance. |
+| `computers.max_per_owner` | `10` | Machines one owner may have, their agents' computers included. An agent whose owner is at the limit works on the owner's "My computer". |
+| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it no new agent computer is created and the agent works on its owner's "My computer". |
+| `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
+| `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
+| `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
 
 ### AI model routing
 
@@ -805,8 +830,12 @@ specific model; `corpora`
 (empty = both) narrows to a subset of `[chat, analyst]`;
 `max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
 `max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
-Turning it on is what registers the scheduler rows for the enabled corpora
-(`SCHEDULER_SESSION_FACETS_INTERVAL`, default hourly, drives both);
+Turning it on is what registers the scheduler rows for the enabled corpora,
+at the scheduler's next reconcile and without a restart. `interval` sets their cadence as a
+duration (`1 day`, `12h`, `1 week`; a bare number means minutes; default
+hourly, clamped 5 minutes to 1 week), `interval_minutes` is the older spelling
+it wins over, and `SCHEDULER_SESSION_FACETS_INTERVAL` (seconds) overrides both
+for one deployment;
 Postgres-only — a DuckDB-backed instance's drivers no-op cleanly rather than
 erroring. The `conversation_language` facet additionally needs the optional
 `agnes[session-analysis]` extra (just `langdetect` — pure Python, no torch).
@@ -1309,7 +1338,7 @@ values. Never commit `.env`.
 | `ANTHROPIC_API_KEY` | For `agnes admin ask` (LLM text-to-SQL on telemetry). Without this, it shows a clear 503 error. Not needed when the instance runs LLM calls through Vertex (`ai.provider: vertex` / `chat.llm.provider: vertex`). |
 | `LLM_API_KEY` | API key for LLM proxy (LiteLLM, OpenRouter, etc.) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service-account JSON — one way to provide Application Default Credentials for the Vertex LLM provider (the others: gcloud user ADC, or a GCE/GKE attached service account) |
-| `ANTHROPIC_VERTEX_PROJECT_ID` | GCP project hosting Claude on Vertex AI — env fallback for `ai.vertex.project_id` (server-side utility calls). Chat uses `chat.llm.vertex.project_id` in `instance.yaml` |
+| `ANTHROPIC_VERTEX_PROJECT_ID` | GCP project hosting Claude on Vertex AI — env fallback for `ai.vertex.project_id` (server-side utility calls, and chat with `chat.llm.provider: main`). Chat otherwise uses `chat.llm.vertex.project_id` in `instance.yaml` |
 | `CLOUD_ML_REGION` | Vertex AI region (`global`, `us-east5`, `europe-west1`, …) — env fallback for `ai.vertex.region`; defaults to `global` |
 | `JIRA_DOMAIN` | Legacy fallback for `jira.domain` in `instance.yaml` (read only while that is empty) |
 | `JIRA_EMAIL` | Legacy fallback for `jira.email` |

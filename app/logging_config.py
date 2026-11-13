@@ -90,12 +90,19 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
     """
 
     CALLBACK_PATHS = frozenset({"/api/mcp/oauth-client/callback", "/api/source-credentials/callback"})
+    PRIVATE_PREFIXES = ("/api/me/recent-artifacts",)
+
+    def _query_dropped(self, path: str) -> bool:
+        bare = path.rstrip("/") or "/"
+        if bare in self.CALLBACK_PATHS:
+            return True
+        return any(bare == prefix or bare.startswith(prefix + "/") for prefix in self.PRIVATE_PREFIXES)
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2].split("?", 1)[0]
-            redacted = redact_secret_path(path if path in self.CALLBACK_PATHS else args[2])
+            redacted = redact_secret_path(path if self._query_dropped(path) else args[2])
             if redacted != args[2]:
                 new_args = list(args)
                 new_args[2] = redacted

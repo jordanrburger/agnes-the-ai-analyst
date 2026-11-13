@@ -142,6 +142,10 @@ msTeams = softwareSystem "Microsoft Teams" "Bot Framework Connector: signed acti
     tags "Vendor" "Messaging"
 }
 
+googleChat = softwareSystem "Google Chat" "Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only." {
+    tags "Vendor" "Messaging"
+}
+
 telegram = softwareSystem "Telegram" "Bot API: verification codes, notifications and watch digests." {
     tags "Vendor" "Messaging"
 }
@@ -158,7 +162,7 @@ smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expir
     tags "Vendor" "Messaging"
 }
 
-publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies." {
+publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile." {
     tags "Vendor"
 }
 

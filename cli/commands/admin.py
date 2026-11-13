@@ -22,6 +22,7 @@ from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
+from cli.commands.admin_google_chat import admin_google_chat_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
@@ -39,6 +40,7 @@ from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_push import admin_push_secret_app
+from cli.commands.admin_resources import resources as admin_resources
 from cli.commands.admin_search import admin_search_key_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
@@ -106,6 +108,11 @@ admin_app.command(
     help="Ask a natural-language question about telemetry.",
     rich_help_panel=_SECTION_MONITORING,
 )(admin_ask)
+admin_app.command(
+    "resources",
+    help="Show the data disk, synced extracts size, memory and CPU of the server.",
+    rich_help_panel=_SECTION_MONITORING,
+)(admin_resources)
 admin_app.add_typer(admin_metrics_app, name="metrics", rich_help_panel=_SECTION_DATA)
 admin_app.add_typer(
     admin_sessions_app,
@@ -267,6 +274,12 @@ admin_app.add_typer(
     admin_teams_secret_app,
     name="teams-secret",
     help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_google_chat_app,
+    name="google-chat",
+    help="Set up Google Chat notifications: the key and a test message.\n\nThe key is write-only and kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(

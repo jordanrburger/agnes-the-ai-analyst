@@ -34,6 +34,12 @@ def _created_audit_params(grant_id: str) -> dict:
     return json.loads(params) if isinstance(params, str) else (params or {})
 
 
+def _register_marketplace(marketplace_id: str) -> None:
+    from src.repositories import marketplace_registry_repo
+
+    marketplace_registry_repo().register(id=marketplace_id, name=marketplace_id, url="https://example.invalid/repo.git")
+
+
 def _make_group(client, headers, name: str) -> str:
     resp = client.post(
         "/api/admin/groups",
@@ -49,6 +55,7 @@ def test_everyone_scoped_grant_audits_the_stored_group(seeded_app_both):
     c = seeded_app_both["client"]
     h = _auth(seeded_app_both["admin_token"])
     gid = _make_group(c, h, "Audit Trail Everyone")
+    _register_marketplace("audit-mp")
 
     created = c.post(
         "/api/admin/grants",
@@ -95,6 +102,7 @@ def test_plain_group_grant_still_audits_its_own_group(seeded_app_both):
     c = seeded_app_both["client"]
     h = _auth(seeded_app_both["admin_token"])
     gid = _make_group(c, h, "Audit Trail Plain")
+    _register_marketplace("audit-mp")
 
     created = c.post(
         "/api/admin/grants",

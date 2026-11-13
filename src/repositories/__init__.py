@@ -174,6 +174,7 @@ __all__ = [
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
+    "extraction_coverage_repo",
     # Fleet-level provider-refusal conditions (TCRD-296 synthesis F.25)
     "extraction_conditions_repo",
     # Table access-policy revision history (#1979)
@@ -235,6 +236,7 @@ __all__ = [
     "memory_detection_runs_repo",
     "memory_signals_repo",
     "semantic_annotations_repo",
+    "semantic_dataset_links_repo",
     "memory_items_repo",
     "memory_notes_repo",
     "memory_item_links_repo",
@@ -329,6 +331,7 @@ __all__ = [
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_recent_opens_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
@@ -357,6 +360,7 @@ __all__ = [
     "workflow_triggers_repo",
     "workflow_retention_repo",
     "workflow_job_grants_repo",
+    "workflow_job_links_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
@@ -375,6 +379,9 @@ __all__ = [
     "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
+    "computers_repo",
+    "computer_logins_repo",
+    "computer_recordings_repo",
     "agent_pauses_repo",
     "agent_run_shadows_repo",
     "agent_avatars_repo",
@@ -405,6 +412,7 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
     "agent_voice_extensions_repo",
@@ -813,6 +821,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "extraction_conditions": {
         PG: ("src.repositories.extraction_conditions_pg", "ExtractionConditionsPgRepository"),
     },
+    "extraction_coverage": {
+        PG: ("src.repositories.extraction_coverage_pg", "ExtractionCoveragePgRepository"),
+    },
     # Table access-policy revision history (#1979 K1-sweep finding 1) —
     # PG-only, A3 ratchet: no DuckDB backend. Deliberately NOT audit_log:
     # `audit_log.params` redacts `access_policy_sql`, so the trail records
@@ -1037,6 +1048,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "semantic_annotations": {
         PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
+    },
+    "semantic_dataset_links": {
+        PG: ("src.repositories.semantic_dataset_links_pg", "SemanticDatasetLinksPgRepository"),
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
@@ -1352,6 +1366,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "workflow_job_grants": {
         PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
     },
+    "workflow_job_links": {
+        PG: ("src.repositories.workflow_job_links_pg", "WorkflowJobLinksPgRepository"),
+    },
     "workflow_watch": {
         PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
     },
@@ -1360,6 +1377,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "artifact_recent_opens": {
+        PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
@@ -1441,6 +1461,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_execution_profiles": {
         PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
     },
+    "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
+    "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
+    "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
     # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
     # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
@@ -1545,6 +1568,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "google_chat_bindings": {
+        PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
     },
     "agent_voice_extensions": {
         PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
@@ -1964,6 +1990,10 @@ def extraction_runs_repo() -> Any:
     return _build("extraction_runs")
 
 
+def extraction_coverage_repo() -> Any:
+    return _build("extraction_coverage")
+
+
 def extraction_conditions_repo() -> Any:
     """Fleet-level provider-refusal conditions (workspace/usage-limit
     exhaustion, a saturated region×model quota bucket, billing disabled)
@@ -2143,6 +2173,10 @@ def memory_signals_repo() -> Any:
 
 def semantic_annotations_repo() -> Any:
     return _build("semantic_annotations")
+
+
+def semantic_dataset_links_repo() -> Any:
+    return _build("semantic_dataset_links")
 
 
 def memory_items_repo() -> Any:
@@ -2504,6 +2538,11 @@ def artifact_follows_repo() -> Any:
     return _build("artifact_follows")
 
 
+def artifact_recent_opens_repo() -> Any:
+    """Each person's own history of artifacts they opened (PG-only)."""
+    return _build("artifact_recent_opens")
+
+
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
 
@@ -2628,6 +2667,10 @@ def workflow_job_grants_repo() -> Any:
     return _build("workflow_job_grants")
 
 
+def workflow_job_links_repo() -> Any:
+    return _build("workflow_job_links")
+
+
 def report_action_runs_repo() -> Any:
     return _build("report_action_runs")
 
@@ -2686,6 +2729,18 @@ def mcp_source_instructions_repo() -> Any:
 # which turns that into "no profile".
 def agent_execution_profiles_repo() -> Any:
     return _build("agent_execution_profiles")
+
+
+def computers_repo() -> Any:
+    return _build("computers")
+
+
+def computer_logins_repo() -> Any:
+    return _build("computer_logins")
+
+
+def computer_recordings_repo() -> Any:
+    return _build("computer_recordings")
 
 
 # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -2820,6 +2875,10 @@ def home_pins_repo() -> Any:
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def google_chat_bindings_repo() -> Any:
+    return _build("google_chat_bindings")
 
 
 def agent_voice_extensions_repo() -> Any:

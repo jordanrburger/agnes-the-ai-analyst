@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0534_google_chat",
+    "0535_artifact_recent_opens",
+    "0536_extraction_coverage"
+  ],
+  "stamp": "0537_workflow_job_links"
+}

@@ -22,7 +22,7 @@ from src.repositories.graph_pg import (
 PROPOSAL_EDGE_TYPE = "possible_duplicate_of"
 NODE_SLOT = "node"
 
-_CLAIM_COLUMNS = "corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash, document_date, audience, created_at"
+_CLAIM_COLUMNS = "corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash, document_date, audience, created_at, document_status"
 
 
 class MergeRefused(ValueError):
@@ -62,6 +62,7 @@ def _claim_content(row: Any) -> dict[str, Any]:
         "document_date": row["document_date"].isoformat() if row["document_date"] else None,
         "audience": row["audience"],
         "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+        "document_status": row["document_status"],
     }
 
 
@@ -206,10 +207,11 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
         sa.text(
             "INSERT INTO claims "
             "(id, fact_id, edge_id, corpus_file_id, corpus_id, file_sha256, attrs, quote, "
-            " quote_hash, document_date, audience, created_at) "
+            " quote_hash, document_date, audience, created_at, document_status) "
             "SELECT :id, :fact_id, :edge_id, f.id, f.corpus_id, "
             "       CAST(:file_sha256 AS VARCHAR), CAST(:attrs AS JSONB), "
-            "       :quote, :quote_hash, CAST(:document_date AS DATE), :audience, CAST(:created_at AS TIMESTAMPTZ) "
+            "       :quote, :quote_hash, CAST(:document_date AS DATE), :audience, CAST(:created_at AS TIMESTAMPTZ), "
+            "       CAST(:document_status AS TEXT) "
             "FROM corpus_files f WHERE f.id = :corpus_file_id "
             "AND f.sha256 IS NOT DISTINCT FROM CAST(:file_sha256 AS VARCHAR) "
             "ON CONFLICT DO NOTHING"
@@ -226,6 +228,7 @@ def _restore_claim(conn: Connection, *, fact_id: str | None, edge_id: str | None
             "document_date": _parse_document_date(claim.get("document_date")),
             "audience": claim.get("audience"),
             "created_at": claim.get("created_at"),
+            "document_status": claim.get("document_status"),
         },
     )
     return bool(result.rowcount)
@@ -407,6 +410,8 @@ class GraphMergePgRepository:
         drop_internal_edges: bool,
         keep_canonical_attr_values: bool = False,
         keep_canonical_attr_keys: frozenset[str] = frozenset(),
+        respect_keep_apart: bool = False,
+        require_nested_collections: bool = False,
     ) -> dict[str, Any]:
         if canonical_id == merged_id:
             raise MergeRefused("same_node", f"Node {canonical_id} cannot be merged into itself.")
@@ -439,6 +444,23 @@ class GraphMergePgRepository:
                 f"Nodes {canonical_id} and {merged_id} have evidence in different collections, so a wrong merge "
                 "would join data from different permission groups. Set allow_disjoint on this merge after review.",
             )
+        if require_nested_collections and not (
+            canonical_collections
+            and merged_collections
+            and (canonical_collections <= merged_collections or merged_collections <= canonical_collections)
+        ):
+            raise MergeRefused(
+                "different_collection",
+                f"Nodes {canonical_id} and {merged_id} no longer have evidence in nested collections.",
+            )
+        if respect_keep_apart:
+            from src.repositories.graph_resolution_pg import aliases_of, kept_apart
+
+            names = aliases_of(conn, [canonical_id, merged_id])
+            if kept_apart(conn, nodes[canonical_id], names.get(canonical_id, []), names.get(merged_id, [])):
+                raise MergeRefused(
+                    "kept_apart", f"Names on {canonical_id} and {merged_id} were separated by a reviewer."
+                )
 
         node_corrections = _correction_rows(conn, "fact", [canonical_id, merged_id])
         canonical_correction = node_corrections.get(canonical_id)
@@ -767,6 +789,8 @@ class GraphMergePgRepository:
             drop_internal_edges=bool(entry.get("drop_internal_edges")),
             keep_canonical_attr_values=bool(entry.get("keep_canonical_attr_values")),
             keep_canonical_attr_keys=frozenset(entry.get("keep_canonical_attr_keys") or ()),
+            respect_keep_apart=bool(entry.get("respect_keep_apart")),
+            require_nested_collections=bool(entry.get("require_nested_collections")),
         )
         return {
             **result,

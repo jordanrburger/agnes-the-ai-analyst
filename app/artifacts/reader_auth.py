@@ -65,7 +65,7 @@ import re
 import secrets as _secrets
 import zlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -277,6 +277,9 @@ class ReaderContext:
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
     asset_binding: dict | None = None
+    opened_at: datetime | None = None
+    speculative: bool = False
+    current_version: int | None = None
 
     @property
     def share_id(self) -> str:
@@ -967,8 +970,11 @@ def resolve_reader_context(
     """
     from app.artifacts.access import at_least, public_link_active
     from app.instance_config import artifacts_config
+    from src.artifacts.recent_opens import speculative_request
+    from src.audit_context import request_started_at
     from src.repositories import artifacts_repo
 
+    opened_at = request_started_at()
     if request.method in _MUTATING:
         require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
 
@@ -1019,14 +1025,19 @@ def resolve_reader_context(
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
 
+    from src.artifacts.code_review import as_seen_at
+
     return ReaderContext(
-        artifact=artifact,
+        artifact=as_seen_at(artifact, credentials.level),
+        current_version=artifact.get("head_version"),
         actor=credentials.actor,
         level=credentials.level,
         unlocked=unlocked,
         read_only=credentials.read_only,
         binding=credentials.binding,
         user=credentials.user,
+        opened_at=opened_at,
+        speculative=speculative_request(request.headers),
     )
 
 
@@ -1195,6 +1206,7 @@ class DataContext:
     user: dict
     level: str
     claims: dict
+    current_version: int | None = None
 
     @property
     def artifact_id(self) -> str:
@@ -1324,6 +1336,10 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
+    from src.artifacts.code_review import reader_view
+
+    current_version = artifact.get("head_version")
+    artifact = reader_view(artifact)
     if str(claims.get("art") or "") != str(artifact["id"]):
         raise ArtifactError("invalid_data_token", 403, "this data token is for another artifact")
     if int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0):
@@ -1375,7 +1391,9 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
         from src.source_access.principal import with_read_actor
 
         reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
-    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
+    return DataContext(
+        artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version
+    )
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:

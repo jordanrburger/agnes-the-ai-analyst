@@ -124,6 +124,7 @@ class TestRegisterAllKinds:
         "personal-agent-digest",
         "personal-agent-deliver",
         "artifacts-expiry-reminders",
+        "computers-idle-sweep",
         "artifacts-access-ends",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",

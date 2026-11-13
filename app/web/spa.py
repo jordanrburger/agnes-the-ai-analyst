@@ -82,6 +82,7 @@ from app.instance_config import (
     get_news_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
+    get_semantic_source_vault_token_enabled,
     get_simple_agents_list_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -91,7 +92,7 @@ from app.instance_config import (
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
-from app.web.chrome_state import agent_panel_nav_enabled
+from app.web.chrome_state import agent_panel_nav_enabled, computers_nav_enabled
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
 from app.web.look import look_next
@@ -313,6 +314,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_reports": issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
     "agent_panel": agent_panel_nav_enabled,
+    "computers": computers_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
@@ -1891,6 +1893,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
         "src/islands/space-map/main.tsx",
+        "src/islands/page-map/main.tsx",
     }
 )
 
@@ -2171,6 +2174,7 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
+        "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
         "data_app_trash": get_data_app_trash_enabled() and use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
@@ -2189,6 +2193,7 @@ def build_bootstrap(
         "quick_search": bool(switch_value("quick_search")),
         "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
+        "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),

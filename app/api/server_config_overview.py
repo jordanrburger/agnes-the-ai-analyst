@@ -14,9 +14,11 @@ from pydantic import BaseModel, Field, field_validator
 from app.api.server_config_ai_providers import (
     KIND_LABELS,
     AiProviderRow,
+    ChatMain,
     ChatModels,
     ProviderSignals,
     ai_provider_rows,
+    chat_main,
     chat_models,
     chat_target,
     read_signals,
@@ -131,6 +133,7 @@ class ServerConfigOverviewResponse(BaseModel):
     chat_model: ChatModel | None = None
     ai_providers: list[AiProviderRow] | None = None
     ai_chat: ChatModels | None = None
+    ai_chat_main: ChatMain | None = None
 
 
 class HistoryChange(BaseModel):
@@ -340,15 +343,23 @@ def _restart_state() -> RestartState:
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
     from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
+    from app.chat.llm_main import chat_llm_route
 
     section = merged.get("chat")
     raw: dict[str, Any] = section if isinstance(section, dict) else {}
     enabled = _resolve_chat_enabled(raw)
+    raw_llm = raw.get("llm")
+    llm: dict[str, Any] = raw_llm if isinstance(raw_llm, dict) else {}
+    route = chat_llm_route(llm, merged.get("ai"))
     cfg = SimpleNamespace(
         enabled=enabled,
         provider=_resolve_chat_provider(raw),
-        llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").strip().lower(),
-        llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").strip().lower(),
+        llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
+        llm_provider=route.provider,
+        follows_main=route.follows_main,
+        main_kind=route.main_kind,
+        vertex_project_id=route.vertex_project_id,
+        vertex_region=route.vertex_region,
     )
     return enabled, cfg
 
@@ -356,7 +367,39 @@ def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
 _GATEWAY_READINESS = ("chat_llm_gateway_switch", "chat_gateway_base_url", "chat_gateway_api_key")
 
 
+def _chat_main_refusal(cfg: SimpleNamespace) -> str | None:
+    from app.chat.llm_main import dispatcher_set, refusal, refusal_message, switch_on
+
+    if not cfg.follows_main:
+        return None
+    code = refusal(cfg.main_kind, llm_auth=cfg.llm_auth, dispatcher=dispatcher_set(), switch=switch_on())
+    return refusal_message(code, cfg.main_kind) if code else None
+
+
+def _chat_main_stale(cfg: SimpleNamespace) -> str | None:
+    from app.chat.manager import get_current_chat_manager
+
+    if not cfg.follows_main:
+        return None
+    manager = get_current_chat_manager()
+    running = getattr(manager, "config", None) if manager is not None else None
+    if running is None or not getattr(running, "follows_main", False):
+        return None
+    now = (cfg.llm_provider, cfg.vertex_project_id, cfg.vertex_region)
+    then = (
+        getattr(running, "llm_provider", ""),
+        getattr(running, "vertex_project_id", ""),
+        getattr(running, "vertex_region", ""),
+    )
+    if now == then:
+        return None
+    label = KIND_LABELS.get(then[0], then[0])
+    return f"{label} ({then[1]})" if then[0] == "vertex" and then[1] else label
+
+
 def _chat_needs_key(cfg: SimpleNamespace) -> bool:
+    if cfg.follows_main:
+        return cfg.llm_provider == "anthropic"
     if cfg.llm_provider == "gateway":
         return True
     return cfg.llm_provider != "vertex" and cfg.llm_auth != "workload_identity"
@@ -365,6 +408,10 @@ def _chat_needs_key(cfg: SimpleNamespace) -> bool:
 def _chat_key_set(cfg: SimpleNamespace) -> bool:
     from app.chat.readiness import secret_status
 
+    if cfg.follows_main:
+        from app.chat.llm_main import main_anthropic_key
+
+        return cfg.llm_provider == "vertex" or (cfg.llm_provider == "anthropic" and bool(main_anthropic_key()))
     secrets = secret_status(cfg)["secrets"]
     if cfg.llm_provider == "gateway":
         return all(secrets[name]["set"] for name in _GATEWAY_READINESS)
@@ -432,17 +479,16 @@ def _ai_ready() -> bool:
 
 
 def _ai_key_saved() -> bool:
+    from app.chat.llm_main import main_anthropic_key
     from app.instance_config import get_value
     from connectors.llm.factory import page_ai_key
 
+    if str(get_value("ai", "provider", default="anthropic") or "anthropic") not in _KEY_ONLY_PROVIDERS:
+        return bool(main_anthropic_key())
     if page_ai_key():
         return True
-    gateway = str(get_value("ai", "provider", default="anthropic") or "anthropic") in _KEY_ONLY_PROVIDERS
-    for leaf in ("api_key",) if gateway else ("api_key", "anthropic_api_key"):
-        value = get_value("ai", leaf, default="")
-        if isinstance(value, str) and value.strip() and not value.strip().startswith("${"):
-            return True
-    return False
+    value = get_value("ai", "api_key", default="")
+    return isinstance(value, str) and bool(value.strip()) and not value.strip().startswith("${")
 
 
 def _latest_chat_turn_model() -> dict[str, Any] | None:
@@ -580,24 +626,40 @@ def _ai_summary(
 def _chat_summary(merged: dict, signals: ProviderSignals, chat: ChatModels, last_chat: ChatModel | None) -> str:
     if not signals.chat_on:
         return "Chat is off"
-    section = merged.get("chat")
-    llm = section.get("llm") if isinstance(section, dict) else None
-    kind = str((llm if isinstance(llm, dict) else {}).get("provider") or "anthropic").strip().lower() or "anthropic"
+    kind = _effective_chat_kind(merged)
     provider = KIND_LABELS.get(kind, kind)
+    main = "the main provider"
+
+    def named(label: str | None) -> str:
+        return main if signals.chat_follows_main and label in (None, provider) else (label or provider)
+
     if chat.engine == "kai-agent":
+        if signals.chat_follows_main:
+            if last_chat:
+                return f"Chat runs on {main}, {last_chat.name}, set by whoever runs the server"
+            return f"Chat runs on {main}, with its model set by whoever runs the server"
         if last_chat:
             return f"Chat runs on {last_chat.name}, set by whoever runs the server"
         return "Chat's model is set by whoever runs the server"
     if chat.engine == "claude-code":
-        return f"Chat runs on {provider} with Claude Code's default model"
+        return f"Chat runs on {named(provider)} with Claude Code's default model"
     target = chat_target(merged, chat)
     if target.model is None and not target.runnable:
         return "Chat picks its model automatically, but its model for simple messages can't run now"
     if target.model is None:
-        return f"Chat runs on {target.provider_label or provider} and picks its model automatically"
+        return f"Chat runs on {named(target.provider_label)} and picks its model automatically"
     if not target.runnable:
         return f"Chat is set to {target.model}, which can't run now"
-    return f"Chat runs on {target.provider_label}, {_model_name(target.model)}"
+    return f"Chat runs on {named(target.provider_label)}, {_model_name(target.model)}"
+
+
+def _effective_chat_kind(merged: dict) -> str:
+    from app.chat.llm_main import chat_llm_route
+
+    section = merged.get("chat")
+    chat: dict[str, Any] = section if isinstance(section, dict) else {}
+    route = chat_llm_route(chat.get("llm"), merged.get("ai"))
+    return route.main_kind if route.follows_main else route.provider
 
 
 def build_overview_response() -> ServerConfigOverviewResponse:
@@ -675,6 +737,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     attention.extend(check("AI providers", lambda: _provider_attention(merged, listed=redesign), []))
     ai_providers = None
     ai_chat = None
+    ai_chat_main = None
     signals = None
     if redesign:
         signals = check(
@@ -687,6 +750,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     if signals is not None:
         ai_providers = check("the list of AI providers", lambda: ai_provider_rows(merged, signals), None)
         ai_chat = check("the models chat can run", lambda: chat_models(merged, signals), None)
+        ai_chat_main = check("whether chat can use the main provider", lambda: chat_main(merged, signals), None)
 
     if not email_ready:
         attention.append(
@@ -732,7 +796,44 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target=f"card:source-{chosen_source}",
             )
         )
-    if chat_no_key:
+    main_refusal = _chat_main_refusal(chat_cfg) if chat_on else None
+    if main_refusal:
+        attention.append(
+            AttentionItem(
+                id="chat_main_refused",
+                severity="bad",
+                text=f"Chat is set to use the main provider, but it can't start. {main_refusal}",
+                action="Open the main provider",
+                area="ai",
+                target="ai.api_key",
+            )
+        )
+    stale = _chat_main_stale(chat_cfg) if chat_on and not main_refusal else None
+    if stale:
+        attention.append(
+            AttentionItem(
+                id="chat_main_restart",
+                severity="warn",
+                text=f"The main provider changed, but chat keeps sending its Claude calls to {stale} until Agnes "
+                "restarts.",
+                action="Open the main provider",
+                area="ai",
+                target="ai.api_key",
+            )
+        )
+    if chat_no_key and chat_cfg.follows_main:
+        if ai_ready:
+            attention.append(
+                AttentionItem(
+                    id="chat_no_key",
+                    severity="warn",
+                    text="Chat runs on the main provider, which has no key yet.",
+                    action="Add the main AI key",
+                    area="ai",
+                    target="ai.api_key",
+                )
+            )
+    elif chat_no_key:
         gateway = chat_cfg.llm_provider == "gateway"
         attention.append(
             AttentionItem(
@@ -804,17 +905,23 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         areas["chat"] = AreaStatus(status="warn", summary="On after restart" if chat_on else "Off after restart")
     elif not chat_on:
         needs_key = _chat_needs_key(chat_cfg)
-        areas["chat"] = AreaStatus(
-            status="off",
-            summary="Off. Needs its own AI key before it can work" if needs_key and not chat_key_set else "Off",
-        )
+        if not (needs_key and not chat_key_set):
+            off = "Off"
+        elif chat_cfg.follows_main:
+            off = "Off. The main provider needs a key before chat can work"
+        else:
+            off = "Off. Needs its own AI key before it can work"
+        areas["chat"] = AreaStatus(status="off", summary=off)
+    elif main_refusal:
+        areas["chat"] = AreaStatus(status="bad", summary="On, but it can't use the main provider")
     elif chat_no_key:
-        areas["chat"] = AreaStatus(
-            status="warn",
-            summary="On, but the LLM gateway is not set up"
-            if chat_cfg.llm_provider == "gateway"
-            else "On, but has no key",
-        )
+        if chat_cfg.llm_provider == "gateway":
+            missing = "On, but the LLM gateway is not set up"
+        elif chat_cfg.follows_main:
+            missing = "On, but the main provider has no key"
+        else:
+            missing = "On, but has no key"
+        areas["chat"] = AreaStatus(status="warn", summary=missing)
     elif chat_model and not chat_model.current:
         areas["chat"] = AreaStatus(status="warn", summary=f"On, last turn on {chat_model.name}, not a current model")
     elif chat_model:
@@ -861,6 +968,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
 
     instance_name = str(get_value("instance", "name", default="") or "").strip()
     areas["look"] = AreaStatus(status="ok" if instance_name else "off", summary=instance_name or "No company name set")
+
+    areas["computers"] = _computers_area(chat_cfg)
 
     areas["server"] = (
         AreaStatus(status="warn", summary="Restart needed")
@@ -912,6 +1021,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         chat_model=chat_model,
         ai_providers=ai_providers,
         ai_chat=ai_chat,
+        ai_chat_main=ai_chat_main,
     )
 
 
@@ -1267,3 +1377,32 @@ def build_connection_tests_response() -> ConnectionTestsResponse:
         tested_at = latest[connection][1]
         result.stale = any(at > tested_at and _changes_connection(connection, change) for at, change in changes)
     return ConnectionTestsResponse(results=results)
+
+
+def _computers_area(chat_cfg: Any) -> AreaStatus:
+    if not switch_value("computers"):
+        return AreaStatus(status="off", summary="Off")
+    if str(getattr(chat_cfg, "provider", "") or "") != "docker":
+        return AreaStatus(
+            status="warn",
+            summary="On, but conversations run in computers only when the chat engine is docker",
+        )
+    from src.computers.runner_client import runner_client
+    from src.repositories import computers_repo
+
+    try:
+        runner_client().probe()
+    except Exception:
+        return AreaStatus(
+            status="warn",
+            summary="On. The server is still setting computers up; the first one takes about half an hour",
+        )
+    try:
+        rows = computers_repo().list_all()
+    except Exception:
+        return AreaStatus(status="ok", summary="On, ready")
+    running = sum(1 for row in rows if row.get("status") == "running")
+    return AreaStatus(
+        status="ok",
+        summary=f"On, {_plural(len(rows), 'computer')}, {running} running" if rows else "On, ready",
+    )

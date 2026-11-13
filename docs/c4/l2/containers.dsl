@@ -58,6 +58,18 @@ dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of th
     tags "Infrastructure"
 }
 
+computersRunner = container "computers-runner" "The only container that talks to the host's Incus socket, in the computers compose profile: creates, starts, hibernates, resets and removes the owner Computers (a virtual machine or system container per owner, each with a home volume and the owner's shared directory), runs agent sessions inside them detached from itself, so they outlive a sidecar restart, with a frame stream and stdin, lists and writes files under /work and /home/agent, and relays the computer's screen (noVNC) and agent API. Reports readiness from the guest agent, strips the runner token from relayed requests, and confines shares to the data directory's users folder. No RBAC of its own: it trusts the shared X-Runner-Token." "Python" {
+    tags "Infrastructure"
+}
+
+computersHost = container "Computers host setup" "scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour." "bash, Incus CLI" {
+    tags "Infrastructure"
+}
+
+computer = container "Computer" "Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
+    tags "Ephemeral"
+}
+
 telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll lease: verification codes, /status and notification dispatch. It relays no chat." "Python" {
     tags "Infrastructure"
 }

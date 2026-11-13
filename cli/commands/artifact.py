@@ -1184,6 +1184,8 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
         typer.echo(
             f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<36} {v.get('note') or ''}"
         )
+    if body.get("reader_version") is not None:
+        typer.echo(f"Readers see version {body['reader_version']} until the current version passes its security check.")
 
 
 @artifact_app.command("diff", rich_help_panel=_SECTION_VERSIONS)
@@ -2985,6 +2987,8 @@ def _print_code_review(row: dict) -> None:
     )
     if not row.get("automatic"):
         typer.echo("  no automatic check on this instance: an Admin approves each version")
+    if row.get("readers_message"):
+        typer.echo(f"  {row['readers_message']}")
     if row.get("note"):
         typer.echo(f"  note: {row['note']}")
     for finding in row.get("findings") or []:
@@ -3260,6 +3264,7 @@ from cli.commands.artifact_access import access_requests_app as _access_requests
 from cli.commands.artifact_decision import decision_app as _decision_app
 from cli.commands.artifact_follow import events as _events_command
 from cli.commands.artifact_follow import follow_app as _follow_app
+from cli.commands.artifact_recent import recent_app as _recent_app
 from cli.commands.artifact_transfer import transfer_app as _transfer_app
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
@@ -3268,6 +3273,7 @@ from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
 artifact_app.add_typer(_watch_channel_app, name="channel", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_watch_app, name="watch", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_follow_app, name="follow", rich_help_panel=_SECTION_FOLLOW)
+artifact_app.add_typer(_recent_app, name="recent", rich_help_panel=_SECTION_FIND)
 artifact_app.command("events", rich_help_panel=_SECTION_FOLLOW)(_events_command)
 artifact_app.add_typer(_decision_app, name="decision", rich_help_panel=_SECTION_REVIEW)
 artifact_app.add_typer(_access_requests_app, name="access-requests", rich_help_panel=_SECTION_SHARING)

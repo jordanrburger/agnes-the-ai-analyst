@@ -701,3 +701,144 @@ def test_the_plan_lists_rule_matches_and_write_keys_records_them(pg_env, graph, 
     with pg_env.connect() as conn:
         keys = conn.execute(sa.text("SELECT COUNT(DISTINCT natural_key) FROM node_match_keys")).scalar()
     assert keys == 3
+
+
+def test_values_of_two_different_identifiers_never_join(pg_env, graph):
+    identity = identity_from_mapping({"product": {"sku": True, "serial_number": True}})
+    one = _doc("d1", "The Orchard Pack has SKU 42.")
+    two = _doc("d2", "The Marine Kit has serial number 42.")
+    with (
+        _switches("graph_write_time_resolution"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=identity),
+    ):
+        graph.ingest_batch(nodes=[_node("product:orchard-pack", one, "The Orchard Pack has SKU 42.", sku="42")])
+        report = graph.ingest_batch(
+            nodes=[_node("product:marine-kit", two, "The Marine Kit has serial number 42.", serial_number="42")]
+        )
+    owners = _owners(pg_env)
+    assert owners["product:orchard-pack"] != owners["product:marine-kit"]
+    assert report["resolution"]["attached"] == {}
+
+
+def test_a_name_match_with_a_different_identifier_goes_to_review(pg_env, graph):
+    identity = identity_from_mapping({"supplier": {"registration_id": True}})
+    one = _doc("d1", "Acme Ltd is registered as REG-001.")
+    two = _doc("d2", "Acme Inc is registered as REG-002.")
+    with (
+        _switches("graph_write_time_resolution"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=identity),
+    ):
+        graph.ingest_batch(
+            nodes=[_node("supplier:acme-ltd", one, "Acme Ltd is registered as REG-001.", registration_id="REG-001")]
+        )
+        report = graph.ingest_batch(
+            nodes=[_node("supplier:acme-inc", two, "Acme Inc is registered as REG-002.", registration_id="REG-002")]
+        )
+    owners = _owners(pg_env)
+    assert owners["supplier:acme-ltd"] != owners["supplier:acme-inc"]
+    assert report["resolution"]["not_attached"] == {"identifier_conflict": 1}
+    assert report["resolution"]["proposed"] == 1
+
+
+def test_a_rejected_row_for_a_known_name_adds_no_identifier_key(pg_env, graph, resolving):
+    doc = _doc("d1", "The Orchard Pack ships in spring.")
+    graph.ingest_batch(nodes=[_node("product:orchard-pack", doc, "The Orchard Pack ships in spring.")])
+    rejected = graph.ingest_batch(
+        nodes=[_node("product:orchard-pack", doc, "Orchard Pack OMTP-1 is not here.", sku="OMTP-1")]
+    )
+    assert rejected["claims_written"] == 0
+    other = _doc("d2", "OMTP-1 | USD 9 |")
+    graph.ingest_batch(nodes=[_node("product:omtp-1", other, "OMTP-1 | USD 9 |", sku="OMTP-1")])
+    owners = _owners(pg_env)
+    assert owners["product:omtp-1"] != owners["product:orchard-pack"]
+
+
+def test_a_keep_apart_recorded_after_planning_stops_the_planned_merge(pg_env, graph):
+    from src.repositories import graph_resolution_pg as resolution
+
+    doc = _doc("d1", "Rowanby Alloys Ltd ships. Rowanby Alloys Limited sells.")
+    original = resolution._apply_reconcile
+
+    def separated_before_apply(entries, proposals):
+        with pg_env.begin() as conn:
+            resolution.record_keep_apart(
+                conn,
+                "supplier",
+                ["supplier:rowanby-alloys-ltd"],
+                ["supplier:rowanby-alloys-limited"],
+                created_by="admin1",
+                merge_log_id=None,
+            )
+        return original(entries, proposals)
+
+    with (
+        _switches("graph_auto_reconcile"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+        patch.object(resolution, "_apply_reconcile", side_effect=separated_before_apply),
+    ):
+        report = graph.ingest_batch(
+            nodes=[
+                _node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships."),
+                _node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited sells."),
+            ]
+        )
+    owners = _owners(pg_env)
+    assert owners["supplier:rowanby-alloys-ltd"] != owners["supplier:rowanby-alloys-limited"]
+    assert report["resolution"]["merges_refused"] == 1
+
+
+def test_a_merge_made_before_the_upgrade_survives_re_extraction_after_the_key_backfill(pg_env, graph, merges, tmp_path):
+    from scripts.facts_resolution_plan import main as plan_main
+
+    quote_a = "Northwind signed the deal."
+    quote_b = "NW Trading renewed in spring."
+    doc = _doc("d1", f"{quote_a} {quote_b}")
+    graph.ingest_batch(nodes=[_node("client:northwind", doc, quote_a), _node("client:nw-trading", doc, quote_b)])
+    owners = _owners(pg_env)
+    merges.merge_nodes(
+        canonical_id=owners["client:northwind"], merged_id=owners["client:nw-trading"], merged_by="admin1"
+    )
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM node_match_keys"))
+        conn.execute(sa.text("DELETE FROM node_match_key_sources"))
+
+    dsn = str(pg_env.url.render_as_string(hide_password=False))
+    assert plan_main(["--dsn", dsn, "--out", str(tmp_path / "plan.json"), "--write-keys"]) == 0
+
+    with (
+        _switches("graph_write_time_resolution"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    ):
+        graph.ingest_batch(full_documents=[doc], nodes=[], orphan_sweep_grace_seconds=0)
+        graph.ingest_batch(
+            full_documents=[doc],
+            nodes=[_node("client:northwind", doc, quote_a), _node("client:nw-trading", doc, quote_b)],
+            orphan_sweep_grace_seconds=0,
+        )
+    owners = _owners(pg_env)
+    assert owners["client:northwind"] == owners["client:nw-trading"]
+
+
+def test_deleting_a_document_then_sweeping_forgets_its_keep_apart(pg_env, graph, merges, resolving):
+    from src.repositories import corpus_files_repo
+
+    doc = _doc("d1", "Rowanby Alloys Ltd ships. Rowanby Alloys Limited sells.")
+    graph.ingest_batch(nodes=[_node("supplier:rowanby-alloys-ltd", doc, "Rowanby Alloys Ltd ships.")])
+    graph.ingest_batch(nodes=[_node("supplier:rowanby-alloys-limited", doc, "Rowanby Alloys Limited sells.")])
+    fact_id = _owners(pg_env)["supplier:rowanby-alloys-ltd"]
+    with pg_env.connect() as conn:
+        claim = conn.execute(
+            sa.text("SELECT id FROM claims WHERE fact_id = :id AND quote = 'Rowanby Alloys Limited sells.'"),
+            {"id": fact_id},
+        ).scalar()
+    merges.separate(
+        node_id=fact_id, separated_by="admin1", aliases=["supplier:rowanby-alloys-limited"], claim_ids=[claim]
+    )
+
+    corpus_files_repo().delete("cf_d1")
+    graph.sweep_orphans(grace_seconds=0)
+    with pg_env.connect() as conn:
+        left = conn.execute(
+            sa.text("SELECT (SELECT COUNT(*) FROM node_aliases) + (SELECT COUNT(*) FROM graph_keep_apart)")
+        ).scalar()
+    assert left == 0

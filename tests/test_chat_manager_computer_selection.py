@@ -1,0 +1,346 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from app.chat.manager import COMPUTER_FALLBACK_NOTICE, agnes_server_url
+from app.chat.types import Surface
+from app.chat.workspace_prompt import computer_rail
+from src.computers import service as computers_service
+from src.computers.errors import ComputerError
+from src.computers.runner_client import ComputersRunnerUnavailable
+from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+from tests.test_chat_manager import _stdin_user_texts, manager  # noqa: F401 — fixture
+
+COMPUTER = {"id": "c1", "incus_name": "agnes-c-1", "status": "running", "owner_user_id": "u1"}
+
+
+@pytest.fixture
+def wired(manager, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+    monkeypatch.setattr("app.auth.access.mint_co_session_jwt", lambda *a, **k: "tok")
+    monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: COMPUTER)
+
+    class Users:
+        def get_by_email(self, email):
+            return {"id": "u1", "email": email}
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: Users())
+    audits = []
+    monkeypatch.setattr("app.chat.manager.write_audit", lambda **kw: audits.append(kw))
+    docker = FakeHandle()
+    docker.sandbox_id = "docker-sbx"
+    computer = FakeHandle()
+    computer.sandbox_id = "computer:c1:sess"
+    manager._provider.spawn = AsyncMock(return_value=docker)
+    manager._computer_provider = MagicMock()
+    manager._computer_provider.spawn = AsyncMock(return_value=computer)
+    manager._computer_provider.pause = AsyncMock()
+    manager._computer_provider.destroy = AsyncMock()
+    return manager, docker, computer, audits
+
+
+async def _start(mgr, **kw):
+    s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+    ws = FakeWS()
+    task = asyncio.create_task(mgr.attach(s.id, ws))
+    await _wait_until(lambda: s.id in mgr._live)
+    return s, task
+
+
+async def _stop(mgr, s, task, *handles):
+    await mgr.kill(s.id, reason="test_done")
+    for h in handles:
+        h.emit_eof()
+    await task
+
+
+def test_owner_session_uses_computer_when_assigned(wired):
+    mgr, _, computer, audits = wired
+
+    async def run():
+        s, task = await _start(mgr)
+        live = mgr._live[s.id]
+        assert live.provider_kind == "computer"
+        assert mgr._provider_for_reference(live.handle.sandbox_id) is mgr._computer_provider
+        await mgr.send_user_message(s.id, "hello")
+        await _stop(mgr, s, task, computer)
+        return s
+
+    asyncio.run(run())
+    mgr._computer_provider.spawn.assert_awaited_once()
+    kw = mgr._computer_provider.spawn.await_args.kwargs
+    assert kw["computer"] == COMPUTER
+    assert kw["env"]["AGNES_SERVER"] == agnes_server_url()
+    assert kw["argv"][:2] == ["python3", "/work/runner.py"]
+    mgr._provider.spawn.assert_not_awaited()
+    texts = _stdin_user_texts(computer)
+    assert texts[0].endswith("hello")
+    assert texts[0].startswith(computer_rail(agnes_server_url()))
+    assert not [a for a in audits if a["action"] == "computer.fallback"]
+
+
+def test_codrive_session_uses_docker(wired):
+    mgr = wired[0]
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = mgr._repo.get_session(s.id)
+        sess.is_co_session = True
+        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
+
+    assert asyncio.run(run()) is None
+    mgr._computer_provider.spawn.assert_not_awaited()
+
+
+def test_channel_seat_session_uses_docker(wired):
+    mgr = wired[0]
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = mgr._repo.get_session(s.id)
+        sess.channel_thread_id = "thread-1"
+        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
+
+    assert asyncio.run(run()) is None
+    mgr._computer_provider.spawn.assert_not_awaited()
+
+
+def test_a_person_without_a_computer_uses_docker(wired, monkeypatch):
+    mgr, docker, _, _ = wired
+    monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: None)
+
+    async def run():
+        s, task = await _start(mgr)
+        assert mgr._live[s.id].provider_kind == "docker"
+        await _stop(mgr, s, task, docker)
+
+    asyncio.run(run())
+    mgr._computer_provider.spawn.assert_not_awaited()
+    mgr._provider.spawn.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "failure,reason",
+    [
+        (ComputerError(503, "computer_not_ready", "not ready"), "computer_not_ready"),
+        (ComputersRunnerUnavailable("down"), "computers_runner_unavailable"),
+    ],
+)
+def test_runner_unavailable_falls_back_with_notice_and_audit(wired, failure, reason):
+    mgr, docker, _, audits = wired
+    mgr._computer_provider.spawn = AsyncMock(side_effect=failure)
+
+    async def run():
+        s, task = await _start(mgr)
+        assert mgr._live[s.id].provider_kind == "docker"
+        await mgr.send_user_message(s.id, "hello")
+        first = list(_stdin_user_texts(docker))
+        await mgr.send_user_message(s.id, "again")
+        second = _stdin_user_texts(docker)
+        await _stop(mgr, s, task, docker)
+        return first, second
+
+    first, second = asyncio.run(run())
+    mgr._provider.spawn.assert_awaited_once()
+    assert first[0].startswith(COMPUTER_FALLBACK_NOTICE)
+    assert first[0].endswith("hello")
+    assert second[1] == "again"
+    fallbacks = [a for a in audits if a["action"] == "computer.fallback"]
+    assert len(fallbacks) == 1
+    assert fallbacks[0]["details"]["computer_id"] == "c1"
+    assert fallbacks[0]["details"]["reason"] == reason
+
+
+def test_other_spawn_failures_do_not_fall_back(wired):
+    mgr, _, _, audits = wired
+    mgr._computer_provider.spawn = AsyncMock(side_effect=RuntimeError("boom"))
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = mgr._repo.get_session(s.id)
+        await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(run())
+    assert audits == []
+
+
+def test_provider_is_picked_by_the_persisted_sandbox_id_prefix(wired):
+    mgr, *_ = wired
+    assert mgr._provider_for_reference("computer:c1:s1") is mgr._computer_provider
+    assert mgr._provider_for_reference("agnes-chatsbx-x") is mgr._provider
+    assert mgr._provider_for_reference(None) is mgr._provider
+
+
+def test_without_a_computer_provider_everything_is_docker(manager):  # noqa: F811
+    assert manager._provider_for_reference("computer:c1:s1") is manager._provider
+
+
+def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch):
+    mgr, docker, _, audits = wired
+
+    def refuse(agent, user_id):
+        raise ComputerError(404, "computer_not_found", "gone")
+
+    monkeypatch.setattr(computers_service, "computer_for_run", refuse)
+
+    async def run():
+        s, task = await _start(mgr)
+        notice = mgr._computer_notices.get(s.id)
+        await _stop(mgr, s, task, docker)
+        return notice
+
+    assert asyncio.run(run()) == COMPUTER_FALLBACK_NOTICE
+    mgr._computer_provider.spawn.assert_not_awaited()
+    fallbacks = [a for a in audits if a["action"] == "computer.fallback"]
+    assert [a["details"]["reason"] for a in fallbacks] == ["computer_not_found"]
+    assert fallbacks[0]["details"]["computer_id"] is None
+
+
+def test_a_killed_session_leaves_no_pending_notice(wired):
+    mgr, docker, _, _ = wired
+    mgr._computer_provider.spawn = AsyncMock(side_effect=ComputerError(503, "computer_not_ready", "x"))
+
+    async def run():
+        s, task = await _start(mgr)
+        assert s.id in mgr._computer_notices
+        await _stop(mgr, s, task, docker)
+        return s.id
+
+    assert asyncio.run(run()) not in mgr._computer_notices
+
+
+def _paused(sandbox_id, minutes):
+    return SimpleNamespace(
+        id=f"chat_{minutes}", sandbox_id=sandbox_id, sandbox_paused_at=datetime(2026, 1, 1, 0, minutes, tzinfo=UTC)
+    )
+
+
+def test_capacity_reclaim_skips_computer_rows(wired):
+    mgr, *_ = wired
+    mgr._repo.list_paused_sessions = lambda paused_before: [_paused("computer:c1:a", 1), _paused("docker-sbx-b", 2)]
+    mgr._repo.clear_sandbox_ref = MagicMock()
+    mgr._provider.destroy = AsyncMock()
+
+    assert asyncio.run(mgr._reclaim_oldest_paused_sandbox()) is True
+    mgr._provider.destroy.assert_awaited_once_with(sandbox_id="docker-sbx-b")
+    mgr._computer_provider.destroy.assert_not_awaited()
+
+
+def test_evicting_a_paused_computer_session_destroys_it_in_the_computer(wired):
+    mgr, *_ = wired
+    mgr._repo.clear_sandbox_ref = MagicMock()
+    mgr._provider.destroy = AsyncMock()
+
+    asyncio.run(mgr._evict_paused_sandbox(_paused("computer:c1:a", 1)))
+    mgr._computer_provider.destroy.assert_awaited_once_with(sandbox_id="computer:c1:a")
+    mgr._provider.destroy.assert_not_awaited()
+
+
+def test_the_prewarm_starts_a_hibernated_computer(wired, monkeypatch):
+    mgr, *_ = wired
+    mgr._computer_provider.can_prepare = True
+    mgr._computer_provider.prepare = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        computers_service, "computer_for_run", lambda agent, user_id: {**COMPUTER, "status": "hibernated"}
+    )
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        started = await mgr.prepare_session(s.id, "u@x")
+        await asyncio.gather(*list(mgr._prewarm_tasks))
+        return started
+
+    assert asyncio.run(run()) is True
+    kw = mgr._computer_provider.prepare.await_args.kwargs
+    assert kw["computer"]["status"] == "hibernated"
+
+
+def test_the_prewarm_does_nothing_for_a_running_computer(wired):
+    mgr, *_ = wired
+    mgr._computer_provider.can_prepare = True
+    mgr._computer_provider.prepare = AsyncMock(return_value=True)
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        return await mgr.prepare_session(s.id, "u@x")
+
+    assert asyncio.run(run()) is False
+    mgr._computer_provider.prepare.assert_not_awaited()
+
+
+def test_the_restored_context_names_the_history_file_in_the_boot_dir(wired):
+    mgr, *_ = wired
+    staged = {}
+
+    async def stage(handle, path, data):
+        staged[path] = data
+
+    mgr._computer_provider.stage_file = stage
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=s.id, role="user", content="question")
+        mgr._repo.append_message(session_id=s.id, role="assistant", content="answer", parts=[{"type": "text"}])
+        handle = SimpleNamespace(sandbox_id="computer:c1:sess", boot_dir="/work/sess/tmp")
+        await mgr._stage_boot_files(handle, mgr._repo.get_session(s.id))
+
+    asyncio.run(run())
+    assert "/tmp/agnes-context.md" in staged
+    assert "/work/sess/tmp/agnes-history.md" in staged["/tmp/agnes-context.md"]
+
+
+def test_a_starting_computer_keeps_the_socket_told_until_the_attach_ends(monkeypatch):
+    from app.api import chat as chat_api
+
+    sent = []
+
+    async def send(ws, chat_id, frame):
+        sent.append(frame)
+
+    monkeypatch.setattr(chat_api, "_send_answer_frame", send)
+    monkeypatch.setattr(chat_api, "_COMPUTER_START_HEARTBEAT_S", 0.05)
+    state = {"starting": False, "polls": 0}
+
+    def starting_on_computer(chat_id):
+        state["polls"] += 1
+        return state["starting"]
+
+    mgr = SimpleNamespace(starting_on_computer=starting_on_computer)
+
+    async def run():
+        stop = asyncio.Event()
+        task = asyncio.create_task(chat_api._computer_start_heartbeat(object(), mgr, "chat_1", stop))
+        await _wait_until(lambda: state["polls"] >= 1)
+        assert sent == []
+        state["starting"] = True
+        await _wait_until(lambda: len(sent) >= 2)
+        stop.set()
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(run())
+    assert set(map(str, sent)) == {str({"type": "ready", "heartbeat": True})}
+
+
+def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_starts_it_again(wired):
+    mgr, _, computer, _ = wired
+
+    async def run():
+        s, task = await _start(mgr)
+        live = mgr._live[s.id]
+        await mgr.send_user_message(s.id, "hello")
+        assert await _wait_until(lambda: bool(_stdin_user_texts(computer)))
+        computer.emit({"type": "done"})
+        assert await _wait_until(lambda: not live.turn_in_flight)
+        await mgr.release_idle_on_computer("c1")
+        assert mgr._live[s.id] is live
+        assert live.state.name == "PAUSED"
+        mgr._computer_provider.pause.assert_awaited_once()
+        await _stop(mgr, s, task, computer)
+
+    asyncio.run(run())

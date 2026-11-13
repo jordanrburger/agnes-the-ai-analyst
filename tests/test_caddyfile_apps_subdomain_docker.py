@@ -56,12 +56,20 @@ def _extract_block() -> str:
     return block
 
 
-def _build_caddyfile(tmp_path: Path) -> Path:
-    shutil.copy(REPO / "Caddyfile", tmp_path / "Caddyfile")
-    shutil.copy(REPO / "deploy/caddy/Caddyfile.apps-subdomain", tmp_path / "Caddyfile.apps-subdomain")
-    script = f'set -eu\nAPP_DIR="{tmp_path}"\nAPPS_SUBDOMAIN_BASE="{BASE}"\n' + _extract_block()
+OLD_STYLE_GLOBAL = "{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n"
+ASSERTION_HEADER = "Cf-Access-Jwt-Assertion"
+
+
+def _run_block(tmp_path: Path, base: str) -> Path:
+    script = f'set -eu\nAPP_DIR="{tmp_path}"\nAPPS_SUBDOMAIN_BASE="{base}"\n' + _extract_block()
     subprocess.run(["sh", "-c", script], check=True, capture_output=True, text=True)
     return tmp_path / "Caddyfile"
+
+
+def _build_caddyfile(tmp_path: Path, base: str = BASE, prefix: str = "") -> Path:
+    (tmp_path / "Caddyfile").write_text(prefix + (REPO / "Caddyfile").read_text())
+    shutil.copy(REPO / "deploy/caddy/Caddyfile.apps-subdomain", tmp_path / "Caddyfile.apps-subdomain")
+    return _run_block(tmp_path, base)
 
 
 def _validate(path: Path) -> subprocess.CompletedProcess:
@@ -81,13 +89,18 @@ def _validate(path: Path) -> subprocess.CompletedProcess:
     )
 
 
+def _global_blocks(text: str) -> int:
+    return len(re.findall(r"^\{$", text, re.M))
+
+
 @pytest.mark.docker
 @_needs_caddy
 def test_generated_caddyfile_parses(tmp_path):
     merged = _build_caddyfile(tmp_path)
     text = merged.read_text()
-    # Global options block FIRST — Caddy rejects it anywhere else.
-    assert text.lstrip().startswith("{"), text[:120]
+    assert text.startswith("{\n"), text[:120]
+    assert _global_blocks(text) == 1
+    assert "log default" in text and ASSERTION_HEADER in text.split("\n\n", 1)[0]
     assert "on_demand_tls" in text and "*.{$APPS_SUBDOMAIN_BASE}" in text
 
     r = _validate(merged)
@@ -96,31 +109,61 @@ def test_generated_caddyfile_parses(tmp_path):
 
 @pytest.mark.docker
 @_needs_caddy
-def test_running_the_block_twice_is_idempotent(tmp_path):
-    """The startup script runs on EVERY boot. A second global options block is
-    a file Caddy will not parse — so the guard has to hold, and the result has
-    to still validate."""
-    merged = _build_caddyfile(tmp_path)
+def test_no_base_still_gets_the_default_logger_filter(tmp_path):
+    original = (REPO / "Caddyfile").read_text()
+    merged = _build_caddyfile(tmp_path, base="")
+    text = merged.read_text()
+    assert text.startswith("{\n") and _global_blocks(text) == 1
+    assert "log default" in text and ASSERTION_HEADER in text.split("\n\n", 1)[0]
+    assert "on_demand_tls" not in text and "*.{$APPS_SUBDOMAIN_BASE}" not in text
+    assert text.endswith(original)
+
+    r = _validate(merged)
+    assert r.returncode == 0, f"caddy validate failed:\n{r.stdout}\n{r.stderr}"
+
+
+@pytest.mark.docker
+@_needs_caddy
+@pytest.mark.parametrize("base", [BASE, ""])
+def test_running_the_block_twice_is_idempotent(tmp_path, base):
+    merged = _build_caddyfile(tmp_path, base=base)
     first = merged.read_text()
 
-    script = f'set -eu\nAPP_DIR="{tmp_path}"\nAPPS_SUBDOMAIN_BASE="{BASE}"\n' + _extract_block()
-    subprocess.run(["sh", "-c", script], check=True, capture_output=True, text=True)
+    _run_block(tmp_path, base)
 
     assert merged.read_text() == first, "second run mutated the Caddyfile"
-    assert first.count("on_demand_tls") == 1
+    assert _global_blocks(first) == 1
     r = _validate(merged)
     assert r.returncode == 0, f"caddy validate failed after a second boot:\n{r.stdout}\n{r.stderr}"
 
 
-def test_no_base_configured_leaves_the_caddyfile_alone(tmp_path):
-    """Path-prefix deployments must render a byte-identical Caddyfile — an
-    empty base would produce the site address `*.` and take the primary site
-    down at config parse."""
-    shutil.copy(REPO / "Caddyfile", tmp_path / "Caddyfile")
-    shutil.copy(REPO / "deploy/caddy/Caddyfile.apps-subdomain", tmp_path / "Caddyfile.apps-subdomain")
-    before = (tmp_path / "Caddyfile").read_text()
+@pytest.mark.docker
+@_needs_caddy
+def test_a_caddyfile_wired_by_an_older_script_is_left_untouched(tmp_path):
+    merged = _build_caddyfile(tmp_path, base="", prefix=OLD_STYLE_GLOBAL)
+    assert merged.read_text().startswith(OLD_STYLE_GLOBAL)
+    before = merged.read_text()
 
-    script = f'set -eu\nAPP_DIR="{tmp_path}"\nAPPS_SUBDOMAIN_BASE=""\n' + _extract_block()
+    _run_block(tmp_path, BASE)
+
+    assert merged.read_text() == before
+    assert _global_blocks(before) == 1 and "log default" not in before
+
+
+def test_missing_fragment_warns_and_keeps_the_logger_block(tmp_path):
+    (tmp_path / "Caddyfile").write_text((REPO / "Caddyfile").read_text())
+    script = f'set -eu\nAPP_DIR="{tmp_path}"\nAPPS_SUBDOMAIN_BASE="{BASE}"\n' + _extract_block()
     subprocess.run(["sh", "-c", script], check=True, capture_output=True, text=True)
+    text = (tmp_path / "Caddyfile").read_text()
+    assert "log default" in text and "on_demand_tls" not in text and "*.{$APPS_SUBDOMAIN_BASE}" not in text
 
-    assert (tmp_path / "Caddyfile").read_text() == before
+
+def test_no_base_configured_adds_only_the_logger_block(tmp_path):
+    shutil.copy(REPO / "deploy/caddy/Caddyfile.apps-subdomain", tmp_path / "Caddyfile.apps-subdomain")
+    original = (REPO / "Caddyfile").read_text()
+    (tmp_path / "Caddyfile").write_text(original)
+
+    text = _run_block(tmp_path, "").read_text()
+
+    assert text.endswith(original)
+    assert "on_demand_tls" not in text and "*." not in text.replace(original, "")

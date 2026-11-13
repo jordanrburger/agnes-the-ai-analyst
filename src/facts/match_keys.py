@@ -119,6 +119,14 @@ def _values(attrs: Mapping[str, Any], names: Iterable[str]) -> list[Any]:
     return out
 
 
+def identifier_value(attr: str, words: Sequence[str]) -> str:
+    return f"{attr}={'-'.join(words)}"
+
+
+def identifier_values(attrs: Mapping[str, Any], attr: str) -> frozenset[str]:
+    return frozenset("-".join(w) for w in (tokens(v) for v in _values(attrs, [attr])) if w)
+
+
 def match_keys(
     natural_key: str, type_: str, attrs: Mapping[str, Any] | None, identity: TypeIdentity | None
 ) -> list[MatchKey]:
@@ -141,14 +149,16 @@ def match_keys(
     add(_name_key(words, type_, RULE_TYPE_WORD if core != plain else RULE_STRICT))
 
     if identity.identifiers:
-        add(MatchKey(IDENT, "-".join(words), RULE_IDENTIFIER))
-        for value in _values(attrs, identity.identifiers):
-            value_words = tokens(value)
-            if not value_words:
-                continue
-            add(MatchKey(IDENT, "-".join(value_words), RULE_IDENTIFIER))
-            if len(words) > len(value_words) and words[-len(value_words) :] == value_words:
-                add(_name_key(words[: -len(value_words)], type_, RULE_IDENTIFIER_SUFFIX))
+        only = next(iter(identity.identifiers)) if len(identity.identifiers) == 1 else ""
+        add(MatchKey(IDENT, identifier_value(only, words), RULE_IDENTIFIER))
+        for attr in sorted(identity.identifiers):
+            for value in _values(attrs, [attr]):
+                value_words = tokens(value)
+                if not value_words:
+                    continue
+                add(MatchKey(IDENT, identifier_value(attr, value_words), RULE_IDENTIFIER))
+                if len(words) > len(value_words) and words[-len(value_words) :] == value_words:
+                    add(_name_key(words[: -len(value_words)], type_, RULE_IDENTIFIER_SUFFIX))
 
     for value in _values(attrs, identity.aliases):
         add(_name_key(tokens(value), type_, RULE_ALIAS))

@@ -1686,6 +1686,21 @@ class ArtifactAccessEnd(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class ArtifactRecentOpen(Base):
+    __tablename__ = "artifact_recent_opens"
+    __table_args__ = (
+        CheckConstraint("char_length(title_seen) <= 300", name="ck_artifact_recent_opens_title_len"),
+        Index("ix_artifact_recent_opens_user_time", "user_id", "last_opened_at", "artifact_id"),
+        Index("ix_artifact_recent_opens_time", "last_opened_at"),
+        Index("ix_artifact_recent_opens_artifact", "artifact_id"),
+    )
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    last_opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    title_seen: Mapped[str] = mapped_column(Text, nullable=False)
+    opened_share_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 for _table, _statements in (
     (Artifact.__table__, db_home_page_ddl.ARTIFACTS_STATEMENTS),
     (ArtifactPage.__table__, db_home_page_ddl.PAGES_STATEMENTS),

@@ -16,6 +16,7 @@ from src.models.agent_credentials import AgentCredential
 from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
 from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
@@ -135,6 +136,7 @@ from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
+from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
     NodeCollectionMembership,
@@ -144,6 +146,7 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
 from src.models.graph_merge import GraphKeepApart, GraphMergeLog, GraphMergeRetainedClaim, NodeMatchKey, NodeMatchKeySource
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import OrgSource, UserOrgAttributes
 from src.models.source_access import (
@@ -243,6 +246,7 @@ from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
 from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
+from src.models.semantic_dataset_links import SemanticDatasetLink
 from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccurrence, SemanticFeedbackVote
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
@@ -400,6 +404,10 @@ __all__ = [
     "AgentHandoffPermission",
     "AgentThreadWatch",
     "AgentExecutionProfile",
+    "Computer",
+    "ComputerAssignment",
+    "ComputerLogin",
+    "ComputerRecording",
     "AgentContact",
     "AgentAvatar",
     "AgentPause",
@@ -520,6 +528,7 @@ __all__ = [
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
+    "ExtractionCoverage",
     "ExtractionRun",
     "Node",
     "NodeAlias",
@@ -621,6 +630,7 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticAnnotation",
+    "SemanticDatasetLink",
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",
@@ -715,6 +725,7 @@ __all__ = [
     "VoiceDtmfFailure",
     "VoiceOutboundCall",
     "TeamsIdentity",
+    "GoogleChatBinding",
     "TeamsBindingCode",
     "TeamsThread",
 ]
