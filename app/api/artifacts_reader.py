@@ -4417,8 +4417,12 @@ def _reader_comment_image(ctx: ReaderContext, thread_id: str, sha256: str) -> di
     return row
 
 
-@router.get("/p/{share_id}/comments/{thread_id}/images/{sha256}", dependencies=[Depends(_require_host_scope)])
-def comment_image(request: Request, thread_id: str, sha256: str, ctx: ReaderContext = _READ) -> Response:
+@router.api_route(
+    "/p/{share_id}/comments/{thread_id}/images/{sha256}",
+    methods=["GET", "HEAD"],
+    dependencies=[Depends(_require_host_scope)],
+)
+async def comment_image(request: Request, thread_id: str, sha256: str, ctx: ReaderContext = _READ) -> Response:
     """An image attached to a comment thread, for a reader who can see that
     thread on this host's own pages; every refusal is the same empty 404."""
     from app.artifacts import asset_delivery, comment_image_upload
@@ -4426,8 +4430,8 @@ def comment_image(request: Request, thread_id: str, sha256: str, ctx: ReaderCont
     site = (request.headers.get("sec-fetch-site") or "").strip().lower()
     if site not in ("", "same-origin", "none"):
         return asset_delivery.not_found()
-    row = _reader_comment_image(ctx, thread_id, sha256)
-    return comment_image_upload.respond(request, row, _service().store)
+    row = await asyncio.to_thread(_reader_comment_image, ctx, thread_id, sha256)
+    return await comment_image_upload.respond(request, row)
 
 
 @router.post("/p/{share_id}/comments/{thread_id}/replies", dependencies=[Depends(_require_host_scope)])

@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
 from starlette.requests import ClientDisconnect
 
 from src.artifacts import assets as asset_service
@@ -119,39 +119,12 @@ def body(row: dict) -> dict[str, Any]:
     }
 
 
-def respond(request: Request, row: dict | None, store: Any) -> Response:
+async def respond(request: Request, row: dict | None) -> Response:
     from app.artifacts import asset_delivery
-    from app.artifacts.headers import apply_asset_headers
 
-    if row is None or int(row["size"]) <= 0:
+    if row is None:
         return asset_delivery.not_found()
-    sha256 = str(row["sha256"])
-    size = int(row["size"])
-    headers = asset_delivery.base_headers(row, sha256)
-    kind, start, end = asset_delivery.choose_range(
-        request.headers.get("range"), request.headers.get("if-range"), size, sha256
-    )
-    if kind == "unsatisfiable":
-        refused = Response(status_code=416, headers={**headers, "content-range": f"bytes */{size}"})
-        refused.headers["content-length"] = "0"
-        apply_asset_headers(refused)
-        return refused
-    try:
-        chunks = iter(store.iter_range(row["object_key"], start, end))
-        first = next(chunks, None)
-    except KeyError:
-        return asset_delivery.not_found()
-    if first is None:
-        return asset_delivery.not_found()
-
-    def stream() -> Iterator[bytes]:
-        yield first
-        yield from chunks
-
-    headers["content-length"] = str(end - start + 1)
-    headers["content-disposition"] = "inline"
-    if kind == "partial":
-        headers["content-range"] = f"bytes {start}-{end}/{size}"
-    response = StreamingResponse(stream(), status_code=206 if kind == "partial" else 200, headers=headers)
-    apply_asset_headers(response)
+    response = await asset_delivery.respond(request, row, str(row["sha256"]))
+    if response.status_code in (200, 206):
+        response.headers["content-disposition"] = "inline"
     return response

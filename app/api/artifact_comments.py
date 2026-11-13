@@ -392,7 +392,7 @@ def _comment_image_row(svc: Any, user: Any, level: str, pub: dict, thread_id: st
         404: {"description": "No such image in this thread, or the caller cannot see the thread."},
     },
 )
-def comment_image(
+async def comment_image(
     request: Request,
     thread_id: str,
     sha256: str = Path(pattern=r"^[0-9a-f]{64}$"),
@@ -407,8 +407,8 @@ def comment_image(
     from app.artifacts import comment_image_upload
 
     user, pub, level = ctx
-    row = _comment_image_row(svc, user, level, pub, thread_id, sha256)
-    return comment_image_upload.respond(request, row, svc.store)
+    row = await asyncio.to_thread(_comment_image_row, svc, user, level, pub, thread_id, sha256)
+    return await comment_image_upload.respond(request, row)
 
 
 @router.delete("/{artifact_id}/comments/{thread_id}", status_code=204)
