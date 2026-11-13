@@ -709,6 +709,14 @@ class StoredReader:
             {"collections": list(collections)},
         )
 
+    def documents_by_id(self, file_ids: Sequence[str]) -> list[dict[str, Any]]:
+        return self.rows(
+            "SELECT cf.id AS file_id, cf.corpus_id AS collection_id, cfs.source_doc_id AS doc_id "
+            "FROM corpus_files cf LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+            "WHERE cf.id = ANY(:ids)",
+            {"ids": list(file_ids)},
+        )
+
     def batch(self, documents: Sequence[Mapping[str, Any]]) -> list[StoredDocument]:
         ids = [str(d["file_id"]) for d in documents]
         claims = self.rows(
@@ -1186,14 +1194,7 @@ def flags_show(args: argparse.Namespace) -> int:
     wanted = [flag.split(":") for flag in args.ids.split(",") if flag]
     if args.ontology:
         print(render_ontology(setup.models))
-    rows = {
-        str(r["file_id"]): r
-        for r in reader.rows(
-            "SELECT cf.id AS file_id, cf.corpus_id AS collection_id, cfs.source_doc_id AS doc_id FROM corpus_files cf "
-            "LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id WHERE cf.id = ANY(:ids)",
-            {"ids": sorted({w[0] for w in wanted})},
-        )
-    }
+    rows = {str(r["file_id"]): r for r in reader.documents_by_id(sorted({w[0] for w in wanted}))}
     stored_of = {s.file_id: s for s in reader.batch([rows[w[0]] for w in wanted if w[0] in rows])}
     for file_id, start, end, kind in wanted:
         stored = stored_of.get(file_id)
