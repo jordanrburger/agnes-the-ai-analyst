@@ -148,3 +148,13 @@
   between reading and editing. Comments show in the editor on every Page, each one labelled with its Page.
   The Share dialog can now set when access ends for an artifact: per person, per group, for Everyone
   signed in and for the public link, the same end dates the artifact's old sharing editor offered.
+  Share is shorter. Groups and people are added the same way, and who can open the link is one "General
+  access" choice (Only people with access, Everyone, Public link) with a one-line description of the choice.
+  Password and end date show only under the choice they belong to, and a saved public link offers Copy link.
+  Comment rules are no longer in Share: they live in Settings, and Share links there with "Comment settings".
+  The classic artifact page shows them on the page. The web editor's bar has Share, and its title menu has
+  Share… and Settings…, so access, lifecycle and comment rules can change while editing; the editor's Page
+  settings is now called Page style. Settings has fewer, clearer sections: General (Name with Rename…, then
+  Lifecycle), Access (who can open it, the link and password, comments, who opens it), Details, Space and
+  pages, Versions, Reader view, Live data, Notifications and Ownership (transfer and trash). In the title menu,
+  "Link and password" is a plain "Rotate link…" when there is no password to manage.

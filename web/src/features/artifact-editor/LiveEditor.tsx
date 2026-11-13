@@ -3,7 +3,10 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useNavigate, useRouteContext } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { VIEWER_KEYS, viewerApi } from '../artifact-viewer/api'
+import { ShareButton } from '../artifact-viewer/bar'
+import type { ArtifactPanel } from './ArtifactPanels'
 import type { ApiClient } from '../../api/client'
 import { Note, StateView, useNarrow } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
@@ -124,6 +127,10 @@ function spaceFromUrl(): SpaceSearch {
   const path = params.get('space_path') ?? undefined
   return space ? { space, ...(path ? { space_path: path } : {}) } : {}
 }
+
+const ArtifactPanels = lazy(() =>
+  import('./ArtifactPanels').then((m) => ({ default: m.ArtifactPanels })),
+)
 
 function viewerHref(artifactId: string, search: SpaceSearch): string {
   const params = new URLSearchParams()
@@ -667,6 +674,14 @@ export function LiveEditor({
     (pagesQuery.data ? liveSubpages(pagesQuery.data.rows).length > 0 : false)
   const spaceSearch = spaceFromUrl()
   const place = useEditorPlace(artifactId, spaceSearch)
+  const [artifactPanel, setArtifactPanel] = useState<ArtifactPanel>(null)
+  const [renameSignal, setRenameSignal] = useState(0)
+  const artifactView = useQuery({
+    queryKey: VIEWER_KEYS.artifact(artifactId ?? ''),
+    queryFn: () => viewerApi(client, artifactId ?? '').artifact(),
+    enabled: artifactId !== null,
+  })
+  const canShare = ['manage', 'owner', 'admin'].includes(artifactView.data?.viewer?.level ?? '')
   const contentsAvailable =
     artifactId !== null && errorCode(pagesQuery.error) !== PAGES_OFF && !place.failed
   const [contentsChoice, setContentsChoice] = useState<boolean | null>(() =>
@@ -1574,7 +1589,39 @@ export function LiveEditor({
         }
         pageSettings={slotContext && !phoneBar ? <PageButton context={slotContext} /> : undefined}
         onPageSettings={slotContext ? () => setPageOpen(true) : undefined}
+        share={
+          artifactView.data && canShare ? (
+            <ShareButton
+              artifact={artifactView.data}
+              publicLinks={bootstrap.artifacts?.public_links !== false}
+              instanceName={bootstrap.instance.name}
+              onClick={() => setArtifactPanel({ kind: 'share' })}
+            />
+          ) : undefined
+        }
+        renameSignal={renameSignal}
+        onShare={artifactId && canShare ? () => setArtifactPanel({ kind: 'share' }) : undefined}
+        onSettings={
+          artifactId ? () => setArtifactPanel({ kind: 'settings', target: 'pd-sheet' }) : undefined
+        }
       />
+      {artifactId && artifactPanel && (
+        <Suspense fallback={null}>
+          <ArtifactPanels
+            client={client}
+            artifactId={artifactId}
+            title={title}
+            me={userId}
+            canManage={canShare}
+            onRename={() => {
+              setArtifactPanel(null)
+              setRenameSignal((n) => n + 1)
+            }}
+            open={artifactPanel}
+            onOpen={setArtifactPanel}
+          />
+        </Suspense>
+      )}
       {slotContext && phoneBar && (
         <PageButton context={slotContext} anchored open={pageOpen} onOpenChange={setPageOpen} />
       )}
