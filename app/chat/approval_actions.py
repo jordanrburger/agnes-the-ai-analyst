@@ -568,6 +568,7 @@ _READER_MENU = {
     "present": "Present",
     "versions": "Versions",
     "markdown": "Markdown export",
+    "xlsx": "xlsx download",
     "chat": "Chat",
     "copy_for_ai": "Copy for AI",
     "about": "About",
@@ -1780,6 +1781,51 @@ def _section_replace(ctx: _Ctx) -> None:
     ctx.note("Everything outside the section is kept as it is. A section that changed since it was read is refused.")
 
 
+def _sheet_create(ctx: _Ctx) -> None:
+    title = _str(ctx.get("title"))
+    ctx.strong("create a Sheet")
+    if title:
+        ctx.text(" ")
+        ctx.quoted(title)
+    ctx.fact("Starts from", "an uploaded xlsx workbook" if ctx.get("xlsx_base64") else "an empty workbook")
+    ctx.note("The new Sheet is private: only its creator can open it until it is shared.")
+
+
+def _sheet_write(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("write cells in the Sheet")
+    ctx.text(" ")
+    ctx.target()
+    cells = ctx.get("cells")
+    if isinstance(cells, list) and cells:
+        ctx.fact("Cells", str(len(cells)))
+        for position, item in enumerate(cells[:5], start=1):
+            if isinstance(item, dict):
+                sheet = item.get("sheet")
+                where = f"{sheet}!" if isinstance(sheet, str) and sheet else ""
+                ctx.fact(f"Cell {position}", _raw(f"{where}{item.get('cell')} = {item.get('input')}"))
+    else:
+        ctx.refuse("supply the cells to write")
+    base = _int(ctx.get("base_revision"))
+    ctx.fact("Based on revision", str(base) if base is not None else "the current one")
+    generation = _int(ctx.get("generation"))
+    ctx.fact("Draft generation", str(generation) if generation is not None else None)
+    ctx.fact("Retry key", _str(ctx.get("idempotency_key")))
+    ctx.note("Every editor of the Sheet sees the change at once; readers only after it is published.")
+
+
+def _sheet_publish(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("publish a new version of the Sheet")
+    ctx.text(" ")
+    ctx.target()
+    revision = _int(ctx.get("revision"))
+    ctx.fact("Draft revision", str(revision) if revision is not None else "the current one")
+    generation = _int(ctx.get("generation"))
+    ctx.fact("Draft generation", str(generation) if generation is not None else None)
+    ctx.note("Everyone who can open the Sheet sees the new version, unless another version is pinned.")
+
+
 def _convert_media(ctx: _Ctx) -> None:
     _page_target(ctx, "move the inline media of a page into stored assets")
     ctx.get("idempotency_key")
@@ -1914,6 +1960,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
+    "artifact_sheet_create": ("Create a Sheet", _sheet_create),
+    "artifact_sheet_write": ("Write cells in a Sheet", _sheet_write),
+    "artifact_sheet_publish": ("Publish a Sheet version", _sheet_publish),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
     "artifact_page_move": ("Move a page in the tree", _page_move),

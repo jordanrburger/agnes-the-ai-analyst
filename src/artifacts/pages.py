@@ -13,6 +13,7 @@ from src.artifacts.embeds import built_embed_flags
 from src.artifacts.errors import (
     ArtifactError,
     InvalidContent,
+    KindMismatch,
     NotFound,
     QuotaExceeded,
     RetentionFull,
@@ -100,6 +101,8 @@ class ArtifactPagesService:
             raise ArtifactError("artifact_trashed", 409, "Restore the artifact before editing its pages")
         if write:
             self.artifacts._refuse_if_finalized(artifact)
+        if write and artifact.get("content_kind") == "sheet":
+            raise KindMismatch("a Sheet has no pages or sections to edit", hint="edit the Sheet in the Sheet editor")
         return artifact
 
     def _require_edit(self, actor: Any, parent: dict) -> None:

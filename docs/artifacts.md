@@ -4403,7 +4403,7 @@ calls no API and never names the reader. Top to bottom:
 |---|---|---|
 | Status | "Version {n} · Draft/Final", "Available until {date}", "Reads, time and scroll depth are recorded", "Viewing as another person · read-only", live-data freshness with **Refresh data** — each only when it applies | no |
 | Primary | **Copy link** (`copy_link`), **Comment** (`comment`, only for a reader who may comment now) | yes |
-| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`) | yes |
+| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`), **Download xlsx** (`xlsx`, only when the version being read is a Sheet) | yes |
 | AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
 | Footer | **Manage document** (someone who may manage, never in view-as), **About artifacts** (`about`) | only `about` |
 
@@ -4535,6 +4535,23 @@ logs carry no positions.
 `max_sockets_per_room` (300), `max_sockets_per_process` (3000) and
 `max_unauthenticated_sockets` (200, sockets still waiting for their ticket;
 above it a new socket is refused with `1013` before it is accepted).
+## Sheets on the reader host
+
+A published Sheet reads like any other artifact: `/p/{share_id}` serves the
+read-only table rendered when the version was published, with the reader
+menu, comments and versions as usual. Only published versions are ever
+served; a Sheet draft never reaches the reader host. **Download xlsx** in the
+menu, or `GET /p/{share_id}/sheet.xlsx[?v=N]`, hands over the `workbook.xlsx`
+of exactly the version the reader is looking at: the head, which follows a
+pin, or the live version `?v=` names. It answers whoever may read the
+artifact and keeps working with the `artifact_sheets` switch off.
+
+The file carries more than the page shows. Hidden sheet tabs, rows and
+columns are rendered on the page too, so nothing in the workbook is hidden
+from a reader. Formulas, defined names, hyperlink targets and number formats
+travel in the file as the author wrote them. A Sheet has no retained source:
+`/source` answers `404 no_source`; `/export/markdown` converts the rendered
+table.
 
 ## Guests (sign-in foundation)
 
@@ -5158,6 +5175,67 @@ text beside it, and Accept replaces the range as one undoable step.
   `artifact.working_copy.assist` with `{turn_id, action, outcome, model, comment}`
   (`comment` is a boolean), never the text.
 
+## Sheets
+
+Behind the `artifact_sheets` switch (#7233), an artifact can be a **Sheet**: a
+spreadsheet with formulas instead of a document. The kind is fixed when the
+artifact is created (`content_kind = sheet`) and never changes; HTML and
+Markdown writes to a Sheet, and Sheet writes to a document, answer
+`409 kind_mismatch`. A published Sheet version is a server-rendered, read-only
+`index.html` plus the `workbook.xlsx` it was rendered from; readers never see
+anything else.
+
+**One shared draft.** A Sheet has exactly one Sheet draft, shared by everyone
+who may edit the artifact: its owner, Editors and admins, and agents that
+published it or hold a content grant (the same authority as any other content
+edit, `ArtifactContentAccess.may_edit`). Every editor sees everything any other
+editor saved, and any of them may publish it, so the draft is a disclosure
+boundary: do not type into a shared Sheet what its other editors should not
+see. Readers only ever see published versions. Draft routes answer
+`Cache-Control: no-store`.
+
+**Writing.** A write (`POST /api/artifacts/{id}/sheet/apply`) carries the
+`base_revision` and `generation` it was made against and a client-chosen
+`mutation_id`. It is accepted only against the exact current revision and
+generation; anything else is `409 stale_revision` with the current `revision`
+and `generation`, nothing is stored, and the change is never replayed by the
+server. The web editor then reloads the draft and tells the person their last
+unsaved edit was dropped. A retry with the same `mutation_id` returns the
+stored receipt (`replayed: true`) without applying anything twice. Editor diffs
+are accepted only from the same engine version as the draft
+(`409 engine_version_mismatch` otherwise). Every write commits in one short
+transaction that locks the artifact row first, re-checks that the artifact is
+a Sheet, not in the bin, not final, that the switch is on and that the caller
+may still edit it, and only then compares and sets the draft row and appends to
+the change log. The engine work happens before that transaction, outside any
+lock.
+
+**Publish, reset, rebase.** Publishing (`POST .../sheet/publish`) renders the
+draft at exactly the named revision and generation and publishes it as a
+version on top of the draft's `base_version`, the latest live version the
+draft derives from (never a pinned one). A retry returns the same version;
+`409 publish_in_progress` while that publish is still being stored;
+`409 base_not_head` with `latest_version` when another version was published
+meanwhile (rebase, then publish). `reader_visible` is false when readers are
+pinned to an older version. Reset (`POST .../sheet/reset`, people with manage
+access only) replaces the draft with a live version's workbook; rebase
+(`POST .../sheet/rebase`) keeps the workbook and moves `base_version` to the
+latest live version; an import (`POST .../sheet/import`) replaces the workbook
+with an uploaded xlsx. All three start a new `generation`, which clears the
+change log, makes open editors reload and refuses a publish of the old
+generation that is still in flight.
+
+**Storage.** A draft stores two copies of the workbook (the xlsx and the
+engine's own form, each up to `max_sheet_workbook_bytes`) plus a change log of
+at most 500 changes and 8 MiB. Purging the artifact removes the draft and its
+log with it; the published `workbook.xlsx` files follow the version lifecycle.
+Limits are listed under [Limits and usage](#limits-and-usage).
+
+**Known gaps.** The browser computes a formula before the server can refuse an
+expensive one, so a hostile local formula can still hang that tab. An xlsx
+written by the engine may not open in every Excel version, and there is no
+Czech formula locale yet.
+
 ## Design systems
 
 A versioned bundle of design tokens, role aliases, guidance text and
@@ -5519,6 +5597,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
+| Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
@@ -7352,6 +7431,18 @@ agnes design-system delete <ref> [--version N]
 agnes design-system import-examples                        # admin: the shipped starters
 agnes content-system import-examples                       # admin: publish the worked examples as artifacts
 
+agnes artifact sheet create "Budget 2027" [--file budget.xlsx]   # a private Sheet (switch artifact_sheets)
+agnes artifact sheet show <id> [--json]                    # draft revision, generation, tabs, published state
+agnes artifact sheet read <id> --range B2:D7 [--sheet NAME|N] [--formulas] [--json]
+agnes artifact sheet write <id> --cell B7='=SUM(B2:B6)' [--cell C7=12] [--sheet NAME|N] [--base-revision N --generation N] [--idempotency-key K]
+agnes artifact sheet write <id> --from-json cells.json      # or - for stdin: [{"sheet", "cell", "input"}]
+agnes artifact sheet changes <id> --since N [--json]
+agnes artifact sheet import <id> workbook.xlsx              # replace the draft (prints the import report)
+agnes artifact sheet export <id> [-o draft.xlsx]            # the draft's current revision as xlsx
+agnes artifact sheet publish <id> [--revision N --generation N]   # a new version; retry with the pair it printed
+agnes artifact sheet rebase <id>                           # after publish refuses with base_not_head
+agnes artifact sheet reset <id> --to-version N [--yes]     # owners and managers: drop unpublished edits
+
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>
 agnes admin artifacts deactivated-owners [--json]
@@ -8412,6 +8503,15 @@ the table below except the form response cap, are set in
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |
+| cells of one Sheet workbook, counted cell by cell across its tabs (`max_sheet_cells`, 1 to 1000000, editable live) | 100000 |
+| tabs of one Sheet workbook (`max_sheet_tabs`, 1 to 255, editable live) | 50 |
+| xlsx file uploaded to a Sheet (`max_sheet_import_bytes`, editable live) | 10 MiB |
+| total unpacked size of an uploaded xlsx, checked before it is opened (`max_sheet_unpacked_bytes`, editable live) | 50 MiB |
+| saved form and xlsx file of one Sheet workbook, after the change (`max_sheet_workbook_bytes`, editable live) | 8 MiB |
+| one Sheet change sent by the editor or produced by a write (`max_sheet_diff_bytes`, 1024 to 4194304, editable live; a write's own change may exceed it by 16 bytes per cell plus 1 KiB) | 256 KiB |
+| one Sheet calculation, wall clock and CPU (`sheet_calc_seconds`, 1 to 120, editable live) | 5 s |
+| memory of one Sheet calculation (`sheet_calc_memory_mb`, 128 to 8192, editable live) | 512 MiB |
+| Sheet calculations at once per process (`sheet_calc_concurrency`, 1 to 16, editable live; twice as many more wait, the rest get `503 sheet_engine_busy`) | 2 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is parsed |
 | versions per artifact per actor per day (`max_versions_per_day`, 1 to 100000, editable live) | 200 |
 | comments + replies per artifact per actor per hour | 100 |
@@ -8425,6 +8525,29 @@ the table below except the form response cap, are set in
 | diff size per side | 2 MiB |
 | one form response (`form_response_max_bytes`) | 32768 bytes |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |
+
+**Sheet calculations.** The spreadsheet engine never runs inside the Agnes
+process: every Sheet operation starts its own child process, which on Linux
+is held to `sheet_calc_memory_mb` of address space, `sheet_calc_seconds` of
+CPU, no core file and capped output files, and is killed at once when it runs
+past `sheet_calc_seconds` of wall clock. If Linux refuses one of these limits
+the operation is refused with `503 sheet_engine_unavailable` instead of
+running unbounded; on macOS and other development systems the limits are
+skipped and the server logs that once. Each server process runs up to
+`sheet_calc_concurrency` calculations at once, so budget
+`processes × sheet_calc_concurrency × sheet_calc_memory_mb` next to the
+server's own memory: the defaults are 2 × 512 MiB per process against the
+4 GiB container of the reference deployment. A workbook that runs out of
+time or memory is refused with `422 sheet_too_expensive`, and so is a child
+the operating system ends (a segfault, an abort); an engine fault the engine
+itself catches (a Rust panic) is refused with `422 sheet_engine_rejected`. An
+uploaded xlsx that lists more than 2000 parts, or whose list of parts is over
+4 MiB, is refused before it is opened. During a rolling upgrade, a server
+whose engine is older than the one that last saved a Sheet refuses changes to
+it with `503 sheet_engine_behind` and still serves its reads; a newer server
+moves the draft to its engine on the next write, which starts a new
+generation. The published xlsx file carries an empty author, and published
+cells keep their `http`/`https` hyperlinks.
 
 Live-data limits (also `artifacts.limits.*`) are in
 [Live data](#live-data) above.
@@ -8441,6 +8564,11 @@ live in `/admin/server-config` and read on every request:
 An unrecognised value reads as `redirect`. The read is recorded once, only
 after the object was fetched, in both modes. See
 [ADR 0007](adr/0007-artifacts-raw-download-mode.md).
+
+`GET /p/{share_id}/sheet.xlsx` (optional `?v=N`) follows the same setting for
+a Sheet's workbook: the same access, password and version rules as `/raw`,
+the attachment named `{title}-v{n}.xlsx`, and `404 no_workbook` for a version
+that is not a Sheet. See [Sheets on the reader host](#sheets-on-the-reader-host).
 
 There are **no byte quotas** — deliberately: storage growth is made visible
 instead of capped. `GET /api/admin/artifacts/usage` (and `agnes admin

@@ -68,6 +68,7 @@ from src.artifacts.builder import (
     BuildError,
     BuiltDocument,
     build_from_html,
+    build_from_sheet,
     design_header_of,
     page_settings_of,
     slides_mode,
@@ -89,7 +90,10 @@ from src.artifacts.errors import (
     InsufficientLevel,
     InvalidContent,
     InvalidState,
+    KindMismatch,
+    NoSource,
     NotFound,
+    NoWorkbook,
     PasswordRequiresPublicLink,
     QueriesUnavailable,
     QuotaExceeded,
@@ -97,6 +101,7 @@ from src.artifacts.errors import (
     StorageFailed,
     TooLarge,
     UnknownAsset,
+    UnsupportedKind,
     WritingStyleInvalid,
     WritingStyleUnavailable,
 )
@@ -134,6 +139,7 @@ from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.audit_helpers import log_safe
 from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
+    ARTIFACT_CONTENT_KINDS,
     ARTIFACT_VISIBILITIES,
     COMMENT_STATUSES,
     HEAD_MODES,
@@ -624,6 +630,9 @@ class ArtifactsService:
         """
         kind = cls._content_kind(content)
         try:
+            if kind == "sheet":
+                sheet = content["sheet"]
+                return build_from_sheet(sheet["html"], sheet["workbook"], title), None, None
             if kind == "html":
                 document = build_from_html(content["html"], title)
                 source = content.get("markdown_source")
@@ -727,6 +736,15 @@ class ArtifactsService:
         the dry run share: exactly one of the two, a non-empty string."""
         if not isinstance(content, dict):
             raise InvalidContent("content must be an object with either 'html' or 'markdown'")
+        if "sheet" in content:
+            sheet = content["sheet"]
+            if len(content) != 1 or not isinstance(sheet, dict) or set(sheet) != {"workbook", "html"}:
+                raise InvalidContent("a Sheet version carries exactly its workbook and its rendered html")
+            if not isinstance(sheet["workbook"], bytes) or not sheet["workbook"]:
+                raise InvalidContent("the workbook of a Sheet version must be non-empty bytes")
+            if not isinstance(sheet["html"], str) or not sheet["html"].strip():
+                raise InvalidContent("the html of a Sheet version must be a non-empty string")
+            return "sheet"
         has_html, has_markdown = "html" in content, "markdown" in content
         if has_html == has_markdown:
             raise InvalidContent("send exactly one of html or markdown")
@@ -873,11 +891,39 @@ class ArtifactsService:
         return html_bytes
 
     def _upload_version_blobs(
-        self, *, html_key: str, html_bytes: bytes, source_key: str | None, source_bytes: bytes | None
+        self,
+        *,
+        html_key: str,
+        html_bytes: bytes,
+        source_key: str | None,
+        source_bytes: bytes | None,
+        workbook_key: str | None = None,
+        workbook: bytes | None = None,
     ) -> None:
         self.store.put_bytes(html_key, html_bytes, _md5(html_bytes))
         if source_key and source_bytes is not None:
             self.store.put_bytes(source_key, source_bytes, _md5(source_bytes))
+        if workbook_key and workbook is not None:
+            self.store.put_bytes(workbook_key, workbook, _md5(workbook))
+
+    def _require_content_kind(self, artifact_id: str, document: BuiltDocument, page_id: str | None) -> None:
+        with self.repo.engine.connect() as conn:
+            artifact = self.repo.get_in(conn, artifact_id, include_import=True)
+        if artifact is None:
+            return
+        sheet = artifact.get("content_kind") == "sheet"
+        if sheet and page_id is not None:
+            raise KindMismatch("a Sheet has no pages", hint="publish the Sheet itself from the Sheet editor")
+        if sheet and document.source_type != "sheet":
+            raise KindMismatch(
+                "this artifact is a Sheet; HTML or Markdown cannot be published to it",
+                hint="edit and publish the Sheet from the Sheet editor",
+            )
+        if not sheet and document.source_type == "sheet":
+            raise KindMismatch(
+                "this artifact is a document; a Sheet version cannot be published to it",
+                hint="create a new Sheet instead",
+            )
 
     def _write_version(
         self,
@@ -932,6 +978,7 @@ class ArtifactsService:
         on the row in transaction B. That is what makes a version's data
         contract immutable with its content — a reader can never reach a
         version whose queries are half-recorded."""
+        self._require_content_kind(artifact_id, built[0], page_id)
         if page_id is not None:
             from src.artifacts.pages import ArtifactPagesService
 
@@ -976,8 +1023,9 @@ class ArtifactsService:
             )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
+        workbook = document.workbook if document.source_type == "sheet" else None
         revision_links = prepare_links(source_bytes)
-        revision_assets = asset_refs.prepare(artifact_id, document.html)
+        revision_assets = asset_refs.prepare(artifact_id, "" if workbook is not None else document.html)
         revision_outline = prepare_outline(
             source_bytes,
             document.source_type,
@@ -1010,6 +1058,7 @@ class ArtifactsService:
             html_key = f"artifacts/{artifact_id}/v{number}/index.html"
             source_key = f"artifacts/{artifact_id}/v{number}/{source_name}" if source_name else None
             queries_key = f"artifacts/{artifact_id}/v{number}/queries.json" if queries else None
+            workbook_key = f"artifacts/{artifact_id}/v{number}/workbook.xlsx" if workbook is not None else None
             self.repo.reserve_version(
                 conn,
                 artifact_id,
@@ -1022,6 +1071,7 @@ class ArtifactsService:
                 source_type=document.source_type,
                 html_key=html_key,
                 source_key=source_key,
+                workbook_key=workbook_key,
                 design_system_ref=design_system_ref,
                 design_system_ref_state=design_system_ref_state,
                 content_system_ref=content_system[0],
@@ -1037,13 +1087,18 @@ class ArtifactsService:
 
         try:  # upload
             self._upload_version_blobs(
-                html_key=html_key, html_bytes=html_bytes, source_key=source_key, source_bytes=source_bytes
+                html_key=html_key,
+                html_bytes=html_bytes,
+                source_key=source_key,
+                source_bytes=source_bytes,
+                workbook_key=workbook_key,
+                workbook=workbook,
             )
             if queries_key and queries is not None:
                 queries_bytes = queries.to_json()
                 self.store.put_bytes(queries_key, queries_bytes, _md5(queries_bytes))
         except Exception as exc:
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, workbook_key=workbook_key)
             raise StorageFailed(
                 "could not store the document; nothing was published",
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
@@ -1053,7 +1108,7 @@ class ArtifactsService:
 
         with (
             self._aborting_on_unavailable_design_system(
-                artifact_id, number, html_key, source_key, queries_key, cover_key
+                artifact_id, number, html_key, source_key, queries_key, cover_key, workbook_key
             ),
             self.repo.engine.begin() as conn,
         ):
@@ -1081,6 +1136,7 @@ class ArtifactsService:
                     state=state,
                     html_bytes=len(html_bytes),
                     source_bytes=len(source_bytes or b""),
+                    workbook_bytes=len(workbook or b""),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
                     inherit_keywords=inherit_keywords,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
@@ -1405,6 +1461,7 @@ class ArtifactsService:
         source_key: str | None,
         queries_key: str | None,
         cover_key: str | None = None,
+        workbook_key: str | None = None,
     ) -> Iterator[None]:
         try:
             yield
@@ -1418,7 +1475,7 @@ class ArtifactsService:
             UnknownAsset,
             FetchNeedsViewerMode,
         ):
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key)
+            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key, workbook_key)
             raise
         except Exception:
             if cover_key:
@@ -1478,11 +1535,12 @@ class ArtifactsService:
         source_key: str | None,
         queries_key: str | None = None,
         cover_key: str | None = None,
+        workbook_key: str | None = None,
     ) -> None:
         """Best-effort undo of transaction A. Every failure here is LOGGED
         and swallowed: the caller is already raising, and the worker's
         reserved-expiry and reconcile jobs are the durable backstop."""
-        for key in (html_key, source_key, queries_key, cover_key):
+        for key in (html_key, source_key, queries_key, cover_key, workbook_key):
             if not key:
                 continue
             try:
@@ -1546,8 +1604,10 @@ class ArtifactsService:
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         properties: Any = None,
         data_settings: dict[str, Any] | None = None,
+        content_kind: str = "document",
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
+        _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
@@ -1573,6 +1633,11 @@ class ArtifactsService:
             refuse_when_off()
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title, design_repo, self.store, media=None)
+        if (content_kind == "sheet") != (built[0].source_type == "sheet"):
+            raise KindMismatch(
+                f"the content does not match the requested {content_kind} kind",
+                hint="create a Sheet with Sheet content, and a document with HTML or Markdown",
+            )
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         data_patch = self._create_data_patch(data_settings)
@@ -1625,6 +1690,7 @@ class ArtifactsService:
                 in_version_txn=in_version_txn,
                 properties=checked_properties,
                 data_patch=data_patch,
+                content_kind=content_kind,
             )
         except Exception:
             if cover_key is not None:
@@ -1679,6 +1745,7 @@ class ArtifactsService:
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         properties: dict[str, Any] | None = None,
         data_patch: dict[str, Any] | None = None,
+        content_kind: str = "document",
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1697,6 +1764,7 @@ class ArtifactsService:
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
             writing_style_ref=writing_style[0],
+            content_kind=content_kind,
         )
         if password is not None:
             self.repo.update_settings(artifact["id"], password_hash=self._password_hash(password))
@@ -3828,6 +3896,11 @@ class ArtifactsService:
         back, as ``text/html``.
         """
         version = self._require_version(artifact_id, number, servable=True)
+        if version["source_type"] == "sheet":
+            raise NoSource(
+                f"v{version['number']} is a Sheet version, which has no source",
+                hint="read the default representation, or download the workbook",
+            )
         if version.get("source_key"):
             data = self.store.get_bytes(version["source_key"])
             if data is not None:
@@ -3836,11 +3909,37 @@ class ArtifactsService:
             return "text/html; charset=utf-8", self.read_html_text(artifact_id, version["number"])
         return None
 
+    def latest_live_version_number(self, artifact_id: str) -> int | None:
+        with self.repo.engine.connect() as conn:
+            return self.repo.newest_version_number(conn, artifact_id, states=("live",))
+
+    def read_workbook(self, artifact_id: str, version_number: int | None = None) -> bytes:
+        number = version_number if version_number is not None else self.latest_live_version_number(artifact_id)
+        if number is None:
+            raise NotFound("this artifact has no live version")
+        version = self._require_version(artifact_id, number, servable=True)
+        if version["source_type"] != "sheet" or not version.get("workbook_key"):
+            raise NoWorkbook(f"v{version['number']} is not a Sheet version")
+        data = self.store.get_bytes(version["workbook_key"])
+        if data is None:
+            raise NotFound("the stored workbook is missing from the object store")
+        return data
+
+    def stream_workbook(self, artifact_id: str, version_number: int) -> Iterator[bytes]:
+        version = self._require_version(artifact_id, version_number, servable=True)
+        if version["source_type"] != "sheet" or not version.get("workbook_key"):
+            raise NoWorkbook(f"v{version['number']} is not a Sheet version")
+        return self.store.iter_bytes(version["workbook_key"], STREAM_CHUNK_BYTES)
+
     def presign_download(self, artifact_id: str, number: int | None = None, *, kind: str = "raw") -> str:
         """A short-lived attachment URL. Never used for inline HTML (spec §6)."""
-        if kind not in ("raw", "source"):
-            raise InvalidContent("kind must be raw or source")
+        if kind not in ("raw", "source", "workbook"):
+            raise InvalidContent("kind must be raw, source or workbook")
         version = self._require_version(artifact_id, number, servable=True)
+        if kind == "workbook":
+            if version["source_type"] != "sheet" or not version.get("workbook_key"):
+                raise NoWorkbook(f"v{version['number']} is not a Sheet version")
+            return self.store.presign_get(version["workbook_key"], PRESIGN_TTL_SECONDS)
         key = version["html_key"] if kind == "raw" else version.get("source_key")
         if not key:
             raise NotFound("this version has no retained source")
@@ -3921,7 +4020,10 @@ class ArtifactsService:
         hourly ZIP budget (all artifacts together), charged before any blob is read."""
         from src.artifacts import transfer_export
 
-        self._require(artifact_id)
+        if self._require(artifact_id).get("content_kind") == "sheet":
+            raise UnsupportedKind(
+                "a Sheet cannot be exported as an artifact archive", hint="download the workbook instead"
+            )
         self.charge_transfer(client_key)
         return transfer_export.build_export(
             repo=self.repo,
@@ -4560,6 +4662,7 @@ class ArtifactsService:
                     row.get("queries_key"),
                     row.get("cover_key"),
                     row.get("imported_queries_key"),
+                    row.get("workbook_key"),
                 )
                 if k
             ]

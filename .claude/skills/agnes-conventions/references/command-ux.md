@@ -40,6 +40,7 @@ work — that is worse than not having the flag.
 |---|---|
 | `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
 | `agnes artifact transfer list` | Ownership offers are per-person server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes artifact sheet show\|read\|changes\|export` | A Sheet draft and its change log live only on the server and are never pulled locally; text output ends with `source: server`. |
 | `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
 | `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |

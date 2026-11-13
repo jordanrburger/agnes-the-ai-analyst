@@ -4394,6 +4394,41 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.sheet.create": AuditEvent(
+        "artifact.sheet.create",
+        "mutation",
+        "A Sheet was created, empty or from an uploaded xlsx file, with its first version and its shared draft.",
+    ),
+    "artifact.sheet.write": AuditEvent(
+        "artifact.sheet.write",
+        "mutation",
+        "Cells or an editor change were written to a Sheet draft (or a retry returned the stored receipt).",
+    ),
+    "artifact.sheet.import": AuditEvent(
+        "artifact.sheet.import",
+        "mutation",
+        "A Sheet draft's workbook was replaced by an uploaded xlsx file.",
+    ),
+    "artifact.sheet.publish": AuditEvent(
+        "artifact.sheet.publish",
+        "mutation",
+        "A Sheet draft revision was published as a version (or a retry returned the version it already made).",
+    ),
+    "artifact.sheet.reset": AuditEvent(
+        "artifact.sheet.reset",
+        "mutation",
+        "A Sheet draft was replaced by the workbook of one of its published versions.",
+    ),
+    "artifact.sheet.rebase": AuditEvent(
+        "artifact.sheet.rebase",
+        "mutation",
+        "A Sheet draft was based on the latest published version so it can be published on top.",
+    ),
+    "artifact.sheet.read": AuditEvent(
+        "artifact.sheet.read",
+        "read",
+        "A Sheet draft, its workbook or a range of its cells were read by an editor.",
+    ),
     "artifact.import_requested": AuditEvent(
         "artifact.import_requested",
         "mutation",
