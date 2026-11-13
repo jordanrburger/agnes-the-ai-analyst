@@ -172,6 +172,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
     "presence.js": ("artifacts/presence.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
+    "view-bridge.js": ("artifacts/view-bridge.js", "application/javascript; charset=utf-8"),
     "guest-reader.js": ("artifacts/guest-reader.js", "application/javascript; charset=utf-8"),
     "guest-reader.css": ("artifacts/guest-reader.css", "text/css; charset=utf-8"),
     "guest-theme.js": ("artifacts/guest-theme.js", "application/javascript; charset=utf-8"),
@@ -2389,7 +2390,7 @@ def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
         return None
 
 
-def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
+def _present_tail(ctx: ReaderContext, *, head: bool = False, entry: str | None = None) -> bytes:
     """The presenter tags (spec §3), appended on every route `_tail` covers.
 
     Independent of the reader-menu setting: entry is also possible via the
@@ -2403,7 +2404,7 @@ def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
     presentation = str(ctx.artifact.get("presentation") or "available")
     if presentation == "start" and not head:
         presentation = "available"
-    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation)
+    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation, entry=entry)
     return ("\n" + tag).encode("utf-8")
 
 
@@ -3646,7 +3647,11 @@ def version_embed(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     elif mode == "view":
-        tail = (_data_tail(ctx, number) or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+        tail = (
+            (_data_tail(ctx, number) or b"")
+            + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+            + _view_frame_tail(ctx, parent)
+        )
         if _viewer_reads_as_self(ctx):
             tail += _measured_tail(ctx, request, number)
             _record_read(ctx, number, source="page")
@@ -3670,6 +3675,13 @@ def version_embed(
         parent_origin=parent,
     )
     return response
+
+
+def _view_frame_tail(ctx: ReaderContext, parent: str) -> bytes:
+    if not parent:
+        return b""
+    bridge = "\n" + pages.view_bridge_script_tag(parent, _host_origin())
+    return _present_tail(ctx, entry="parent") + bridge.encode("utf-8")
 
 
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
@@ -3757,7 +3769,8 @@ def page_version_embed(
     if plan.tail:
         body = _chain(body, plan.tail)
     if mode == "view":
-        tail = ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+        helper = "\n" + pages.review_helper_script_tag(parent, page_id=ref.canonical_id)
+        tail = helper.encode("utf-8") + _view_frame_tail(ctx, parent)
         if reading:
             tail += _measured_tail(ctx, request, page_number, page_id=ref.canonical_id)
         body = _chain(body, tail)

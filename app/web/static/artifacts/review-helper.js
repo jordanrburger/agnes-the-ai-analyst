@@ -37,6 +37,8 @@
   var ORIGIN = script ? String(script.getAttribute("data-origin") || "") : "";
   if (!ORIGIN) { return; }
   var VIEWER = !!script && script.getAttribute("data-mode") === "viewer";
+  var PAGE = VIEWER ? String(script.getAttribute("data-page") || "") : "";
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(PAGE)) { PAGE = ""; }
 
   var MAX_EXACT = 2000;
   var MAX_COPY = 100000;
@@ -67,6 +69,7 @@
   (document.head || document.documentElement).appendChild(style);
 
   function post(message) {
+    if (PAGE && (message.type === "pub-select" || message.type === "pub-comment")) { message.page = PAGE; }
     try { parent.postMessage(message, ORIGIN); } catch (err) { /* detached */ }
   }
 

@@ -1,0 +1,210 @@
+(function () {
+  "use strict";
+
+  var script = document.currentScript;
+  if (!script || window.parent === window) { return; }
+  var ORIGIN = String(script.getAttribute("data-origin") || "");
+  var READER = String(script.getAttribute("data-reader") || "");
+  if (!ORIGIN || !READER) { return; }
+
+  var PATH = /^\/p\/([A-Za-z0-9_-]{1,128})(?:\/pages\/([A-Za-z0-9_-]{1,128}))?(?:\/v\/([1-9][0-9]{0,5}))?\/?$/;
+  var ANCHOR = /^(?:rv-thread-[A-Za-z0-9_-]{1,128}|present(?:=[1-9][0-9]{0,4})?|[A-Za-z][A-Za-z0-9_-]{0,127})$/;
+  var REQUEST = /^[A-Za-z0-9_-]{1,64}$/;
+  var KEYS = ["ArrowRight", "ArrowLeft", " ", "PageDown", "PageUp", "Home", "End"];
+  var HINT_MS = 1000;
+  var REFRESH_MS = 5000;
+  var SYNC_MS = 1000;
+  var NAVIGATE_MS = 1000;
+  var MAX_SLIDES = 10000;
+
+  function attempt(work) {
+    try { return work(); } catch (err) { return undefined; }
+  }
+
+  function post(message) {
+    attempt(function () { window.parent.postMessage(message, ORIGIN); });
+  }
+
+  var hintAt = {};
+  var hintTimer = {};
+  function hint(type) {
+    var now = Date.now();
+    var last = hintAt[type] || 0;
+    if (now - last >= HINT_MS) {
+      hintAt[type] = now;
+      post({ type: type });
+      return;
+    }
+    if (hintTimer[type]) { return; }
+    hintTimer[type] = window.setTimeout(function () {
+      hintTimer[type] = null;
+      hintAt[type] = Date.now();
+      post({ type: type });
+    }, HINT_MS - (now - last));
+  }
+
+  var data = window.Agnes;
+  if (data && typeof data.onData === "function") {
+    attempt(function () { data.onData(function () { hint("pub-data"); }); });
+  }
+  document.addEventListener("agnes:data-progress", function () { hint("pub-data-progress"); });
+  document.addEventListener("agnes:data-disconnected", function () { hint("pub-data-disconnected"); });
+
+  var refreshAt = 0;
+  function refresh() {
+    var now = Date.now();
+    var api = window.Agnes;
+    if (now - refreshAt < REFRESH_MS || !api || typeof api.refresh !== "function") { return; }
+    refreshAt = now;
+    attempt(function () {
+      var running = api.refresh();
+      if (running && typeof running.then === "function") { running.then(null, function () { return null; }); }
+    });
+  }
+
+  var syncAt = 0;
+  function sync() {
+    var now = Date.now();
+    if (now - syncAt < SYNC_MS) { return; }
+    syncAt = now;
+    attempt(function () { document.dispatchEvent(new CustomEvent("agnes:data-sync")); });
+  }
+
+  function presenting() {
+    return document.documentElement.classList.contains("agnes-presenting");
+  }
+
+  function presenter() {
+    var api = window.AgnesPresent;
+    return api && typeof api === "object" ? api : null;
+  }
+
+  function slideNumber(value) {
+    return typeof value === "number" && Math.floor(value) === value && value >= 1 && value <= MAX_SLIDES ? value : 0;
+  }
+
+  function state(request) {
+    var message = { type: "pub-present-state", active: presenting() };
+    var api = presenter();
+    var now = message.active && api && typeof api.state === "function" ? attempt(function () { return api.state(); }) : null;
+    if (now && typeof now === "object") {
+      var slide = slideNumber(now.slide);
+      var total = slideNumber(now.total);
+      if (slide && total && slide <= total) {
+        message.slide = slide;
+        message.total = total;
+      }
+    }
+    if (request) { message.req = request; }
+    return message;
+  }
+
+  var reported = JSON.stringify(state(""));
+  function report() {
+    var message = state("");
+    var key = JSON.stringify(message);
+    if (key === reported) { return; }
+    reported = key;
+    post(message);
+  }
+
+  function reportSoon() {
+    window.setTimeout(report, 0);
+  }
+
+  function answer(request) {
+    reported = JSON.stringify(state(""));
+    post(state(request));
+  }
+
+  function present(message) {
+    var request = typeof message.req === "string" && REQUEST.test(message.req) ? message.req : "";
+    if (!request) { return; }
+    if (message.auto === true) {
+      var api = presenter();
+      var hides = api && typeof api.hidesOwnSlides === "function" ? attempt(function () { return api.hidesOwnSlides(); }) : true;
+      if (hides !== false) {
+        post({ type: "pub-present-state", active: false, req: request });
+        return;
+      }
+    }
+    var detail = {};
+    var slide = slideNumber(message.slide);
+    if (slide) { detail.slide = slide; }
+    attempt(function () { document.dispatchEvent(new CustomEvent("agnes:present", { detail: detail })); });
+    answer(request);
+  }
+
+  function press(name) {
+    if (!presenting()) { return; }
+    attempt(function () {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    });
+    reportSoon();
+  }
+
+  new MutationObserver(report).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  document.addEventListener("keydown", function () { if (presenting()) { reportSoon(); } });
+  document.addEventListener("click", function () { if (presenting()) { reportSoon(); } });
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent || event.origin !== ORIGIN) { return; }
+    var message = event.data;
+    if (!message || typeof message !== "object" || typeof message.type !== "string") { return; }
+    if (message.type === "pub-data-refresh") { refresh(); }
+    else if (message.type === "pub-data-sync") { sync(); }
+    else if (message.type === "pub-present") { present(message); }
+    else if (message.type === "pub-present-stop") { press("Escape"); }
+    else if (message.type === "pub-present-key" && KEYS.indexOf(message.key) !== -1) { press(message.key); }
+  });
+
+  function linkOf(node) {
+    while (node && node !== document) {
+      var name = node.nodeType === 1 ? String(node.nodeName).toLowerCase() : "";
+      if ((name === "a" || name === "area") && node.hasAttribute("href")) { return node; }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function destination(link) {
+    if (link.hasAttribute("download")) { return null; }
+    var raw = String(link.getAttribute("href") || "");
+    if (!raw || raw.charAt(0) === "#") { return null; }
+    var url = attempt(function () { return new URL(raw, document.baseURI); });
+    if (!url || url.origin !== READER || url.username || url.password || url.search) { return null; }
+    var match = PATH.exec(url.pathname);
+    if (!match) { return null; }
+    var anchor = url.hash ? url.hash.slice(1) : "";
+    if (anchor && !ANCHOR.test(anchor)) { return null; }
+    var request = { type: "pub-navigate", share: match[1] };
+    if (match[2]) {
+      request.page = match[2];
+      if (match[3]) { request.page_version = Number(match[3]); }
+    } else if (match[3]) {
+      request.version = Number(match[3]);
+    }
+    if (anchor) { request.anchor = anchor; }
+    return request;
+  }
+
+  var navigatedAt = 0;
+  window.addEventListener("click", function (event) {
+    if (!event.isTrusted || event.defaultPrevented || event.button !== 0) { return; }
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return; }
+    var link = linkOf(event.target);
+    var request = link ? destination(link) : null;
+    if (!request) { return; }
+    event.preventDefault();
+    var now = Date.now();
+    if (now - navigatedAt < NAVIGATE_MS) { return; }
+    navigatedAt = now;
+    post(request);
+  }, true);
+
+  post({
+    type: "pub-bridge",
+    data: !!(window.Agnes && typeof window.Agnes.refresh === "function"),
+    present: !!presenter()
+  });
+})();
