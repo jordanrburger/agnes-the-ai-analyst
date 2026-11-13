@@ -2523,9 +2523,6 @@ class ArtifactsService:
 
     @staticmethod
     def reattribute_merged_author(conn: Connection, merged_id: str, survivor_id: str) -> int:
-        """The one exception to ART-2: an account merge joins two accounts of one
-        person, so the survivor becomes the author, reviewer and data identity
-        wherever the merged account was. Called only by the account merge."""
         from src.repositories import artifacts_repo
 
         return int(artifacts_repo().reattribute_author(conn, merged_id, survivor_id))

@@ -406,14 +406,6 @@ def _audit_email_drift(user_id: str, reason: str, email: str) -> None:
 
 
 async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
-    """Rename the account to the email its identity provider now asserts, from
-    the sign-in response's background tasks: stop the person's running
-    conversations, then change the email. The ``account_email_change_and_merge``
-    switch is read before the stop and again right before the rename; when it
-    is off at either point the email stays. A refusal found
-    only now writes the same ``sso.identity.email_drift`` row as a refusal at
-    sign-in. A failure is logged, never raised; the next sign-in detects the
-    same drift and tries again."""
     from app.api.users import stop_user_sessions
     from src.accounts import feature_on
     from src.accounts.email_change import (
@@ -461,8 +453,7 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
 def bind_external_identity(
     *, provider_type: str, subject: str, tenant_id: str, email: str, name: str
 ) -> tuple[dict | None, str | None, str | None]:
-    """The binding algorithm (design, Scope piece 3): ``(user, error_code,
-    follow_email)``.
+    """The binding algorithm (design, Scope piece 3): ``(user, error_code)``.
 
     "This login's identity" is ``(provider_type, <token realm>, <token
     subject>)`` — the VALIDATED token's claims (``tid``/``oid`` for Entra,
@@ -472,13 +463,8 @@ def bind_external_identity(
     1. Subject hit -> that user, after an explicit ``active`` check (the
        subject-hit path bypasses ``ensure_user``, so without the check here a
        deactivated user would get a fresh cookie and then 401 on every
-       request). Subject binding beats email. When the token asserts a
-       different email and the ``account_email_change_and_merge`` switch is
-       on, ``follow_email`` is that email if the account may take it (no
-       other account holds it, neither address is privileged, the account is
-       a person) and the callback renames the account after the response;
-       a refused follow logs a WARNING and writes ``sso.identity.email_drift``.
-       Switch off: the drift is logged at INFO and nothing is rewritten.
+       request). Subject binding beats email; email drift is logged at INFO,
+       never rewritten on either side.
     2. Miss -> email attach via the shared ``ensure_user`` provisioning path
        (JIT create, Everyone membership once, deactivated rejection), then
        INSERT — replacing a stale row from a no-longer-configured tenant or
