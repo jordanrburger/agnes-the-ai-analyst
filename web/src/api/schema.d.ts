@@ -46687,13 +46687,14 @@ export interface components {
         };
         /** ArtifactGuestInvite */
         ArtifactGuestInvite: {
+            /**
+             * Days
+             * @description How many days from now the invitation lasts, counted on the server's clock.
+             * @default 30
+             */
+            days: number;
             /** Email */
             email: string;
-            /**
-             * Expires At
-             * @description When the invitation ends; default 30 days from now, at most 365 days ahead.
-             */
-            expires_at?: string | null;
             /** Name */
             name: string;
             /**
@@ -46720,10 +46721,10 @@ export interface components {
         /** ArtifactGuestUpdate */
         ArtifactGuestUpdate: {
             /**
-             * Expires At
-             * @description A new end, in the future and at most 365 days ahead.
+             * Days
+             * @description A new end: this many days from now, counted on the server's clock.
              */
-            expires_at?: string | null;
+            days?: number | null;
             /** Role */
             role?: ("read" | "contribute") | null;
         };
@@ -46734,13 +46735,18 @@ export interface components {
              * @description Whether guests see every comment thread (true) or only their own (false), per the artifact's comment visibility setting.
              */
             comments_visible: boolean;
+            /** Data */
+            data: components["schemas"]["ArtifactGuest"][];
             /**
              * Default Days
              * @default 30
              */
             default_days: number;
-            /** Guests */
-            guests: components["schemas"]["ArtifactGuest"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
             /** @description Why no guest can be invited right now; null when inviting is possible. */
             invite_unavailable?: components["schemas"]["ArtifactGuestRefusal"] | null;
             /**
@@ -46748,6 +46754,8 @@ export interface components {
              * @default 365
              */
             max_days: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** @description Why no guest's role or end date can be changed right now; null when it can. Removing a guest is always possible. */
             update_unavailable?: components["schemas"]["ArtifactGuestRefusal"] | null;
         };

@@ -2135,7 +2135,7 @@ def review_page(
         return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
 
     flow_attr = ' data-comment-flow="1"' if comment_flow else ""
-    guest_note_html = f'\n<p class="rv-hint" id="rv-guest-note">{html.escape(guest_note)}</p>' if guest_note else ""
+    guest_note_html = f'\n<p class="rv-hint" data-guest-note>{html.escape(guest_note)}</p>' if guest_note else ""
     embeds_tag = '\n<script src="/_static/review-embed.js"></script>' if embeds else ""
 
     body = f"""<div class="rv" id="rv-root">

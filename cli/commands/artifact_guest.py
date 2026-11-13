@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
 
 import typer
 
@@ -51,22 +50,6 @@ def _role(value: str) -> str:
     return role
 
 
-def _until(days: int | None, until: str | None) -> str | None:
-    if days is not None and until is not None:
-        typer.echo("[err] give --days or --until, not both", err=True)
-        raise typer.Exit(2)
-    if days is not None:
-        return (datetime.now(UTC) + timedelta(days=days)).isoformat()
-    if until is not None:
-        try:
-            moment = datetime.fromisoformat(until)
-        except ValueError:
-            typer.echo("[err] --until is a date or time such as 2026-12-31 or 2026-12-31T17:00", err=True)
-            raise typer.Exit(2) from None
-        return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).isoformat()
-    return None
-
-
 def _list(artifact_id: str) -> dict:
     resp = api_get(_base(artifact_id))
     if resp.status_code != 200:
@@ -78,7 +61,7 @@ def _guest_id(artifact_id: str, ref: str) -> str:
     if ref.startswith("agu_"):
         return ref
     wanted = ref.strip().lower()
-    for row in _list(artifact_id).get("guests") or []:
+    for row in _list(artifact_id).get("data") or []:
         if str(row.get("email") or "").lower() == wanted:
             return str(row["id"])
     typer.echo(f"[err] no guest {ref!r} on this artifact; see `agnes artifact guests list`", err=True)
@@ -104,12 +87,15 @@ def _show(row: dict, as_json: bool, verb: str) -> None:
 
 @guests_app.command("list")
 def guests_list(artifact_id: str = _ARTIFACT, as_json: bool = typer.Option(False, "--json")):
-    """List an artifact's guests with role, status and end date. Editor or above."""
+    """List an artifact's guests with role, status and end date. Editor or above.
+
+    Server-only: guest invitations live in the server's app state and are never pulled locally, so there is
+    no --scope; the output ends with `source: server`."""
     body = _list(artifact_id)
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    rows = body.get("guests") or []
+    rows = body.get("data") or []
     if not rows:
         typer.echo("No guests on this artifact yet. Invite one with `agnes artifact guests invite`.")
     for row in rows:
@@ -117,6 +103,7 @@ def guests_list(artifact_id: str = _ARTIFACT, as_json: bool = typer.Option(False
     refusal = body.get("invite_unavailable")
     if refusal:
         typer.echo(f"Inviting is unavailable: {refusal.get('message')}")
+    typer.echo("source: server")
 
 
 @guests_app.command("invite")
@@ -125,18 +112,14 @@ def guests_invite(
     email: str = typer.Argument(..., help="The guest's email address"),
     name: str = typer.Option(..., "--name", help="How the guest is shown to others"),
     role: str = typer.Option("reader", "--role", help="reader (default) | commenter"),
-    days: int | None = typer.Option(None, "--days", min=1, max=365, help="Access lasts this many days (default 30)"),
-    until: str | None = typer.Option(None, "--until", help="Access lasts until this date or time (UTC if no zone)"),
+    days: int = typer.Option(30, "--days", min=1, max=365, help="Access lasts this many days from now"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Invite a person outside your organization by email. Editor or above.
 
     They get an email saying who invited them, which artifact and until when, with a link to the sign-in page,
     where they ask for a one-time code. Their reads are recorded. Inviting an address again renews it."""
-    body: dict = {"email": email, "name": name, "role": _role(role)}
-    expires = _until(days, until)
-    if expires is not None:
-        body["expires_at"] = expires
+    body = {"email": email, "name": name, "role": _role(role), "days": days}
     resp = api_post(_base(artifact_id), json=body)
     if resp.status_code != 201:
         _fail(resp)
@@ -162,17 +145,12 @@ def guests_role(
 def guests_extend(
     artifact_id: str = _ARTIFACT,
     guest: str = _GUEST,
-    days: int | None = typer.Option(None, "--days", min=1, max=365, help="Access lasts this many days from now"),
-    until: str | None = typer.Option(None, "--until", help="Access lasts until this date or time (UTC if no zone)"),
+    days: int = typer.Option(..., "--days", min=1, max=365, help="Access lasts this many days from now"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set when a guest's access ends (at most 365 days ahead). Editor or above."""
-    expires = _until(days, until)
-    if expires is None:
-        typer.echo("[err] give --days or --until", err=True)
-        raise typer.Exit(2)
+    """Set when a guest's access ends, in days from now (at most 365). Editor or above."""
     guest_id = _guest_id(artifact_id, guest)
-    resp = api_patch(f"{_base(artifact_id)}/{guest_id}", json={"expires_at": expires})
+    resp = api_patch(f"{_base(artifact_id)}/{guest_id}", json={"days": days})
     if resp.status_code != 200:
         _fail(resp)
     _show(resp.json(), as_json, "Extended")

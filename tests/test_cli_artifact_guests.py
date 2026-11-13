@@ -36,7 +36,11 @@ def _fake(monkeypatch):
         return call
 
     monkeypatch.setattr("cli.commands.artifact._resolve_ref", lambda ctx, value: value)
-    monkeypatch.setattr(artifact_guest, "api_get", record("GET", 200, {"guests": [_GUEST], "invite_unavailable": None}))
+    monkeypatch.setattr(
+        artifact_guest,
+        "api_get",
+        record("GET", 200, {"data": [_GUEST], "has_more": False, "next_cursor": None, "invite_unavailable": None}),
+    )
     monkeypatch.setattr(artifact_guest, "api_post", record("POST", 201, _GUEST))
     monkeypatch.setattr(artifact_guest, "api_patch", record("PATCH", 200, {**_GUEST, "role": "contribute"}))
     monkeypatch.setattr(artifact_guest, "api_delete", record("DELETE", 204, None))
@@ -53,7 +57,7 @@ def test_invite_sends_the_route_body_with_a_commenter_role_and_an_end_date(monke
     method, url, kwargs = calls[-1]
     assert (method, url) == ("POST", "/api/artifacts/art1/guests")
     assert kwargs["json"]["role"] == "contribute"
-    assert {"email", "name", "role", "expires_at"} == set(kwargs["json"])
+    assert kwargs["json"] == {"email": "ada@example.org", "name": "Ada", "role": "contribute", "days": 14}
     assert "Invited" in result.output
 
 
@@ -73,3 +77,11 @@ def test_extend_without_a_date_and_an_unknown_role_are_refused_before_any_call(m
     assert CliRunner().invoke(artifact_guest.guests_app, ["extend", "art1", "agu_1"]).exit_code == 2
     assert CliRunner().invoke(artifact_guest.guests_app, ["role", "art1", "agu_1", "editor"]).exit_code == 2
     assert calls == []
+
+
+def test_list_says_its_rows_come_from_the_server(monkeypatch):
+    _fake(monkeypatch)
+    result = CliRunner().invoke(artifact_guest.guests_app, ["list", "art1"])
+    assert result.exit_code == 0, result.output
+    assert "agu_1" in result.output
+    assert result.output.strip().splitlines()[-1] == "source: server"

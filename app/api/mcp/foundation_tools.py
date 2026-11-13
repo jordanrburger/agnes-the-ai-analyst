@@ -15964,9 +15964,10 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
 
-        Returns ``{"guests": [{"id", "name", "email", "role", "status",
+        Returns ``{"data": [{"id", "name", "email", "role", "status",
         "invited_by", "created_at", "expires_at", "removed_at",
-        "last_sign_in_at"}, ...], "invite_unavailable", "comments_visible",
+        "last_sign_in_at"}, ...], "has_more", "next_cursor",
+        "invite_unavailable", "update_unavailable", "comments_visible",
         "default_days", "max_days"}``. Mirrors ``GET
         /api/artifacts/{id}/guests`` and ``agnes artifact guests list``.
         """

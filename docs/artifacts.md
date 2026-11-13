@@ -4719,7 +4719,7 @@ main origin (`app/api/artifact_guests.py`): `GET`/`POST
 /api/artifacts/{id}/guests/{guest_id}`, gated by `require_artifact_level("manage")`
 and answering `404` to every caller while `artifact_guests` is off. Every write goes through
 the domain helpers in `src/artifacts/guests.py` (`invite_guest`,
-`set_guest_level`, `extend_guest`, `revoke_guest`), never the repository. An
+`update_guest`, `revoke_guest`), never the repository. An
 invitation, a role change and an extension need the person's own credential
 (`require_own_person_credential`: no agent, chat sandbox or MCP connector
 token); removing does not. Two functions say why a change is not possible, and
@@ -4731,7 +4731,7 @@ invitations; all `409`. A role and an end date sent together change in one
 transaction (`ArtifactGuestsPgRepository.update`). Invitations are limited per
 inviter (50 a day), per artifact (200 a day) and per address on one artifact
 (5 a day), `429 guest_invite_rate_limited`; a request refused before the
-limit check uses no quota, and the limits are taken with the limiter's atomic `hit()`, so two requests cannot share the last slot. The default end is 30 days, at most 365.
+limit check uses no quota. The inviter's limit is taken first with the limiter's atomic `hit()`, then the artifact's and the address's; a refusal at any of them gives back every slot already taken, and so does an invitation that fails afterwards, so a refused request drains nobody else's quota and two requests cannot share the last slot. The caller sends a duration in `days` (default 30, at most 365) and the server sets the end from its own clock. The list answers the standard `{data, has_more, next_cursor}` envelope plus the availability fields.
 The invitation email (`artifact_guest_invite_email` in
 `app/auth/email_templates.py`, plain and HTML) is sent after the response,
 only if the invitation is still live with the same `generation` and the

@@ -16755,23 +16755,18 @@
       },
       "ArtifactGuestInvite": {
         "properties": {
+          "days": {
+            "default": 30,
+            "description": "How many days from now the invitation lasts, counted on the server's clock.",
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          },
           "email": {
             "maxLength": 508,
             "title": "Email",
             "type": "string"
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "When the invitation ends; default 30 days from now, at most 365 days ahead.",
-            "title": "Expires At"
           },
           "name": {
             "maxLength": 480,
@@ -16843,18 +16838,19 @@
       },
       "ArtifactGuestUpdate": {
         "properties": {
-          "expires_at": {
+          "days": {
             "anyOf": [
               {
-                "format": "date-time",
-                "type": "string"
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "A new end, in the future and at most 365 days ahead.",
-            "title": "Expires At"
+            "description": "A new end: this many days from now, counted on the server's clock.",
+            "title": "Days"
           },
           "role": {
             "anyOf": [
@@ -16882,17 +16878,22 @@
             "title": "Comments Visible",
             "type": "boolean"
           },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactGuest"
+            },
+            "title": "Data",
+            "type": "array"
+          },
           "default_days": {
             "default": 30,
             "title": "Default Days",
             "type": "integer"
           },
-          "guests": {
-            "items": {
-              "$ref": "#/components/schemas/ArtifactGuest"
-            },
-            "title": "Guests",
-            "type": "array"
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
           },
           "invite_unavailable": {
             "anyOf": [
@@ -16910,6 +16911,17 @@
             "title": "Max Days",
             "type": "integer"
           },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
           "update_unavailable": {
             "anyOf": [
               {
@@ -16923,7 +16935,7 @@
           }
         },
         "required": [
-          "guests",
+          "data",
           "comments_visible"
         ],
         "title": "ArtifactGuestsResponse",

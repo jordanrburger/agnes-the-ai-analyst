@@ -42,15 +42,16 @@ const DAY_MS = 86_400_000
 
 const HEADING = 'tw:m-0 tw:text-base tw:font-semibold section-subheading'
 
-function inDays(days: number): string {
-  return new Date(Date.now() + days * DAY_MS).toISOString()
-}
-
-export function extendedEnd(expiresAt: string, days: number, maxDays: number): string | null {
-  const now = Date.now()
+export function extendedDays(
+  expiresAt: string,
+  days: number,
+  maxDays: number,
+  now: number = Date.now(),
+): number | null {
   const current = new Date(expiresAt).getTime()
-  const target = Math.min(Math.max(now, current) + days * DAY_MS, now + maxDays * DAY_MS - 60_000)
-  return target > current ? new Date(target).toISOString() : null
+  const left = Math.max(0, Math.ceil((current - now) / DAY_MS))
+  const target = Math.min(maxDays, left + days)
+  return now + target * DAY_MS > current ? target : null
 }
 
 function roleWord(role: Role): string {
@@ -108,7 +109,7 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
         email: email.trim(),
         name: name.trim(),
         role,
-        expires_at: inDays(Number(validity)),
+        days: Number(validity),
       }),
     onSuccess: (guest) => {
       toast.success(`Invited ${guest.name}. An email is on its way to ${guest.email}.`)
@@ -118,10 +119,10 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
     },
   })
   const update = useMutation({
-    mutationFn: (change: { guest: ArtifactGuest; role?: Role; until?: string }) =>
+    mutationFn: (change: { guest: ArtifactGuest; role?: Role; days?: number }) =>
       client.updateGuest(artifactId, change.guest.id, {
         role: change.role ?? null,
-        expires_at: change.until ?? null,
+        days: change.days ?? null,
       }),
     onSuccess: (guest, change) => {
       toast.success(
@@ -180,13 +181,13 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
         />
       ) : (
         <>
-          {data && data.guests.length === 0 && (
+          {data && data.data.length === 0 && (
             <p className="tw:m-0 tw:text-muted-foreground">No guests yet.</p>
           )}
-          {data?.guests.map((guest) => {
+          {data?.data.map((guest) => {
             const live = guest.status === 'live'
             const busy = busyRow(guest)
-            const until = extendedEnd(guest.expires_at, extendDays, maxDays)
+            const extendBy = extendedDays(guest.expires_at, extendDays, maxDays)
             return (
               <ListRow
                 key={guest.id}
@@ -226,17 +227,19 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
                       <Button
                         variant="secondary"
                         size="small"
-                        disabled={busy || !!blocked || !until}
+                        disabled={busy || !!blocked || extendBy === null}
                         disabledReason={
                           blocked
                             ? blocked.message
                             : busy
                               ? 'Wait until saving finishes.'
-                              : !until
+                              : extendBy === null
                                 ? `Access already lasts the longest allowed, ${pluralize(maxDays, 'day')}.`
                                 : undefined
                         }
-                        onClick={() => until && update.mutate({ guest, until })}
+                        onClick={() =>
+                          extendBy !== null && update.mutate({ guest, days: extendBy })
+                        }
                       >
                         {`Extend ${pluralize(extendDays, 'day')}`}
                       </Button>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -96,22 +97,23 @@ def test_an_editor_invites_lists_changes_extends_and_removes_a_guest(world):
 
     listed = world["client"].get(PATH, headers=world["editor"])
     assert listed.status_code == 200, listed.text
-    assert [row["email"] for row in listed.json()["guests"]] == ["ada@example.org"]
+    assert [row["email"] for row in listed.json()["data"]] == ["ada@example.org"]
     assert listed.json()["invite_unavailable"] is None
 
     url = f"{PATH}/{guest['id']}"
     role = world["client"].patch(url, json={"role": "contribute"}, headers=world["editor"])
     assert role.status_code == 200 and role.json()["role"] == "contribute"
-    later = (datetime.now(UTC) + timedelta(days=90)).isoformat()
-    extended = world["client"].patch(url, json={"expires_at": later}, headers=world["editor"])
+    extended = world["client"].patch(url, json={"days": 90}, headers=world["editor"])
     assert extended.status_code == 200
     assert datetime.fromisoformat(extended.json()["expires_at"]) > expires
-    too_far = (datetime.now(UTC) + timedelta(days=guests.MAX_INVITATION_DAYS + 2)).isoformat()
-    assert world["client"].patch(url, json={"expires_at": too_far}, headers=world["editor"]).status_code == 422
+    longest = world["client"].patch(url, json={"days": guests.MAX_INVITATION_DAYS}, headers=world["editor"])
+    assert longest.status_code == 200, longest.text
+    too_far = guests.MAX_INVITATION_DAYS + 1
+    assert world["client"].patch(url, json={"days": too_far}, headers=world["editor"]).status_code == 422
 
     removed = world["client"].delete(url, headers=world["editor"])
     assert removed.status_code == 204
-    after = world["client"].get(PATH, headers=world["editor"]).json()["guests"][0]
+    after = world["client"].get(PATH, headers=world["editor"]).json()["data"][0]
     assert after["status"] == "removed"
     actions = [row["action"] for row in world["audit"]]
     for action in ("artifact.guest.invite", "artifact.guest.update", "artifact.guest.revoke"):
@@ -123,7 +125,7 @@ def test_a_reader_member_gets_403_and_someone_without_access_gets_404(world):
     assert _invite(world).status_code == 201
     refused = world["client"].post(PATH, json={"email": "x@example.org", "name": "X"}, headers=world["reader"])
     assert refused.status_code == 403
-    guest_id = world["client"].get(PATH, headers=world["editor"]).json()["guests"][0]["id"]
+    guest_id = world["client"].get(PATH, headers=world["editor"]).json()["data"][0]["id"]
     assert world["client"].delete(f"{PATH}/{guest_id}", headers=world["reader"]).status_code == 403
     assert world["client"].get(PATH, headers=world["outsider"]).status_code == 404
 
@@ -194,14 +196,14 @@ def test_the_invitation_email_names_the_inviter_and_links_the_configured_sign_in
     assert _invite(world, role="contribute").status_code == 201
     to, subject, body, html = world["mail"][-1]
     assert to == "ada@example.org"
-    assert "Pricing plan" in subject and "Analyst" in subject
+    for value in ("Pricing plan", "Analyst"):
+        assert value in subject and value in body and value in html
     link = f"https://{HOST}/p/{SHARE}/guest"
-    assert link in body and link in html
-    assert "records that you read it" in body
-    assert "read and comment on" in body
-    assert not re.search(r"\b\d{6}\b", body)
-    assert "agc_" not in body and "?c=" not in body and "&t=" not in body
-    assert "agnes.example.com/p/" not in body.replace(HOST, "")
+    assert re.findall(r"https?://\S+", body) == [link]
+    assert set(re.findall(r'href="([^"]+)"', html)) == {link}
+    for text in (body, html):
+        assert not re.search(r"\b\d{6}\b", text)
+        assert "agc_" not in text and "?c=" not in text and "&t=" not in text
 
 
 def test_a_queued_invitation_is_not_sent_once_the_guest_was_removed(world):
@@ -266,9 +268,7 @@ def test_a_role_and_end_date_change_lands_together_or_not_at_all(world):
     )
 
     world["audit"].clear()
-    both = world["client"].patch(
-        f"{PATH}/{guest['id']}", json={"role": "read", "expires_at": later.isoformat()}, headers=world["editor"]
-    )
+    both = world["client"].patch(f"{PATH}/{guest['id']}", json={"role": "read", "days": 10}, headers=world["editor"])
     assert both.status_code == 200, both.text
     after = world["repo"].get(guest["id"])
     assert (after["level"], after["live"]) == ("read", True)
@@ -348,11 +348,11 @@ def test_the_review_page_tells_members_what_live_guests_can_read_and_never_guest
     assert _member_guest_visibility(member) == "all"
     assert _member_guest_visibility(guest) is None and _member_guest_visibility(anonymous) is None
     note = _member_guest_note(member)
-    assert note and "guests can read this discussion" in note
+    assert note == guests.guest_discussion_note("all")
     shown = pages.review_page(SHARE, "Pricing plan", version=1, comments_open=True, signed_in=True, guest_note=note)
-    assert 'id="rv-guest-note"' in shown and note in shown
+    assert shown.count("data-guest-note") == 1 and html.escape(note) in shown
     hidden = pages.review_page(SHARE, "Pricing plan", version=1, comments_open=True, signed_in=True)
-    assert 'id="rv-guest-note"' not in hidden
+    assert "data-guest-note" not in hidden
 
 
 def test_two_invitations_racing_for_the_last_slot_cannot_both_get_it(monkeypatch):
@@ -371,7 +371,7 @@ def test_two_invitations_racing_for_the_last_slot_cannot_both_get_it(monkeypatch
 
     def take():
         barrier.wait()
-        results.append(artifact_guests._take_invite_quota("u-race", "pub_race", "eve@example.org"))
+        results.append(artifact_guests._take_invite_quota("u-race", "pub_race", "eve@example.org") is not None)
 
     threads = [threading.Thread(target=take) for _ in range(2)]
     for thread in threads:
@@ -379,3 +379,35 @@ def test_two_invitations_racing_for_the_last_slot_cannot_both_get_it(monkeypatch
     for thread in threads:
         thread.join(timeout=30)
     assert sorted(results) == [False, True]
+
+
+def test_an_inviter_at_their_limit_drains_no_one_elses_quota(world, monkeypatch):
+    from app.api import artifact_guests
+    from app.auth.rate_limit import limiter
+
+    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_INVITER", "2/day")
+    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_ARTIFACT", "3/day")
+    limiter.reset()
+    monkeypatch.setattr(limiter, "enabled", True)
+    assert _invite(world, "g1@example.org").status_code == 201
+    assert _invite(world, "g2@example.org").status_code == 201
+    for index in range(150):
+        assert _invite(world, f"x{index}@example.org").status_code == 429
+    assert _invite(world, "g3@example.org", as_="admin").status_code == 201
+    assert _invite(world, "g4@example.org", as_="admin").status_code == 429
+
+
+def test_a_refusal_at_a_later_limit_gives_back_the_earlier_slots(world, monkeypatch):
+    from app.api import artifact_guests
+    from app.auth.rate_limit import limiter
+
+    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_INVITER", "3/day")
+    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_RECIPIENT", "1/day")
+    limiter.reset()
+    monkeypatch.setattr(limiter, "enabled", True)
+    assert _invite(world, "bob@example.org").status_code == 201
+    for _ in range(5):
+        assert _invite(world, "bob@example.org").status_code == 429
+    assert _invite(world, "carol@example.org").status_code == 201
+    assert _invite(world, "dave@example.org").status_code == 201
+    assert _invite(world, "erin@example.org").status_code == 429

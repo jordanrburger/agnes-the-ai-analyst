@@ -64,7 +64,9 @@ class ArtifactGuestRefusal(BaseModel):
 
 
 class ArtifactGuestsResponse(BaseModel):
-    guests: list[ArtifactGuest]
+    data: list[ArtifactGuest]
+    has_more: bool = False
+    next_cursor: str | None = None
     invite_unavailable: ArtifactGuestRefusal | None = Field(
         default=None, description="Why no guest can be invited right now; null when inviting is possible."
     )
@@ -85,17 +87,21 @@ class ArtifactGuestInvite(BaseModel):
     email: str = Field(max_length=guests.EMAIL_MAX_LENGTH * 2)
     name: str = Field(max_length=guests.DISPLAY_NAME_MAX_LENGTH * 4)
     role: GuestRole = "read"
-    expires_at: datetime | None = Field(
-        default=None,
-        description=f"When the invitation ends; default {DEFAULT_INVITATION_DAYS} days from now, at most "
-        f"{guests.MAX_INVITATION_DAYS} days ahead.",
+    days: int = Field(
+        default=DEFAULT_INVITATION_DAYS,
+        ge=1,
+        le=MAX_INVITATION_DAYS,
+        description="How many days from now the invitation lasts, counted on the server's clock.",
     )
 
 
 class ArtifactGuestUpdate(BaseModel):
     role: GuestRole | None = None
-    expires_at: datetime | None = Field(
-        default=None, description=f"A new end, in the future and at most {guests.MAX_INVITATION_DAYS} days ahead."
+    days: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_INVITATION_DAYS,
+        description="A new end: this many days from now, counted on the server's clock.",
     )
 
 
@@ -210,19 +216,42 @@ def _translate(exc: guests.GuestError) -> HTTPException:
     return _refuse(409, exc.code, exc.message)
 
 
-def _take_invite_quota(inviter: str, artifact_id: str, email: str) -> bool:
+def _take_invite_quota(inviter: str, artifact_id: str, email: str) -> list[tuple[Any, str]] | None:
     from app.auth.rate_limit import limiter
 
     if not limiter.enabled:
-        return True
+        return []
     from limits import parse
 
+    scope = "artifact-guest-invite"
     buckets = [
-        (parse(INVITE_LIMIT_PER_RECIPIENT), f"recipient:{artifact_id}:{email}"),
-        (parse(INVITE_LIMIT_PER_ARTIFACT), f"artifact:{artifact_id}"),
         (parse(INVITE_LIMIT_PER_INVITER), f"inviter:{inviter}"),
+        (parse(INVITE_LIMIT_PER_ARTIFACT), f"artifact:{artifact_id}"),
+        (parse(INVITE_LIMIT_PER_RECIPIENT), f"recipient:{artifact_id}:{email}"),
     ]
-    return all(limiter.limiter.hit(item, "artifact-guest-invite", key) for item, key in buckets)
+    taken: list[tuple[Any, str]] = []
+    for item, key in buckets:
+        granted = limiter.limiter.hit(item, scope, key)
+        taken.append((item, key))
+        if not granted:
+            _release_invite_quota(taken)
+            return None
+    return taken
+
+
+def _release_invite_quota(taken: list[tuple[Any, str]]) -> None:
+    from app.auth.rate_limit import limiter
+
+    decr = getattr(limiter.limiter.storage, "decr", None)
+    if decr is None:
+        if taken:
+            logger.warning("artifact guests: this rate-limit storage cannot give back an invitation slot")
+        return
+    for item, key in taken:
+        try:
+            decr(item.key_for("artifact-guest-invite", key))
+        except Exception:
+            logger.warning("artifact guests: could not give back an invitation slot", exc_info=True)
 
 
 def _validated_invite(body: ArtifactGuestInvite) -> tuple[str, str, datetime]:
@@ -232,9 +261,8 @@ def _validated_invite(body: ArtifactGuestInvite) -> tuple[str, str, datetime]:
     name = guests.clean_display_name(body.name)
     if name is None:
         raise _refuse(422, "invalid_name", f"a guest's name is 1 to {guests.DISPLAY_NAME_MAX_LENGTH} characters")
-    expires_at = body.expires_at or datetime.now(UTC) + timedelta(days=DEFAULT_INVITATION_DAYS)
     try:
-        moment = guests.validated_expiry(expires_at)
+        moment = guests.validated_expiry(datetime.now(UTC) + timedelta(days=body.days))
     except guests.GuestError as exc:
         raise _translate(exc) from None
     return email, name, moment
@@ -287,7 +315,7 @@ def list_guests(ctx: Any = Depends(_require_manage)) -> ArtifactGuestsResponse:
     rows = _repo().list_for_artifact(str(pub["id"]))
     names = _inviters(rows)
     return ArtifactGuestsResponse(
-        guests=[_item(row, names) for row in rows],
+        data=[_item(row, names) for row in rows],
         invite_unavailable=invite_unavailable(pub),
         update_unavailable=update_unavailable(pub),
         comments_visible=bool(pub.get("comments_visible", True)),
@@ -314,7 +342,8 @@ def invite_guest(
         raise _refuse(409, refusal.code, refusal.message)
     email, name, expires_at = _validated_invite(body)
     inviter = human_id(user)
-    if not _take_invite_quota(inviter, str(pub["id"]), email):
+    taken = _take_invite_quota(inviter, str(pub["id"]), email)
+    if taken is None:
         raise _refuse(
             429,
             "guest_invite_rate_limited",
@@ -330,7 +359,11 @@ def invite_guest(
             actor_user_id=inviter,
         )
     except guests.GuestError as exc:
+        _release_invite_quota(taken)
         raise _translate(exc) from None
+    except Exception:
+        _release_invite_quota(taken)
+        raise
     names = _inviters([row])
     background.add_task(send_invitation, str(row["id"]), int(row["generation"]), names.get(inviter) or "Someone")
     return _item(row, names)
@@ -349,7 +382,7 @@ def update_guest(
     A role change, or an end date that shortens or revives the invitation, ends the guest's open sessions."""
     user, pub, _level = ctx
     _person_only(request, user)
-    if body.role is None and body.expires_at is None:
+    if body.role is None and body.days is None:
         raise _refuse(422, "nothing_to_change", "Give a new role, a new end date, or both.")
     current = _guest_of(str(pub["id"]), guest_id)
     if current.get("revoked_at") is not None:
@@ -358,7 +391,8 @@ def update_guest(
     if refusal is not None:
         raise _refuse(409, refusal.code, refusal.message)
     try:
-        row = guests.update_guest(guest_id, level=body.role, expires_at=body.expires_at, actor_user_id=human_id(user))
+        expires_at = None if body.days is None else datetime.now(UTC) + timedelta(days=body.days)
+        row = guests.update_guest(guest_id, level=body.role, expires_at=expires_at, actor_user_id=human_id(user))
     except guests.GuestError as exc:
         raise _translate(exc) from None
     if row is None:

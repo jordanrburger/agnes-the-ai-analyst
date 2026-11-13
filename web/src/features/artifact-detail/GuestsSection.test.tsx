@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { artifactDetailApi } from './api'
-import { GuestsSection } from './GuestsSection'
+import { extendedDays, GuestsSection, guestSub, guestsWarning } from './GuestsSection'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -31,7 +31,9 @@ const ADA = {
 
 function listing(overrides: Record<string, unknown> = {}) {
   return {
-    guests: [ADA],
+    data: [ADA],
+    has_more: false,
+    next_cursor: null,
     invite_unavailable: null,
     update_unavailable: null,
     comments_visible: true,
@@ -55,7 +57,11 @@ afterEach(() => {
 })
 
 function mount() {
-  render(
+  return mountWithContainer()
+}
+
+function mountWithContainer() {
+  return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
@@ -71,9 +77,9 @@ describe('GuestsSection', () => {
   it('lists guests and warns in the invite form that guests see the discussion and reads are recorded', async () => {
     handlers.set('GET /api/artifacts/a1/guests', () => json(listing()))
     mount()
-    expect(await screen.findByText(/Ada Lovelace/)).toBeTruthy()
-    expect(screen.getByText(/including earlier and resolved threads/)).toBeTruthy()
-    expect(screen.getByText(/the read is recorded under their name/)).toBeTruthy()
+    expect(await screen.findByText(new RegExp(ADA.name))).toBeTruthy()
+    expect(screen.getByText(guestsWarning(true))).toBeTruthy()
+    expect(screen.queryByText(guestsWarning(false))).toBeNull()
     expect(screen.getByRole('button', { name: 'Invite guest' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Guests' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Invite a guest' })).toBeTruthy()
@@ -81,12 +87,12 @@ describe('GuestsSection', () => {
 
   it('keeps an ended invitation quiet: no status mark, the end said in its line', async () => {
     handlers.set('GET /api/artifacts/a1/guests', () =>
-      json(listing({ guests: [{ ...ADA, status: 'expired' }] })),
+      json(listing({ data: [{ ...ADA, status: 'expired' }] })),
     )
-    mount()
-    expect(await screen.findByText(/access ended/)).toBeTruthy()
-    expect(screen.queryByText('Expired')).toBeNull()
-    expect(screen.queryByText('Removed')).toBeNull()
+    const { container } = mountWithContainer()
+    const expired = { ...ADA, status: 'expired' } as Parameters<typeof guestSub>[0]
+    expect(await screen.findByText(guestSub(expired))).toBeTruthy()
+    expect(container.querySelector('.status-mark')).toBeNull()
   })
 
   it('disables role and extend with the reason while changes are refused, but still lets you remove', async () => {
@@ -100,12 +106,13 @@ describe('GuestsSection', () => {
       ),
     )
     mount()
-    const extend = await screen.findByRole('button', { name: /Extend 30 days/ })
+    const extend = await screen.findByRole('button', { name: /Extend/ })
     expect(extend.hasAttribute('disabled') || extend.getAttribute('aria-disabled') === 'true').toBe(
       true,
     )
     expect(screen.getAllByText(new RegExp(reason)).length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy()
+    const remove = screen.getByRole('button', { name: 'Remove' })
+    expect(remove.hasAttribute('disabled')).toBe(false)
   })
 
   it('without email only inviting is unavailable: role and extend stay usable', async () => {
@@ -120,7 +127,7 @@ describe('GuestsSection', () => {
       ),
     )
     mount()
-    const extend = await screen.findByRole('button', { name: /Extend 30 days/ })
+    const extend = await screen.findByRole('button', { name: /Extend/ })
     expect(extend.hasAttribute('disabled')).toBe(false)
     expect(screen.queryByRole('button', { name: 'Invite guest' })).toBeNull()
   })
@@ -129,18 +136,15 @@ describe('GuestsSection', () => {
     handlers.set('GET /api/artifacts/a1/guests', () =>
       json(
         listing({
-          guests: [],
-          invite_unavailable: {
-            code: 'smtp_not_configured',
-            message: 'This instance cannot send email, so it cannot invite guests.',
-          },
+          data: [],
+          invite_unavailable: { code: 'smtp_not_configured', message: 'refusal-message' },
         }),
       ),
     )
     mount()
-    expect(await screen.findByText(/cannot send email/)).toBeTruthy()
+    expect(await screen.findByText(/refusal-message/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Invite guest' })).toBeNull()
-    expect(screen.getByText('No guests yet.')).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it('shows a failed state with Try again when the list cannot load', async () => {
@@ -161,7 +165,7 @@ describe('GuestsSection', () => {
     })
     mount()
     await user.click(await screen.findByRole('button', { name: 'Remove' }))
-    expect(await screen.findByText('Remove Ada Lovelace?')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Remove guest' })).toBeTruthy()
     expect(removed).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Remove guest' }))
     await waitFor(() => expect(removed).toHaveBeenCalledTimes(1))
@@ -169,7 +173,7 @@ describe('GuestsSection', () => {
 
   it('shows a refused invitation email at the email field', async () => {
     const user = userEvent.setup()
-    handlers.set('GET /api/artifacts/a1/guests', () => json(listing({ guests: [] })))
+    handlers.set('GET /api/artifacts/a1/guests', () => json(listing({ data: [] })))
     handlers.set('POST /api/artifacts/a1/guests', () =>
       json({ detail: { error: 'invalid_email', message: 'enter a valid email address' } }, 422),
     )
@@ -178,5 +182,35 @@ describe('GuestsSection', () => {
     await user.type(screen.getByLabelText('Name'), 'Bob')
     await user.click(screen.getByRole('button', { name: 'Invite guest' }))
     expect(await screen.findByRole('alert')).toBeTruthy()
+  })
+})
+
+describe('extendedDays', () => {
+  const now = Date.UTC(2026, 10, 13)
+  const day = 86_400_000
+  it('adds the extension to the days left and never asks for more than the maximum', () => {
+    expect(extendedDays(new Date(now + 10 * day).toISOString(), 30, 365, now)).toBe(40)
+    expect(extendedDays(new Date(now - 5 * day).toISOString(), 30, 365, now)).toBe(30)
+    expect(extendedDays(new Date(now + 350 * day).toISOString(), 30, 365, now)).toBe(365)
+    expect(extendedDays(new Date(now + 365 * day).toISOString(), 30, 365, now)).toBeNull()
+  })
+})
+
+describe('inviting', () => {
+  it('sends a duration in days, never a deadline from this clock', async () => {
+    const user = userEvent.setup()
+    let sent: Record<string, unknown> | null = null
+    handlers.set('GET /api/artifacts/a1/guests', () => json(listing({ data: [] })))
+    handlers.set('POST /api/artifacts/a1/guests', async (req) => {
+      sent = (await req.json()) as Record<string, unknown>
+      return json({ ...ADA }, 201)
+    })
+    mount()
+    await user.type(await screen.findByLabelText('Email'), 'bob@example.org')
+    await user.type(screen.getByLabelText('Name'), 'Bob')
+    await user.click(screen.getByRole('button', { name: 'Invite guest' }))
+    await waitFor(() => expect(sent).not.toBeNull())
+    expect(sent).toMatchObject({ email: 'bob@example.org', name: 'Bob', role: 'read', days: 30 })
+    expect(sent).not.toHaveProperty('expires_at')
   })
 })
