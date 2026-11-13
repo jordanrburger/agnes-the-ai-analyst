@@ -722,6 +722,7 @@ data*.
 | `max_asset_bytes` (artifact assets) | 200 MiB (`209715200`) |
 | `max_asset_bytes_per_artifact` | 5 GiB (`5368709120`) |
 | `max_assets_per_artifact` | 5000 |
+| `max_comment_image_bytes` (comment images) | 10 MiB (`10485760`) |
 | `max_concurrent_asset_uploads` | 8 |
 | `asset_delete_grace_days` | 7 |
 | `max_sections_per_revision` (section editing) | 2000 |

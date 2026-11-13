@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/core'
+import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
@@ -8,6 +9,7 @@ import {
   type CommentsContext,
   type CommentsState,
 } from '../artifact-viewer/CommentsPanel'
+import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { AskAgnesAboutComment } from './assistantSlot'
 import type { EditorSlotContext } from './slots'
 import type { CommentThread } from './api'
@@ -62,10 +64,18 @@ export function useEditorComments({
   pageId?: string | null
   onOpenPage?: (pageId: string | null) => void
 }): { ctx: CommentsContext; state: CommentsState } {
+  const pageContext = useQuery({
+    queryKey: DETAIL_KEYS.context(artifactId ?? ''),
+    queryFn: () => artifactDetailApi(client).context(artifactId ?? ''),
+    enabled: !!artifactId,
+    staleTime: 60_000,
+  })
+  const imagesEnabled = !!pageContext.data?.knowledge_spaces_enabled
   const ctx = useMemo<CommentsContext>(
     () => ({
       api: client,
       id: artifactId ?? '',
+      imagesEnabled,
       manage: true,
       versions: baseVersion ? [baseVersion] : [],
       head: baseVersion,
@@ -94,7 +104,18 @@ export function useEditorComments({
         ? (thread) => <AskAgnesAboutComment context={context} thread={thread} />
         : undefined,
     }),
-    [client, artifactId, editor, baseVersion, context, onShown, pages, pageId, onOpenPage],
+    [
+      client,
+      artifactId,
+      editor,
+      baseVersion,
+      context,
+      onShown,
+      pages,
+      pageId,
+      onOpenPage,
+      imagesEnabled,
+    ],
   )
   const state = useComments(ctx)
   return { ctx, state }
