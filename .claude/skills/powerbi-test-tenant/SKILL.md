@@ -39,7 +39,9 @@ passwords, the app's client secret), `directory.json` (object IDs of users, apps
 groups), `state.json` (workspace, model and report IDs), `model/` (generated
 `.bim` files, the downloaded `.pbix`) and the verification evidence. Record every
 tenant change with its undo in a `TENANT_CHANGES.md` next to it, and in the tenant's
-shared change log if it has one.
+shared change log if it has one. A snapshot of the log for the tenant this spec
+describes is in `spec/TENANT_CHANGES.md`; refresh it when you push, so teardown does not
+depend on one machine.
 
 ## Spec first, then apply, then verify
 
@@ -57,6 +59,8 @@ anyone else, goes in this order:
 
 Never change the tenant by hand or by a one-off script without putting the change in
 the spec in the same step; the next `verify.py` run would report it as drift.
+The one exception is a role member a scenario needs only while it runs (a group or a
+guest): [references/temporary-members.md](references/temporary-members.md).
 
 ## Steps
 
