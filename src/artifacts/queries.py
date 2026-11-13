@@ -98,7 +98,7 @@ _FETCH_KEYS = frozenset(
 _COLUMN_KEYS = frozenset({"name", "path", "type", "required"})
 _DOCUMENT_KEYS = frozenset({"schema", "queries", "fetches"})
 _CURSOR_KEYS = frozenset({"cursor_arg", "next_cursor_path", "has_more_path"})
-_PAGE_KEYS = frozenset({"page_arg", "per_page_arg", "start"})
+_PAGE_KEYS = frozenset({"page_arg", "per_page_arg", "start", "total_path"})
 _ABSENT = object()
 
 #: Refused outright, on top of whatever the query route's own guard catches.
@@ -897,6 +897,10 @@ def _paging_error(paging: Any, arguments: dict[str, Any]) -> str | None:
         start = paging.get("start", 1)
         if isinstance(start, bool) or not isinstance(start, int) or not 0 <= start <= MAX_PAGE_START:
             return f"paging.start must be an integer from 0 to {MAX_PAGE_START}"
+        if "total_path" in paging and (
+            not isinstance(paging["total_path"], str) or not PATH_RE.fullmatch(paging["total_path"])
+        ):
+            return "paging.total_path must be the dotted path to the total row count in the tool's result"
         return None
     return "paging needs cursor_arg (cursor paging) or page_arg (page paging)"
 
@@ -914,6 +918,8 @@ def _build_fetch(item: dict[str, Any]) -> Fetch:
             "per_page_arg": paging["per_page_arg"],
             "start": paging.get("start", 1),
         }
+        if "total_path" in paging:
+            canonical_paging["total_path"] = paging["total_path"]
     return Fetch(
         name=item["name"],
         source=item["source"],

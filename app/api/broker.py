@@ -1594,12 +1594,13 @@ def _record_completion(
         if stream_error_type is not None or incomplete:
             logger.warning(
                 "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
-                "classification=%s, upstream_error_type=%s)",
+                "classification=%s, upstream_error_type=%s, upstream_error_message=%r)",
                 provider,
                 _loggable_model((usage or {}).get("model") or summary.model or model_requested),
                 bytes_forwarded,
                 incomplete_error_type,
                 stream_error_type,
+                summary.stream_error_message if _otel.capture_content_enabled("chat") else None,
             )
         if status_code == 200 and not usage:
             # A 200 from the Messages API always carries usage, so "none
@@ -2203,7 +2204,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     dispatcher_url = os.environ.get("LLM_DISPATCHER_URL", "").strip().rstrip("/")
     # Never in vertex mode: the dispatcher speaks the first-party Messages
     # API. The boot gate refuses the combination; this guard is belt-and-braces.
-    use_dispatcher = bool(dispatcher_url) and is_messages_post and not vertex_mode and not gateway_mode
+    follows_main = bool(getattr(chat_cfg, "follows_main", False))
+    use_dispatcher = (
+        bool(dispatcher_url) and is_messages_post and not vertex_mode and not gateway_mode and not follows_main
+    )
     if dispatcher_url and vertex_mode:
         logger.warning("LLM_DISPATCHER_URL is set but chat.llm.provider=vertex — dispatcher ignored")
 
@@ -2217,7 +2221,13 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     #                            token> + the oauth beta header OAuth-style
     #                            tokens require; NO static key exists.
     llm_auth = getattr(getattr(request.app.state, "chat_config", None), "llm_auth", "api_key")
-    wif_mode = llm_auth == "workload_identity" and not use_dispatcher and not vertex_mode and not gateway_mode
+    wif_mode = (
+        llm_auth == "workload_identity"
+        and not use_dispatcher
+        and not vertex_mode
+        and not gateway_mode
+        and not follows_main
+    )
     gateway = None
     if vertex_mode:
         from app.auth.vertex_gcp import VertexAuthError, get_vertex_access_token
@@ -2315,6 +2325,8 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             ) from exc
         headers["Authorization"] = f"Bearer {token}"
         _add_anthropic_beta(headers, "oauth-2025-04-20")
+    elif follows_main:
+        headers["x-api-key"] = await _main_provider_key(chat_cfg)
     else:
         headers["x-api-key"] = os.environ.get("ANTHROPIC_API_KEY", "")
 
@@ -2977,6 +2989,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                         summary.stream_complete = bool(usage.get("stop_reason"))
                     if state["overflow"]:
                         summary.stream_error_type = _otel.sse_error_type(b"".join(tail))
+                        summary.stream_error_message = _otel.sse_error_message(b"".join(tail))
                     record = _record_completion(
                         call_id=active_call_id,
                         context=completion_context,
@@ -3231,6 +3244,19 @@ def _record_completion_timing(
         ttfb_ms=int((first_byte_at - started) * 1000),
         turn_id=turn_id,
     )
+
+
+async def _main_provider_key(chat_cfg: Any) -> str:
+    from app.chat.llm_main import NO_KEY, NOT_CLAUDE, main_anthropic_key, refusal_message
+
+    kind = getattr(chat_cfg, "main_kind", "")
+    if getattr(chat_cfg, "llm_provider", "") != "anthropic":
+        raise HTTPException(status_code=503, detail={"code": NOT_CLAUDE, "message": refusal_message(NOT_CLAUDE, kind)})
+    key = await asyncio.to_thread(main_anthropic_key)
+    if not key:
+        logger.warning("broker: chat follows the main AI provider, which has no key")
+        raise HTTPException(status_code=503, detail={"code": NO_KEY, "message": refusal_message(NO_KEY, kind)})
+    return key
 
 
 def _record_llm_health(app_state: Any, resp: httpx.Response) -> None:

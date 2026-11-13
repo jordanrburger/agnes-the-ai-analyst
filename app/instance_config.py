@@ -1313,6 +1313,12 @@ def get_artifact_viewer_enabled() -> bool:
     return bool(switch_value("artifact_viewer"))
 
 
+def get_semantic_source_vault_token_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_source_vault_token"))
+
+
 def get_data_app_labels_enabled() -> bool:
     from app.switches import switch_value
 
@@ -3723,6 +3729,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_fetch_bytes": 5242880,
     "max_fetch_run_bytes": 20971520,
     "max_fetch_calls_per_day": 20000,
+    "max_fetch_page_concurrency": 4,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,

@@ -1310,7 +1310,8 @@ with. A report starts with live data off, so its numbers appear once its
 queries are published and a mode is chosen. Per-reader numbers are computed
 when a reader first opens the report: nothing runs when you publish. If the
 version's security check is still running, the page shows the data as held and
-loads the numbers by itself when the check passes. A report built only from
+loads the numbers by itself when the check passes. The check is queued ahead of the
+instance's background work, so it does not wait for that work to drain. A report built only from
 Agnes's report components (`<agnes-kpi>`, `<agnes-table>`, `<agnes-chart>`, the
 filters) passes the check at once; a report with scripts of its own waits for
 the check to read them. For shared data, the first
@@ -1433,6 +1434,11 @@ with your own sign-in, so you see only what that tool lets you see, and
 nobody else sees your numbers. This works only in a report that shows each
 reader their own data, and only with tools your admin has approved as
 read-only. Anyone opening the report through a public link sees no numbers.
+
+While the report is asking your tools, its status bar shows how far it has
+got, for example **Fetching numbers from Linear and GitHub: 1 of 2 sources
+done, 9 pages received**, then **Computing numbers…** while it works out
+the figures. The line goes away when the numbers arrive.
 
 The report's status bar tells you when something stands in the way, whether
 or not the report shows its document menu:

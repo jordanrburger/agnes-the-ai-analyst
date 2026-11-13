@@ -1136,15 +1136,85 @@ def _validate_chat_gateway(before: dict, prospective: dict) -> None:
         )
 
 
+def _chat_may_still_run_on_main() -> bool:
+    from app.api.server_config_overview import _restart_state
+    from app.chat.llm_main import CHAT_PROVIDER_KEY, running_route
+
+    running = running_route()
+    if running is not None and running.follows_main:
+        return True
+    return any(change.key == CHAT_PROVIDER_KEY for change in _restart_state().pending)
+
+
+def _validate_chat_main(before: dict, prospective: dict) -> None:
+    from app.chat.llm_main import (
+        NOT_CLAUDE,
+        PROVIDER,
+        SWITCH,
+        SWITCH_OFF,
+        WORKLOAD_IDENTITY,
+        dispatcher_set,
+        main_kind,
+        refusal,
+        refusal_message,
+    )
+    from app.instance_config import coerce_flag_value
+    from app.switches import switch_value
+
+    before_llm, after_llm = _chat_llm_block(before), _chat_llm_block(prospective)
+    following = _chat_llm_provider(after_llm) == PROVIDER
+    raw_features = prospective.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+    was_on = bool(switch_value(SWITCH))
+    stays_on = coerce_flag_value(features[SWITCH], False) if SWITCH in features else was_on
+    if was_on and not stays_on and not following and _chat_may_still_run_on_main():
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "A change of chat's provider still waits for a restart, so chat may still run on the main provider, "
+            "which needs this switch on. Restart Agnes first, then turn it off.",
+        )
+    if not following:
+        return
+    before_kind, after_kind = main_kind(_ai_block(before)), main_kind(_ai_block(prospective))
+    introducing = _chat_llm_provider(before_llm) != PROVIDER
+    if not stays_on and introducing:
+        raise _ai_routing_refusal(SWITCH_OFF, "chat.llm.provider", refusal_message(SWITCH_OFF, after_kind))
+    if not stays_on and was_on:
+        raise _ai_routing_refusal(
+            SWITCH_OFF,
+            f"features.{SWITCH}",
+            "Chat uses the main provider, which needs this switch on. Give chat its own provider first, restart "
+            "Agnes, then turn it off.",
+        )
+    if before_llm == after_llm and before_kind == after_kind:
+        return
+    code = refusal(after_kind, llm_auth=str(after_llm.get("auth") or "api_key"), dispatcher=dispatcher_set())
+    if not code:
+        return
+    if code == NOT_CLAUDE and not introducing and before_kind != after_kind:
+        field = "ai.provider"
+    elif code == WORKLOAD_IDENTITY:
+        field = "chat.llm.auth"
+    else:
+        field = "chat.llm.provider"
+    raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
     from app.chat.llm_gateway import PROVIDER, configured_base_url
+    from app.chat.llm_main import PROVIDER as MAIN
     from connectors.llm.providers import named_providers, provider_identity, subprocessor_label
 
     before_ai = _ai_block(before)
     llm = _chat_llm_block(before)
+    main_identity = provider_identity(
+        str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")
+    )
+    chat_kind = _chat_llm_provider(llm)
     in_use = {
-        provider_identity(str(before_ai.get("provider") or "anthropic").strip().lower(), before_ai.get("base_url")),
-        provider_identity(_chat_llm_provider(llm), configured_base_url(llm)),
+        main_identity,
+        main_identity if chat_kind == MAIN else provider_identity(chat_kind, configured_base_url(llm)),
     }
     in_use.update(provider.identity for provider in named_providers(before_ai).values())
     known = {subprocessor_label(identity) for identity in in_use}
@@ -2435,6 +2505,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_fetch_bytes",
         "max_fetch_run_bytes",
         "max_fetch_calls_per_day",
+        "max_fetch_page_concurrency",
     }
 )
 
@@ -2479,6 +2550,7 @@ _ARTIFACTS_FETCH_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_fetch_bytes": (65536, 67108864),
     "max_fetch_run_bytes": (65536, 268435456),
     "max_fetch_calls_per_day": (1, 10000000),
+    "max_fetch_page_concurrency": (1, 10),
 }
 
 _ARTIFACTS_MCP_FETCH_TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}/[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
@@ -4817,7 +4889,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
         "artifacts.limits.max_html_bytes (the largest built page or Markdown source of one version) and "
         "artifacts.limits.max_fetches_per_artifact, max_fetch_pages, max_fetch_rows, max_fetch_bytes, "
-        "max_fetch_run_bytes and max_fetch_calls_per_day (MCP tool fetches in live data) and "
+        "max_fetch_run_bytes, max_fetch_calls_per_day and max_fetch_page_concurrency (MCP tool fetches in live data) and "
         "artifacts.mcp_fetch_tools (the MCP tools artifact fetches may call) and "
         "artifacts.reports.* (the recommended report design and content system) and "
         "artifacts.handover.request_budget_s (the time budget of one bulk reassign request); the artifacts switch "
@@ -4910,6 +4982,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_fetch_bytes"),
         ("limits", "max_fetch_run_bytes"),
         ("limits", "max_fetch_calls_per_day"),
+        ("limits", "max_fetch_page_concurrency"),
         ("mcp_fetch_tools",),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
@@ -5497,14 +5570,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "fields": {
                 "provider": {
                     "kind": "select",
-                    "options": ["anthropic", "vertex", "gateway"],
+                    "options": ["anthropic", "vertex", "gateway", "main"],
                     "default": "anthropic",
                     "hint": (
                         "anthropic (default): the Anthropic API with the chat key. vertex: Claude on Google Vertex AI, "
                         "with chat.llm.vertex.project_id and region set in instance.yaml. gateway: an "
                         "Anthropic-compatible LLM gateway the instance's owner runs, at chat.llm.gateway.base_url, with "
-                        "the gateway's own key; needs the chat_llm_gateway switch on. Read when Agnes starts, so a "
-                        "change applies after a restart."
+                        "the gateway's own key; needs the chat_llm_gateway switch on. main: the main AI provider "
+                        "(ai.provider, anthropic or vertex) with its key or its ai.vertex project and region; setting "
+                        "it needs the ai_settings_redesign switch on. Read when Agnes starts, so a change applies "
+                        "after a restart."
                     ),
                 },
                 "gateway": {
@@ -7971,6 +8046,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 20000,
                     "hint": "MCP tool calls one artifact's fetches may make per day, every page counted (1 to 10000000).",
                 },
+                "max_fetch_page_concurrency": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "Most MCP tool calls all fetches of one reader's refresh make at once, pages included "
+                        "(1 to 10). Read per run."
+                    ),
+                },
                 "max_working_copy_bytes": {
                     "kind": "int",
                     "default": 31457280,
@@ -9191,6 +9274,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sharepoint.read_model is document."
             ),
         },
+        "document_status": {
+            "kind": "bool",
+            "default": _flag_default("graph", "document_status", False),
+            "hint": (
+                "Facts from a draft document are marked provisional: reads show it, a final value wins over a "
+                "provisional one, and exact answers leave provisional values out and say how many. OFF: reads ignore "
+                "document status."
+            ),
+        },
+        "document_status_attributes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Attributes of a document's own node that hold its status, tried in order, when the source reports "
+                "none. Empty means document_status, doc_status, status. Read on every ingest."
+            ),
+        },
+        "document_status_routes": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Where a document's status may come from: source, node, status_line, heading, filename. Drop a route "
+                "that marks finals by mistake; each ingest and extraction pass counts the documents each route "
+                "marked in document_status_routes. Empty means all five. Read on every ingest."
+            ),
+        },
+        "provisional_document_statuses": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Words that make a document status provisional, matched as whole words in any case, so `DRAFT, not "
+                "approved` is provisional. Empty means draft, proposed, superseded. Read on every graph read."
+            ),
+        },
         "aggregate_max_concurrent": {
             "kind": "int",
             "default": MAX_CONCURRENT_DEFAULT,
@@ -9539,6 +9659,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Reads a table row as a statement: a row naming the source and target of an "
                         "ontology relationship type yields that relationship, quoting the row (the "
                         "extraction_facts_table_relationships switch). Off: no relationship from a row."
+                    ),
+                },
+                "coverage_manifest_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "coverage_manifest_enabled"), False),
+                    "hint": (
+                        "Records a coverage manifest per extracted document: table rows no kept fact ties, "
+                        "and amounts, ids and person names no kept fact holds, as offsets only (the "
+                        "extraction_facts_coverage_manifest switch). Off: no manifest."
                     ),
                 },
                 "table_part_rows": {
@@ -10576,6 +10705,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 'The "Discuss in Agnes" header menu item on a data app\'s detail '
                 "page and the matching data-app-discuss chat profile. OFF by "
                 "default: new agent behavior on an existing managed surface."
+            ),
+        },
+        "semantic_source_vault_token_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "semantic_source_vault_token_enabled", False),
+            "hint": (
+                "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
+                "source's page or with `agnes admin semantic source set-secret`. OFF by default: only a server "
+                "environment variable named in token_env gives a source a credential."
             ),
         },
         "data_app_labels_enabled": {
@@ -14120,6 +14258,7 @@ def update_server_config(
         )
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
+        _validate_chat_main(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )

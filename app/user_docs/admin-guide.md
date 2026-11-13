@@ -274,7 +274,13 @@ compute anything, so this step pays off quickly.
   and `agnes admin semantic source sync` say "nothing pruned" with the
   reason, and every admin gets a Needs you item in the Inbox that resolves
   itself after the next sync without problems. A model you removed at the
-  source stays until then.
+  source stays until then. For a private git
+  repository, paste an access token in the **Access token** field of the
+  form, or use **Set token** on the source's row later. {{ brand }} keeps it
+  encrypted, never shows it again, and uses it for that source's clones;
+  **Remove token** deletes it. This needs the setting "Store semantic source
+  git tokens in the vault" to be on. Changing the repository's host or
+  deleting the source removes the token.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed. Tables
@@ -376,8 +382,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
-  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
-  register a client automatically, so when Google sign-in is configured
+  Google's own MCP servers (Gmail, Google Calendar, Google Chat, Google
+  Drive, Google Docs and Google Sheets) cannot register a client
+  automatically, so when Google sign-in is configured
   Agnes signs people in with the instance's Google sign-in app instead and
   requests the scopes the server publishes. Before anyone connects, add the
   redirect URL shown on **Sign-in ready** to that app's authorized redirect
@@ -832,6 +839,21 @@ an **AI providers** list instead of its Connections, with one card each for:
 - **chat's provider**, while chat is on. Chat sends its Claude calls where the
   Chat area says, with its own key, so this card shows it apart from the main
   provider. It is read-only here and links to the Chat area.
+
+Chat can use the main provider instead of its own. **Use the main provider…**
+on the **Chat's provider** card asks first and says what changes: chat's Claude
+calls go to the main provider with its key, or in its Google Cloud project, and
+the chat key stays stored but is no longer used. After that, the main
+provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
+calls, and there is no separate card for chat. **Give chat its own provider…**
+on the main provider's card switches back to Anthropic with the chat key. Both
+apply after {{ brand }} restarts; use the banner at the top of the page. The
+action is unavailable, and says why, when the main provider can't run chat:
+it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
+or the server signs chat in to Anthropic in a way that can't use it. While chat
+uses the main provider, the AI company can only be changed to another
+provider that serves Claude. If you later turn **Show AI providers as one list**
+off, chat keeps using the main provider.
 
 Each card says what kind of provider it is (Anthropic, Google Cloud (Vertex
 AI), OpenAI, Google Gemini or another compatible service) and what uses it:

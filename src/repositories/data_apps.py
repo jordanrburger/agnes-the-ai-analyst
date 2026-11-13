@@ -242,6 +242,16 @@ class DataAppsRepository:
             "UPDATE data_apps SET state = ?, state_detail = ?, updated_at = now() WHERE id = ?", [state, detail, app_id]
         )
 
+    def clear_error(self, app_id: str, detail: str) -> bool:
+        return (
+            self.conn.execute(
+                "UPDATE data_apps SET state = 'running', state_detail = '', updated_at = now() "
+                "WHERE id = ? AND state = 'error' AND state_detail = ? RETURNING id",
+                [app_id, detail],
+            ).fetchone()
+            is not None
+        )
+
     def record_deploy(self, app_id: str, sha: str) -> None:
         self.conn.execute(
             "UPDATE data_apps SET deployed_sha = ?, last_deploy_at = now(), updated_at = now() WHERE id = ?",

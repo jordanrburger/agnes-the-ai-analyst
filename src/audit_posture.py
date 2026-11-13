@@ -1052,6 +1052,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.semantic_models -----------------------------------------------
     "DELETE /api/admin/semantic-models/{model_id:path}": "semantic_model.delete",
     "DELETE /api/admin/semantic-sources/{source_id}": "semantic_source.delete",
+    "DELETE /api/admin/semantic-sources/{source_id}/secret": "semantic_source.secret.delete",
     "POST /api/admin/semantic-models": "semantic_model.create",
     "POST /api/admin/semantic-sources": "semantic_source.create",
     "POST /api/admin/semantic-sources/{source_id}/sync": "semantic_source.sync",
@@ -1059,6 +1060,7 @@ POSTURE: dict[str, str] = {
     "POST /api/semantic-models/validate-query": "semantic_model.validate_query",
     "PUT /api/admin/semantic-models/{model_id:path}": "semantic_model.update",
     "PUT /api/admin/semantic-sources/{source_id}": "semantic_source.update",
+    "PUT /api/admin/semantic-sources/{source_id}/secret": "semantic_source.secret.set",
     # Built on `mf/semantic-layer-v0` in parallel with this wave. The
     # package link/unlink pair, the detach/reattach pair and the sweep each
     # audit themselves under the cataloged action named here (see
@@ -2767,6 +2769,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
     "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/fetch-progress": "exempt:noise",
     "GET /_pub/p/{share_id}/numbers": "artifact.read",
     "GET /_pub/p/{share_id}/actions/{action_id}": "exempt:noise",
     # The design-system gallery and its machine endpoints are brand

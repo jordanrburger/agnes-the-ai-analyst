@@ -135,6 +135,7 @@ from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
+from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
     EdgeCollectionMembership,
     NodeCollectionMembership,
@@ -518,6 +519,7 @@ __all__ = [
     "EdgeCollectionMembership",
     "ExportWatermark",
     "ExtractionCondition",
+    "ExtractionCoverage",
     "ExtractionRun",
     "Node",
     "NodeAlias",

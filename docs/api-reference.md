@@ -6524,6 +6524,17 @@ host, all of them for **signed-in readers only**:
 - `POST /p/{share_id}/data/{name}/runs` — run a verified-metric entry with the reader's filters, body `{filters?, time_range?}`; `200` with the result when cached (or `viewer` mode), `202 {run_key, status, result_url, max_wait_s}` when queued or already in flight. `GET /p/{share_id}/data/{name}/runs/{run_key}` — that run's state and, when ready, its rows and verification projection. Same rules as `POST /api/artifacts/{id}/data/{name}/runs`; a view-as session on a `shared` report is refused.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `GET /p/{share_id}/fetch-progress` — how far the caller's own MCP fetch
+  run has got (`viewer` mode with fetches): `{state: "idle"}` or `{state:
+  "running", phase, started_at, fetches: [{name, source, pages_received,
+  pages_expected, state}]}`. A held version, a report that is not in
+  `viewer` mode or has no fetches, the switch turned off or lost access to a
+  tool answer `200 {state: "idle"}` with no counts. A missing or expired data
+  token, a public snapshot token or a wrong host is refused before the handler
+  (`401`/`403`, as on the data routes), and a person session the data routes
+  would refuse answers the same error they do. A hidden page does not poll.
+  See `docs/artifacts.md` →
+  *Live data from MCP tools*.
 - `GET /p/{share_id}/numbers[?result=<result_id>]` — the trusted inspection page for verified
   numbers (with `result`, one filtered run instead of the published snapshots) (HTML written by Agnes, no author content). Needs a signed-in reader
   session; the data token is not accepted (`403 sign_in_required`). Lists per
@@ -6839,6 +6850,7 @@ apply to the model (see *Semantic annotations* below).
 - /api/admin/semantic-models/{slug}/packages/{package_id}
 - /api/admin/semantic-sources
 - /api/admin/semantic-sources/{source_id}
+- /api/admin/semantic-sources/{source_id}/secret
 - /api/admin/semantic-sources/{source_id}/sync
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
@@ -6861,6 +6873,21 @@ would otherwise silently revert the change. `POST
 .../semantic-sources/{id}/sync` fetches and imports one source now; a
 failed fetch imports nothing and is recorded on the source, never mistaken
 for "upstream went empty".
+
+`PUT /api/admin/semantic-sources/{id}/secret` (`{"value": "<token>"}`, `204`)
+stores the git access token of a private-repository `git` source in the
+secrets vault, and `DELETE` on the same path removes it. Write-only: the
+value is encrypted at rest and never returned, and a source summary reports
+only `secret_stored` (true or false). A sync clones with the vault token when
+there is one, else with the variable named by `config.token_env`, else without
+a credential. The value must be one token with no whitespace; it is refused
+`400` when the repository host is not on `AGNES_SEMANTIC_GIT_HOST_ALLOWLIST`
+(when set), `400 not_a_git_source` on another kind, `404` for an unknown
+source and `409 vault_key_not_configured` when the server has no vault key.
+Changing the host of `config.repo_url` removes the stored token, and so does
+deleting the source. Both routes, and `secret_stored`, answer `409
+feature_disabled` / `false` while `features.semantic_source_vault_token_enabled`
+is off (off by default).
 
 `POST /api/admin/semantic-models/{model_id}/detach` is the escape hatch out
 of that flat `409 source_owned` guard, for a source-owned model that is
@@ -8240,7 +8267,7 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
 value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"},
-limit≤1000, rows_after?, groups_after?}` returns an exact number over what the caller
+limit≤1000, rows_after?, groups_after?, include_provisional?}` returns an exact number over what the caller
 can read and the graph holds (facts extraction missed are absent, and one thing under
 several ids counts more than once; `scope_note` says both), computed in SQL over the same gate as `search` (one type) or `edges` (one
 hop), never a total filtered afterwards. One value per subject per period: the period is
@@ -8250,7 +8277,13 @@ is named; a value that isn't a plain number is left out and counted as `unparsed
 with no value in the period is counted as `no_value`. Response `{metric, value, counted,
 conflicted, unparsed, no_value, exact_over: "caller_readable", scope_note, rows,
 rows_truncated, next_rows_after}`, plus `{group_count, groups, groups_truncated,
-next_groups_after}` with `group_by`, each group carrying its own counts. Rows and groups
+next_groups_after}` with `group_by`, each group carrying its own counts. With
+`graph_document_status` on, a subject whose only value comes from a Provisional Claim (a
+draft, proposed or superseded document by default) is left out and counted as
+`provisional`, a value from a Claim that isn't provisional always wins over one that is,
+and `include_provisional: true` counts them; the response then carries `provisional`,
+`provisional_included`, `provisional` on each group and `provisional: true` on each such
+row. Rows and groups
 page with stable cursors, and every page recomputes the number. Errors: `404` while the
 switch is off, `409 graph_aggregate_unavailable` while `sharepoint.read_model` is
 `document`, `429 graph_aggregate_busy` with `Retry-After` past
@@ -8274,6 +8307,15 @@ the citation's "Open in source" link — validated https-only/length-capped,
 dropped (never rejects the surrounding claim) when absent or invalid; a
 SENT-but-invalid value is itemized on the response's `source_urls_rejected:
 [{doc_id, reason}]` (never an absent one), same shape as `claims_rejected`,
+a `documents[]` entry's OPTIONAL `status` (the source's own Document Status,
+whitespace-collapsed and cut to 64 characters) stored on every claim from that
+document, which otherwise takes the status off the document's own
+`document:<doc_id>` node when exactly one is given in the batch, and failing that
+off the document's first chunk (a `Status:`-style line in its first 15 lines, a
+provisional word in its first heading) or a provisional word in its file name — each
+route can be turned off in `graph.document_status_routes`, and the response's
+`document_status_routes: {route: documents}` counts which route marked how many of
+this batch's documents (the facts extraction pass report sums it),
 `wrong`-correction re-attachment across a subject's delete-then-recreate,
 and a post-ingest orphan sweep (zero-claim subjects deleted and counted).
 `review_items` mixes two self-describing shapes (a `kind` discriminator on

@@ -173,6 +173,7 @@ class Claim(Base):
     # acl_sync.guarantee_mode=must_not, admin-only in a tiered corpus) —
     # see graph_pg's visibility contract and migration 0086.
     audience: Mapped[str | None] = mapped_column(Text, nullable=True)
+    document_status: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=sa.text("now()"), nullable=True
     )

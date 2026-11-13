@@ -2221,6 +2221,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_source_vault_token",
+        purpose="rollout",
+        issue=5762,
+        introduced="2026-10-27",
+        config_keys=("features", "semantic_source_vault_token_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store the git credential of a private-repository semantic source in the secrets vault instead of "
+            "naming a server environment variable: an admin pastes a token on the source (admin page or "
+            "`agnes admin semantic source set-secret`), it is encrypted at rest and never shown again. On: the "
+            "token is used for that source's clone ahead of `token_env`, and `PUT`/`DELETE "
+            "/api/admin/semantic-sources/{id}/secret` and `secret_stored` on the source exist. Off: only "
+            "`token_env` works, as before."
+        ),
+    ),
+    Switch(
         name="data_apps",
         purpose="config",
         config_keys=("data_apps", "enabled"),
@@ -3194,6 +3215,26 @@ SWITCHES: tuple[Switch, ...] = (
             "that relationship, the model emits the relationship for every such row, quoting the row "
             "as its evidence. Driven by the ontology's relationship types, never by column names. "
             "Off: the model treats two names in one row as co-occurrence and emits no relationship."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_coverage_manifest",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=7350,
+        config_keys=("extraction", "facts", "coverage_manifest_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction records a coverage manifest for every document it extracts: which table rows "
+            "no kept fact ties, and which amounts, ids and person-name forms no kept fact holds. The "
+            "manifest stores character offsets and counts only, never document text, needs no model call, "
+            "and adds coverage_docs_flagged, coverage_rows_untied and coverage_flags_by_kind to the run "
+            "report. Off: no manifest and no coverage counters."
         ),
     ),
     Switch(
@@ -4401,8 +4442,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The Artifacts grid shows each card as its stored cover image, or a generated placeholder when it has "
-            "none, and loads no live preview. "
+            "The Artifacts grid shows each card as its stored cover image, or without one a page sheet with its "
+            "title and summary (the generated cover image in the classic look), and loads no live preview. "
+            "On by default since 2026-11-11. "
             "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
         ),
     ),
@@ -4527,7 +4569,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
             "browser (the reader page or the artifact page), visible only to that person through "
-            "`GET /api/me/recent-artifacts`, `agnes artifact recent` and the `artifact_recent` assistant tool. "
+            "`GET /api/me/recent-artifacts`, `agnes artifact recent`, the `artifact_recent` assistant tool and "
+            "the Recently opened tab of the Artifacts list. "
             "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
             "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
             "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
@@ -5647,6 +5690,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_document_status",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-12",
+        config_keys=("graph", "document_status"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark facts from a draft document as provisional. Every claim keeps its document's status, taken from "
+            "the status the source reports, the document's own node in the graph, or the document's opening lines "
+            "and file name. Graph reads show which "
+            "values are provisional and prefer a final value over a provisional one; exact answers leave provisional "
+            "values out and say how many, unless the caller asks to include them. Which statuses count as "
+            "provisional is `graph.provisional_document_statuses`. Off: reads ignore document status. Read on every "
+            "graph read."
+        ),
+    ),
+    Switch(
         name="graph_record_route",
         purpose="rollout",
         issue=6500,
@@ -5981,9 +6046,15 @@ SWITCHES: tuple[Switch, ...] = (
             "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
             "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
             "The area's summary names what Agnes's own work and chat run on. "
-            "`GET /api/admin/server-config/overview` adds `ai_providers` and `ai_chat`. The forms save through the "
-            "same `POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do "
-            "not change. Off: the AI and Server areas as before and both fields are null. Read on every request."
+            "The list also lets chat use the main provider: **Use the main provider** saves `chat.llm.provider: "
+            "main` (chat's Claude calls then go to an Anthropic or Vertex main provider with its key or its "
+            "`ai.vertex` project, after a restart) and **Give chat its own provider** unsets it; saving `main` is "
+            "refused while this switch is off (`chat_main_provider_switch_off`), turning this switch off while "
+            "`chat.llm.provider` is `main`, or while a change of it still waits for a restart, is refused with the "
+            "same code, and with the switch off chat does not start on `main`. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers`, `ai_chat` and `ai_chat_main`. The forms "
+            "save through the same `POST /api/admin/server-config` and key routes as before. Off: the AI and Server "
+            "areas as before and the three fields are null. Read on every request."
         ),
     ),
     Switch(

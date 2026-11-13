@@ -108,6 +108,8 @@ import {
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
+import { useRecentlyOpened } from './RecentlyOpened'
+import { recentArtifactsApi } from './recentApi'
 import { SearchModeBadge } from './SearchModeBadge'
 import {
   collapsedRows,
@@ -310,6 +312,7 @@ export interface ArtifactsFiltersPageProps {
   newArtifactRequest?: number
   canChat?: boolean
   agentProfiles: boolean
+  recentlyOpened?: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
@@ -340,6 +343,7 @@ export function ArtifactsFiltersPage({
   newArtifactRequest = 0,
   canChat = false,
   agentProfiles,
+  recentlyOpened = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const reportsOn = instanceSettings?.metric_governance === true
@@ -362,6 +366,9 @@ export function ArtifactsFiltersPage({
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
+  const isRecent = place === 'recent' && recentlyOpened
+  const recentApi = useMemo(() => recentArtifactsApi(client), [client])
+  const recent = useRecentlyOpened(recentApi, isRecent)
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)
   const [layout, setLayout] = useLayout()
@@ -494,7 +501,7 @@ export function ArtifactsFiltersPage({
     },
     placeholderData: keepPreviousData,
     refetchOnWindowFocus: false,
-    enabled: !isLibrary,
+    enabled: !isLibrary && place !== 'recent',
   })
   const appsMerged = instanceSettings?.apps === true
   const appsPlace = appsMerged && ['all', 'mine', 'shared', 'instance'].includes(place)
@@ -554,6 +561,9 @@ export function ArtifactsFiltersPage({
       }
     }),
   })
+  const tabPlaces: Place[] = recentlyOpened
+    ? [...placeTabs.slice(0, 4), 'recent', ...placeTabs.slice(4)]
+    : placeTabs
   const placeCounts: Partial<Record<Place, number>> = {}
   placeTabs.forEach((target, i) => {
     const total = placeTotals[i]?.data?.total
@@ -1047,7 +1057,7 @@ export function ArtifactsFiltersPage({
   }
 
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
-  const scopeKey = JSON.stringify([listQuery(effective), selectionOf(search), search.status])
+  const scopeKey = JSON.stringify([listQuery(effective), selectionOf(search), search.status, place])
   useEffect(() => {
     setChecked(new Set())
   }, [scopeKey])
@@ -1638,7 +1648,7 @@ export function ArtifactsFiltersPage({
   }
   const viewTabs = (
     <ArtifactViewTabs
-      places={placeTabs}
+      places={tabPlaces}
       counts={placeCounts}
       utilities={['systems', 'trash']}
       activePlace={place}
@@ -1655,11 +1665,11 @@ export function ArtifactsFiltersPage({
       }
       onView={(view) => leaveDraft(() => openView(view))}
       onNew={
-        isLibrary || place === 'trash' || nothingAtAll
+        isLibrary || isRecent || place === 'trash' || nothingAtAll
           ? undefined
           : () => setEditor({ mode: 'create' })
       }
-      newDisabled={lookNext && (isLibrary || place === 'trash')}
+      newDisabled={lookNext && (isLibrary || isRecent || place === 'trash')}
       changedIds={changedIds}
       compact={docked || lookNext}
       narrow={narrow}
@@ -1694,7 +1704,7 @@ export function ArtifactsFiltersPage({
   )
   const ShownViewBar = lookNext ? ViewBar : ClassicViewBar
   const viewActions = {
-    open: !isLibrary && place !== 'trash' && viewChanged && !editor,
+    open: !isLibrary && !isRecent && place !== 'trash' && viewChanged && !editor,
     onSaveAs: () => setEditor({ mode: 'create' }),
     onSave: activeView ? saveActiveView : undefined,
     onReset: activeView ? resetActiveView : undefined,
@@ -2010,7 +2020,7 @@ export function ArtifactsFiltersPage({
       </div>
     ) : null
 
-  const bulkBar = lookNext ? nextBulkBar : classicBulkBar
+  const bulkBar = isRecent ? null : lookNext ? nextBulkBar : classicBulkBar
 
   const watchesButton = (
     <Button asChild variant="secondary">
@@ -2174,7 +2184,7 @@ export function ArtifactsFiltersPage({
                   ? !lookNext || designSystems.isPending || contentSystems.isPending
                     ? undefined
                     : designSystemRows.length + contentSystemRows.length
-                  : settled && !failed
+                  : settled && !failed && !isRecent
                     ? headingCount
                     : undefined
               }
@@ -2201,6 +2211,7 @@ export function ArtifactsFiltersPage({
               }
               secondaryAction={headerSecondary}
               primaryAction={headerPrimary}
+              menu={isRecent ? recent.menu : undefined}
             />
             {lookNext ? (
               <>
@@ -2237,7 +2248,7 @@ export function ArtifactsFiltersPage({
                         />
                         <DisplayMenu compact={docked || narrow} disabled />
                       </>
-                    ) : nothingAtAll ? null : (
+                    ) : nothingAtAll || isRecent ? null : (
                       <>
                         <AskSearchField
                           ready={askState.ready}
@@ -2277,6 +2288,7 @@ export function ArtifactsFiltersPage({
                   </div>
                 ) : (
                   !nothingAtAll &&
+                  !isRecent &&
                   !editor && (
                     <div
                       className="fbar fbar--ranked"
@@ -2300,7 +2312,9 @@ export function ArtifactsFiltersPage({
                 )}
               </>
             )}
-            {!isLibrary && instanceSettings?.web_editor && <WorkingCopiesSection client={client} />}
+            {!isLibrary && !isRecent && instanceSettings?.web_editor && (
+              <WorkingCopiesSection client={client} />
+            )}
             {isLibrary && (
               <SystemsList
                 design={designSystemRows}
@@ -2319,7 +2333,7 @@ export function ArtifactsFiltersPage({
                 onClearSearch={() => onSearch(placeSearch('systems'))}
               />
             )}
-            {!isLibrary && !nothingAtAll && (
+            {!isLibrary && !isRecent && !nothingAtAll && (
               <>
                 {lookNext && askState.ready && askState.intent && (
                   <AskSearchHint
@@ -2428,13 +2442,14 @@ export function ArtifactsFiltersPage({
               </p>
             )}
             {bulkBar}
-            {!isLibrary && (
+            {isRecent && recent.view}
+            {!isLibrary && !isRecent && (
               <div>
                 {searchMode && <SearchModeBadge mode={searchMode} />}
                 {body()}
               </div>
             )}
-            {nextBulkBar && lookNext && (
+            {nextBulkBar && lookNext && !isRecent && (
               <div
                 className="bulk-bar__clearance"
                 aria-hidden="true"

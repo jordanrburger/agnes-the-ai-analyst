@@ -4503,6 +4503,30 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
     )
 
 
+@router.get("/p/{share_id}/fetch-progress", dependencies=[Depends(_require_host_scope)])
+def data_fetch_progress(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """How far the caller's own MCP fetch run has got: ``{state: "idle"}``, or
+    ``{state: "running", phase, started_at, fetches: [{name, source,
+    pages_received, pages_expected, state}]}``.
+
+    Only the run of this reader's own fetch plan is read, and only once every
+    check a data refresh takes has passed: viewer mode, no held version, a
+    supported person identity, the feature and admission gates and current
+    tool authorization. Any refusal answers ``idle`` and carries no counts.
+    """
+    if (ctx.artifact.get("data_mode") or "none") != "viewer" or ctx.user is None or _viewer_hold(ctx):
+        return _data_json({"state": "idle"})
+    manifest = live.manifest(ctx.artifact)
+    if not getattr(manifest, "fetches", None):
+        return _data_json({"state": "idle"})
+    live.require_person_session(ctx.artifact, ctx.user, request)
+    from src.artifacts import fetch_live
+
+    if fetch_live.gate_failure(manifest, ctx.user, ctx.artifact) is not None:
+        return _data_json({"state": "idle"})
+    return _data_json(fetch_live.progress_for(live, ctx.artifact, manifest, ctx.user))
+
+
 @router.post("/p/{share_id}/data/token", dependencies=[Depends(_require_host_scope)])
 def data_token_renew(request: Request, share_id: str) -> Response:
     """Trade a still-valid data token for a fresh one (``{token, expires_in}``).

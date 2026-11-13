@@ -8,6 +8,7 @@
 		format filter {
 			wrap json
 			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}
 
@@ -95,7 +96,10 @@ HTML
 http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
+		}
 	}
 
 	header {

@@ -1492,8 +1492,10 @@ Prerequisites, all yours to provide:
    save](CONFIGURATION.md#copilot-model-routing), then applies the returned
    process restart targets. No VM recreation or per-user model setup is needed.
 4. **A model credential on the Agnes server** — `ANTHROPIC_API_KEY`, or Vertex
-   credentials if you set `chat.llm.provider: vertex`. Chat refuses to spawn
-   without one. This is server-side, not in the sandbox: the sandbox's only
+   credentials if you set `chat.llm.provider: vertex`, or none of its own with
+   `chat.llm.provider: main`, where chat uses the main AI provider's key or
+   Google Cloud project ([`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider)).
+   Chat refuses to spawn without one. This is server-side, not in the sandbox: the sandbox's only
    network dependency is the broker.
 5. **The profiles actually started.** `apps` for the sidecar, and
    `chat-docker-egress` as well if you choose `docker_egress_mode: allowlist`.
@@ -1552,6 +1554,9 @@ needs no egress to the model provider. The gateway's host must be in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the gateway must serve the Claude model ids
 chat asks for, and the feature sits behind the `chat_llm_gateway` switch; see
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
+With `chat.llm.provider: main`, chat uses the instance's main AI provider (the
+`ai:` section) when that is Anthropic or Vertex, with its key or its Google
+Cloud project, so one credential serves both.
 `chat.llm.provider` accepts nothing else and refuses an unknown value at boot.
 On the Copilot chat engine, an agent that pins a model an `openai_compat` named
 provider lists runs on that provider's `base_url` instead, behind the
@@ -1666,6 +1671,7 @@ cannot work for them. Templates are in
 | The public web sites a workflow reads (the hosts bound as `web_domain`) | Only with `agent_workflows` and `workflow_web_reads` on and a workflow whose `web.fetch` step is run: outbound HTTPS on port 443 from the API and worker processes to those hosts, one GET per page plus at most 5 redirects, each to a bound host (at most 50 pages per run), without credentials or cookies. Addresses must be globally reachable (private, loopback, link-local and shared ranges are refused) and a redirect must stay on a bound host | Yes. Leave `workflow_web_reads` off (the default), or block outbound HTTPS except to the hosts you allow; the step then fails and the workflow keeps its other steps. |
 | Stripe MCP (`mcp.stripe.com`) and OAuth (`access.stripe.com`) | only for a configured Stripe MCP source: discovery, client registration, token exchange and refresh, tool discovery and tool calls; calls use the signed-in user's credential and send the tool's arguments | Leave the Stripe source unconfigured or disabled. |
 | Intercom MCP and OAuth (`mcp.intercom.com` for US workspaces, `mcp.eu.intercom.com` for EU workspaces) | only for a configured Intercom MCP source: discovery, client registration, token exchange and refresh, tool discovery and tool calls; calls use the signed-in user's credential and send the tool's arguments | Leave the Intercom source unconfigured or disabled. Allow the host for the selected workspace region only. |
+| Google MCP servers (`gmailmcp.googleapis.com`, `calendarmcp.googleapis.com`, `chatmcp.googleapis.com`, `drivemcp.googleapis.com`, `docsmcp.googleapis.com`, `sheetsmcp.googleapis.com`, and BigQuery MCP at `bigquery.googleapis.com/mcp`) and Google OAuth (`accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`) | only for a configured Google MCP source: discovery, token exchange, refresh and revocation (`oauth2.googleapis.com`), Google's sign-in metadata and the person's sign-in redirect (`accounts.google.com`), the token signing keys (`www.googleapis.com`), tool discovery and tool calls; calls use the signed-in user's credential and send the tool's arguments | Leave the Google MCP sources unconfigured or disabled. |
 | Google OAuth token endpoint (`oauth2.googleapis.com`) and BigQuery API (`bigquery.googleapis.com`), per person | only with a BigQuery source in `passthrough` enforcement mode: each person's token exchange, refresh and revocation, and their queries | Use `service` mode, or no BigQuery source. |
 | Google Workspace (`oauth2.googleapis.com` and `admin.googleapis.com`) | only when Google group sync is configured: by environment variables (keyless, Google Cloud only), or by the admin-managed Google source (`google_group_source` switch, with a service-account key held in the vault, so it also works off Google Cloud): at most one `groups.list` call per active user every 15 minutes, plus a token request when a token is needed | Leave Google group sync unconfigured, or the managed source off; groups are then assigned by an admin. |
 | Claude Enterprise Analytics API (`api.anthropic.com`) | Only with the `claude_enterprise_analytics` switch on and a `claude_enterprise` source connection: the daily sync reads per-person token usage and activity counts with the stored Analytics API key, no prompt content; the connection's key test sends one small request | Switch the feature off, or do not add the connection. The host is fixed and cannot be redirected to an internal mirror. |

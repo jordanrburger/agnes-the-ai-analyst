@@ -45,7 +45,11 @@ def build_messages_client(
     return anthropic.Anthropic(api_key=credentials.api_key, base_url=credentials.base_url, **options), model
 
 
-def resolve_credentials(*, llm_auth: str, llm_provider: str, vertex: tuple[str, str] | None) -> LlmCredentials:
+def resolve_credentials(
+    *, llm_auth: str, llm_provider: str, vertex: tuple[str, str] | None, follows_main: bool = False
+) -> LlmCredentials:
+    if follows_main:
+        return _main_credentials(llm_provider, vertex)
     if llm_provider == "gateway":
         from app.chat.llm_gateway import ChatGatewayUnavailable, resolve
 
@@ -76,17 +80,38 @@ def resolve_credentials(*, llm_auth: str, llm_provider: str, vertex: tuple[str, 
         raise LlmCredentialsUnavailable(str(exc)) from exc
 
 
+def _main_credentials(llm_provider: str, vertex: tuple[str, str] | None) -> LlmCredentials:
+    from app.chat.llm_main import main_anthropic_key
+
+    if llm_provider == "vertex":
+        if vertex is None or not all(vertex):
+            raise LlmCredentialsUnavailable("chat follows a Vertex main provider without a project and region")
+        return LlmCredentials(vertex=vertex)
+    if llm_provider != "anthropic":
+        raise LlmCredentialsUnavailable("chat follows a main provider that serves no Claude models")
+    api_key = main_anthropic_key()
+    if not api_key:
+        raise LlmCredentialsUnavailable("chat follows the main AI provider, which has no key")
+    return LlmCredentials(api_key=api_key)
+
+
 def instance_credentials() -> LlmCredentials:
+    from app.chat.llm_main import PROVIDER, chat_llm_route, running_route
     from app.instance_config import get_value
 
     llm = get_value("chat", "llm", default={})
     llm = llm if isinstance(llm, dict) else {}
-    vertex_section = llm.get("vertex")
-    vertex_section = vertex_section if isinstance(vertex_section, dict) else {}
+    following = str(llm.get("provider") or "").strip().lower() == PROVIDER
+    running = running_route()
+    if running is not None and (following or running.follows_main):
+        route = running
+    else:
+        route = chat_llm_route(llm, get_value("ai", default={}) if following else {})
     return resolve_credentials(
         llm_auth=str(llm.get("auth") or "api_key").strip().lower(),
-        llm_provider=str(llm.get("provider") or "anthropic").strip().lower(),
-        vertex=(str(vertex_section.get("project_id") or ""), str(vertex_section.get("region") or "").lower()),
+        llm_provider=route.provider,
+        vertex=(route.vertex_project_id, route.vertex_region),
+        follows_main=route.follows_main,
     )
 
 
