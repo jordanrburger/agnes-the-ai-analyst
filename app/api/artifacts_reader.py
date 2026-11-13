@@ -3555,7 +3555,12 @@ def version_embed(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     elif mode == "view":
-        tail = (_data_tail(ctx, number) or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+        per_reader = (ctx.artifact.get("data_mode") or "none") == "viewer"
+        if per_reader and number != reader_version(ctx.artifact):
+            data = _forms_only_tail(ctx, number)
+        else:
+            data = _data_tail(ctx, number)
+        tail = (data or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
         body = _chain(body, tail)
         if _viewer_reads_as_self(ctx):
             _record_read(replace(ctx, read_only=False), number, source="page")
@@ -3578,6 +3583,13 @@ def version_embed(
         parent_origin=parent,
     )
     return response
+
+
+def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
+    if not ctx.artifact.get("form_responses"):
+        return None
+    tag = pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
+    return ("\n" + tag).encode("utf-8")
 
 
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
@@ -3965,13 +3977,14 @@ def _embed_code_context(
             read_only=True,
             asset_binding=code_binding,
         ), "embed"
+    reads_as_self = code_binding["cadm"] == str(human_id(user) or "")
     return (
         ReaderContext(
             artifact=as_seen_at(artifact, level),
             current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
-            read_only=True,
+            read_only=not (mode == "view" and reads_as_self),
             binding=code_binding,
             user=user,
         ),
