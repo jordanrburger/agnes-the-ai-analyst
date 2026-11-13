@@ -20,11 +20,11 @@ BEGIN
     FOR old_name IN
         SELECT source FROM org_sources WHERE source = 'admin' OR source LIKE 'sync:%' ORDER BY source
     LOOP
-        new_name := 'import-' || replace(old_name, ':', '-');
+        new_name := 'import-' || old_name;
         n := 1;
         WHILE EXISTS (SELECT 1 FROM org_sources WHERE source = new_name) LOOP
             n := n + 1;
-            new_name := 'import-' || replace(old_name, ':', '-') || '-' || n;
+            new_name := 'import-' || old_name || '-' || n;
         END LOOP;
         INSERT INTO org_sources
             (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
@@ -32,6 +32,28 @@ BEGIN
         FROM org_sources WHERE source = old_name;
         UPDATE user_org_attributes SET source = new_name WHERE source = old_name;
         DELETE FROM org_sources WHERE source = old_name;
+    END LOOP;
+END $$
+"""
+
+
+RESTORE_RESERVED_IMPORTS = """
+DO $$
+DECLARE
+    renamed varchar;
+    original varchar;
+BEGIN
+    FOR renamed IN
+        SELECT source FROM org_sources WHERE source = 'import-admin' OR source LIKE 'import-sync:%' ORDER BY source
+    LOOP
+        original := substr(renamed, 8);
+        CONTINUE WHEN EXISTS (SELECT 1 FROM org_sources WHERE source = original);
+        INSERT INTO org_sources
+            (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
+        SELECT original, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count
+        FROM org_sources WHERE source = renamed;
+        UPDATE user_org_attributes SET source = original WHERE source = renamed;
+        DELETE FROM org_sources WHERE source = renamed;
     END LOOP;
 END $$
 """
@@ -83,3 +105,4 @@ def downgrade() -> None:
         "DROP COLUMN IF EXISTS last_error, "
         "DROP COLUMN IF EXISTS kind"
     )
+    op.execute(RESTORE_RESERVED_IMPORTS)
