@@ -3593,7 +3593,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Stop Sharing")
+    @tool(read_only=False, destructive=True, title="Stop Sharing")
     async def my_share_stop(glob: str, person: str | None = None) -> dict:
         """Stop one of the asking person's shares, for everyone or for one person or group, from the next read on.
 
