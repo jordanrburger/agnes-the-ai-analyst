@@ -4731,7 +4731,17 @@ invitations; all `409`. A role and an end date sent together change in one
 transaction (`ArtifactGuestsPgRepository.update`). Invitations are limited per
 inviter (50 a day), per artifact (200 a day) and per address on one artifact
 (5 a day), `429 guest_invite_rate_limited`; a request refused before the
-limit check uses no quota. The inviter's limit is taken first with the limiter's atomic `hit()`, then the artifact's and the address's; a refusal at any of them gives back every slot already taken, and so does an invitation that fails afterwards, so a refused request drains nobody else's quota and two requests cannot share the last slot. The caller sends a duration in `days` (default 30, at most 365) and the server sets the end from its own clock. The list answers the standard `{data, has_more, next_cursor}` envelope plus the availability fields.
+limit check uses no quota. The limits are counted in the database, not
+in the rate limiter: every accepted invitation, a re-invitation included,
+writes one row to `artifact_guest_invites` (migration
+`0554_artifact_guest_invites`) in the same transaction as the guest upsert,
+and the invitation counts the rows of the last 24 hours per inviter, per
+artifact and per address on the artifact before it writes. Lock order: the
+per-inviter advisory lock first, then the artifact's reach lock, so two
+artifacts cannot race one inviter's cap and two invitations cannot share the
+last slot; a refused invitation writes nothing, so it uses nobody's quota.
+Rows older than two days are deleted with the next invitation to the same
+artifact. The caller sends a duration in `days` (default 30, at most 365) and the server sets the end from its own clock. The list answers the standard `{data, has_more, next_cursor}` envelope plus the availability fields.
 The invitation email (`artifact_guest_invite_email` in
 `app/auth/email_templates.py`, plain and HTML) is sent after the response,
 only if the invitation is still live with the same `generation` and the

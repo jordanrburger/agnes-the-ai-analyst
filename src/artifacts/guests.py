@@ -404,7 +404,14 @@ def _validated_level(level: Any) -> str:
 
 
 def invite_guest(
-    artifact: dict, *, email: Any, display_name: Any, level: Any, expires_at: Any, actor_user_id: str
+    artifact: dict,
+    *,
+    email: Any,
+    display_name: Any,
+    level: Any,
+    expires_at: Any,
+    actor_user_id: str,
+    daily_limits: tuple[int, int, int] | None = None,
 ) -> dict:
     if not guests_enabled():
         raise GuestError("artifact_guests_disabled", "artifact guests are turned off")
@@ -418,15 +425,23 @@ def invite_guest(
     chosen = _validated_level(level)
     if not artifact_accepts_guests(artifact):
         raise GuestError("guests_not_allowed", "this artifact cannot have guests")
-    row = _repo().invite(
-        guest_id="agu_" + secrets.token_hex(16),
-        artifact_id=str(artifact["id"]),
-        email=canonical,
-        display_name=name,
-        level=chosen,
-        expires_at=moment,
-        invited_by=actor_user_id,
-    )
+    from src.repositories.artifact_guests_pg import GuestInviteLimitReached
+
+    try:
+        row = _repo().invite(
+            guest_id="agu_" + secrets.token_hex(16),
+            artifact_id=str(artifact["id"]),
+            email=canonical,
+            display_name=name,
+            level=chosen,
+            expires_at=moment,
+            invited_by=actor_user_id,
+            daily_limits=daily_limits,
+        )
+    except GuestInviteLimitReached:
+        raise GuestError(
+            "guest_invite_rate_limited", "too many invitations from you, to this artifact or to this address today"
+        ) from None
     if row is None:
         raise GuestError("guests_not_allowed", "this artifact cannot have guests")
     _audit(

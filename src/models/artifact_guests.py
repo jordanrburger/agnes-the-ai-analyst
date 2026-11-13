@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     SmallInteger,
@@ -77,3 +78,18 @@ class ArtifactGuestEpoch(Base):
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     epoch: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     observed_on: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
+
+class ArtifactGuestInvite(Base):
+    __tablename__ = "artifact_guest_invites"
+    __table_args__ = (
+        Index("ix_artifact_guest_invites_inviter", "invited_by", "created_at"),
+        Index("ix_artifact_guest_invites_artifact", "artifact_id", "created_at"),
+        Index("ix_artifact_guest_invites_recipient", "artifact_id", "email_canonical", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    invited_by: Mapped[str] = mapped_column(String, nullable=False)
+    email_canonical: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

@@ -179,11 +179,8 @@ def test_an_invitation_is_refused_with_its_reason(world, change, code):
 
 def test_one_inviter_can_send_only_so_many_invitations(world, monkeypatch):
     from app.api import artifact_guests
-    from app.auth.rate_limit import limiter
 
-    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_INVITER", "2/day")
-    limiter.reset()
-    monkeypatch.setattr(limiter, "enabled", True)
+    monkeypatch.setattr(artifact_guests, "INVITES_PER_INVITER_PER_DAY", 2)
     assert _invite(world, "a1@example.org").status_code == 201
     assert _invite(world, "a2@example.org").status_code == 201
     limited = _invite(world, "a3@example.org")
@@ -297,11 +294,8 @@ def test_changes_to_existing_guests_follow_their_own_availability(world):
 
 def test_one_address_gets_only_so_many_invitations_and_a_refused_request_uses_no_quota(world, monkeypatch):
     from app.api import artifact_guests
-    from app.auth.rate_limit import limiter
 
-    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_RECIPIENT", "2/day")
-    limiter.reset()
-    monkeypatch.setattr(limiter, "enabled", True)
+    monkeypatch.setattr(artifact_guests, "INVITES_PER_RECIPIENT_PER_DAY", 2)
     assert _invite(world, "not an address").status_code == 422
     assert _invite(world, "bob@example.org").status_code == 201
     assert _invite(world, "BOB@example.org").status_code == 201
@@ -355,40 +349,64 @@ def test_the_review_page_tells_members_what_live_guests_can_read_and_never_guest
     assert "data-guest-note" not in hidden
 
 
-def test_two_invitations_racing_for_the_last_slot_cannot_both_get_it(monkeypatch):
+def test_two_invitations_racing_for_the_last_slot_cannot_both_get_it(world):
     import threading
+    from datetime import UTC as _UTC
 
-    from app.api import artifact_guests
-    from app.auth.rate_limit import limiter
+    from src.repositories.artifact_guests_pg import GuestInviteLimitReached
 
-    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_RECIPIENT", "5/day")
-    limiter.reset()
-    monkeypatch.setattr(limiter, "enabled", True)
-    for _ in range(4):
-        assert artifact_guests._take_invite_quota("u-race", "pub_race", "eve@example.org")
+    with world["engine"].begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES ('pub_guest_inv2', 'shareGuestInv2', 'owner-i', 'Other', now(), now())"
+            )
+        )
+    later = datetime.now(_UTC) + timedelta(days=5)
     barrier = threading.Barrier(2)
-    results: list[bool] = []
+    results: list[str] = []
 
-    def take():
+    def invite(artifact_id: str, email: str):
         barrier.wait()
-        results.append(artifact_guests._take_invite_quota("u-race", "pub_race", "eve@example.org") is not None)
+        try:
+            world["repo"].invite(
+                guest_id=f"agu_race_{artifact_id}",
+                artifact_id=artifact_id,
+                email=email,
+                display_name="Racer",
+                level="read",
+                expires_at=later,
+                invited_by="analyst1",
+                daily_limits=(1, 100, 100),
+            )
+            results.append("granted")
+        except GuestInviteLimitReached:
+            results.append("refused")
 
-    threads = [threading.Thread(target=take) for _ in range(2)]
+    threads = [
+        threading.Thread(target=invite, args=(ARTIFACT_ID, "r1@example.org")),
+        threading.Thread(target=invite, args=("pub_guest_inv2", "r2@example.org")),
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(timeout=30)
-    assert sorted(results) == [False, True]
+    assert sorted(results) == ["granted", "refused"]
+    with world["engine"].connect() as conn:
+        logged = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_guest_invites WHERE invited_by = 'analyst1'")
+        ).scalar()
+        guests_made = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_guests WHERE display_name = 'Racer'")
+        ).scalar()
+    assert (logged, guests_made) == (1, 1)
 
 
 def test_an_inviter_at_their_limit_drains_no_one_elses_quota(world, monkeypatch):
     from app.api import artifact_guests
-    from app.auth.rate_limit import limiter
 
-    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_INVITER", "2/day")
-    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_ARTIFACT", "3/day")
-    limiter.reset()
-    monkeypatch.setattr(limiter, "enabled", True)
+    monkeypatch.setattr(artifact_guests, "INVITES_PER_INVITER_PER_DAY", 2)
+    monkeypatch.setattr(artifact_guests, "INVITES_PER_ARTIFACT_PER_DAY", 3)
     assert _invite(world, "g1@example.org").status_code == 201
     assert _invite(world, "g2@example.org").status_code == 201
     for index in range(150):
@@ -397,17 +415,22 @@ def test_an_inviter_at_their_limit_drains_no_one_elses_quota(world, monkeypatch)
     assert _invite(world, "g4@example.org", as_="admin").status_code == 429
 
 
-def test_a_refusal_at_a_later_limit_gives_back_the_earlier_slots(world, monkeypatch):
+def test_a_refused_invitation_takes_nothing_and_re_invitations_count(world, monkeypatch):
     from app.api import artifact_guests
-    from app.auth.rate_limit import limiter
 
-    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_INVITER", "3/day")
-    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_RECIPIENT", "1/day")
-    limiter.reset()
-    monkeypatch.setattr(limiter, "enabled", True)
+    monkeypatch.setattr(artifact_guests, "INVITES_PER_INVITER_PER_DAY", 3)
+    monkeypatch.setattr(artifact_guests, "INVITES_PER_RECIPIENT_PER_DAY", 1)
     assert _invite(world, "bob@example.org").status_code == 201
     for _ in range(5):
         assert _invite(world, "bob@example.org").status_code == 429
     assert _invite(world, "carol@example.org").status_code == 201
     assert _invite(world, "dave@example.org").status_code == 201
     assert _invite(world, "erin@example.org").status_code == 429
+    with world["engine"].connect() as conn:
+        logged = conn.execute(sa.text("SELECT count(*) FROM artifact_guest_invites")).scalar()
+    assert logged == 3
+    assert {row["email_canonical"] for row in world["repo"].list_for_artifact(ARTIFACT_ID)} == {
+        "bob@example.org",
+        "carol@example.org",
+        "dave@example.org",
+    }

@@ -26,6 +26,10 @@ class ArtifactRefusesGuests(Exception):
     pass
 
 
+class GuestInviteLimitReached(Exception):
+    pass
+
+
 def _row(result: Any) -> dict | None:
     row = result.mappings().first()
     return dict(row) if row is not None else None
@@ -101,10 +105,16 @@ class ArtifactGuestsPgRepository:
         level: str,
         expires_at: datetime,
         invited_by: str,
+        daily_limits: tuple[int, int, int] | None = None,
     ) -> dict | None:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"artifact-guest-inviter:{invited_by}"}
+            )
             if not self._artifact_accepts_guests(conn, artifact_id):
                 return None
+            if daily_limits is not None:
+                self._within_daily_limits(conn, artifact_id, email, invited_by, daily_limits)
             row = _row(
                 conn.execute(
                     sa.text(
@@ -129,7 +139,47 @@ class ArtifactGuestsPgRepository:
             )
             if row is not None:
                 self._close_challenges(conn, str(row["id"]))
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_guest_invites (artifact_id, invited_by, email_canonical) "
+                        "VALUES (:a, :by, :e)"
+                    ),
+                    {"a": artifact_id, "by": invited_by, "e": email},
+                )
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_guest_invites WHERE artifact_id = :a "
+                        "AND created_at < now() - interval '2 days'"
+                    ),
+                    {"a": artifact_id},
+                )
             return row
+
+    @staticmethod
+    def _within_daily_limits(
+        conn: Connection, artifact_id: str, email: str, invited_by: str, limits: tuple[int, int, int]
+    ) -> None:
+        per_inviter, per_artifact, per_recipient = limits
+        counts = (
+            conn.execute(
+                sa.text(
+                    "SELECT count(*) FILTER (WHERE invited_by = :by) AS inviter, "
+                    "count(*) FILTER (WHERE artifact_id = :a) AS artifact, "
+                    "count(*) FILTER (WHERE artifact_id = :a AND email_canonical = :e) AS recipient "
+                    "FROM artifact_guest_invites "
+                    "WHERE created_at > now() - interval '1 day' AND (invited_by = :by OR artifact_id = :a)"
+                ),
+                {"a": artifact_id, "by": invited_by, "e": email},
+            )
+            .mappings()
+            .one()
+        )
+        if (
+            int(counts["inviter"]) >= per_inviter
+            or int(counts["artifact"]) >= per_artifact
+            or int(counts["recipient"]) >= per_recipient
+        ):
+            raise GuestInviteLimitReached()
 
     def set_level(self, guest_id: str, level: str) -> dict | None:
         with self._engine.begin() as conn:

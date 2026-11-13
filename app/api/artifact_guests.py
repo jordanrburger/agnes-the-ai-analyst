@@ -32,9 +32,9 @@ _require_manage = require_artifact_level("manage")
 
 DEFAULT_INVITATION_DAYS = 30
 MAX_INVITATION_DAYS = guests.MAX_INVITATION_DAYS
-INVITE_LIMIT_PER_INVITER = "50/day"
-INVITE_LIMIT_PER_ARTIFACT = "200/day"
-INVITE_LIMIT_PER_RECIPIENT = "5/day"
+INVITES_PER_INVITER_PER_DAY = 50
+INVITES_PER_ARTIFACT_PER_DAY = 200
+INVITES_PER_RECIPIENT_PER_DAY = 5
 
 GuestRole = Literal["read", "contribute"]
 GuestStatus = Literal["live", "expired", "removed"]
@@ -211,47 +211,11 @@ def _guest_of(artifact_id: str, guest_id: str) -> dict:
 
 
 def _translate(exc: guests.GuestError) -> HTTPException:
+    if exc.code == "guest_invite_rate_limited":
+        return _refuse(429, exc.code, exc.message)
     if exc.code in ("invalid_email", "invalid_name", "invalid_expiry", "invalid_level", "nothing_to_change"):
         return _refuse(422, exc.code, exc.message)
     return _refuse(409, exc.code, exc.message)
-
-
-def _take_invite_quota(inviter: str, artifact_id: str, email: str) -> list[tuple[Any, str]] | None:
-    from app.auth.rate_limit import limiter
-
-    if not limiter.enabled:
-        return []
-    from limits import parse
-
-    scope = "artifact-guest-invite"
-    buckets = [
-        (parse(INVITE_LIMIT_PER_INVITER), f"inviter:{inviter}"),
-        (parse(INVITE_LIMIT_PER_ARTIFACT), f"artifact:{artifact_id}"),
-        (parse(INVITE_LIMIT_PER_RECIPIENT), f"recipient:{artifact_id}:{email}"),
-    ]
-    taken: list[tuple[Any, str]] = []
-    for item, key in buckets:
-        granted = limiter.limiter.hit(item, scope, key)
-        taken.append((item, key))
-        if not granted:
-            _release_invite_quota(taken)
-            return None
-    return taken
-
-
-def _release_invite_quota(taken: list[tuple[Any, str]]) -> None:
-    from app.auth.rate_limit import limiter
-
-    decr = getattr(limiter.limiter.storage, "decr", None)
-    if decr is None:
-        if taken:
-            logger.warning("artifact guests: this rate-limit storage cannot give back an invitation slot")
-        return
-    for item, key in taken:
-        try:
-            decr(item.key_for("artifact-guest-invite", key))
-        except Exception:
-            logger.warning("artifact guests: could not give back an invitation slot", exc_info=True)
 
 
 def _validated_invite(body: ArtifactGuestInvite) -> tuple[str, str, datetime]:
@@ -342,13 +306,6 @@ def invite_guest(
         raise _refuse(409, refusal.code, refusal.message)
     email, name, expires_at = _validated_invite(body)
     inviter = human_id(user)
-    taken = _take_invite_quota(inviter, str(pub["id"]), email)
-    if taken is None:
-        raise _refuse(
-            429,
-            "guest_invite_rate_limited",
-            "Too many invitations from you, to this artifact or to this address today.",
-        )
     try:
         row = guests.invite_guest(
             pub,
@@ -357,13 +314,10 @@ def invite_guest(
             level=body.role,
             expires_at=expires_at,
             actor_user_id=inviter,
+            daily_limits=(INVITES_PER_INVITER_PER_DAY, INVITES_PER_ARTIFACT_PER_DAY, INVITES_PER_RECIPIENT_PER_DAY),
         )
     except guests.GuestError as exc:
-        _release_invite_quota(taken)
         raise _translate(exc) from None
-    except Exception:
-        _release_invite_quota(taken)
-        raise
     names = _inviters([row])
     background.add_task(send_invitation, str(row["id"]), int(row["generation"]), names.get(inviter) or "Someone")
     return _item(row, names)
