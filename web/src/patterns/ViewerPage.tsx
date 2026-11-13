@@ -56,6 +56,7 @@ export interface ViewerPageProps<T> {
   onPresentingChange?: (presenting: boolean) => void
   presentNotes?: (entity: T) => ReactNode
   onPresentKey?: (key: string) => void
+  presentMode?: 'full' | 'inline'
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
@@ -69,6 +70,7 @@ function isNotFound(error: unknown): boolean {
 function usePresenting(
   stage: RefObject<HTMLDivElement | null>,
   presenting: boolean,
+  full: boolean,
   onExit: () => void,
   onKey?: (key: string) => void,
 ) {
@@ -100,14 +102,14 @@ function usePresenting(
     }
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('fullscreenchange', onFullscreen)
-    void node?.requestFullscreen?.().catch(() => undefined)
+    if (full) void node?.requestFullscreen?.().catch(() => undefined)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('fullscreenchange', onFullscreen)
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
       if (trigger?.isConnected) trigger.focus()
     }
-  }, [presenting, stage])
+  }, [presenting, full, stage])
 }
 
 const PRESENT_KEYS: readonly string[] = [
@@ -147,6 +149,7 @@ export function ViewerPage<T>({
   onPresentingChange,
   presentNotes,
   onPresentKey,
+  presentMode = 'full',
   loading,
   failed,
   notFound,
@@ -158,7 +161,8 @@ export function ViewerPage<T>({
   const stageRef = useRef<HTMLDivElement | null>(null)
   const present = presenting && !!onPresentingChange
   const leave = () => onPresentingChange?.(false)
-  usePresenting(stageRef, present, leave, onPresentKey)
+  const full = present && presentMode === 'full'
+  usePresenting(stageRef, present, full, leave, onPresentKey)
   useEffect(() => {
     const page = pageRef.current
     if (!page) return
@@ -267,11 +271,11 @@ export function ViewerPage<T>({
         <div
           ref={stageRef}
           className="viewer-page__stage"
-          data-presenting={present || undefined}
+          data-presenting={present ? presentMode : undefined}
           tabIndex={present ? -1 : undefined}
-          role={present ? 'dialog' : undefined}
-          aria-modal={present || undefined}
-          aria-label={present ? head.title : undefined}
+          role={full ? 'dialog' : undefined}
+          aria-modal={full || undefined}
+          aria-label={full ? head.title : undefined}
         >
           {present
             ? presented && <div className="viewer-page__banners">{presented}</div>

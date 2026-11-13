@@ -329,6 +329,7 @@ export function useArtifactViewer(
     if (panel) setLastPanel(panel)
   }, [panel])
   const [presenting, setPresenting] = useState(false)
+  const [presentMode, setPresentMode] = useState<'full' | 'inline'>('inline')
   const playing = player.state !== null
   useEffect(() => {
     if (playing) setPresenting(false)
@@ -825,7 +826,9 @@ export function useArtifactViewer(
       ...(opts.auto ? { auto: true } : {}),
       ...(opts.slide ? { slide: opts.slide } : {}),
     })
-    if (!opts.auto) setPresenting(true)
+    if (opts.auto) return
+    setPresentMode('full')
+    setPresenting(true)
   }
   const sendStop = () => {
     if (!bridgeSeen.current) return
@@ -847,6 +850,7 @@ export function useArtifactViewer(
       const waiting = pendingPresent.current
       if (waiting && req === waiting.req && waiting.gen === frameGen.current) {
         clearPending()
+        if (!presentingRef.current) setPresentMode('inline')
         setPresenting(true)
       }
       return
@@ -1119,6 +1123,7 @@ export function useArtifactViewer(
       else leavePresenting()
     },
     onPresentKey: (key: string) => postToFrame({ type: 'pub-present-key', key }),
+    presentMode,
     presentNotes: () => <NoticeSlot items={heldItems(live.state, liveActions)} />,
     bar: (a) => ({
       back: standalone()
