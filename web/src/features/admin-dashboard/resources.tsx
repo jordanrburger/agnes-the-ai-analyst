@@ -49,10 +49,11 @@ function extractsTile(extracts: ServerResources['extracts']): KpiTile {
     .slice(0, TOP_SOURCES)
     .map((source) => `${source.source} ${formatBytes(source.bytes)}`)
     .join(' · ')
+  const more = extracts.sources.length - TOP_SOURCES
   return {
     label: 'Synced extracts',
     value: extracts.total_bytes == null ? '—' : formatBytes(extracts.total_bytes),
-    footnote: top || 'No synced data yet.',
+    footnote: more > 0 ? `${top} · +${more} more` : top || 'No synced data yet.',
   }
 }
 

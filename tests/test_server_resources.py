@@ -88,6 +88,19 @@ def test_extracts_sum_parquet_per_source_largest_first(fake_host):
     ]
 
 
+def test_unreadable_extract_dir_makes_the_total_unknown(fake_host):
+    hidden = fake_host["data"] / "extracts" / "jira" / "data" / "sub"
+    hidden.mkdir()
+    hidden.chmod(0)
+    try:
+        extracts = sr.collect_resources()["extracts"]
+    finally:
+        hidden.chmod(0o755)
+    if os.access(hidden, os.R_OK) and extracts["total_bytes"] is not None:
+        pytest.skip("directory permissions are not enforced for this user")
+    assert extracts["total_bytes"] is None
+
+
 def test_missing_extracts_dir_is_empty_not_an_error(fake_host):
     shutil.rmtree(fake_host["data"] / "extracts")
     assert sr.collect_resources()["extracts"] == {"total_bytes": None, "sources": []}

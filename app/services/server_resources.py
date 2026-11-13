@@ -104,6 +104,7 @@ def collect_extracts() -> dict[str, Any]:
 
     root = _get_data_dir() / "extracts"
     sources: list[dict[str, Any]] = []
+    incomplete: list[str] = []
     try:
         with os.scandir(root) as it:
             entries = sorted((e for e in it if e.is_dir(follow_symlinks=False)), key=lambda e: e.name)
@@ -112,18 +113,19 @@ def collect_extracts() -> dict[str, Any]:
     for entry in entries:
         size = 0
         files = 0
-        for dirpath, _dirs, names in os.walk(entry.path):
+        for dirpath, _dirs, names in os.walk(entry.path, onerror=lambda _error: incomplete.append(entry.name)):
             for name in names:
                 if not name.endswith(".parquet"):
                     continue
                 try:
                     size += os.stat(os.path.join(dirpath, name)).st_size
                 except OSError:
+                    incomplete.append(entry.name)
                     continue
                 files += 1
         sources.append({"source": entry.name, "bytes": size, "files": files})
     sources.sort(key=lambda s: (-s["bytes"], s["source"]))
-    return {"total_bytes": sum(s["bytes"] for s in sources), "sources": sources}
+    return {"total_bytes": None if incomplete else sum(s["bytes"] for s in sources), "sources": sources}
 
 
 def _meminfo_bytes(field: str) -> int | None:

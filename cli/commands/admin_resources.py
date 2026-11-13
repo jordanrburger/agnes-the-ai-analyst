@@ -7,7 +7,6 @@ import typer
 from cli.client import api_get, error_detail
 from cli.commands.doctor import _human_bytes
 
-_TOP_SOURCES = 5
 
 
 def _pct(ratio) -> str:
@@ -39,7 +38,7 @@ def render(data: dict) -> list[str]:
         )
     extracts = data.get("extracts") or {}
     lines += ["", f"Synced extracts: {_human_bytes(extracts.get('total_bytes'))}"]
-    for source in (extracts.get("sources") or [])[:_TOP_SOURCES]:
+    for source in (extracts.get("sources") or []):
         lines.append(f"  {source['source']}: {_human_bytes(source['bytes'])} in {source['files']} files")
     memory = data.get("memory") or {}
     lines += [
