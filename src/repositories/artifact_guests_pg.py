@@ -152,7 +152,8 @@ class ArtifactGuestsPgRepository:
                 conn.execute(
                     sa.text(
                         "DELETE FROM artifact_guest_invites WHERE id IN (SELECT id FROM artifact_guest_invites "
-                        "WHERE created_at < now() - interval '2 days' ORDER BY created_at LIMIT :batch)"
+                        "WHERE created_at < now() - interval '2 days' ORDER BY created_at LIMIT :batch "
+                        "FOR UPDATE SKIP LOCKED)"
                     ),
                     {"batch": PRUNE_BATCH},
                 )
