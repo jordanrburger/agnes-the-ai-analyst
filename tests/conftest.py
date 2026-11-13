@@ -927,6 +927,16 @@ def _close_tmp_handles(tmp_path_factory):
 
 
 @pytest.fixture
+def tmp_path(tmp_path, request):
+    attempt = getattr(request.node, "execution_count", 1)
+    if attempt <= 1:
+        return tmp_path
+    fresh = tmp_path / f"rerun-{attempt}"
+    fresh.mkdir()
+    return fresh
+
+
+@pytest.fixture
 def e2e_env(tmp_path, monkeypatch):
     """Set up complete E2E environment with DATA_DIR, create dirs."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
