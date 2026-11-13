@@ -167,7 +167,7 @@ def caller_has_shared_notes(token: str) -> bool:
 
 
 def _read_error(exc: kr_search.RepositoryReadError) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message})
+    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": exc.message, **exc.extra})
 
 
 @router.get("", response_model=SharedWithMeResponse)
@@ -234,8 +234,8 @@ def read_shared_with_me(
 
     `owner` is their email or user id, `path` the note's path as search returns it, or a link to it as a note
     shows it (`design`, `design.md`, `sub/notes.md`), which opens the one note shared with you that it names.
-    A name that matches more than one note shared with you answers `409 ambiguous_note` with their full
-    paths. A note that is not shared with you answers `404 file_not_found`, whether or not it exists. Your read
+    A name that matches more than one note shared with you answers `409 ambiguous_name`, its `candidates`
+    the full paths of those notes. A note that is not shared with you answers `404 file_not_found`, whether or not it exists. Your read
     is recorded for the owner.
     """
     try:

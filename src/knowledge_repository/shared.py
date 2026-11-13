@@ -28,7 +28,7 @@ SWITCH = "knowledge_repository_sharing"
 ORIGIN = "shared_knowledge"
 OWNER_NOT_FOUND = "owner_not_found"
 FILE_NOT_FOUND = "file_not_found"
-AMBIGUOUS_NOTE = "ambiguous_note"
+AMBIGUOUS_NAME = "ambiguous_name"
 _CONFIDENCE_ORDER = {"low": 0, "medium": 1, "high": 2}
 
 _MD_TITLE = re.compile(r"""[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\Z""")
@@ -749,7 +749,8 @@ def note_not_shared(surface: str) -> RepositoryReadError:
 
 
 def _visible_targets(view: _OwnerView, path: str) -> list[str]:
-    key = link_key(_LEADING_DOTS.sub("", path.strip().replace("\\", "/")).split("#", 1)[0])
+    target = unquote(path.strip().split("#", 1)[0].split("?", 1)[0]).replace("\\", "/")
+    key = link_key(_LEADING_DOTS.sub("", target))
     if not key:
         return []
     view.live.prime(view.paths)
@@ -762,11 +763,13 @@ def _visible_targets(view: _OwnerView, path: str) -> list[str]:
 
 
 def _which_one(paths: list[str]) -> RepositoryReadError:
-    shown = ", ".join(paths[:_MAX_CHOICES]) + (
-        f" and {len(paths) - _MAX_CHOICES} more" if len(paths) > _MAX_CHOICES else ""
-    )
+    shown = paths[:_MAX_CHOICES]
+    more = f" and {len(paths) - len(shown)} more" if len(paths) > len(shown) else ""
     return RepositoryReadError(
-        AMBIGUOUS_NOTE, 409, f"That name matches more than one note shared with you; read one by its full path: {shown}"
+        AMBIGUOUS_NAME,
+        409,
+        f"That name matches more than one note shared with you: {', '.join(shown)}{more}. Read one by its full path",
+        {"candidates": shown},
     )
 
 

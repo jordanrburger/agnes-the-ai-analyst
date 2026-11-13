@@ -540,7 +540,8 @@ def shared_read(
     """Read one note another person shares with you.
 
     Server-only: it reads the owner's copy in Agnes, 20,000 characters at a time; --offset continues.
-    A link such as [[design]] or design.md opens the one note it names among those shared with you.
+    A link as a note shows it, such as design or sub/notes.md, opens the note it names among those shared
+    with you; a name that fits several lists their full paths.
     Links to notes you cannot see show their text only.
     """
     from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json

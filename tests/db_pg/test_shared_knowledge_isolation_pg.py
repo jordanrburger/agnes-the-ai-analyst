@@ -276,17 +276,25 @@ def test_links_to_unshared_notes_show_their_text_never_their_path(shared_world):
     assert body["frontmatter"]["related"] == "sam"
 
 
-def test_a_name_that_matches_only_a_hidden_note_answers_like_a_missing_one(shared_world):
-    headers = _bearer(shared_world.readers.max)
+def test_a_name_never_reaches_a_hidden_note_and_names_every_visible_match(shared_world):
+    w = shared_world
+    headers = _bearer(w.readers.max)
 
     def read(target: str):
-        return shared_world.client.get(f"/api/v1/me/shared-knowledge/analyst@test.com/files/{target}", headers=headers)
+        return w.client.get(f"/api/v1/me/shared-knowledge/analyst@test.com/files/{target}", headers=headers)
 
     missing = read("no-such-note")
     assert missing.status_code == 404
     for target in ("secret", "impossible", "people/sam", "zdenek", "knowledge-base/people/zdenek", "outside"):
         hidden = read(target)
         assert (hidden.status_code, hidden.json()) == (404, missing.json()), (target, hidden.text)
+
+    twin = "knowledge-base/projects/agnes/sub/design.md"
+    head = _commit(w.work, {twin: "# Another design\n"}, "twin")
+    assert b"ok refs/heads/main" in _push(w, w.tokens.owner, w.head, head).content
+    _index_owner()
+    both = read("design")
+    assert both.status_code == 409 and both.json()["detail"]["candidates"] == [DESIGN, twin], both.text
 
 
 def test_a_group_member_reads_and_a_former_member_does_not(shared_world):
