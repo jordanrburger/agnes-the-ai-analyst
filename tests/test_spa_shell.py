@@ -293,6 +293,30 @@ def _splat_routes(monkeypatch: pytest.MonkeyPatch, seen: list) -> None:
     monkeypatch.setattr(spa, "SPA_ROUTES", [route])
 
 
+@pytest.mark.parametrize(
+    ("path", "template", "params"),
+    [
+        ("/metric-catalog/", "/metric-catalog", {}),
+        ("/knowledge/definitions/", "/knowledge/definitions", {}),
+        ("/decisions/", "/decisions", {}),
+        ("/certified-queries/", "/certified-queries", {}),
+        ("/semantic-layer/acme/", "/semantic-layer/{slug}", {"slug": "acme"}),
+        ("/metric-catalog/revenue/mrr", "/metric-catalog/$", {"_splat": "revenue/mrr"}),
+    ],
+)
+def test_a_trailing_slash_opens_the_list_beside_a_catch_all_like_the_browser_does(
+    path: str, template: str, params: dict[str, str]
+) -> None:
+    matched = spa.match_spa_route(path)
+    assert matched is not None
+    route, found = matched
+    assert (route.path, found) == (template, params)
+
+
+def test_an_empty_id_with_no_list_beside_it_is_no_page() -> None:
+    assert spa.match_spa_route("/artifacts/content-systems/") is None
+
+
 def test_splat_lookup_receives_the_rest_of_the_path_and_query(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list = []
     _splat_routes(monkeypatch, seen)
