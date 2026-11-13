@@ -41,6 +41,7 @@ from app.auth.password_state import can_change_password, has_password
 from app.auth.super_admin import is_super_admin_session, super_admin_contacts, super_admin_mode
 from src.google_chat.sender import PersonState
 from src.repositories import audit_repo, usage_repo, users_repo
+from src.request_memo import request_memo_scope
 
 logger = logging.getLogger(__name__)
 
@@ -755,8 +756,8 @@ class MyConnectionsResponse(BaseModel):
     banner: MyConnectBanner
 
 
-@router.get("/connections", response_model=MyConnectionsResponse)
-async def get_my_connections(
+@router.get("/connections", response_model=MyConnectionsResponse, dependencies=[Depends(request_memo_scope)])
+def get_my_connections(
     connected: str = "",
     connect_error: str = "",
     retry: str = "",

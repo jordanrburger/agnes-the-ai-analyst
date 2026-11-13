@@ -115,7 +115,7 @@ from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WO
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
-from app.chat.session_status import read_session_status, status_channel
+from app.chat.session_status import read_session_status, read_session_statuses, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
     marketplace_delivery,
@@ -1290,8 +1290,9 @@ def _project_sessions(
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
     offered = frozenset(copilot_choice.models())
+    statuses = read_session_statuses([s.id for s in rows])
     return [
-        _session_row(s, agent_label_cache, subject_of)
+        _session_row(s, agent_label_cache, subject_of, status=statuses.get(s.id))
         | _attribution_fields(s, display, unattended)
         | _model_fields(s, display, offered)
         for s in rows
@@ -1427,6 +1428,8 @@ def _session_row(
     s: Any,
     agent_label_cache: dict[str, str],
     subject_of: Callable[[Any], dict | None] | None = None,
+    *,
+    status: dict | None,
 ) -> dict:
     """One conversation row, the shape both the legacy bare-array listing and
     the paged envelope project (spec §5.3)."""
@@ -1458,15 +1461,7 @@ def _session_row(
         # Guaranteed boolean (never absent) so a client never has to special
         # case a row with no key here (spec §5.3).
         "archived": bool(s.archived),
-        # The last status the manager published for this conversation
-        # (see app/chat/session_status.py), or None when it has never
-        # run a turn / the snapshot aged out. This is the FIRST-PAINT
-        # source for the rail's status icons — the live updates arrive
-        # on the status WebSocket below, which the client opens after
-        # this list has already been drawn. One KV read per row: the
-        # coordination ABC has no multi-get, and the row count here is
-        # the rail's own page of conversations, not the whole history.
-        "status": read_session_status(s.id),
+        "status": status,
         # See create_session: lets a REOPENED artifact-discuss conversation
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
@@ -4803,6 +4798,26 @@ async def _submit_with_selection(
 #: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
 _DELIVER_RETRY_ATTEMPTS = 60
 _DELIVER_RETRY_SLEEP_S = 0.5
+_DELIVER_COMPUTER_WAIT_S = 180.0
+_COMPUTER_START_HEARTBEAT_S = 15.0
+
+
+async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop: asyncio.Event) -> None:
+    starting = getattr(mgr, "starting_on_computer", None)
+    if not callable(starting):
+        return
+    while not stop.is_set():
+        wait = 0.5
+        if starting(chat_id):
+            try:
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+            except Exception:
+                return
+            wait = _COMPUTER_START_HEARTBEAT_S
+        try:
+            await asyncio.wait_for(stop.wait(), wait)
+        except TimeoutError:
+            continue
 
 
 async def _deliver_user_msg(
@@ -4834,6 +4849,7 @@ async def _deliver_user_msg(
     """
     waiting_on = "runner"
     attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
+    computer_wait_left = _DELIVER_COMPUTER_WAIT_S
     while attempts_left > 0:
         attempts_left -= 1
         try:
@@ -4842,6 +4858,10 @@ async def _deliver_user_msg(
             )
         except SessionNotFound:
             waiting_on = "runner"
+            starting = getattr(mgr, "starting_on_computer", None)
+            if computer_wait_left > 0 and callable(starting) and starting(chat_id):
+                attempts_left += 1
+                computer_wait_left -= _DELIVER_RETRY_SLEEP_S
             await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
             continue
         except UserMessageClaimBusy:
@@ -5507,7 +5527,13 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
-        await mgr.attach(chat_id_v, gate)
+        stop = asyncio.Event()
+        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
+        try:
+            await mgr.attach(chat_id_v, gate)
+        finally:
+            stop.set()
+            await heartbeat
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 

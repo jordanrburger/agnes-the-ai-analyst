@@ -14,6 +14,7 @@ import duckdb
 
 from connectors.keboola.remote_attach import GLOBAL_ALIAS as _KBC_GLOBAL_ALIAS
 from connectors.keboola.remote_attach import alias_for_connection as _kbc_alias_for_connection
+from connectors.keboola.scratch_meter import measure_scratch
 from src.duckdb_conn import _open_duckdb
 from src.identifier_validation import (
     is_safe_quoted_identifier,
@@ -1734,25 +1735,30 @@ def _run_locked(
             try:
                 pq_path = str(data_dir / f"{table_name}.parquet")
 
+                scratch_peak = None
                 if export_full_refresh:
-                    extracted_via = _extract_full_refresh_via_export(
-                        conn,
-                        tc,
-                        pq_path,
-                        keboola_url,
-                        keboola_token,
-                        where_filters=resolved_filters,
-                        ensure_extension=ensure_extension,
-                    )
+                    with measure_scratch() as scratch:
+                        extracted_via = _extract_full_refresh_via_export(
+                            conn,
+                            tc,
+                            pq_path,
+                            keboola_url,
+                            keboola_token,
+                            where_filters=resolved_filters,
+                            ensure_extension=ensure_extension,
+                        )
+                    scratch_peak = scratch.peak
                 elif resolved_filters:
                     extracted_via = "legacy Storage API"
-                    _extract_via_legacy(
-                        tc,
-                        pq_path,
-                        keboola_url,
-                        keboola_token,
-                        where_filters=resolved_filters,
-                    )
+                    with measure_scratch() as scratch:
+                        _extract_via_legacy(
+                            tc,
+                            pq_path,
+                            keboola_url,
+                            keboola_token,
+                            where_filters=resolved_filters,
+                        )
+                    scratch_peak = scratch.peak
                 elif use_extension:
                     extracted_via = "extension"
                     try:
@@ -1779,6 +1785,7 @@ def _run_locked(
                 # Extension path succeeded — register _meta synchronously.
                 _register_local_meta(conn, tc, pq_path, now)
                 stats["tables_extracted"] += 1
+                _note_scratch_peak(stats, table_name, scratch_peak)
                 rows_log = conn.execute(
                     f"SELECT count(*) FROM read_parquet('{pq_path.replace(chr(39), chr(39) * 2)}')"
                 ).fetchone()[0]
@@ -1828,7 +1835,7 @@ def _run_locked(
             # Phase 3: serial _meta insert for legacy results. DuckDB conn
             # isn't thread-safe, so we collect parallel work and only touch
             # `conn` (and `stats`) here on the main thread.
-            for tc_, pq_, err in legacy_results:
+            for tc_, pq_, err, peak in legacy_results:
                 tn = tc_["name"]
                 if err is not None:
                     logger.error("Failed to extract %s via legacy: %s", tn, err)
@@ -1838,6 +1845,7 @@ def _run_locked(
                 try:
                     _register_local_meta(conn, tc_, pq_, now)
                     stats["tables_extracted"] += 1
+                    _note_scratch_peak(stats, tn, peak)
                     rows_log = conn.execute(
                         f"SELECT count(*) FROM read_parquet('{pq_.replace(chr(39), chr(39) * 2)}')"
                     ).fetchone()[0]
@@ -1878,6 +1886,11 @@ def _run_locked(
         tmp_wal.unlink()
 
     return stats
+
+
+def _note_scratch_peak(stats: dict[str, Any], table_name: str, peak: int | None) -> None:
+    if peak is not None:
+        stats.setdefault("scratch_peak_bytes", {})[table_name] = peak
 
 
 def _register_local_meta(
@@ -2034,17 +2047,14 @@ def _extract_full_refresh_via_export(
 
 
 def _legacy_worker(tc_pq, keboola_url: str, keboola_token: str):
-    """Module-level wrapper for ProcessPoolExecutor — must be picklable.
-
-    Returns `(tc, pq_path, error_str_or_None)` so the main process can
-    aggregate results and update _meta serially on its DuckDB connection.
-    """
+    """Module-level wrapper for ProcessPoolExecutor — must be picklable."""
     tc_, pq_ = tc_pq
-    try:
-        _extract_via_legacy(tc_, pq_, keboola_url, keboola_token)
-        return (tc_, pq_, None)
-    except Exception as exc:
-        return (tc_, pq_, str(exc))
+    with measure_scratch() as scratch:
+        try:
+            _extract_via_legacy(tc_, pq_, keboola_url, keboola_token)
+            return (tc_, pq_, None, scratch.peak)
+        except Exception as exc:
+            return (tc_, pq_, str(exc), None)
 
 
 def _extract_via_legacy(

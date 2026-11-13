@@ -16,6 +16,7 @@ from src.models.agent_credentials import AgentCredential
 from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
 from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
@@ -245,6 +246,7 @@ from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
 from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
+from src.models.semantic_dataset_links import SemanticDatasetLink
 from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccurrence, SemanticFeedbackVote
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
@@ -399,6 +401,10 @@ __all__ = [
     "AgentHandoffPermission",
     "AgentThreadWatch",
     "AgentExecutionProfile",
+    "Computer",
+    "ComputerAssignment",
+    "ComputerLogin",
+    "ComputerRecording",
     "AgentContact",
     "AgentAvatar",
     "AgentPause",
@@ -621,6 +627,7 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticAnnotation",
+    "SemanticDatasetLink",
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",

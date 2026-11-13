@@ -119,6 +119,12 @@ def _gate_agent_profiles() -> bool:
     return bool(get_agent_profiles_enabled())
 
 
+def _gate_computers() -> bool:
+    from src.computers.config import enabled
+
+    return enabled()
+
+
 def _gate_mcp_connector_ui() -> bool:
     from app.instance_config import get_mcp_connector_ui_enabled
 
@@ -416,6 +422,12 @@ def _gate_graph_source_anchors() -> bool:
     return bool(switch_value("graph_source_anchors"))
 
 
+def _gate_semantic_dataset_links() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_dataset_links"))
+
+
 def _gate_semantic_drafter_access() -> bool:
     from app.switches import switch_value
 
@@ -474,6 +486,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "teams_bot": _gate_teams_bot,
     "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
+    "semantic_dataset_links": _gate_semantic_dataset_links,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "data_app_autoscaling": _gate_data_app_autoscaling,
     "disk_guard": _gate_disk_guard,
@@ -510,6 +523,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
+    "computers": _gate_computers,
     "chief_of_staff": _gate_chief_of_staff,
     "standing_instructions": _gate_standing_instructions,
     "agent_instruction_history": _gate_agent_instruction_history,

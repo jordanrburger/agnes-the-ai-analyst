@@ -162,7 +162,7 @@ smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expir
     tags "Vendor" "Messaging"
 }
 
-publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies." {
+publicWeb = softwareSystem "Public web sites" "Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile." {
     tags "Vendor"
 }
 

@@ -39,7 +39,7 @@ SEAL_PURPOSE = "data_app_alert_webhook"
 SLACK_INVITE_HINT = "Invite the Agnes bot to the channel, then send a test again."
 _SLACK_INVITE_ERRORS = ("not_in_channel", "channel_not_found", "is_archived")
 
-_SLACK_ID = re.compile(r"[CG][A-Z0-9]{8,}")
+SLACK_CHANNEL_ID = re.compile(r"[CG][A-Z0-9]{8,}")
 _SLACK_MENTION = re.compile(r"<#([CG][A-Z0-9]{8,})(?:\|[^>]*)?>")
 _SLACK_PATH = re.compile(r"/(?:archives|client/[A-Z0-9]+)/([CG][A-Z0-9]{8,})(?:/|$)")
 _DIGITS_AND_IDS = re.compile(r"\b[0-9a-f]{7,}\b|\d+", re.IGNORECASE)
@@ -54,7 +54,7 @@ class InvalidSlackChannel(ValueError):
 
 def parse_slack_channel(text: str) -> str:
     value = (text or "").strip()
-    if _SLACK_ID.fullmatch(value):
+    if SLACK_CHANNEL_ID.fullmatch(value):
         return value
     mention = _SLACK_MENTION.fullmatch(value)
     if mention:

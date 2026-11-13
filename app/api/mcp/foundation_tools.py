@@ -1077,6 +1077,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "remember_standing_instruction",
     "agent_schedule_propose",
     "agent_schedule_list",
+    "agent_computer",
+    "computer_request_person",
+    "agent_computer_start",
+    "agent_computer_hibernate",
+    "computer_fill_login",
     "apify_search_actors",
     "apify_fetch_actor_details",
     "apify_call_actor",
@@ -1255,6 +1260,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "semantic_source_sync",
     "semantic_source_remove",
     "semantic_model_detach",
+    "semantic_dataset_links_list",
+    "semantic_dataset_links_unmapped",
+    "semantic_dataset_link_set",
+    "semantic_dataset_link_clear",
     "semantic_model_reattach",
     "semantic_model_link_package",
     "semantic_model_unlink_package",
@@ -1924,6 +1933,9 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_exchange_withdraw",
         "agent_handoffs_list",
         "agent_schedule_list",
+        "agent_computer",
+        "agent_computer_start",
+        "agent_computer_hibernate",
     }
 )
 
@@ -1992,6 +2004,10 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "data_request_get",
         "data_request_resolve",
         "semantic_model_detach",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_dataset_link_set",
+        "semantic_dataset_link_clear",
         "semantic_model_reattach",
         "semantic_model_link_package",
         "semantic_model_unlink_package",
@@ -2029,6 +2045,13 @@ AGENT_EXCHANGE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_exchange_withdraw",
     }
 )
+
+AGENT_COMPUTER_TOOL_NAMES: frozenset[str] = frozenset(
+    {"agent_computer", "agent_computer_start", "agent_computer_hibernate"}
+)
+
+COMPUTER_LOGIN_TOOL_NAMES: frozenset[str] = frozenset({"computer_fill_login"})
+COMPUTER_HAND_TOOL_NAMES: frozenset[str] = frozenset({"computer_request_person"})
 
 PERSONAL_HISTORY_TOOL_NAMES: frozenset[str] = frozenset({"past_conversations_search"})
 
@@ -2516,6 +2539,30 @@ def feature_hidden_tool_names() -> frozenset[str]:
         run_cancel_on = False
     if not run_cancel_on:
         hidden.add("agent_run_cancel")
+    try:
+        from src.computers.config import enabled as computers_enabled
+
+        computers_on = computers_enabled()
+    except Exception:  # noqa: BLE001
+        computers_on = False
+    if not computers_on:
+        hidden |= AGENT_COMPUTER_TOOL_NAMES
+    try:
+        from src.computers.config import logins_enabled
+
+        logins_on = logins_enabled()
+    except Exception:  # noqa: BLE001
+        logins_on = False
+    if not logins_on:
+        hidden |= COMPUTER_LOGIN_TOOL_NAMES
+    try:
+        from src.computers.config import browser_enabled
+
+        browser_on = browser_enabled()
+    except Exception:  # noqa: BLE001
+        browser_on = False
+    if not browser_on:
+        hidden |= COMPUTER_HAND_TOOL_NAMES
     try:
         from app.chat.agent_conversations import topics_enabled
 
@@ -5096,10 +5143,11 @@ def register_foundation_tools(
         lifecycle: str | None = None,
         template_name: str | None = None,
         template_description: str | None = None,
+        computer: str | None = None,
     ) -> dict:
         """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, its monthly token cap, or to pause or resume it; and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
 
-        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
+        Pass only what changes. `instructions` replaces the whole text; `knowledge`, `plugins` and `connections` replace the whole list (ids from `library_list`); `surfaces`, `sign_in_modes` and `action_policy` are merged into what the agent has (`null` removes an entry); `action_policy` is the allowed actions: `{tool_id: {}}` lets the agent call a connection tool with no limits, `{tool_id: {arg: {"fixed": value}}}` or `{arg: {"allowed": [values]}}` limits an argument, and once it holds any tool every other tool is blocked, so to allow only some tools pass those and `null` for the others it holds (tool ids and arguments: `choices.action_policy` of `agent_settings_get`; it is not `unattended_tools`, which only skips the question before a tool the agent may already call). `schedules` is the full list of routines `[{"name", "schedule_local", "prompt", "enabled"}]`, clock times in the person's time zone or `timezone`. `tone` is one of `concise`, `friendly`, `formal`, `playful`. `computer` is the computer the agent works on: a computer id of the person's, `own` for the agent's own computer (created when it has none), or an empty string for no assignment. `status` is `draft` or `ready` (only a ready agent can be shared). `runtime` is `sandbox` or `tools` (how unattended runs execute); `run_review` is `off`, `background` or `always` (review answers before delivery). `instructions_artifact` is the id of an artifact the agent then follows as its instructions (`""` stops); pass the id the person gives even when you cannot read that artifact yourself, because Agnes checks it with the person's own access. `channels_allowed` lets the agent join team channels. `execution_profile` sets run limits, merged (`null` returns a field to the instance default): `sandbox_template`, `egress_allow` (extra internet hosts the sandbox may reach), `max_turns`, `tool_timeout_s`, `run_budget_usd`, `max_run_minutes`. `voice` sets voice calls, merged: `enabled`, `voice_name`, `language_hint` (`auto`, `cs`, `en`), `twilio_number`, `require_pin`. `paused: true` pauses the agent (it starts no runs, schedules or chats), `false` resumes it. `unattended_tools` is the full list of grant keys the agent may use without asking in unattended runs (keys from `agent_settings_get`). `sharing` is the full list of groups (ids or names, `everyone` for the whole workspace) the agent is shared with; `[]` makes it private again; only a `ready` agent can be shared. `spending` sets the agent's standing USD budget: `amount_usd`, `period` (`none` or `monthly`), `task` (what it pays for), `per_purchase_cap_usd`, `expires_in_days`; `{"revoke": true}` removes it. `triggers` maps a trigger name to `{"prompt_template", "verifier", "event_filter", "payload_filter", "rate_limit_per_hour", "enabled"}` (merged; `null` removes the trigger); its address and secret are shown to the person once on the card, never to you. `token_budget_monthly` is the agent's monthly token cap, a whole number of tokens; `0` removes the cap. `my_approval_level` is how much the person lets this agent do without asking them: `ask`, `except_critical`, `everything` or `default`. `lifecycle` is one action: `duplicate`, `save_as_template` or `delete`; `save_as_template` takes `template_name` and `template_description` (at least 60 characters: what the template's agents do). Read the current values and the accepted ones with `agent_settings_get` first; in the person's own live turn its `choices.knowledge` lists the data, memory domains and collections they can give an agent, even ones you cannot see yourself. Adding knowledge, plugins or connections beyond what this agent reaches now becomes a card the person confirms. Never ask the person to type a password, token or secret in the chat: call `agent_secret_offer` for the agent's own connection token, Git token, agent token or a trigger's secret.
 
         In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
@@ -5137,6 +5185,7 @@ def register_foundation_tools(
             "lifecycle": lifecycle,
             "template_name": template_name,
             "template_description": template_description,
+            "computer": computer.strip() if computer is not None else None,
         }
         payload: dict[str, Any] = {"patch": {key: value for key, value in raw.items() if value is not None}}
         if agent_id.strip():
@@ -5704,6 +5753,104 @@ def register_foundation_tools(
                 "message": detail.get("message") or "",
             }
         return {"status": "denied", "reason": data.get("error") or f"http_{status}", "message": ""}
+
+    async def _agent_computer_call(method: str, agent: str, action: str = "") -> dict:
+        path = f"/api/v1/agents/{_path_segment(agent)}/computer{action}"
+        status, data = await _wallet_call(method, path)
+        if status == 200:
+            return {**data, "origin": "server"}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else detail or data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=False, open_world=True)
+    async def computer_fill_login(computer_id: str, site: str = "", login_id: str = "") -> dict:
+        """Sign in on the page open in your computer's browser with a login your owner saved for that site, without ever seeing the password. First open the site's sign-in page with the `browser_*` tools, then call this with your computer's id (as your session notice gives it) and the site (`example.com`), or a `login_id` when several logins are saved for the site. A filler in the browser types the saved values into the page's sign-in fields; the answer names the site and the kinds of field filled, never a value, and the password does not show in the browser tools' output. Then click the page's own sign-in button yourself. `origin_mismatch` means the browser is not on that site: navigate there first. `form_posts_elsewhere` or `site_not_allowed` mean the page may not receive the login: do not work around it. `login_not_found` means your owner saved no login for that site: ask them to save one, or to sign in themselves on the computer's screen. `login_ambiguous` lists the usernames: pass `login_id`. It may ask your owner for approval first.
+
+        Args:
+            computer_id: Your computer's id, as your session notice gives it.
+            site: The site the login was saved for, such as `example.com`.
+            login_id: A saved login's id, to choose between several for one site.
+
+        Mirrors ``POST /api/v1/computers/{computer_id}/logins/fill``.
+        """
+        payload = {"site": site, "login_id": login_id}
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/computers/{_path_segment(computer_id)}/logins/fill", json_body=payload
+        )
+        if status == 200:
+            return {**data, "status": "filled", "next": "Click the page's own sign-in button if it did not submit."}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        if isinstance(detail, dict):
+            return {
+                "status": "denied",
+                "reason": detail.get("code") or f"http_{status}",
+                "message": detail.get("message") or "",
+            }
+        return {"status": "denied", "reason": detail or data.get("error") or f"http_{status}"}
+
+    @tool(read_only=False, idempotent=True)
+    async def computer_request_person(computer_id: str, reason: str) -> dict:
+        """Ask your owner to take over the computer you work on, when a step needs their own hands: a sign-in, a code sent to their phone, a captcha, a payment page. They get a notification on the Inbox and their phone with your reason, take control of the screen, and hand it back when done. After calling this, end your turn and wait: their Hand back sends you a message to carry on. Do not use it to ask a question; ask in the conversation instead.
+
+        Args:
+            computer_id: Your computer's id, as your session notice gives it.
+            reason: What they should do, in one or two sentences, up to 500 characters.
+
+        Mirrors ``POST /api/v1/computers/{computer_id}/hand-request``.
+        """
+        path = f"/api/v1/computers/{_path_segment(computer_id)}/hand-request"
+        try:
+            async with _self_call_client() as c:
+                r = await c.post(f"{base_url}{path}", headers=headers_fn(), json={"reason": reason}, timeout=30.0)
+        except httpx.HTTPError as exc:
+            return {"status": "denied", "reason": "request_failed", "detail": type(exc).__name__}
+        try:
+            data = r.json()
+        except ValueError:
+            data = {}
+        if r.status_code == 200 and isinstance(data, dict):
+            return {
+                **data,
+                "status": "asked",
+                "next": "End your turn now; you get a message when the computer is handed back.",
+            }
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason_code = detail.get("code") if isinstance(detail, dict) else detail
+        return {"status": "denied", "reason": reason_code or f"http_{r.status_code}"}
+
+    @tool(read_only=True)
+    async def agent_computer(agent: str) -> dict:
+        """Show the computer one of the person's agents works on: its name, state and screen, and `source`: `own` (its own computer), `shared` (other agents of theirs work on it too), `owner_default` (none of its own yet; it works on "My computer" until its first run creates one) or `none`. Use it when the person asks where an agent works or whether its computer is running. Free and read-only.
+
+        Args:
+            agent: The agent's slug, as `agent_list` returns it.
+
+        Mirrors ``GET /api/v1/agents/{slug}/computer``.
+        """
+        return await _agent_computer_call("GET", agent)
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_computer_start(agent: str) -> dict:
+        """Start the computer one of the person's agents works on, when they ask for it; an agent without a computer of its own gets one first, named after it. `computer_capacity` means every running slot is taken; tell the person. Runs without a prompt.
+
+        Args:
+            agent: The agent's slug, as `agent_list` returns it.
+
+        Mirrors ``POST /api/v1/agents/{slug}/computer/start``.
+        """
+        return await _agent_computer_call("POST", agent, "/start")
+
+    @tool(read_only=False, idempotent=True)
+    async def agent_computer_hibernate(agent: str) -> dict:
+        """Hibernate the computer one of the person's agents works on, keeping its files, when they ask for it. `computer_busy` means work is still running on it. Runs without a prompt.
+
+        Args:
+            agent: The agent's slug, as `agent_list` returns it.
+
+        Mirrors ``POST /api/v1/agents/{slug}/computer/hibernate``.
+        """
+        return await _agent_computer_call("POST", agent, "/hibernate")
 
     @tool(read_only=True)
     async def wallet_access_usage(access_id: str, since: str = "", group_by: str = "user") -> dict:
@@ -9451,6 +9598,116 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"deleted": source_id}
+
+    @tool(read_only=True)
+    async def semantic_dataset_links_list(model_id: str) -> dict:
+        """List one semantic model's datasets with the registered table each resolves to (admin only).
+
+        Each dataset is ``linked`` (``table_id`` and ``via``: ``manual`` for an
+        admin link, ``automatic`` for the id, name or DATABASE.SCHEMA.TABLE
+        match) or ``unmapped`` with a ``reason`` (``no_source``,
+        ``not_db_schema_table``, ``no_registered_table``,
+        ``link_target_missing``). Read it before answering where a dataset's
+        data lives: an unmapped dataset has no known table.
+
+        Args:
+            model_id: The stored model id, as shown by ``semantic_model_search``.
+
+        Mirrors ``GET /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link list``.
+
+        Requires an admin PAT. Answers ``409 feature_disabled`` while the
+        ``semantic_dataset_links`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def semantic_dataset_links_unmapped() -> dict:
+        """List the datasets of every valid semantic model that resolve to no registered table (admin only).
+
+        Also lists links whose dataset the model no longer has. Each entry
+        carries the reason the dataset is unmapped.
+
+        Mirrors ``GET /api/admin/semantic-dataset-links/unmapped`` and
+        ``agnes admin semantic link unmapped``.
+
+        Requires an admin PAT. Answers ``409 feature_disabled`` while the
+        ``semantic_dataset_links`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/semantic-dataset-links/unmapped",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def semantic_dataset_link_set(model_id: str, dataset: str, table_id: str) -> dict:
+        """Link one dataset of a semantic model to a registered table (admin only).
+
+        For a dataset the automatic match could not place, typically one
+        imported from a BI tool. The link survives every sync and works on
+        source-owned models. OFFER it rather than choosing the table yourself:
+        say which table you would link and why, and link once the user agrees.
+
+        Args:
+            model_id: The stored model id.
+            dataset: The dataset's name in the model.
+            table_id: The id of a registered table. An unregistered table is
+                refused with ``422 table_not_registered``.
+
+        Mirrors ``PUT /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link set``.
+
+        Requires an admin PAT and the Postgres app-state backend (a DuckDB
+        instance answers ``501 requires_postgres_backend``).
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id, "dataset": dataset},
+                json={"table_id": table_id},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def semantic_dataset_link_clear(model_id: str, dataset: str) -> dict:
+        """Remove a dataset's link to a registered table (admin only).
+
+        The dataset falls back to the automatic match, or becomes unmapped.
+
+        Args:
+            model_id: The stored model id.
+            dataset: The dataset's name in the model.
+
+        Mirrors ``DELETE /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link clear``.
+
+        Requires an admin PAT and the Postgres app-state backend (a DuckDB
+        instance answers ``501 requires_postgres_backend``).
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id, "dataset": dataset},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return {"cleared": dataset}
 
     @tool(read_only=False, destructive=True)
     async def semantic_model_detach(model_ref: str, confirm_detach: bool) -> dict:
@@ -19394,7 +19651,10 @@ def register_foundation_tools(
         Returns ``{"version", "state" (pending|approved|flagged|needs_admin|
         error|null), "data_released", "findings": [{severity, where, trace,
         why, source}], "reviewer", "note", "automatic", "author": {user_id,
-        approved, group}, ...}``. Mirrors ``GET /api/artifacts/{id}/code-review``,
+        approved, group}, "reader_version", "readers_message", ...}``.
+        ``reader_version`` is set when readers see another version than the
+        current one (its queries are the ones live data runs);
+        ``readers_message`` says which version and why. Mirrors ``GET /api/artifacts/{id}/code-review``,
         ``POST .../code-review/rerun`` and ``agnes artifact code-review
         [--rerun]``.
         """
@@ -19428,7 +19688,8 @@ def register_foundation_tools(
             reason:      Why (1-1000 characters).
             version:     Version number; omit for the head.
 
-        Returns the version's review status plus ``previous_state``. Mirrors
+        Returns the version's review status plus ``previous_state``; after a
+        revoke, ``readers_message`` names the version readers now see. Mirrors
         ``POST /api/admin/artifacts/{id}/code-review`` and ``agnes admin
         artifacts code-review --approve|--revoke --reason``.
         """

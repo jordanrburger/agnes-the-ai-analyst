@@ -1194,6 +1194,7 @@ export function useArtifactDetailPage(
               loading={versions.isPending}
               failed={versions.isError ? versions.error.message : null}
               head={head}
+              readers={versions.data?.reader_version}
               canManage={can.manage && (!context.settings_redesign_enabled || !can.trashed)}
               onCompare={(number) =>
                 head && setCompare([Math.min(number, head), Math.max(number, head)])

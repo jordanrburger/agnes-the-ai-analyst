@@ -683,6 +683,23 @@ def _orphaned_table_bindings() -> list[dict[str, Any]]:
     return findings
 
 
+def _unmapped_datasets() -> list[dict[str, Any]]:
+    from src.semantic.dataset_links import orphaned_links, unmapped_datasets
+    from src.semantic.projection import dataset_links_active
+
+    if not dataset_links_active():
+        return []
+    findings = [
+        {"model_id": f["model_id"], "slug": f.get("model_slug"), "dataset": f["dataset"], "reason": f["reason"]}
+        for f in unmapped_datasets()
+    ]
+    findings.extend(
+        {"model_id": f["model_id"], "slug": None, "dataset": f["dataset"], "reason": f["reason"]}
+        for f in orphaned_links()
+    )
+    return findings
+
+
 def _invalid_models(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {"model_id": m["id"], "slug": m.get("slug"), "validation_errors": m.get("validation_errors")}
@@ -917,6 +934,7 @@ def compute_semantic_layer_health() -> dict[str, Any]:
         "sources": _sync_status(sources),
         "orphaned_models": _orphaned_models(models, known_source_ids),
         "orphaned_table_bindings": _orphaned_table_bindings(),
+        "unmapped_datasets": _unmapped_datasets(),
         "invalid_models": _invalid_models(models),
         "metrics_missing_description": _metrics_missing_description(metrics),
         "duplicate_metric_names": _duplicate_metric_names(metrics),

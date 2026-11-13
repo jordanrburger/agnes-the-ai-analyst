@@ -232,3 +232,5 @@ tests/fixtures/eval/outfitters_wide_heldout/builds/
 .eval-cache/
 
 /desktop-dist/
+
+scripts/dev/lab/.env.lab

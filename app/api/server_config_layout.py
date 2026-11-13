@@ -48,6 +48,12 @@ AREAS: list[_Area] = [
     },
     {"id": "chat", "name": "Chat", "about": "The chat people use to ask questions about your data.", "operator": False},
     {
+        "id": "computers",
+        "name": "Computers",
+        "about": "A machine of its own for each agent, with files, a browser and Docker, that keeps what the agent left on it.",
+        "operator": False,
+    },
+    {
         "id": "costs",
         "name": "Costs & limits",
         "about": "Caps that stop one person or one query from spending too much.",
@@ -3182,6 +3188,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.semantic_source_vault_token_enabled": {
+        "label": "Store semantic source git tokens in the vault",
+        "area": "knowledge",
+        "group": "Semantic layer",
+        "tier": "advanced",
+        "help": "Lets admins paste the access token of a private-repository semantic source on the source "
+        "instead of naming a server environment variable. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_autoscaling_enabled": {
         "label": "Autoscale hosted app backends",
         "area": "integrations",
@@ -4673,6 +4688,17 @@ FIELDS: dict[str, _Field] = {
         "Turning it off hides them without deleting them.",
         "control": "toggle",
     },
+    "semantic_layer.dataset_links_enabled": {
+        "label": "Turn on dataset links",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Lets admins link a semantic model's dataset to a registered table "
+        "when the automatic match finds none, and shows datasets that stay "
+        "unlinked. Needs the Postgres backend. Turning it off stops showing the "
+        "links without deleting them.",
+        "control": "toggle",
+    },
     "materialize.lock_ttl_seconds": {
         "label": "Reclaim stale lock after",
         "area": "server",
@@ -5070,6 +5096,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Preview data and snapshot create apply a table's access policy on a live BigQuery or "
         "Databricks table instead of refusing it, and a snapshot estimate prices the filtered statement.",
+        "control": "toggle",
+    },
+    "features.admin_server_resources": {
+        "label": "Show server resources to admins",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "The data disk, the size of the synced extracts, memory and CPU on the admin dashboard, in "
+        "`agnes admin resources`, and a Needs fixing row when the data disk is at or below twice the disk guard floor.",
         "control": "toggle",
     },
     "access_policies.max_bytes_per_auto_snapshot": {
@@ -5695,6 +5730,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Configure reader tools and lifecycle in a focused panel. Final marks a completed creation phase "
         "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
+        "control": "toggle",
+    },
+    "features.artifact_reader_version": {
+        "label": "Keep readers on the last approved version",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "With per-reader data, readers keep seeing the newest version that passed its security check, "
+        "with its live data, until the current version passes. Editors see the current version and which "
+        "version readers see. Off: readers see the current version, its data held until the check passes.",
         "control": "toggle",
     },
     "features.artifact_space_reader": {
@@ -6431,6 +6476,156 @@ FIELDS: dict[str, _Field] = {
         "it needs it, so each answer starts with less to read. The data tools stay loaded. New chats "
         "pick it up.",
         "control": "toggle",
+    },
+    "features.computers_enabled": {
+        "label": "Computers",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "basic",
+        "help": "Gives every agent its own persistent machine by default, with its own files, browser and Docker, "
+        "and each owner My computer for conversations without an agent. It needs the computers sidecar and Incus on the host. Off, the computer routes answer "
+        "computers_disabled and no machine is started.",
+        "control": "toggle",
+        "essential": 46,
+    },
+    "features.computer_browser_enabled": {
+        "label": "Agent browser in its computer",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "basic",
+        "help": "A conversation in a computer gets a browser on the computer's screen that keeps its sign-ins, and each "
+        "computer can limit which sites it opens. Needs Computers.",
+        "control": "toggle",
+        "essential": 47,
+    },
+    "features.computer_logins_enabled": {
+        "label": "Saved logins for a computer",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "basic",
+        "help": "The owner saves a site's username and password on a computer and the agent has it filled without ever "
+        "seeing the password. Needs Computers and the agent browser.",
+        "control": "toggle",
+        "essential": 48,
+    },
+    "features.computer_teach_enabled": {
+        "label": "Teach a task",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "basic",
+        "help": "While the owner holds a computer's screen, the browser records the steps (never passwords or "
+        "screenshots) and saves them as a private draft skill. Needs Computers and the agent browser.",
+        "control": "toggle",
+        "essential": 49,
+    },
+    "features.computer_snapshots_enabled": {
+        "label": "Computer snapshots",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "basic",
+        "help": "The owner takes snapshots of a computer (the newest five are kept) and restores one to put the "
+        "computer back as it was. Needs Computers.",
+        "control": "toggle",
+        "essential": 51,
+    },
+    "features.computer_screens_enabled": {
+        "label": "A screen for each agent",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "basic",
+        "help": "Each agent working in a computer gets its own screen and browser profile, carrying in the sites the owner "
+        "signed in to. Needs Computers and the agent browser.",
+        "control": "toggle",
+        "essential": 50,
+    },
+    "computers.backend": {
+        "label": "Computer backend",
+        "area": "server",
+        "group": "Computers",
+        "tier": "advanced",
+        "help": "Machine backend for computers. Incus is the only one.",
+    },
+    "computers.kind": {
+        "label": "Kind of a new computer",
+        "area": "computers",
+        "group": "Each computer",
+        "tier": "advanced",
+        "help": "vm is a virtual machine, container a system container, auto a virtual machine where the host has KVM and a container elsewhere.",
+    },
+    "computers.image": {
+        "label": "Computer image",
+        "area": "computers",
+        "group": "Each computer",
+        "tier": "advanced",
+        "help": "Image alias new computers launch from. Blank uses the image of this release.",
+    },
+    "computers.cpus": {
+        "label": "CPUs per computer",
+        "area": "computers",
+        "group": "Each computer",
+        "tier": "advanced",
+        "help": "CPUs each computer gets.",
+    },
+    "computers.memory_mb": {
+        "label": "Memory per computer",
+        "area": "computers",
+        "group": "Each computer",
+        "tier": "advanced",
+        "unit": "MiB",
+        "help": "Memory each computer gets.",
+    },
+    "computers.disk_gb": {
+        "label": "Disk per computer",
+        "area": "computers",
+        "group": "Each computer",
+        "tier": "advanced",
+        "unit": "GiB",
+        "help": "Disk each computer gets.",
+    },
+    "computers.max_running": {
+        "label": "Computers running at once",
+        "area": "server",
+        "group": "Computers",
+        "tier": "advanced",
+        "help": "Computers that may run at once on this server; a start beyond it is refused.",
+    },
+    "computers.max_per_owner": {
+        "label": "Computers per person",
+        "area": "computers",
+        "group": "Each person",
+        "tier": "advanced",
+        "help": "Computers one person may have, their agents' computers included. An agent whose owner is at the limit works on the owner's My computer.",
+    },
+    "computers.pool_min_free_gb": {
+        "label": "Free space the computers keep on the host",
+        "area": "server",
+        "group": "Computers",
+        "tier": "advanced",
+        "unit": "GiB",
+        "help": "Below this free space in the host's storage pool no new agent computer is created and the agent works on its owner's My computer.",
+    },
+    "computers.idle_stop_minutes": {
+        "label": "Minutes before an idle computer sleeps",
+        "area": "computers",
+        "group": "Sleep and clean-up",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "Minutes without activity before a running computer goes to sleep.",
+    },
+    "computers.terminate_idle_days": {
+        "label": "Days before a sleeping computer is deleted",
+        "area": "computers",
+        "group": "Sleep and clean-up",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "Days asleep before a computer's machine is deleted; its home folder is kept. 0 never deletes.",
+    },
+    "computers.runner_url": {
+        "label": "Computers runner address",
+        "area": "server",
+        "group": "Computers",
+        "tier": "advanced",
+        "help": "Address of the computers runner sidecar.",
     },
     "chat.tool_search_always_load": {
         "label": "Tools that stay loaded",
@@ -7331,6 +7526,17 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (("disk_guard.",), {"key": "features.disk_guard", "values": [True]}),
+    (
+        (
+            "features.computer_browser_enabled",
+            "features.computer_logins_enabled",
+            "features.computer_teach_enabled",
+            "features.computer_screens_enabled",
+            "features.computer_snapshots_enabled",
+            "computers.",
+        ),
+        {"key": "features.computers_enabled", "values": [True]},
+    ),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
         {"key": "features.chat_durable_turns", "values": [True]},

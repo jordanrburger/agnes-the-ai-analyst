@@ -112,6 +112,13 @@ from app.artifacts.reader_auth import (
 )
 from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import covers, engagement, original_dates, recent_opens, usage_telemetry, verified_metrics
+from src.artifacts.code_review import (
+    as_seen_at,
+    reader_version,
+    reader_version_if_behind,
+    reader_view,
+    readers_message,
+)
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.pages import resolve_page
@@ -2280,10 +2287,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
             return ("\n" + tag).encode("utf-8")
         return _bare()
     version = _version_for_token(ctx, number)
-    # ``qh`` is the HEAD's query set, not the shown version's: the data
-    # routes always serve the head's queries, and the token is refused once
-    # that set changes (``verify_data_token``).
-    head = version if number is None else _version_for_token(ctx, None)
+    data_number = reader_version(pub)
+    head = version if (version or {}).get("number") == data_number else _version_for_token(ctx, data_number)
     if not ctx.binding:
         # A reader identity with nothing to bind a token to (an embed code's
         # one-response context) gets no token: an unbound one is refused.
@@ -2398,10 +2403,13 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
 
             # Read-only: this runs on a document GET, which must never
             # queue a review; the live-data routes schedule it instead.
-            hold = viewer_hold(pub, version_number, schedule=False)
+            hold = viewer_hold(reader_view(pub), version_number, schedule=False)
             if hold:
                 hold_state = hold["state"]
                 hold_message = hold["message"]
+                readers = readers_message(pub, int(version_number), hold["state"]) if may_finalize else None
+                if readers:
+                    hold_message = f"{hold_message} {readers}"
 
     support_url: str | None = None
     from app.instance_config import get_instance_support
@@ -2493,9 +2501,7 @@ def _engagement_tail(
                 engagement.TOKEN_RATE_LIMIT, "artifact-engagement-token", _client_ip_key(request), ctx.share_id
             ):
                 return b""
-            token, config = engagement.mint_visit(
-                ctx.artifact, version_number=version_number, page_id=page_id, utm=utm
-            )
+            token, config = engagement.mint_visit(ctx.artifact, version_number=version_number, page_id=page_id, utm=utm)
         tag = pages.engagement_script_tag(
             ctx.share_id,
             token=token,
@@ -2717,7 +2723,9 @@ def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, 
     return response
 
 
-def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False, source: str = "page") -> Iterator[bytes]:
+def _page_stream(
+    ctx: ReaderContext, row: dict, *, markdown: bool = False, source: str = "page", record: bool = True
+) -> Iterator[bytes]:
     key = row.get("source_key") if markdown else row.get("html_key")
     if not key:
         raise NotFound("Page content not found")
@@ -2726,7 +2734,8 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False, sourc
         first = next(iterator, b"")
     except KeyError as exc:
         raise NotFound("Page content not found") from exc
-    _record_read(ctx, int(ctx.artifact["head_version"]), source=source, recent=not markdown)
+    if record:
+        _record_read(ctx, int(ctx.artifact["head_version"]), source=source, recent=not markdown)
     return _Primed(first, iterator)
 
 
@@ -2839,11 +2848,14 @@ def reader_space_map(request: Request, ctx: ReaderContext = _READ) -> Response:
 
 @router.get("/static/spa/{asset:path}", dependencies=[Depends(_require_host_scope)])
 def reader_map_asset(asset: str) -> Response:
-    from app.artifacts.space_map_reader import STATIC, bundle
-    from src.artifacts.space_map import require_map_enabled
+    from app.artifacts.space_map_reader import PAGE_MAP_ENTRY, STATIC, bundle
+    from src.artifacts.space_map import map_enabled
 
-    require_map_enabled()
-    _, allowed = bundle()
+    allowed: set[str] = set()
+    if map_enabled():
+        allowed |= bundle()[1]
+    if space_reader_enabled():
+        allowed |= bundle(PAGE_MAP_ENTRY)[1]
     if asset not in allowed:
         raise NotFound("Map asset not found")
     target = STATIC / "spa" / asset
@@ -2877,6 +2889,7 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
     if len(queries) > 1 or len(q) > 200:
         raise InvalidContent("Use one filter of at most 200 characters")
     filter_enabled = len(rows) > 6 or bool(q)
+    page_map = "" if q else _page_map(ctx, rows, parent)
     if q:
         import unicodedata
 
@@ -2921,11 +2934,48 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
             following=following,
             filter_url=filter_url if filter_enabled else None,
             q=q,
+            before=page_map,
         )
     )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
     return response
+
+
+def _page_map(ctx: ReaderContext, rows: list, parent: dict | None) -> str:
+    from app.artifacts.space_map_reader import page_map_html
+    from src.artifacts.revision_links import page_graph
+
+    live = [row for row in rows if row.get("trashed_at") is None and row.get("head_version") is not None]
+    graph = page_graph(ctx.artifact_id, live)
+    if graph is None:
+        return ""
+    unreachable = set(graph["unreachable"]) if graph["complete"] else set()
+    nodes = [
+        {
+            "id": graph["home"],
+            "title": str(ctx.artifact["title"]),
+            "url": _context_path("/p/" + quote(ctx.share_id, safe=""), parent),
+            "home": True,
+            "unreachable": False,
+        }
+    ] + [
+        {
+            "id": str(row["id"]),
+            "title": str(row["title"]),
+            "url": _context_path(_page_path(ctx, str(row["id"])), parent),
+            "home": False,
+            "unreachable": str(row["id"]) in unreachable,
+        }
+        for row in live
+    ]
+    return page_map_html(
+        {
+            "nodes": nodes,
+            "edges": [{"source": source, "target": target} for source, target in graph["edges"]],
+            "complete": graph["complete"],
+        }
+    )
 
 
 @router.get("/p/{share_id}/pages/{page_id}", dependencies=[Depends(_require_host_scope)])
@@ -3242,6 +3292,71 @@ def version_embed(
     return response
 
 
+@router.get("/p/{share_id}/pages/{page_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def page_version_embed(
+    request: Request, share_id: str, page_id: str, number: int, c: str = "", vs: str = "", inert: str = ""
+) -> Response:
+    """One version of one Page as a preview the MAIN Agnes origin may frame.
+
+    The Page sibling of :func:`version_embed`, for the viewer's reading and
+    version compare on a Page (``vs`` adds the changed blocks against another
+    live version of the same Page; marked media keep their framed player):
+    same headers (``frame-ancestors`` naming the main
+    origin, no menu, no live-data token, ``connect-src 'none'``), not
+    recorded as a read, and ``?c=<code>`` redeems a one-time code minted with
+    ``page_id`` (``POST /api/artifacts/{id}/embed-codes``). A code is bound to
+    its Page: a plain version code opens no Page and a Page code opens no
+    other Page and no plain version. ``number`` is the Page's own version.
+    The home Page is the artifact itself and lives at :func:`version_embed`;
+    a moved Page id answers ``404`` here rather than redirecting, since the
+    code was minted for the id the caller holds.
+    """
+    if c:
+        redeemed = _embed_code_context(request, share_id, number, c, page_id=page_id)
+        if redeemed is None:
+            return _embed_gate_response(request, share_id, "sign_in")
+        ctx, _ = redeemed
+    else:
+        ctx = resolve_reader_context(request, share_id, need="read")
+    ref = resolve_page(ctx.artifact_id, page_id)
+    if ref.is_home or ref.canonical_id != page_id:
+        raise NotFound("Page not found")
+    _, row = _reader_page(ctx, page_id, number)
+    parent = main_origin()
+    body = _delivered(
+        _linked(_page_stream(ctx, row, record=False), ctx.artifact, row.get("source_type", "markdown")),
+        ctx,
+        int(row["number"]),
+        page_id,
+    )
+    diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
+    if diff_tail:
+        body = _chain(body, diff_tail)
+    plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
+    if plan.tail:
+        body = _chain(body, plan.tail)
+    response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
+    apply_content_headers(
+        response,
+        asset_origin=asset_origin_for(request),
+        assets=assets_source_for(request),
+        google_frames=plan.google_frames,
+    )
+    apply_embed_headers(
+        response,
+        csp=embed_csp(
+            asset_origin_for(request),
+            parent,
+            ask=False,
+            assets=assets_source_for(request),
+            google_frames=plan.google_frames,
+        ),
+        parent_origin=parent,
+    )
+    return response
+
+
 @router.get("/_embed/play", dependencies=[Depends(_require_host_scope)])
 def embed_player(request: Request) -> Response:
     from src.artifacts import embeds
@@ -3384,8 +3499,6 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     ``"new"`` for the later of the two versions, ``"old"`` for the earlier.
     The JSON escapes every ``<`` so author text can never close the island.
     """
-    from src.artifacts.visual_diff import changed_keys
-
     try:
         other = int(vs)
     except (TypeError, ValueError):
@@ -3396,11 +3509,15 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
         _require_version_visibility(ctx, other)
     except NotFound:
         return None
-    this_html = _read_for_diff(ctx, number)
-    other_html = _read_for_diff(ctx, other)
+    return _diff_island(_read_for_diff(ctx, number), _read_for_diff(ctx, other), number > other)
+
+
+def _diff_island(this_html: str | None, other_html: str | None, newer: bool) -> bytes:
+    from src.artifacts.visual_diff import changed_keys
+
     if this_html is None or other_html is None:
         return b'\n<script src="/_static/embed-diff.js"></script>'
-    payload = json.dumps({"side": "new" if number > other else "old", "keys": changed_keys(this_html, other_html)})
+    payload = json.dumps({"side": "new" if newer else "old", "keys": changed_keys(this_html, other_html)})
     payload = payload.replace("<", "\\u003c")
     return (
         '\n<script type="application/json" id="agnes-embed-diff">'
@@ -3409,8 +3526,35 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     ).encode("utf-8")
 
 
+def _read_page_for_diff(ctx: ReaderContext, row: dict) -> str | None:
+    buffered = b""
+    try:
+        for chunk in _page_stream(ctx, row, record=False):
+            buffered += chunk
+            if len(buffered) > _EMBED_DIFF_MAX_BYTES:
+                return None
+    except NotFound:
+        return None
+    return buffered.decode("utf-8", errors="replace")
+
+
+def _page_embed_diff_tail(ctx: ReaderContext, page_id: str, row: dict, vs: str) -> bytes | None:
+    try:
+        other = int(vs)
+    except (TypeError, ValueError):
+        return None
+    number = int(row["number"])
+    if other == number or other < 1:
+        return None
+    try:
+        _, other_row = _reader_page(ctx, page_id, other)
+    except NotFound:
+        return None
+    return _diff_island(_read_page_for_diff(ctx, row), _read_page_for_diff(ctx, other_row), number > other)
+
+
 def _embed_code_context(
-    request: Request, share_id: str, number: int, code: str, *, ask: bool = False
+    request: Request, share_id: str, number: int, code: str, *, ask: bool = False, page_id: str | None = None
 ) -> tuple[ReaderContext, bool] | None:
     """Redeem a one-time embed code into a read-only :class:`ReaderContext`,
     plus whether the response is to be rendered in ask mode.
@@ -3452,6 +3596,7 @@ def _embed_code_context(
         str(ticket.get("host") or "") != _host()
         or str(ticket.get("share_id") or "") != share_id
         or bound_number != int(number)
+        or (ticket.get("page_id") or None) != page_id
         or not ticket.get("user_id")
     ):
         return None
@@ -3497,7 +3642,8 @@ def _embed_code_context(
     }
     if not ask_mode:
         return ReaderContext(
-            artifact=artifact,
+            artifact=as_seen_at(artifact, level),
+            current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
             read_only=True,
@@ -3505,7 +3651,8 @@ def _embed_code_context(
         ), False
     return (
         ReaderContext(
-            artifact=artifact,
+            artifact=as_seen_at(artifact, level),
+            current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
             read_only=True,
@@ -3581,7 +3728,7 @@ def source(v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     if v is not None:
         # ``?v=N`` must name a live version.
         _require_version_visibility(ctx, v)
-    result = _service().read_source(ctx.artifact_id, v)
+    result = _service().read_source(ctx.artifact_id, v if v is not None else ctx.artifact.get("head_version"))
     if result is None:
         raise NotFound("this version has no retained source")
     content_type, body = result
@@ -3614,7 +3761,8 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
         _require_version_visibility(ctx, v)
     actor = ctx.actor or {}
     client_key = str(actor.get("id") or trusted_client_ip(request) or "anonymous")
-    filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, v, client_key=client_key)
+    number = v if v is not None else ctx.artifact.get("head_version")
+    filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, number, client_key=client_key)
     if kind == "original":
         from src.artifacts import page_links
 
@@ -3676,7 +3824,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
     from src.repositories import artifacts_repo
 
     rows = artifacts_repo().list_versions(ctx.artifact_id)
-    head = ctx.artifact.get("head_version")
+    head = ctx.current_version if ctx.current_version is not None else ctx.artifact.get("head_version")
     names = _author_names(ctx.artifact_id, rows)
     by_number = {r["number"]: r for r in rows}
     payload = [_version_payload(row, head, names=names, by_number=by_number) for row in rows]
@@ -3698,6 +3846,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
             {
                 "share_id": ctx.share_id,
                 "head_version": head,
+                "reader_version": reader_version_if_behind({**ctx.artifact, "head_version": head}),
                 "head_mode": ctx.artifact["head_mode"],
                 "status": ctx.artifact["status"],
                 # Only an Editor publishes; everyone else comments.
@@ -4033,9 +4182,7 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
 def _open_comment_count(ctx: ReaderContext) -> int | None:
     try:
         return sum(
-            1
-            for thread in _visible_threads(ctx)
-            if thread.get("status") == "open" and thread.get("origin") != "form"
+            1 for thread in _visible_threads(ctx) if thread.get("status") == "open" and thread.get("origin") != "form"
         )
     except Exception:
         log.warning("open comment count failed for artifact %s", ctx.artifact_id, exc_info=True)
@@ -4346,8 +4493,9 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
     every reader, and never the reader's own)."""
     if (ctx.artifact.get("data_mode") or "none") != "viewer":
         return None
-    from src.artifacts.code_review import viewer_hold
+    from src.artifacts.code_review import request_current_review, viewer_hold
 
+    request_current_review(ctx.artifact, ctx.current_version)
     return viewer_hold(ctx.artifact, (ctx.claims or {}).get("ver"))
 
 
