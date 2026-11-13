@@ -660,7 +660,7 @@ def test_a_guest_page_carries_no_live_data_token_presence_engagement_or_chat(cli
         for marker in ("presence.js", "engagement.js", "/chat?artifact"):
             assert marker not in page.text, (path, marker)
     chrome = client.get(f"/p/{share}", headers={"accept": "text/html", "sec-fetch-dest": "document"})
-    assert ">Ada (guest)</span>" in chrome.text and f'action="/p/{share}/guest/signout"' in chrome.text
+    assert _state(chrome) == "guest"
 
 
 def test_a_member_session_wins_over_a_guest_cookie_when_commenting(client, doc, monkeypatch):
@@ -832,12 +832,17 @@ def test_the_guest_sign_out_buttons_sign_out_directly(client, doc):
         _signed_in_guest(client, doc, "ada@example.org", level="contribute")
         page = client.get(path, headers={"accept": "text/html", "sec-fetch-dest": "document"})
         assert page.status_code == 200, (path, page.text[:300])
-        assert f'action="/p/{share}/guest/signout"' in page.text, path
-        assert ">Sign out</button>" in page.text and "Sign out as guest" not in page.text
         assert page.headers["referrer-policy"] == "same-origin"
-        out = client.post(f"/p/{share}/guest/signout", data={"csrf_token": _csrf(page)}, headers=ORIGIN)
+        action = _marked(page, "data-guest-signout", "action")
+        out = client.post(action, data={"csrf_token": _csrf(page)}, headers=ORIGIN)
         assert out.status_code == 200 and _state(out) == "signed-out", (path, out.text[:300])
         assert client.cookies.get(GUEST_COOKIE) is None
+
+
+def _data_answer(client, share: str, page) -> int:
+    found = re.search(r'data-token="([^"]+)"', page.text)
+    bearer = found.group(1) if found else "no-token"
+    return client.get(f"/p/{share}/data", headers={"authorization": f"Bearer {bearer}"}).status_code
 
 
 def test_only_a_guest_commenter_frame_carries_the_form_helper_and_never_a_data_token(client, doc):
@@ -845,11 +850,13 @@ def test_only_a_guest_commenter_frame_carries_the_form_helper_and_never_a_data_t
     _signed_in_guest(client, doc, "ada@example.org", level="contribute")
     frame = client.get(f"/p/{share}/guest/frame")
     assert frame.status_code == 200, frame.text[:300]
-    assert 'data-form-responses="1"' in frame.text and "data-token=" not in frame.text
+    assert 'data-form-responses="1"' in frame.text
+    assert _data_answer(client, share, frame) == 403
     _signed_in_guest(client, doc, "ada@example.org", level="read")
     frame = client.get(f"/p/{share}/guest/frame")
     assert frame.status_code == 200, frame.text[:300]
-    assert "agnes-artifact.js" not in frame.text
+    assert 'data-form-responses="1"' not in frame.text
+    assert _data_answer(client, share, frame) == 403
 
 
 def test_an_export_names_guest_authors_without_their_address_or_id(doc):
@@ -884,36 +891,60 @@ def test_an_export_names_guest_authors_without_their_address_or_id(doc):
     assert "ada@example.org" not in text and str(guest["id"]) not in text
 
 
-def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(doc, monkeypatch):
-    from starlette.requests import Request
+NAVIGATE = {"accept": "text/html", "sec-fetch-dest": "document"}
 
-    from app.api import artifacts_reader
-    from app.artifacts.reader_auth import ReaderContext
 
-    guest = _invite("ada@example.org", artifact_id=doc["doc"]["id"], level="contribute")
-    ctx = ReaderContext(artifact=doc["doc"], level="contribute", guest=_principal(guest))
-    monkeypatch.setattr(
-        artifacts_reader, "_reader_page", lambda ctx, page_id, number: (None, {"title": "Notes", "number": number or 4})
+def _marked(page, marker: str, attribute: str) -> str:
+    found = re.search(rf"<[^>]*{re.escape(marker)}[^>]*>", page.text)
+    assert found, (marker, page.text[:400])
+    value = re.search(rf'{attribute}="([^"]+)"', found.group(0))
+    assert value, found.group(0)
+    return unescape(value.group(1))
+
+
+def _followed_review(client, page):
+    review = client.get(_marked(page, "data-guest-comments", "href"))
+    assert review.status_code == 200, review.text[:300]
+    frame = client.get(_marked(review, 'id="rv-frame"', "src"))
+    assert frame.status_code == 200, frame.text[:300]
+    return review, frame
+
+
+def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(client, doc, monkeypatch):
+    from app import switches
+    from src.artifacts.pages import ArtifactPagesService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+
+    current = switches.switch_value
+    spaces = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in spaces else current(name))
+    svc, owner, artifact_id = doc["svc"], doc["owner"], doc["doc"]["id"]
+    svc.submit_version(
+        actor=owner,
+        artifact_id=artifact_id,
+        content={"markdown": "# Plan\n\nThe second home version.\n"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
     )
-
-    def _chrome(**where) -> str:
-        request = Request(
-            {
-                "type": "http",
-                "method": "GET",
-                "scheme": "https",
-                "server": (HOST, 443),
-                "path": "/",
-                "query_string": b"",
-                "headers": [(b"accept", b"text/html"), (b"sec-fetch-dest", b"document"), (b"host", HOST.encode())],
-            }
-        )
-        response = artifacts_reader._guest_reader(request, ctx, **where)
-        assert response is not None
-        return response.body.decode()
-
+    pages_svc = ArtifactPagesService(svc, ArtifactPagesPgRepository(doc["engine"]))
+    page_id = pages_svc.create(actor=owner, artifact_id=artifact_id, title="Notes", markdown="Notes first revision")[
+        "id"
+    ]
+    pages_svc.publish(
+        actor=owner, artifact_id=artifact_id, page_id=page_id, markdown="Notes second revision", base_version=1
+    )
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
     share = doc["doc"]["share_id"]
-    assert f'href="/p/{share}/pages/pg_one/v/3/review"' in _chrome(page_id="pg_one", page_version=3)
-    assert f'href="/p/{share}/pages/pg_one/review"' in _chrome(page_id="pg_one")
-    assert f'href="/p/{share}/review?v=1"' in _chrome(number=1)
-    assert f'href="/p/{share}/review"' in _chrome()
+
+    review, frame = _followed_review(client, client.get(f"/p/{share}/pages/{page_id}/v/1", headers=NAVIGATE))
+    assert (_marked(review, "data-page", "data-page"), _marked(review, "data-page", "data-revision")) == (page_id, "1")
+    assert "Notes first revision" in frame.text
+
+    review, frame = _followed_review(client, client.get(f"/p/{share}/pages/{page_id}", headers=NAVIGATE))
+    assert (_marked(review, "data-page", "data-page"), _marked(review, "data-page", "data-revision")) == (page_id, "2")
+    assert "Notes second revision" in frame.text
+
+    _review, frame = _followed_review(client, client.get(f"/p/{share}/v/1", headers=NAVIGATE))
+    assert "The plan for next year." in frame.text and "second home version" not in frame.text

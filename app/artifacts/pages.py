@@ -2608,7 +2608,7 @@ class GuestIdentity:
 def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str) -> str:
     action = html.escape(_guest_path(share_id, "/signout"), quote=True)
     return (
-        f'<form method="post" action="{action}">{_csrf_field(csrf_token)}'
+        f'<form method="post" action="{action}" data-guest-signout>{_csrf_field(csrf_token)}'
         f'<button type="submit" class="{html.escape(button_class, quote=True)}">Sign out</button></form>'
     )
 
@@ -2711,7 +2711,8 @@ def guest_reader_page(
     panel_body = (
         '<p class="gr-panel-title">Comments open on their own page</p>'
         "<p>Read the discussion there, and comment if your invitation allows it.</p>"
-        f'<a class="gr-btn gr-primary" href="{html.escape(guest.comments_url, quote=True)}">Open comments</a>'
+        f'<a class="gr-btn gr-primary" href="{html.escape(guest.comments_url, quote=True)}" data-guest-comments>'
+        "Open comments</a>"
         if guest is not None
         else '<p class="gr-panel-title">Sign in to see comments</p>'
         f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
@@ -2727,8 +2728,8 @@ def guest_reader_page(
     if guest is not None:
         disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."
         sign_in_button = (
-            f'<span class="gr-chip" title="{html.escape(disclosure, quote=True)}">{html.escape(guest.label)}</span>'
-            + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
+            f'<span class="gr-chip" data-guest-state="guest" title="{html.escape(disclosure, quote=True)}">'
+            f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
         )
         byline = byline.replace("</span>", " · reads are recorded</span>", 1)
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
