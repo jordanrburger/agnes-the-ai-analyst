@@ -646,15 +646,22 @@ def test_anthropic_proxy_api_key_mode_injects_x_api_key(broker_app, monkeypatch)
     assert "authorization" not in h
 
 
-@pytest.mark.parametrize(("switch", "status"), [(True, 503), (False, 200)])
-def test_anthropic_proxy_without_a_claude_key_refuses_behind_the_switch(broker_app, monkeypatch, switch, status):
+@pytest.mark.parametrize(
+    ("switch", "needs_claude", "status"),
+    [(True, False, 503), (True, True, 200), (False, False, 200)],
+    ids=["runs-without-claude", "needs-claude", "switch-off"],
+)
+def test_anthropic_proxy_without_a_claude_key_refuses_only_when_chat_runs_without_claude(
+    broker_app, monkeypatch, switch, needs_claude, status
+):
     import app.api.broker as broker_mod
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: switch)
+    monkeypatch.setattr("app.chat.copilot_providers.chat_needs_claude", lambda cfg: needs_claude)
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _HeaderCapturingClient)
     _HeaderCapturingClient._captured = {}
-    tok = ticket_repo().mint(f"chat_noclaude_{switch}", "main", ttl_seconds=60)
+    tok = ticket_repo().mint(f"chat_noclaude_{switch}_{needs_claude}", "main", ttl_seconds=60)
 
     async def _run():
         transport = httpx.ASGITransport(app=broker_app)
@@ -667,9 +674,11 @@ def test_anthropic_proxy_without_a_claude_key_refuses_behind_the_switch(broker_a
 
     r = asyncio.run(_run())
     assert r.status_code == status
-    if switch:
+    if status == 503:
         assert r.json()["detail"]["code"] == "chat_no_claude_provider"
         assert _HeaderCapturingClient._captured == {}
+    else:
+        assert _lower_keys(_HeaderCapturingClient._captured).get("x-api-key") == ""
 
 
 def test_anthropic_proxy_never_asks_upstream_for_an_encoding_it_cannot_decode(broker_app, monkeypatch):

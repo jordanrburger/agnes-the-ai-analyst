@@ -2716,6 +2716,9 @@ async def lifespan(app):
                 logger.error(
                     "chat's LLM credential is missing; disabling chat",
                 )
+                from app.chat.llm_main import record_start_refused_without_claude
+
+                record_start_refused_without_claude()
                 app.state.chat_manager = None
             elif (
                 not _chat_kai_agent_ok(app.state.chat_config)

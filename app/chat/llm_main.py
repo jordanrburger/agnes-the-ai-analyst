@@ -153,6 +153,17 @@ def refusal_message(code: str, kind: str) -> str:
     return code
 
 
+_START = {"refused_without_claude": False}
+
+
+def record_start_refused_without_claude() -> None:
+    _START["refused_without_claude"] = True
+
+
+def start_refused_without_claude() -> bool:
+    return _START["refused_without_claude"]
+
+
 FEDERATION_ENV = ("ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID")
 IDENTITY_TOKEN_ENV = ("ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE")
 

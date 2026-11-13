@@ -39,6 +39,10 @@ _CHAT_MODEL_SETTINGS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("routing", "heavy"), "Automatic: hardest work"),
 )
 
+CHAT_MODEL_LABELS: dict[str, str] = {
+    "chat.copilot." + ".".join(path) + ".model": label for path, label in _CHAT_MODEL_SETTINGS
+}
+
 
 class AiProviderUse(BaseModel):
     kind: UseKind

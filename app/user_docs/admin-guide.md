@@ -920,6 +920,10 @@ back on a Claude model, turn one of those switches off or change the chat
 engine is refused with the reason next to the setting. To use Claude models
 again, give chat a Claude provider first: chat's own Anthropic key, or the main
 provider when it is Anthropic or Google Cloud (Vertex AI).
+While a chat setting still uses a Claude model, the overview names it and
+offers to pick a named provider's model for it or to add the chat key. Once
+the last one is moved, the overview says chat starts only when {{ brand }}
+restarts, so ask whoever runs the server to restart it.
 
 ### Route AI calls by task
 

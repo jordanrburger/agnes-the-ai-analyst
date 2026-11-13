@@ -2767,6 +2767,17 @@ What changes when that holds and no Claude credential exists:
   `runs_without_claude: true` and does not list the chat key as needed;
   **Test chat** checks the sandbox only. The settings overview raises no
   missing-key item.
+- **Overview while chat still needs Claude.** On the Copilot engine with the
+  switch on and no Claude credential, the `chat_no_key` item names both ways
+  out (the chat key, or a named provider's model for each setting still on
+  Claude, or the switch to turn on) and, when a named provider's model can
+  serve chat now, opens that chat model setting in the AI area instead of the
+  chat key card.
+- **Restart after the last model moves.** The start-up gate runs once, so a
+  process whose chat start was refused for the missing Claude credential
+  remembers it, and once chat needs no Claude the overview raises
+  `chat_start_restart` and shows the chat area as "On after restart". A
+  process that never ran chat's start-up gates (a split role) shows nothing.
 - **Claude calls that still arrive.** A model a person picked, an agent's
   own Claude model or a stale conversation can still send a Claude call: the
   broker answers `503 chat_no_claude_provider` instead of forwarding an empty
