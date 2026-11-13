@@ -61,7 +61,7 @@ export function StatusControl({
           <span className="tw:flex tw:flex-col">
             <span>{final ? 'Reopen as draft' : 'Draft'}</span>
             <span className="tw:text-xs tw:text-neutral-500">
-              Work in progress. Readers see a Draft tag.
+              Work in progress. Readers see it marked Draft.
             </span>
           </span>
           {!final && <Check aria-hidden size={14} />}
@@ -70,7 +70,7 @@ export function StatusControl({
           <span className="tw:flex tw:flex-col">
             <span>{final ? 'Final' : 'Mark as final'}</span>
             <span className="tw:text-xs tw:text-neutral-500">
-              The agreed version. Readers see a Final badge.
+              The agreed version. Readers see it marked Final.
             </span>
           </span>
           {final && <Check aria-hidden size={14} />}
@@ -109,7 +109,7 @@ export function Marks({
         <StatusControl artifact={artifact} actions={status} />
       ) : (
         <>
-          {artifact.status === 'draft' && !reader && <StatusMark tone="draft" />}
+          {artifact.status === 'draft' && <StatusMark tone="draft" />}
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
       )}
@@ -201,6 +201,7 @@ export function VersionChip({
   versions,
   head,
   showing,
+  readerVersion = null,
   fresh,
   onPick,
   onCompare,
@@ -209,6 +210,7 @@ export function VersionChip({
   versions: VersionRow[]
   head: number | null
   showing: number | null
+  readerVersion?: number | null
   fresh: boolean
   onPick: (n: number) => void
   onCompare: (from: number, to: number) => void
@@ -216,6 +218,7 @@ export function VersionChip({
 }) {
   if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
+  const behind = readerVersion !== null && readerVersion !== head
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -223,13 +226,14 @@ export function VersionChip({
           type="button"
           variant="invisible"
           size="small"
-          aria-label={`Version ${showing}${showing === head ? ', the latest' : ', an older version'}. Pick another version`}
+          aria-label={`Version ${showing}${showing === head ? ', the latest' : head !== null && showing < head ? ', an older version' : ', a newer version'}${behind ? `. Readers see v${readerVersion}` : ''}. Pick another version`}
         >
           {fresh && showing === head && (
             <span className="tw:sr-only">New since you last looked.</span>
           )}
           Version {showing}
-          {showing === head ? '' : ' · older'}
+          {head !== null && showing < head ? ' · older' : ''}
+          {behind && ` · Readers see v${readerVersion}`}
           <ChevronDown aria-hidden size={14} />
         </Button>
       </DropdownMenu.Trigger>
@@ -238,6 +242,7 @@ export function VersionChip({
           <DropdownMenu.Item key={v.number} onSelect={() => onPick(v.number)}>
             {[
               `Version ${v.number}${v.number === head ? ' (latest)' : ''}`,
+              behind && v.number === readerVersion ? 'Readers see this version' : null,
               v.note?.trim(),
               v.author_name,
               versionWhen(v),
