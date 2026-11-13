@@ -317,13 +317,14 @@ def record_help(
 def list_help_records(
     as_: Literal["all", "helper", "helped"] = Query("all", alias="as"),
     state: Literal["recorded", "confirmed", "declined", "hidden"] | None = Query(None),
+    record_id: str | None = Query(None, alias="id", max_length=64),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
     _gate: None = Depends(require_capabilities),
     repo: Any = Depends(_help_repo),
 ) -> dict[str, Any]:
-    """Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`) or ask for one record by `id` (it answers an empty list when it is not yours). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
     refuse_shared_run(user, "Help Records")
     caller = acting_user_id(user)
     if not caller:
@@ -331,7 +332,7 @@ def list_help_records(
             status_code=403,
             detail={"code": PERSON_CREDENTIAL_REQUIRED, "message": "Help Records are listed for one person."},
         )
-    rows, total = repo.list_for(caller, as_=as_, state=state, limit=limit, offset=offset)
+    rows, total = repo.list_for(caller, as_=as_, state=state, limit=limit, offset=offset, record_id=record_id)
     return {"items": _out(rows, caller), "total": total}
 
 

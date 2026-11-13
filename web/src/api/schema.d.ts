@@ -35292,7 +35292,7 @@ export interface paths {
         };
         /**
          * List Help Records
-         * @description Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`) or ask for one record by `id` (it answers an empty list when it is not yours). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
          */
         get: operations["list_help_records_api_v1_help_records_get"];
         put?: never;
@@ -168389,6 +168389,7 @@ export interface operations {
             query?: {
                 as?: "all" | "helper" | "helped";
                 state?: ("recorded" | "confirmed" | "declined" | "hidden") | null;
+                id?: string | null;
                 limit?: number;
                 offset?: number;
             };

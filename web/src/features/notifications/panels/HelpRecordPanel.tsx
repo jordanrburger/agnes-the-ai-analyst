@@ -29,8 +29,8 @@ type Decision = HelpRecordDecision['decision']
 
 export const HELP_RECORDS_KEY = [...PEOPLE_KEY, 'help-records', 'helped'] as const
 
-const helpedRecords = (): Promise<HelpRecordList> =>
-  call('GET', '/api/v1/help-records?as=helped&limit=200')
+const helpedRecord = (recordId: string): Promise<HelpRecordList> =>
+  call('GET', `/api/v1/help-records?as=helped&limit=1&id=${encodeURIComponent(recordId)}`)
 
 const decide = (recordId: string, body: HelpRecordDecision): Promise<HelpRecordOut> =>
   call('POST', `/api/v1/help-records/${encodeURIComponent(recordId)}/decide`, body)
@@ -152,7 +152,10 @@ function failureText(error: unknown): string {
 
 export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
   const queryClient = useQueryClient()
-  const records = useQuery({ queryKey: HELP_RECORDS_KEY, queryFn: helpedRecords })
+  const records = useQuery({
+    queryKey: [...HELP_RECORDS_KEY, recordId],
+    queryFn: () => helpedRecord(recordId),
+  })
   const [decided, setDecided] = useState<HelpRecordOut | null>(null)
   const [about, setAbout] = useState<string | null>(null)
   const [other, setOther] = useState('')

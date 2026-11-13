@@ -7746,8 +7746,8 @@ DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   More than 20 records reaching one person in an hour, or a fourth from one session, answer `429
   help_rate_limited` with `scope` `hour` or `session`: nothing was kept. `201` returns the record and
   puts a `help_record` item in the helped person's Needs you.
-- `GET /api/v1/help-records?as=all|helper|helped&state=&limit=&offset=` returns `{items, total}`: the
-  records you are a party to, newest first. Each item carries `id`, `helper`, `helped` (`{email,
+- `GET /api/v1/help-records?as=all|helper|helped&state=&id=&limit=&offset=` returns `{items, total}`: the
+  records you are a party to, newest first; `id` narrows it to one record (an empty list when it is not yours). Each item carries `id`, `helper`, `helped` (`{email,
   user_id, name}`), `agent` (`{id, name}`), `what`, `ref`, `state` (`recorded`, `confirmed`,
   `declined`, `hidden`), `recorded_at`, `decided_at`, `session_id`, `run_id` and `you_are` (`helper`
   or `helped`), and `capability` (a Capability, or null).

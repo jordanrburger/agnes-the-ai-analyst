@@ -74,13 +74,16 @@ class HelpRecordsPgRepository:
         return dict(found) if found else None
 
     def list_for(
-        self, user_id: str, *, as_: str, state: str | None, limit: int, offset: int
+        self, user_id: str, *, as_: str, state: str | None, limit: int, offset: int, record_id: str | None = None
     ) -> tuple[list[dict[str, Any]], int]:
         where = [_ROLES.get(as_, "(helper_user_id = :u OR helped_user_id = :u)")]
         params: dict[str, Any] = {"u": user_id, "limit": limit, "offset": offset}
         if state:
             where.append("state = :state")
             params["state"] = state
+        if record_id:
+            where.append("id = :record_id")
+            params["record_id"] = record_id
         clause = " AND ".join(where)
         with self._engine.connect() as conn:
             total = conn.execute(sa.text(f"SELECT count(*) FROM help_records WHERE {clause}"), params).scalar_one()
