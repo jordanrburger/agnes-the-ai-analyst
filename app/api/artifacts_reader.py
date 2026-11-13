@@ -2819,7 +2819,7 @@ def _guest_reader(
     stored_hidden = pub.get("reader_menu_hidden") or []
     hidden = {key for key in stored_hidden if isinstance(key, str) and key in READER_MENU_ITEMS}
     if not pub.get("reader_menu"):
-        hidden |= {"present", "markdown", "copy_for_ai"}
+        hidden |= {"present", "markdown", "copy_for_ai", "xlsx"}
     presentable = str(pub.get("presentation") or "available") != "off"
     sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
     xlsx_url = f"/p/{share}/sheet.xlsx?v={shown}" if not page_id and _serves_sheet(ctx, shown) else None

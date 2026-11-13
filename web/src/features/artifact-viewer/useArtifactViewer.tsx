@@ -834,7 +834,7 @@ export function useArtifactViewer(
       menu: viewerMenu(a, a.viewer, {
         brand,
         narrow,
-        xlsxVersion: picked ?? null,
+        xlsxVersion: showing,
         present:
           !comparing &&
           !onPage &&

@@ -82,6 +82,10 @@ def test_a_sheet_offers_its_workbook_of_the_shown_version(guest, reader_state, m
     reader_state["artifact"]["reader_menu_hidden"] = ["xlsx"]
     assert "Download xlsx" not in guest.get(f"/p/{SHARE}", headers=TAB).text
 
+    reader_state["artifact"]["reader_menu_hidden"] = []
+    reader_state["artifact"]["reader_menu"] = False
+    assert "Download xlsx" not in guest.get(f"/p/{SHARE}", headers=TAB).text
+
 
 def test_a_document_offers_no_workbook(guest, reader_state):
     reader_state["artifact"]["reader_menu"] = True
