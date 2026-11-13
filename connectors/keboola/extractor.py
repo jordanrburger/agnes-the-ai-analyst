@@ -650,7 +650,6 @@ def materialize_query(
     # storage_api.get_temp_root for the rationale.
     import tempfile
 
-    from connectors.keboola.scratch_meter import sample_scratch, watch_scratch
     from connectors.keboola.storage_api import get_temp_root, hold_scratch_owner_lock, warn_if_scratch_survived
 
     _tmp_ctx = tempfile.TemporaryDirectory(
@@ -661,7 +660,6 @@ def materialize_query(
     tmp_parquet = claim_publish_temp(parquet_path)
     try:
         with _tmp_ctx as tmpdir, hold_scratch_owner_lock(tmpdir):
-            watch_scratch(tmpdir)
             full_table_id = f"{bucket}.{source_table}"
 
             # The parquet probe. It has to happen here rather than as a
@@ -847,7 +845,6 @@ def materialize_query(
                     # the source table's real schema (#1979 gap — this branch
                     # used to skip typing entirely).
                     _retype_best_effort(tmp_parquet, storage_client, full_table_id)
-            sample_scratch()
     except BaseException:
         # Cleanup belongs on the failure path only — see
         # `src.parquet_publish`'s module docstring for why (not a `finally`,
@@ -2107,7 +2104,6 @@ def _extract_via_legacy(
         normalize_source_table,
         warn_if_scratch_survived,
     )
-    from connectors.keboola.scratch_meter import sample_scratch, watch_scratch
 
     bucket = tc.get("bucket", "")
     # normalize_source_table: a row whose source_table carries the bucket
@@ -2153,11 +2149,9 @@ def _extract_via_legacy(
     )
     try:
         with _tmp_ctx as tmpdir, hold_scratch_owner_lock(tmpdir):
-            watch_scratch(tmpdir)
             csv_path = Path(tmpdir) / f"{tc['name']}.csv"
             client = KeboolaStorageClient(url=keboola_url, token=keboola_token)
             client.export_table_to_csv(table_id, csv_path, export_filter=export_filter)
-            sample_scratch()
 
             if not csv_path.exists() or csv_path.stat().st_size == 0:
                 # Storage API succeeded but produced no rows. Emit an empty

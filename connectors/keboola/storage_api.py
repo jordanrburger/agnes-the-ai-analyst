@@ -184,8 +184,10 @@ def hold_scratch_owner_lock(scratch_dir: str):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         os.rename(staged, lock_path)
+        watch_scratch(scratch_dir)
         yield
     finally:
+        sample_scratch()
         os.close(fd)
 
 
@@ -1640,7 +1642,6 @@ class KeboolaStorageClient:
             ) as tmpdir,
             hold_scratch_owner_lock(tmpdir),
         ):
-            watch_scratch(tmpdir)
             slice_paths: List[Path] = []
             for i, entry in enumerate(entries):
                 surl = entry.get("url")
@@ -1687,7 +1688,6 @@ class KeboolaStorageClient:
                 for sp in slice_paths:
                     with open(sp, "rb") as fh:
                         shutil.copyfileobj(fh, out, length=64 * 1024)
-            sample_scratch()
 
     @staticmethod
     def _gunzip_in_place(src: Path, dest: Path) -> None:

@@ -360,7 +360,7 @@ def _last_known_size(state_row: dict | None) -> int | None:
 
 
 def _last_scratch_peak(state_row: dict | None) -> int | None:
-    return (state_row or {}).get("scratch_peak_bytes") or None
+    return (state_row or {}).get("scratch_peak_bytes")
 
 
 def _record_scratch_peak(
