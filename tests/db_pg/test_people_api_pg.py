@@ -569,7 +569,9 @@ class TestAgentPlace:
     def _refused(self, response, code, reason=None):
         assert response.status_code == 400, response.text
         detail = response.json()["detail"]
+        assert detail["error"] == code
         assert detail["code"] == code
+        assert detail["message"]
         assert detail.get("reason") == reason
 
     def test_place_is_validated_applied_shown_and_undone(self, tmp_path, monkeypatch, pg_engine):

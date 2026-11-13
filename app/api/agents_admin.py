@@ -2482,9 +2482,9 @@ def _requested_place(supplied: dict[str, Any], before: dict[str, Any], user: dic
     requested = {key: supplied.pop(key) for key in PLACE_KEYS if key in supplied}
     if not requested:
         return {}
-    from app.api.people_gate import require_people
+    from app.api.people_gate import require_people_for_agent_route
 
-    require_people()
+    require_people_for_agent_route()
     if before.get("owner_user_id") != user["id"]:
         raise _err(403, "agent_not_owned", "Only the owner can change where this agent sits")
     return requested

@@ -96,7 +96,7 @@ function detailOf(error: ApiError): { code?: string; reason?: string } {
   if (!detail || typeof detail !== 'object') return { code: error.code }
   const { code, reason, error: named } = detail as Record<string, unknown>
   return {
-    code: typeof code === 'string' ? code : typeof named === 'string' ? named : error.code,
+    code: typeof named === 'string' ? named : typeof code === 'string' ? code : error.code,
     reason: typeof reason === 'string' ? reason : undefined,
   }
 }

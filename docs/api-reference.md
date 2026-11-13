@@ -5188,10 +5188,12 @@ sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `adm
 **Refusal envelope (People, Directory, Capabilities and Help Records routes).** A refusal is
 `{"detail": {"error": "<code>", "message": "<one sentence a person can read>", ...}}`: `error` is the stable
 code to branch on and `message` is the text the CLI and the MCP tools show as it is, so every refusal
-carries both, plus extra keys (`paths`, `param`, `value`) only where a client can use them. The agent
-routes (`/api/v1/agents/...`, the place of an agent) keep `{"detail": {"code": ..., "message": ...}}` like
-every other agent route, and the shared sign-in refusal `person_credential_required` keeps `code` wherever
-it appears.
+carries both, plus extra keys (`paths`, `param`, `value`, `reason`) only where a client can use them. This
+holds for every People-related refusal wherever it surfaces, the placement of an agent included
+(`agent_unit_*`, `agent_parent_invalid`, `agent_backup_invalid`, and `people_disabled` on `PUT
+/api/v1/agents/{id}` and the Settings Changes): there `detail` also keeps `code`, with the same value as
+`error`, so clients of the agent routes keep working; read `error` and fall back to `code`. The shared
+sign-in refusal `person_credential_required` keeps `code` wherever it appears.
 
 Any signed-in person, and through the MCP tools `directory_person` and `directory_unit` any agent
 working for one, can read the imported directory. `GET /person?email=` answers one person's card:

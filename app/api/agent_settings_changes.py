@@ -238,13 +238,13 @@ def _utc_schedules(body: AgentSettingsPatch, owner_id: str) -> list[dict[str, An
 def _planned_place(
     body: AgentSettingsPatch, agent: dict[str, Any] | None, owner_id: str, admin: bool
 ) -> dict[str, Any]:
-    from app.api.people_gate import require_people
+    from app.api.people_gate import require_people_for_agent_route
     from src.people.place import validated_place
 
     asked = [key for key in PLACE_FIELDS if key in body.model_fields_set]
     if not asked:
         return {}
-    require_people()
+    require_people_for_agent_route()
     if agent is None:
         return {}
     return validated_place(agent, {key: getattr(body, key) for key in asked}, owner_id, admin=admin)

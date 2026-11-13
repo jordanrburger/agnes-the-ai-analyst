@@ -254,7 +254,7 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str, *, admin: b
 def _place_error(code: str, reason: str | None, message: str, status: int = 400) -> Exception:
     from fastapi import HTTPException
 
-    detail: dict[str, Any] = {"code": code, "message": message}
+    detail: dict[str, Any] = {"error": code, "code": code, "message": message}
     if reason is not None:
         detail["reason"] = reason
     return HTTPException(status_code=status, detail=detail)
