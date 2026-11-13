@@ -838,3 +838,82 @@ def test_the_guest_sign_out_buttons_sign_out_directly(client, doc):
         out = client.post(f"/p/{share}/guest/signout", data={"csrf_token": _csrf(page)}, headers=ORIGIN)
         assert out.status_code == 200 and _state(out) == "signed-out", (path, out.text[:300])
         assert client.cookies.get(GUEST_COOKIE) is None
+
+
+def test_only_a_guest_commenter_frame_carries_the_form_helper_and_never_a_data_token(client, doc):
+    share = doc["doc"]["share_id"]
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    frame = client.get(f"/p/{share}/guest/frame")
+    assert frame.status_code == 200, frame.text[:300]
+    assert 'data-form-responses="1"' in frame.text and "data-token=" not in frame.text
+    _signed_in_guest(client, doc, "ada@example.org", level="read")
+    frame = client.get(f"/p/{share}/guest/frame")
+    assert frame.status_code == 200, frame.text[:300]
+    assert "agnes-artifact.js" not in frame.text
+
+
+def test_an_export_names_guest_authors_without_their_address_or_id(doc):
+    import os
+    import zipfile
+
+    from src.artifacts import transfer_export
+
+    guest = _invite("ada@example.org", artifact_id=doc["doc"]["id"], level="contribute")
+    actor = guests.guest_actor(_principal(guest))
+    thread = doc["svc"].create_comment(actor=actor, artifact_id=doc["doc"]["id"], body="guest thread")
+    doc["svc"].reply(actor=actor, artifact_id=doc["doc"]["id"], thread_id=thread["id"], body="guest reply")
+    result = transfer_export.build_export(
+        repo=doc["svc"].repo,
+        store=doc["svc"].store,
+        artifact_id=doc["doc"]["id"],
+        base_url="https://agnes.example.com",
+        agnes_version="test",
+        readable=lambda _row: True,
+    )
+    try:
+        with zipfile.ZipFile(result.path) as archive:
+            text = "\n".join(
+                archive.read(name).decode("utf-8", "replace")
+                for name in archive.namelist()
+                if name.endswith((".json", ".md"))
+            )
+    finally:
+        transfer_export.remove_export(result.path, result.lock)
+        assert not os.path.exists(result.path)
+    assert text.count("Ada (guest)") >= 2
+    assert "ada@example.org" not in text and str(guest["id"]) not in text
+
+
+def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(doc, monkeypatch):
+    from starlette.requests import Request
+
+    from app.api import artifacts_reader
+    from app.artifacts.reader_auth import ReaderContext
+
+    guest = _invite("ada@example.org", artifact_id=doc["doc"]["id"], level="contribute")
+    ctx = ReaderContext(artifact=doc["doc"], level="contribute", guest=_principal(guest))
+    monkeypatch.setattr(
+        artifacts_reader, "_reader_page", lambda ctx, page_id, number: (None, {"title": "Notes", "number": number or 4})
+    )
+
+    def _chrome(**where) -> str:
+        request = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "scheme": "https",
+                "server": (HOST, 443),
+                "path": "/",
+                "query_string": b"",
+                "headers": [(b"accept", b"text/html"), (b"sec-fetch-dest", b"document"), (b"host", HOST.encode())],
+            }
+        )
+        response = artifacts_reader._guest_reader(request, ctx, **where)
+        assert response is not None
+        return response.body.decode()
+
+    share = doc["doc"]["share_id"]
+    assert f'href="/p/{share}/pages/pg_one/v/3/review"' in _chrome(page_id="pg_one", page_version=3)
+    assert f'href="/p/{share}/pages/pg_one/review"' in _chrome(page_id="pg_one")
+    assert f'href="/p/{share}/review?v=1"' in _chrome(number=1)
+    assert f'href="/p/{share}/review"' in _chrome()

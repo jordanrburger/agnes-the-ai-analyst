@@ -4704,7 +4704,12 @@ counts a guest read as `agnes.read.kind = guest` and tags a guest comment
 event `agnes.actor.kind = guest`, never with member identity; product
 events record guest activity with `actor_kind = guest` (live and backfill
 build the same read key, `guest-<id>`). Feed events of a guest comment
-carry `detail.author_guest_name` ("<name> (guest)"). The audit
+carry `detail.author_guest_name` ("<name> (guest)"). Archive exports name
+guest authors of comments and replies as "<name> (guest)", never with their
+address or guest id. A guest's form helper (`agnes-artifact.js` with
+`data-form-responses`) is served only to a guest Commenter, never with a data
+token; the guest chrome's comments link opens the review page of the page and
+version being read. The audit
 records `artifact.view` once per guest per window and every comment action
 with `guest_id` in `params` and `user_id` empty, form answers included.
 

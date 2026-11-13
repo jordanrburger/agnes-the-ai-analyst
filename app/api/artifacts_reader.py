@@ -2357,6 +2357,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     pub = ctx.artifact
     forms = bool(pub.get("form_responses"))
     shown = number if number is not None else pub.get("head_version")
+    if ctx.guest is not None:
+        return _forms_only_tail(ctx, int(shown)) if shown is not None and _may_comment_now(ctx) else None
 
     def _bare() -> bytes | None:
         if not forms:
@@ -2861,7 +2863,13 @@ def _guest_reader(
     sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
     sign_out_csrf = mint_csrf(request) if ctx.guest is not None else ""
     guest_identity = (
-        pages.GuestIdentity(label=ctx.guest.label, csrf_token=sign_out_csrf, comments_url=f"/p/{share}/review")
+        pages.GuestIdentity(
+            label=ctx.guest.label,
+            csrf_token=sign_out_csrf,
+            comments_url=_page_path(ctx, page_id, page_version) + "/review"
+            if page_id
+            else f"/p/{share}/review" + (f"?v={int(number)}" if number else ""),
+        )
         if ctx.guest is not None
         else None
     )
