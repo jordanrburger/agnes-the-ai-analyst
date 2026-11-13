@@ -2666,10 +2666,9 @@ def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: 
 
     log_safe(user_id=actor.get("id"), action="issue.awaiting_reporter", resource=row["id"], params={"waiting": waiting})
     from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting, notify_awaiting
+    from app.services.issue_responders import close_reply_items
 
     if waiting:
-        from app.services.issue_responders import close_reply_items
-
         close_reply_items(done["id"], actor.get("id"))
         notify_awaiting(done, actor_id=actor.get("id"))
     else:

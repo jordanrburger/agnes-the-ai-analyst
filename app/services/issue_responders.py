@@ -5,7 +5,7 @@ from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from src.issue_responders import active_rubric, live_targets, responds_to
+from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
 from src.issue_triage import (
     DEFAULT_RESPONDER_NAME,
     MOVE_FAILED,
@@ -35,7 +35,6 @@ TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "repo
 
 KIND = "issue_responder"
 REPLY_KIND = "issue_responder_reply"
-REPLY_SWITCH = "issue_responder_reply_items"
 TARGET_TYPE = "issue_report"
 RESOLVED = "Resolved"
 ANSWERED = "Answered"
@@ -320,12 +319,6 @@ def _payload(row: Mapping[str, Any], kind: str, key: str, title: str) -> dict[st
     }
 
 
-def reply_items_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(REPLY_SWITCH))
-
-
 def close_items(issue_id: str, resolution: str) -> None:
     from app.notifications import resolve_target_notifications
 
@@ -346,18 +339,20 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         rubric = active_rubric()
         if rubric is None:
             return
+        from app.notifications import inbox_envelope, publish_notification
         from src.repositories import issue_triage_repo, notifications_inbox_repo
 
         issue_id = str(row["id"])
         triage = issue_triage_repo().get(issue_id)
         if triage is None or triage.get("responder_kind") != "group":
             return
-        from app.notifications import inbox_envelope, publish_notification
-
+        group_id = resolve_responder(rubric, triage["responder_id"]).group_id
+        members = [m for m in _members_who_see(group_id, row) if m != author_id]
+        if not members:
+            return
         inbox = notifications_inbox_repo()
-        waiting = {user for user, target in inbox.open_target_pairs(REPLY_KIND, TARGET_TYPE) if target == issue_id}
-        members = _members_who_see(resolve_responder(rubric, triage["responder_id"]).group_id, row)
-        fresh = [m for m in members if m != author_id and m not in waiting]
+        waiting = {user for user, _ in inbox.open_target_pairs(REPLY_KIND, TARGET_TYPE, target_id=issue_id)}
+        fresh = [m for m in members if m not in waiting]
         payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{issue_id}", f"Report #{row['number']} has a new reply")
         envelope = inbox_envelope(payload)
         if not fresh or envelope is None:
