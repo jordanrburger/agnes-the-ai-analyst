@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -50,6 +51,30 @@ def group_label(group: Mapping[str, Any] | str | None) -> str:
     if not name.startswith(_KEY_PREFIXES):
         return name
     return display_name(row) or _labels_by_name().get(name) or name
+
+
+def labels_for_keys_in(value: Any) -> dict[str, str]:
+    keys: set[str] = set()
+    _collect_keys(value, keys)
+    labels = {key: group_label(key) for key in sorted(keys)}
+    return {key: label for key, label in labels.items() if label != key}
+
+
+def _collect_keys(value: Any, keys: set[str]) -> None:
+    if isinstance(value, str):
+        if value.startswith(_KEY_PREFIXES):
+            keys.add(value)
+        elif value[:1] in ("{", "["):
+            try:
+                _collect_keys(json.loads(value), keys)
+            except ValueError:
+                return
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            _collect_keys(item, keys)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_keys(item, keys)
 
 
 def _labels_by_name() -> dict[str, str]:

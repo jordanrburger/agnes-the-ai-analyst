@@ -28,6 +28,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.auth.group_sources import group_labels
 from app.auth.super_admin import audit_viewer_id, require_audit_log_access
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -234,6 +235,12 @@ def activity_timeline(
             extra = info.get(r.get("user_id")) or {}
             r["user_email"] = extra.get("email")
             r["user_name"] = extra.get("name")
+    for r in rows:
+        labels = group_labels.labels_for_keys_in(
+            [r.get("resource"), r.get("params"), r.get("params_before"), r.get("result_payload")]
+        )
+        if labels:
+            r["group_labels"] = labels
 
     _audit_read(
         user,

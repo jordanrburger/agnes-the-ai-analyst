@@ -1819,6 +1819,8 @@ def _print_collaborators(rows: list[dict]) -> None:
     typer.echo(f"{'TYPE':6s} {'WHO':40s} ADDED")
     for row in rows:
         who = row.get("email") or row.get("name") or row["id"]
+        if row.get("type") == "group" and row.get("label") and row["label"] != who:
+            who = f"{row['label']} ({who})"
         typer.echo(f"{row['type']:6s} {who:40s} {row.get('granted_at') or '-'}")
 
 

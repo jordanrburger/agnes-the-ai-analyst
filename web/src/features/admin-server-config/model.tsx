@@ -87,11 +87,12 @@ function optionsOf(s: ApiSetting) {
     (v) => !hidden.includes(v) || v === s.value,
   )
   if (!values.length) return undefined
-  const unknown =
-    typeof s.value === 'string' && s.value && !values.includes(s.value) ? s.value : null
-  if (unknown) values.push(unknown)
+  const unknown = (
+    Array.isArray(s.value) ? s.value : typeof s.value === 'string' && s.value ? [s.value] : []
+  ).filter((value): value is string => typeof value === 'string' && !values.includes(value))
+  values.push(...unknown)
   return values.map((value) => {
-    if (value === unknown)
+    if (unknown.includes(value))
       return { value, label: `${value} (not recognised)`, description: undefined }
     const [label, description] = labels[value] ?? []
     return { value, label: label || optionLabel(value), description: description || undefined }

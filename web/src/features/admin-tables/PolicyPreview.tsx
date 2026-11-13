@@ -1,6 +1,6 @@
-import { Button, Label, TextInput } from '@keboola/design'
-import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { Button, Label, MultiCombobox, TextInput } from '@keboola/design'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
 import {
   CodeBlock,
   Note,
@@ -32,8 +32,23 @@ export function PolicyPreview({
   source: string
 }) {
   const [email, setEmail] = useState('')
-  const [groups, setGroups] = useState('')
+  const [groups, setGroups] = useState<string[]>([])
   const [missing, setMissing] = useState(false)
+  const known = useQuery({
+    queryKey: ['admin-tables', 'policy', 'groups'],
+    queryFn: () => client.groups(),
+  })
+  const labels = useMemo(
+    () => new Map((known.data ?? []).map((group) => [group.name, group.label])),
+    [known.data],
+  )
+  const groupItems = useMemo(
+    () => [
+      ...(known.data ?? []).map((group) => group.name),
+      ...groups.filter((g) => !labels.has(g)),
+    ],
+    [known.data, groups, labels],
+  )
   const single = useMutation({
     mutationFn: (persona: NonNullable<ReturnType<typeof personaOf>>) =>
       client.preview(tableId, sql, persona),
@@ -44,7 +59,7 @@ export function PolicyPreview({
     meta: { errorShownInline: true },
   })
   const run = () => {
-    const persona = personaOf(email, groups)
+    const persona = personaOf(email, groups.join(', '))
     setMissing(!persona)
     if (persona) single.mutate(persona)
   }
@@ -72,12 +87,18 @@ export function PolicyPreview({
             />
           </div>
           <div className="tw:flex tw:flex-col tw:gap-1">
-            <Label htmlFor="policy-preview-groups">Or groups, comma-separated</Label>
-            <TextInput
+            <Label htmlFor="policy-preview-groups">Or groups</Label>
+            <MultiCombobox<string>
               id="policy-preview-groups"
+              aria-label="Groups to preview as"
+              placeholder="Add a group"
+              items={groupItems}
               value={groups}
+              isLoading={known.isPending}
+              allowCreate
+              queryToCreateValue={(query) => query.trim()}
+              itemToStringLabel={(group) => labels.get(group) ?? group}
               onValueChange={setGroups}
-              placeholder="Finance, Sales Ops"
             />
           </div>
           <div>
