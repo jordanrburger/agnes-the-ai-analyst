@@ -2084,6 +2084,10 @@ _Avoid_: cost forecast, cost simulation, projection
 The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat uses it only when an admin chooses **Use the main provider** (`chat.llm.provider: main`, an Anthropic or Vertex main provider only): chat's Claude calls then go here with the same key or Google Cloud project. Otherwise they go to chat's own provider, with the chat key.
 _Avoid_: default provider, primary provider
 
+**Chat's Claude Provider**:
+Where chat sends its Claude calls: chat's own Anthropic key, the server's workload identity, Google Cloud (Vertex AI), an LLM gateway, or the Main Provider when it is Anthropic or Vertex. On the Copilot chat engine chat can run without one when every model it picks by itself comes from a Named Provider; Claude models are then unavailable to chat.
+_Avoid_: Claude credential, Anthropic provider
+
 **Named Provider**:
 An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile

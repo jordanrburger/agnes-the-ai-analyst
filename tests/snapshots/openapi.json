@@ -32799,7 +32799,8 @@
                   "providers_off",
                   "runtime_off",
                   "listed_twice",
-                  "provider_kind"
+                  "provider_kind",
+                  "chat_no_claude_provider"
                 ],
                 "type": "string"
               },
@@ -32848,6 +32849,17 @@
       },
       "ChatModels": {
         "properties": {
+          "automatic_unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Unavailable"
+          },
           "engine": {
             "enum": [
               "kai-agent",
@@ -33025,6 +33037,11 @@
           },
           "ready": {
             "title": "Ready",
+            "type": "boolean"
+          },
+          "runs_without_claude": {
+            "default": false,
+            "title": "Runs Without Claude",
             "type": "boolean"
           },
           "secrets": {

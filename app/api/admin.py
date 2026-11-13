@@ -1201,6 +1201,55 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
 
 
+def _chat_claude_needs(config: dict) -> list:
+    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.copilot_providers import claude_needs
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch, switch_value
+
+    chat = config.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    raw_features = config.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+
+    def switch(name: str) -> bool:
+        key = get_switch(name).config_keys[-1]
+        if key in features:
+            return coerce_flag_value(features[key], get_switch(name).default)
+        return bool(switch_value(name))
+
+    return claude_needs(
+        _resolve_chat_provider(chat),
+        _raw_str(chat, "harness", "claude-code"),
+        chat.get("copilot"),
+        _ai_block(config),
+        switch,
+    )
+
+
+def _setting_at(config: dict, field: str) -> Any:
+    node: Any = config
+    for part in field.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node
+
+
+def _validate_chat_claude(before: dict, prospective: dict) -> None:
+    from app.api.server_config_overview import _chat_enabled
+    from app.chat.copilot_providers import claude_need_message
+    from app.chat.llm_main import NO_CLAUDE, claude_credential
+
+    enabled, cfg = _chat_enabled(prospective)
+    if not enabled or claude_credential(cfg) or _chat_claude_needs(before):
+        return
+    needs = _chat_claude_needs(prospective)
+    if not needs:
+        return
+    changed = [need for need in needs if _setting_at(before, need.field) != _setting_at(prospective, need.field)]
+    need = (changed or needs)[0]
+    raise _ai_routing_refusal(NO_CLAUDE, need.field, claude_need_message(need))
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
     from app.chat.llm_gateway import PROVIDER, configured_base_url
     from app.chat.llm_main import PROVIDER as MAIN
@@ -14389,6 +14438,7 @@ def update_server_config(
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
+        _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )

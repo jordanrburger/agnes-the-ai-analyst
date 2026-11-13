@@ -51394,7 +51394,7 @@ export interface components {
         /** ChatModelOption */
         ChatModelOption: {
             /** Blocked */
-            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind") | null;
+            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind" | "chat_no_claude_provider") | null;
             /** Claude */
             claude: boolean;
             /** Id */
@@ -51408,6 +51408,8 @@ export interface components {
         };
         /** ChatModels */
         ChatModels: {
+            /** Automatic Unavailable */
+            automatic_unavailable?: string | null;
             /**
              * Engine
              * @enum {string}
@@ -51489,6 +51491,11 @@ export interface components {
             provider: string;
             /** Ready */
             ready: boolean;
+            /**
+             * Runs Without Claude
+             * @default false
+             */
+            runs_without_claude: boolean;
             /** Secrets */
             secrets: {
                 [key: string]: components["schemas"]["ChatSecretState"];

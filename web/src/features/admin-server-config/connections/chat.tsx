@@ -18,6 +18,11 @@ import {
   type ConnectionModule,
 } from './shared'
 
+const PROVIDER_KEYS = 'chat_provider_keys'
+const PROVIDER_KEY_NOTE =
+  "The provider chat's models come from has no key yet. Add it under AI providers in the AI area."
+const PROVIDER_KEY_BLOCK = "Add the provider's key under AI providers first."
+
 const CHAT_NEEDS: Record<string, string> = {
   anthropic_api_key: 'the chat key',
   jwt_secret_key: 'a sign-in secret on the server (JWT_SECRET_KEY)',
@@ -213,14 +218,17 @@ function ChatMainConnection({
   const queryClient = useQueryClient()
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
   const mainKeyMissing = r.missing.includes('main_ai_key')
-  const otherNeeds = r.missing.filter((m) => m !== 'main_ai_key').map((m) => CHAT_NEEDS[m] ?? m)
+  const providerKeyMissing = r.missing.includes(PROVIDER_KEYS)
+  const otherNeeds = r.missing
+    .filter((m) => m !== 'main_ai_key' && m !== PROVIDER_KEYS)
+    .map((m) => CHAT_NEEDS[m] ?? m)
   const failure = r.llm_runtime
     ? (CHAT_FAILURE[r.llm_runtime.reason] ?? CHAT_FAILURE.provider_error)
     : null
   let status: { tone: ConnectionTone; text: string }
   if (pending) status = { tone: 'warn', text: 'Saved, applies after restart' }
   else if (r.enabled && mainKeyMissing) status = { tone: 'bad', text: 'Main provider has no key' }
-  else if (r.enabled && otherNeeds.length)
+  else if (r.enabled && (otherNeeds.length || providerKeyMissing))
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (failure)
     status = {
@@ -236,6 +244,7 @@ function ChatMainConnection({
     !pending &&
       mainKeyMissing &&
       "Add the main provider's key in the AI area. Chat uses it from its next call.",
+    !pending && providerKeyMissing && PROVIDER_KEY_NOTE,
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     !pending &&
@@ -265,7 +274,7 @@ function ChatMainConnection({
   return (
     <TrackedConnectionCard
       id="card-chat-section"
-      ready={!mainKeyMissing && !pending}
+      ready={!mainKeyMissing && !providerKeyMissing && !pending}
       config={fingerprint(r.llm_provider, r.provider, MAIN, mainKeyMissing, pending)}
       title="Chat key"
       about="Chat uses the main provider, so it needs no key of its own."
@@ -287,7 +296,9 @@ function ChatMainConnection({
           ? 'Chat changes provider only after Agnes restarts.'
           : mainKeyMissing
             ? "Add the main provider's key in the AI area first."
-            : undefined,
+            : providerKeyMissing
+              ? PROVIDER_KEY_BLOCK
+              : undefined,
         run: client.testChatKey,
       }}
     />
@@ -390,9 +401,11 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
         ? 'server'
         : 'saved'
   const usesGoogle = r.llm_provider === 'vertex'
+  const withoutClaude = !!r.runs_without_claude
   const keyless = usesGoogle || (r.enabled && !key.required)
+  const providerKeyMissing = r.missing.includes(PROVIDER_KEYS)
   const otherNeeds = r.missing
-    .filter((m) => m !== 'anthropic_api_key')
+    .filter((m) => m !== 'anthropic_api_key' && m !== PROVIDER_KEYS)
     .map((m) => CHAT_NEEDS[m] ?? m)
   const failure = r.llm_runtime
     ? (CHAT_FAILURE[r.llm_runtime.reason] ?? CHAT_FAILURE.provider_error)
@@ -400,7 +413,7 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   let status: { tone: ConnectionTone; text: string }
   if (r.enabled && r.missing.includes('anthropic_api_key'))
     status = { tone: 'bad', text: "Missing, chat can't answer" }
-  else if (r.enabled && otherNeeds.length)
+  else if (r.enabled && (otherNeeds.length || providerKeyMissing))
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (failure)
     status = {
@@ -420,9 +433,11 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   else status = { tone: 'off', text: 'Not set up' }
   const notes = [
     keyless &&
+      !withoutClaude &&
       (usesGoogle
         ? "Chat runs through Google Cloud here, so it doesn't need a key of its own."
         : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
+    providerKeyMissing && PROVIDER_KEY_NOTE,
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     pendingChange === 'saved' &&
@@ -443,7 +458,11 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
       ready={key.set || keyless}
       config={fingerprint(key.set, r.llm_provider, r.provider)}
       title="Chat key"
-      about="Chat uses its own AI key, separate from the main AI key that powers summaries and checks."
+      about={
+        withoutClaude
+          ? 'Chat needs a key only for Claude models. Every model it picks by itself comes from a named provider here.'
+          : 'Chat uses its own AI key, separate from the main AI key that powers summaries and checks.'
+      }
       status={status}
       note={notes.length ? notes.map((n) => <p key={n}>{n}</p>) : undefined}
       keyField={
@@ -455,8 +474,12 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
       }
       test={{
         label: 'Test chat',
-        blockedReason: key.set || keyless ? undefined : 'Add a key first.',
-        run: client.testChatKey,
+        blockedReason: providerKeyMissing
+          ? PROVIDER_KEY_BLOCK
+          : key.set || keyless
+            ? undefined
+            : 'Add a key first.',
+        run: () => client.testChatKey(false, withoutClaude),
       }}
     />
   )
