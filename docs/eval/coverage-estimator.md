@@ -84,6 +84,17 @@ A fact stated in two documents counts twice. On Test B that statement recall is 
    within strata for the interval. Agreement between the labellers is reported but is not the error term: it stays near
    0.95 whether or not the first labeller misses what the extractor misses.
 
+   On a real corpus the second labeller is a person checking about 10% of the sampled documents. Test B measured the
+   model labeller against truth instead (recall 0.980, every miss an ontology gap), and on a real corpus that
+   measurement comes from the human check. The person also checks a sample of the labeller's unrepresentable entries:
+   is each one a fact the document states, and is it really one the ontology cannot hold?
+
+   **The unrepresentable list is the ontology-gap detector.** No separate gap test runs. On Test B it named all 57 facts
+   the ontology cannot hold. Its precision depends on the prompt: with the current prompt, 58 entries over 138
+   documents were all real gaps; with the first prompt, 826 entries over 300 documents were mostly the generator's
+   filler sentences. So every document in an estimate must be labelled with the current prompt, and the human check
+   above is what keeps the list honest on a real corpus.
+
 5. **Bound false merges.** `merge-checks` draws mention pairs from graph nodes (a random mention, then a random mention of
    the same node) into a file a person or judge fills in. `merge-bound` gives the rate and its one-sided 95%
    Clopper–Pearson upper bound: 600 checks with none different bound the rate at 0.50%, and 1,500 at 0.20%.
