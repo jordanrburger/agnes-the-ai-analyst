@@ -16221,10 +16221,11 @@ export interface paths {
          *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
          *     be the current share id (``_embed_read_ctx``).
          *
-         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page):
-         *     each number must be a live version of that live Page, the code is bound
-         *     to the Page as well, and only ``purpose="embed"`` is allowed
-         *     (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page,
+         *     or its canvas reading a Page): each number must be a live version of
+         *     that live Page, the code is bound to the Page as well, and ``purpose``
+         *     is ``embed`` or ``view`` (a ``view`` code needs the same switch as a
+         *     home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
          *     it is minted without ``page_id``; an unknown, moved or trashed Page, or
          *     Pages switched off, is ``404 page_not_found``.
          */

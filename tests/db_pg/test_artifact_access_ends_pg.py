@@ -507,7 +507,7 @@ def test_a_loaded_artifact_decides_from_its_instant_not_from_a_stale_flag(world)
 
 
 def test_the_reach_summary_producers_mark_ended_targets_and_the_card_drops_them(world):
-    from app.artifacts.page_context import _people
+    from app.artifacts.page_context import people_for
     from app.artifacts.reach_summary import reach_summary_for
     from app.web.artifact_page_state import artifact_shared_with
     from src.artifacts.service import service
@@ -517,11 +517,11 @@ def test_the_reach_summary_producers_mark_ended_targets_and_the_card_drops_them(
     g1 = world.groups["g1"]
     _share(world, artifact, group_ids=[g1], users=[{"email": EMAILS[CAROL], "level": "read"}])
     svc = service()
-    assert [p["ended"] for p in _people(svc, artifact["id"])] == [False]
+    assert [p["ended"] for p in people_for(svc, artifact["id"])] == [False]
     assert [g["ended"] for g in artifact_shared_with(artifacts_repo(), artifact["id"])] == [False]
     _end(artifact, "group", g1)
     _end(artifact, "user", CAROL)
-    people = _people(svc, artifact["id"])
+    people = people_for(svc, artifact["id"])
     groups = artifact_shared_with(artifacts_repo(), artifact["id"])
     assert [p["ended"] for p in people] == [True] and [g["ended"] for g in groups] == [True]
     summary = reach_summary_for(

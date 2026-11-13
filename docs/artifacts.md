@@ -1727,7 +1727,11 @@ current review policy, or the current version when there is none (`src/artifacts
 derived on every read, nothing stored). Readers, Commenters and public-link
 visitors (below `manage`) are served the reader version's page on the reader
 host, and agent, MCP and CLI reads by them (`read_content`, `read_query`, home
-pins, `GET /api/artifacts/{id}/data` and filtered runs) use it too. Editors,
+pins, `GET /api/artifacts/{id}/data` and filtered runs) use it too, as does
+`GET /api/artifacts/{id}`, which the artifact viewer opens by: its
+`head_version`, head summary and, with `include=viewer`, the summary-edit hint,
+content and design system and checkable-numbers flag all describe the reader
+version. Editors,
 the owner and admins see the current version and its hold. Every `viewer`
 data call, whoever makes it, runs the reader version's queries: the data token's
 `qh` is minted and verified against the reader version's query hash, and
@@ -4172,7 +4176,9 @@ link**; the created thread and reply carry `url`. A link grants no access.
   and opens `…/embed?c=<code>&view=1`: the reading page's live-data tail
   (read-only token, same approved-author and code-review gates) without the
   selection helper, and the open is recorded as a read unless it is an
-  admin's view-as.
+  admin's view-as. A `view` code can also be minted for one Page
+  (`page_id`), under the same switch and access rules as the home one; only
+  `ask` is refused for a Page.
   *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
   scheme and port from `server.public_url` (`artifacts_origin()` in
   `app/instance_config.py`), so with `server.public_url:

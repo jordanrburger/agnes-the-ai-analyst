@@ -5,20 +5,20 @@ from typing import Any
 
 from fastapi import Request
 
-from app.artifacts.access import at_least, human_id
+from app.artifacts.access import at_least, human_id, real_person
 from app.artifacts.reach_summary import NAMES_PEOPLE_LEVELS
 
 logger = logging.getLogger(__name__)
 
 
-def _owner_label(pub: dict) -> str:
+def owner_label_for(pub: dict) -> str:
     from src.repositories import users_repo
 
     owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
     return owner.get("name") or owner.get("email") or pub["owner_user_id"]
 
 
-def _people(svc: Any, artifact_id: str) -> list[dict]:
+def people_for(svc: Any, artifact_id: str) -> list[dict]:
     try:
         return [
             {
@@ -117,15 +117,16 @@ def _author_slides(svc: Any, pub: dict, level: str) -> int | None:
         return None
 
 
-def _chat_agent_options(user: Any, decorated: dict, level: str, chat_switch: bool) -> list[dict]:
+def chat_agent_options(user: Any, decorated: dict, level: str, chat_switch: bool) -> list[dict]:
     if not (chat_switch and at_least(level, "manage")):
         return []
     options = [{"value": "", "label": "None"}]
     pinned = decorated.get("chat_agent_id") or ""
+    person = real_person(user)
     try:
         from src.repositories import agents_repo
 
-        own = agents_repo().list_for_user(human_id(user))
+        own = agents_repo().list_for_user(person) if person is not None else []
     except Exception:  # noqa: BLE001
         own = []
     for agent in own:
@@ -199,9 +200,9 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
     from app.switches import switch_value
     from app.web.artifact_page_state import artifact_shared_with, summary_ai_available
 
-    owner_label = _owner_label(pub)
+    owner_label = owner_label_for(pub)
     shared_with = artifact_shared_with(svc.repo, pub["id"])
-    people = _people(svc, pub["id"])
+    people = people_for(svc, pub["id"])
     reach = reach_summary_for(
         pub,
         svc=svc,
@@ -282,7 +283,7 @@ def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bo
         "chat_switch": chat_switch,
         "remind_agent_ref": _remind_agent_ref(pub, level),
         "author_slides": _author_slides(svc, pub, level),
-        "chat_agent_options": _chat_agent_options(user, decorated, level, chat_switch),
+        "chat_agent_options": chat_agent_options(user, decorated, level, chat_switch),
         "chat_questions_limits": chat_questions_limits(),
         "reader_menu_items": [
             {k: item[k] for k in ("key", "group", "group_label", "label", "hint", "checked")}
