@@ -16649,6 +16649,259 @@
         "title": "ArtifactFilteredRunRequest",
         "type": "object"
       },
+      "ArtifactGuest": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "invited_by": {
+            "$ref": "#/components/schemas/ArtifactGuestInviter"
+          },
+          "last_sign_in_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sign In At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          },
+          "role": {
+            "enum": [
+              "read",
+              "contribute"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "live",
+              "expired",
+              "removed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "role",
+          "status",
+          "invited_by",
+          "expires_at"
+        ],
+        "title": "ArtifactGuest",
+        "type": "object"
+      },
+      "ArtifactGuestInvite": {
+        "properties": {
+          "email": {
+            "maxLength": 508,
+            "title": "Email",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the invitation ends; default 30 days from now, at most 365 days ahead.",
+            "title": "Expires At"
+          },
+          "name": {
+            "maxLength": 480,
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "default": "read",
+            "enum": [
+              "read",
+              "contribute"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "name"
+        ],
+        "title": "ArtifactGuestInvite",
+        "type": "object"
+      },
+      "ArtifactGuestInviter": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ArtifactGuestInviter",
+        "type": "object"
+      },
+      "ArtifactGuestRefusal": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ArtifactGuestRefusal",
+        "type": "object"
+      },
+      "ArtifactGuestUpdate": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A new end, in the future and at most 365 days ahead.",
+            "title": "Expires At"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "read",
+                  "contribute"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "title": "ArtifactGuestUpdate",
+        "type": "object"
+      },
+      "ArtifactGuestsResponse": {
+        "properties": {
+          "comments_visible": {
+            "description": "Whether guests see every comment thread (true) or only their own (false), per the artifact's comment visibility setting.",
+            "title": "Comments Visible",
+            "type": "boolean"
+          },
+          "default_days": {
+            "default": 30,
+            "title": "Default Days",
+            "type": "integer"
+          },
+          "guests": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactGuest"
+            },
+            "title": "Guests",
+            "type": "array"
+          },
+          "invite_unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactGuestRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no guest can be invited right now; null when inviting is possible."
+          },
+          "max_days": {
+            "default": 365,
+            "title": "Max Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "guests",
+          "comments_visible"
+        ],
+        "title": "ArtifactGuestsResponse",
+        "type": "object"
+      },
       "ArtifactHeadSystem": {
         "properties": {
           "href": {
@@ -20359,6 +20612,12 @@
             "description": "Chat that folds a comment into a new version; Editors on a live artifact only.",
             "title": "Fold Url"
           },
+          "guests_enabled": {
+            "default": false,
+            "description": "Artifact guests are rolled out on this instance (switch `artifact_guests`, Postgres only), so Editors see the Guests section.",
+            "title": "Guests Enabled",
+            "type": "boolean"
+          },
           "has_pages": {
             "default": false,
             "title": "Has Pages",
@@ -20419,6 +20678,12 @@
             ],
             "title": "Level",
             "type": "string"
+          },
+          "live_guests": {
+            "default": 0,
+            "description": "How many invited guests can open this artifact right now.",
+            "title": "Live Guests",
+            "type": "integer"
           },
           "my_tags": {
             "anyOf": [
@@ -201963,6 +202228,293 @@
           }
         },
         "summary": "Mint Embed Codes",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/guests": {
+      "get": {
+        "description": "List the guests invited to this artifact, with their role, status and expiry. Editor or above.",
+        "operationId": "list_guests_api_artifacts__artifact_id__guests_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactGuestsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Guests",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "post": {
+        "description": "Invite a person outside the organization to this artifact by email. Editor or above; a person, not an agent.\n\nThe guest gets an email naming who invited them, the artifact and until when, with a link to the guest\nsign-in page. Inviting an address again renews its invitation and ends its open sessions.",
+        "operationId": "invite_guest_api_artifacts__artifact_id__guests_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactGuestInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactGuest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Invite Guest",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/guests/{guest_id}": {
+      "delete": {
+        "description": "Remove a guest: their sessions and unused sign-in codes end at once. Their comments stay, labelled as theirs.\nEditor or above.",
+        "operationId": "remove_guest_api_artifacts__artifact_id__guests__guest_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "guest_id",
+            "required": true,
+            "schema": {
+              "title": "Guest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Guest",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "patch": {
+        "description": "Change a guest's role or extend their invitation. Editor or above; a person, not an agent.\n\nA role change, or an end date that shortens or revives the invitation, ends the guest's open sessions.",
+        "operationId": "update_guest_api_artifacts__artifact_id__guests__guest_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "guest_id",
+            "required": true,
+            "schema": {
+              "title": "Guest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactGuestUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactGuest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Guest",
         "tags": [
           "artifacts"
         ]

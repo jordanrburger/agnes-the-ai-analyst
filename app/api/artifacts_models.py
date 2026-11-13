@@ -1789,6 +1789,12 @@ class ArtifactPageContext(_Out):
         description="Share opens the share dialog and access requests are answered with a role "
         "(rollout switch `artifact_quick_share`).",
     )
+    guests_enabled: bool = Field(
+        default=False,
+        description="Artifact guests are rolled out on this instance (switch `artifact_guests`, Postgres only), "
+        "so Editors see the Guests section.",
+    )
+    live_guests: int = Field(default=0, description="How many invited guests can open this artifact right now.")
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     imported_first: bool = False

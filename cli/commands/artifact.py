@@ -3303,3 +3303,7 @@ artifact_app.add_typer(_asset_app, name="asset", rich_help_panel=_SECTION_FIND)
 from cli.commands.artifact_agent_access import agent_access_app as _agent_access_app
 
 artifact_app.add_typer(_agent_access_app, name="agent-access", rich_help_panel=_SECTION_SHARING)
+
+from cli.commands.artifact_guest import guests_app as _guests_app
+
+artifact_app.add_typer(_guests_app, name="guests", rich_help_panel=_SECTION_SHARING)

@@ -19,7 +19,7 @@ operator-supplied config, neither is markup.
 """
 
 import html
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 _FONT_STACK = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
@@ -231,3 +231,45 @@ def magic_link_email(email: str, link: str, ttl: timedelta) -> tuple[str, str, s
         ),
     )
     return f"Your sign-in link — {name}", body_text, body_html
+
+
+def _one_line(value: str, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def artifact_guest_invite_email(
+    *, inviter: str, title: str, link: str, expires_at: datetime, can_comment: bool
+) -> tuple[str, str, str]:
+    """Artifact guest invitation → ``(subject, body_text, body_html)``. Carries no code or token: the guest asks
+    for a one-time code on the sign-in page the link opens."""
+    name = _instance_name()
+    who = _one_line(inviter, 120) or "Someone"
+    document = _one_line(title, 120) or "an artifact"
+    moment = expires_at.astimezone(UTC)
+    until = f"{moment.day} {moment:%B %Y}, {moment:%H:%M} UTC"
+    can = "read and comment on" if can_comment else "read"
+    intro_text = (
+        f"{who} invited you to {can} “{document}” on {name}. Your access lasts until {until}. "
+        f"When you open it, {name} records that you read it. Open the link and ask for a sign-in code, "
+        f"which is sent to this address."
+    )
+    intro_html = (
+        f"{_strong(who)} invited you to {_esc(can)} {_strong('“' + document + '”')} on {_strong(name)}. "
+        f"Your access lasts until {_strong(until)}. When you open it, {_esc(name)} records that you read it. "
+        f"Open the link and ask for a sign-in code, which is sent to this address."
+    )
+    body_text, body_html = _render(
+        instance_name=name,
+        preheader=f"{who} shared “{document}” with you.",
+        heading="You've been invited to a document",
+        intro_text=intro_text,
+        intro_html=intro_html,
+        cta_label="Open the document",
+        cta_url=link,
+        validity=None,
+        footer_text=(
+            f"You're receiving this because {who} invited this address to one document at {_link_host(link)}. "
+            f"If you weren't expecting it, you can safely ignore this email."
+        ),
+    )
+    return f"{who} invited you to “{document}”", body_text, body_html

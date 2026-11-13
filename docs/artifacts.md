@@ -4553,7 +4553,7 @@ travel in the file as the author wrote them. A Sheet has no retained source:
 `/source` answers `404 no_source`; `/export/markdown` converts the rendered
 table.
 
-## Guests (sign-in foundation)
+## Guests
 
 Behind the rollout switch `artifact_guests` (issue #7431) and the kill switch
 `artifact_guests_enabled`, Postgres only. A guest is a person outside the
@@ -4712,6 +4712,39 @@ token; the guest chrome's comments link opens the review page of the page and
 version being read. The audit
 records `artifact.view` once per guest per window and every comment action
 with `guest_id` in `params` and `user_id` empty, form answers included.
+
+**Inviting and managing guests.** Editors and above manage guests on the
+main origin (`app/api/artifact_guests.py`): `GET`/`POST
+/api/artifacts/{id}/guests` and `PATCH`/`DELETE
+/api/artifacts/{id}/guests/{guest_id}`, gated by `require_artifact_level("manage")`
+and answering `404` while `artifact_guests` is off. Every write goes through
+the domain helpers in `src/artifacts/guests.py` (`invite_guest`,
+`set_guest_level`, `extend_guest`, `revoke_guest`), never the repository. An
+invitation, a role change and an extension are refused to an agent's own
+credential (`403 guest_invite_requires_person`); removing is not. One function,
+`invite_unavailable`, says why inviting is not possible and both the list and
+the routes use it: the kill switch off (`artifact_guests_disabled`),
+`external_access: deny` (`external_access_denied`), no SMTP
+(`smtp_not_configured`, invitations only), an artifact in the bin
+(`artifact_trashed`) or with live data (`artifact_live_data`), all `409`.
+Invitations are limited per inviter (50 a day) and per artifact (200 a day),
+`429 guest_invite_rate_limited`. The default end is 30 days, at most 365.
+The invitation email (`artifact_guest_invite_email` in
+`app/auth/email_templates.py`, plain and HTML) is sent after the response,
+only if the invitation is still live with the same `generation` and the
+artifact still accepts guests; it names the inviter, the artifact, the end
+date and that reads are recorded, and links the reader host's
+`/p/{share}/guest` page built from the configured reader origin. It carries no
+code, token or challenge: the guest asks for a code on that page. The
+artifact page's Share dialog and its Access section show a Guests list (role,
+status, end date, last sign-in, who invited) with change role, extend and
+remove, and an invite form that warns that guests see comments as the
+artifact's comment visibility says, including earlier and resolved threads,
+and that their reads are recorded; the comment composer says so too while the
+artifact has a live guest. MCP has only the read-only `artifact_guests` tool,
+by design; the CLI is `agnes artifact guests list|invite|role|extend|remove`.
+The admin's End all guest sessions and Replace guest sign-in key actions are
+on `/admin/server-config/integrations` under Artifact guests.
 
 ## Status bars
 

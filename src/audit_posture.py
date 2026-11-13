@@ -1442,6 +1442,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/artifacts/gc": "artifact.gc",
     "POST /api/admin/artifact-guests/end-sessions": "artifact.guest.sessions_invalidated",
     "POST /api/admin/artifact-guests/challenge-key/rotate": "artifact.guest.challenge_key_rotate",
+    "POST /api/artifacts/{artifact_id}/guests": "artifact.guest.invite",
+    "PATCH /api/artifacts/{artifact_id}/guests/{guest_id}": "artifact.guest.update",
+    "DELETE /api/artifacts/{artifact_id}/guests/{guest_id}": "artifact.guest.revoke",
     # -- app.api.artifacts_reader (host) --------------------------------
     # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
     # `/_pub` prefix the host middleware rewrites onto; they are unreachable
@@ -2735,6 +2738,7 @@ READ_POSTURE: dict[str, str] = {
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
     "GET /api/artifacts/{artifact_id}/visits": "artifact.visits.read",
+    "GET /api/artifacts/{artifact_id}/guests": "artifact.guest.list",
     # `/webhooks` (list) is left exempt: listing config a manager already has
     # full write access to carries no additional read signal.
     "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
@@ -3735,6 +3739,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_refresh": "artifact.data.refresh",
     "artifact_reads": "artifact.reads.read",
     "artifact_visits": "artifact.visits.read",
+    "artifact_guests": "artifact.guest.list",
     "artifact_utm_link": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",

@@ -41,6 +41,7 @@ export interface CommentsSectionProps {
   liveVersions: number[]
   importedFirst?: boolean
   imagesEnabled?: boolean
+  liveGuests?: number
   onChanged: () => void
 }
 
@@ -56,6 +57,7 @@ export function CommentsSection({
   liveVersions,
   importedFirst = false,
   imagesEnabled = false,
+  liveGuests = 0,
   onChanged,
 }: CommentsSectionProps) {
   const ids = { title: useId(), body: useId() }
@@ -244,6 +246,13 @@ export function CommentsSection({
               onValueChange={setBody}
             />
             {head && <FormGroup.Help>About v{head} (the current version).</FormGroup.Help>}
+            {liveGuests > 0 && (
+              <FormGroup.Help>
+                {commentsVisible
+                  ? 'Invited guests can read this discussion, not only members.'
+                  : 'Invited guests can read the threads they start and the replies in them.'}
+              </FormGroup.Help>
+            )}
             {images.problem && <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>}
           </FormGroup>
           <div className="tw:flex tw:items-center tw:gap-2">
