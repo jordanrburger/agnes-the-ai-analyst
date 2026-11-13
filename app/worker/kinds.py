@@ -2776,6 +2776,12 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
+def _run_jobs_prune(payload: dict) -> dict:
+    from app.worker.kinds_jobs_prune import run_jobs_prune
+
+    return run_jobs_prune(payload)
+
+
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
@@ -3624,6 +3630,15 @@ def register_all_kinds() -> None:
             handler=_run_ops_export,
             lane=LIGHT_LANE,
             lease_seconds=RUN_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="jobs-prune",
+            handler=_run_jobs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

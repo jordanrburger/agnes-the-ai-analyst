@@ -1211,6 +1211,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # Register a table from an upstream source (admin only). Triple-surface with
     # POST /api/admin/register-table + `agnes admin register-table`.
     "admin_register_table",
+    "admin_update_table",
     # Why imported metrics are missing — coverage of each Keboola project's
     # semantic layer against the table registry. Triple-surface with
     # /api/admin/semantic-layer/coverage + `agnes admin semantic keboola-import`.
@@ -1260,6 +1261,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "semantic_source_sync",
     "semantic_source_remove",
     "semantic_model_detach",
+    "semantic_dataset_links_list",
+    "semantic_dataset_links_unmapped",
+    "semantic_dataset_link_set",
+    "semantic_dataset_link_clear",
     "semantic_model_reattach",
     "semantic_model_link_package",
     "semantic_model_unlink_package",
@@ -1974,6 +1979,18 @@ CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+def _table_connection_edit_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("table_connection_edit"))
+
+
+_TABLE_CONNECTION_EDIT_OFF_MESSAGE = (
+    "Choosing a table's connection over MCP is switched off. An admin turns on "
+    "'Choose a table's connection' in /admin/server-config (features.table_connection_edit)."
+)
+
+
 ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "activity",
@@ -2000,6 +2017,10 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "data_request_get",
         "data_request_resolve",
         "semantic_model_detach",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_dataset_link_set",
+        "semantic_dataset_link_clear",
         "semantic_model_reattach",
         "semantic_model_link_package",
         "semantic_model_unlink_package",
@@ -2658,6 +2679,12 @@ def feature_hidden_tool_names() -> frozenset[str]:
         cant_answer_on = False
     if not cant_answer_on:
         hidden.update(CANT_ANSWER_TOOL_NAMES)
+    try:
+        connection_edit_on = _table_connection_edit_on()
+    except Exception:  # noqa: BLE001
+        connection_edit_on = False
+    if not connection_edit_on:
+        hidden.add("admin_update_table")
     try:
         from src.session_telemetry.health import enabled as telemetry_health_enabled
 
@@ -9000,6 +9027,7 @@ def register_foundation_tools(
         description: str = "",
         dry_run: bool = False,
         enforcement_mode: str = "",
+        connection_id: str = "",
     ) -> dict:
         """Register a table from an upstream source (admin only).
 
@@ -9023,6 +9051,10 @@ def register_foundation_tools(
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
             enforcement_mode: BigQuery only. ``inherit`` (default, follow the connection) | ``service`` |
                 ``passthrough`` (read as each user's own Google credential).
+            connection_id: Pin the table to a named source connection (an ``id`` from
+                ``admin_source_connections_list``). Omit to use the default connection for
+                ``source_type``; required to reach a non-default Keboola project. Needs the
+                ``table_connection_edit`` switch.
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
         Requires an admin PAT.
@@ -9049,10 +9081,119 @@ def register_foundation_tools(
             payload["source_query"] = source_query
         if enforcement_mode:
             payload["enforcement_mode"] = enforcement_mode
+        if connection_id:
+            if not _table_connection_edit_on():
+                raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
+            payload["connection_id"] = connection_id
         path = "/api/admin/register-table/precheck" if dry_run else "/api/admin/register-table"
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}{path}",
+                json=payload,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Update Registered Table")
+    async def admin_update_table(
+        table_id: str,
+        name: str | None = None,
+        bucket: str | None = None,
+        source_table: str | None = None,
+        query_mode: str | None = None,
+        source_query: str | None = None,
+        description: str | None = None,
+        sync_schedule: str | None = None,
+        source_type: str | None = None,
+        server_only: bool | None = None,
+        connection_id: str | None = None,
+        enforcement_mode: str | None = None,
+        access_policy_sql: str | None = None,
+        access_policy_note: str | None = None,
+        access_policy_required_identity: str | None = None,
+        policy_mapping: bool | None = None,
+        retired: bool | None = None,
+        replaced_by: str | None = None,
+        retired_note: str | None = None,
+        confirm_widen: bool = False,
+    ) -> dict:
+        """Update a registered table (admin only).
+
+        Sends only the fields you pass; an omitted field stays as it is. For text
+        fields, an empty string clears the stored value where the field is
+        nullable (``connection_id``, ``access_policy_sql``,
+        ``access_policy_required_identity``, ``replaced_by``, ``retired_note``).
+
+        Args:
+            table_id: Id of the registered table (the ``id`` from ``catalog`` / the registry).
+            name: New display / view name. The id does not change.
+            bucket: New bucket (Keboola), dataset (BigQuery) or schema (Databricks/Snowflake).
+            source_table: New raw table/view name in that bucket.
+            query_mode: ``local`` | ``remote`` | ``materialized``.
+            source_query: New SQL (or Keboola JSON filter spec) for a materialized table;
+                a non-empty value needs ``query_mode="materialized"`` in the same call.
+            description: New description; pass "" to clear.
+            sync_schedule: ``on_change`` (Keboola), ``manual``, or a schedule such as
+                ``every 6h`` / ``daily 03:00`` / ``cron 0 */4 * * *``.
+            source_type: Change the source type. Rare.
+            server_only: Keep the table queryable server-side without ``agnes pull`` downloading it.
+            connection_id: Pin the table to a named source connection (an ``id`` from
+                ``admin_source_connections_list``); "" returns it to the default connection.
+            enforcement_mode: BigQuery only. ``inherit`` | ``service`` | ``passthrough``.
+            access_policy_sql: SQL access-policy body; "" clears it. Needs ``access_policy_note``.
+            access_policy_note: Why the access policy exists.
+            access_policy_required_identity: Linked identity every non-admin reader must hold,
+                as ``entra_oidc:<tenant GUID>``; "" clears it.
+            policy_mapping: Mark the table as referenceable from another table's policy body.
+            retired: Mark the table retired (or ``false`` to restore it). Needs the
+                ``table_retirement`` switch.
+            replaced_by: Id of the table that replaces a retired one; "" clears it.
+            retired_note: Note shown with the retired refusal; "" clears it.
+            confirm_widen: Apply even when BigQuery tables would stop reading as each person.
+
+        Mirrors ``PUT /api/admin/registry/{table_id}`` and ``agnes admin update-table``.
+        Requires an admin PAT and the ``table_connection_edit`` switch.
+        """
+        if not _table_connection_edit_on():
+            raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
+        payload: dict[str, Any] = {}
+        passthrough = {
+            "name": name,
+            "bucket": bucket,
+            "source_table": source_table,
+            "query_mode": query_mode,
+            "source_query": source_query,
+            "description": description,
+            "sync_schedule": sync_schedule,
+            "source_type": source_type,
+            "server_only": server_only,
+            "enforcement_mode": enforcement_mode,
+            "access_policy_note": access_policy_note,
+            "policy_mapping": policy_mapping,
+            "retired": retired,
+        }
+        for key, value in passthrough.items():
+            if value is not None:
+                payload[key] = value
+        clearable = {
+            "connection_id": connection_id,
+            "access_policy_sql": access_policy_sql,
+            "access_policy_required_identity": access_policy_required_identity,
+            "replaced_by": replaced_by,
+            "retired_note": retired_note,
+        }
+        for key, value in clearable.items():
+            if value is not None:
+                payload[key] = value or None
+        if not payload:
+            raise ValueError("Pass at least one field to change.")
+        if confirm_widen:
+            payload["confirm_widen"] = True
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/registry/{_path_segment(table_id)}",
                 json=payload,
                 headers=headers_fn(),
                 timeout=60,
@@ -9590,6 +9731,116 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"deleted": source_id}
+
+    @tool(read_only=True)
+    async def semantic_dataset_links_list(model_id: str) -> dict:
+        """List one semantic model's datasets with the registered table each resolves to (admin only).
+
+        Each dataset is ``linked`` (``table_id`` and ``via``: ``manual`` for an
+        admin link, ``automatic`` for the id, name or DATABASE.SCHEMA.TABLE
+        match) or ``unmapped`` with a ``reason`` (``no_source``,
+        ``not_db_schema_table``, ``no_registered_table``,
+        ``link_target_missing``). Read it before answering where a dataset's
+        data lives: an unmapped dataset has no known table.
+
+        Args:
+            model_id: The stored model id, as shown by ``semantic_model_search``.
+
+        Mirrors ``GET /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link list``.
+
+        Requires an admin PAT. Answers ``409 feature_disabled`` while the
+        ``semantic_dataset_links`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def semantic_dataset_links_unmapped() -> dict:
+        """List the datasets of every valid semantic model that resolve to no registered table (admin only).
+
+        Also lists links whose dataset the model no longer has. Each entry
+        carries the reason the dataset is unmapped.
+
+        Mirrors ``GET /api/admin/semantic-dataset-links/unmapped`` and
+        ``agnes admin semantic link unmapped``.
+
+        Requires an admin PAT. Answers ``409 feature_disabled`` while the
+        ``semantic_dataset_links`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/semantic-dataset-links/unmapped",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def semantic_dataset_link_set(model_id: str, dataset: str, table_id: str) -> dict:
+        """Link one dataset of a semantic model to a registered table (admin only).
+
+        For a dataset the automatic match could not place, typically one
+        imported from a BI tool. The link survives every sync and works on
+        source-owned models. OFFER it rather than choosing the table yourself:
+        say which table you would link and why, and link once the user agrees.
+
+        Args:
+            model_id: The stored model id.
+            dataset: The dataset's name in the model.
+            table_id: The id of a registered table. An unregistered table is
+                refused with ``422 table_not_registered``.
+
+        Mirrors ``PUT /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link set``.
+
+        Requires an admin PAT and the Postgres app-state backend (a DuckDB
+        instance answers ``501 requires_postgres_backend``).
+        """
+        async with _self_call_client() as c:
+            r = await c.put(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id, "dataset": dataset},
+                json={"table_id": table_id},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def semantic_dataset_link_clear(model_id: str, dataset: str) -> dict:
+        """Remove a dataset's link to a registered table (admin only).
+
+        The dataset falls back to the automatic match, or becomes unmapped.
+
+        Args:
+            model_id: The stored model id.
+            dataset: The dataset's name in the model.
+
+        Mirrors ``DELETE /api/admin/semantic-dataset-links`` and
+        ``agnes admin semantic link clear``.
+
+        Requires an admin PAT and the Postgres app-state backend (a DuckDB
+        instance answers ``501 requires_postgres_backend``).
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/semantic-dataset-links",
+                params={"model_id": model_id, "dataset": dataset},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return {"cleared": dataset}
 
     @tool(read_only=False, destructive=True)
     async def semantic_model_detach(model_ref: str, confirm_detach: bool) -> dict:
@@ -13845,7 +14096,7 @@ def register_foundation_tools(
     async def data_app_trash(slug: str) -> dict:
         """Move a hosted or linked app to trash - owner/Admin only.
 
-        The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+        The app is moved to trash. A hosted app is stopped and keeps its source code in the background, a linked app is only hidden. The slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. A hosted app's drafts are deleted. You can restore it from the trash.
 
         Args:
             slug: The app's slug.

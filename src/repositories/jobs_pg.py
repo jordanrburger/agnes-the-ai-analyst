@@ -74,6 +74,8 @@ from typing import Any, Dict, List, Optional, Sequence
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+PRUNE_STATEMENT_TIMEOUT_MS = 60_000
+
 
 def insert_job_row(
     conn: sa.engine.Connection,
@@ -300,6 +302,19 @@ class JobsPgRepository:
                 # *), so `deduped` correctly stays False; if it misses again,
                 # the loop re-enters and either sets deduped=True via the
                 # SELECT above or raises past max_fallback_retries.
+            if deduped and row["status"] == "queued" and row["priority"] < priority:
+                row = (
+                    conn.execute(
+                        sa.text(
+                            "UPDATE jobs SET priority = :priority "
+                            "WHERE id = :id AND status = 'queued' AND priority < :priority RETURNING *"
+                        ),
+                        {"priority": priority, "id": row["id"]},
+                    )
+                    .mappings()
+                    .first()
+                    or row
+                )
         assert row is not None  # inserted (first try or a retry), or the conflicting row was found
         result = self._decode(dict(row))
         result["deduped"] = deduped
@@ -686,6 +701,21 @@ class JobsPgRepository:
                 },
             ).first()
         return mutated is not None
+
+    def prune_finished(self, *, before: datetime, limit: int, keep_kinds: Sequence[str]) -> int:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {PRUNE_STATEMENT_TIMEOUT_MS}"))
+            return conn.execute(
+                sa.text(
+                    """DELETE FROM jobs WHERE id IN (
+                           SELECT id FROM jobs
+                           WHERE status IN ('done', 'failed') AND finished_at < :before
+                             AND kind <> ALL(:keep_kinds)
+                           LIMIT :limit
+                       )"""
+                ),
+                {"before": before, "limit": limit, "keep_kinds": list(keep_kinds)},
+            ).rowcount
 
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'``.

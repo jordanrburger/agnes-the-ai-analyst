@@ -189,7 +189,7 @@ def test_a_deputy_of_the_child_workflow_sees_and_decides_what_the_child_asks(svc
     from src.repositories import workflow_approvals_repo, workflow_runs_repo
     from src.workflows.engine import jobs
 
-    monkeypatch.setattr(jobs, "kick_run", lambda root: None)
+    monkeypatch.setattr(jobs, "kick_run", lambda root, **_: None)
     parent_saved, child_saved = _save(svc), _save(svc)
     parent = _running_run(_activate(parent_saved))
     child_activation = _activate(child_saved)

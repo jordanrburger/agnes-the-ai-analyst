@@ -96,6 +96,7 @@ EXCLUDED_FROM_SWEEP = {
     "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
     "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
     "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
+    "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
     "semantic_source_vault_token": "a semantic source sync while it is on clones with a vault token ahead of the env var",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
@@ -267,6 +268,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
     "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
     "extraction_facts_coverage_manifest": SweptFlag(("extraction", "facts", "coverage_manifest_enabled")),
+    "extraction_facts_coverage_second_pass": SweptFlag(("extraction", "facts", "coverage_second_pass_enabled")),
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "mcp_query_param_token": SweptFlag(
@@ -412,6 +414,7 @@ SWEEP: dict[str, SweptFlag] = {
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
+    "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
@@ -540,6 +543,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "table_retirement": SweptFlag(("features", "table_retirement")),
+    "table_connection_edit": SweptFlag(("features", "table_connection_edit")),
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "short_answers": SweptFlag(("features", "short_answers")),
     "answer_card": SweptFlag(("features", "answer_card")),
@@ -585,6 +589,12 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("session_analysis",),
     ),
     "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
+    "session_projection_reattribution": SweptFlag(
+        ("features", "session_projection_reattribution"), inert_while_off=("session_projection_incremental",)
+    ),
+    "session_projection_merged_incremental": SweptFlag(
+        ("features", "session_projection_merged_incremental"), inert_while_off=("session_projection_incremental",)
+    ),
     "session_analysis_hierarchy": SweptFlag(
         ("session_analysis", "hierarchy", "enabled"),
         (

@@ -429,7 +429,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             'The shipped workspace prompt gains an "Answer card" section: an answer with one headline number '
             "declares it in its sources block as kpi, period, compare and filter lines, and the chat returns the "
-            "parsed card with the message's sources. Off: the section is left out and no card is returned."
+            "parsed card with the message's sources, which the web chat, Teams and Slack (with slack_rich_replies "
+            "also on) draw as a number tile. "
+            "Off: the section is left out and no card is returned."
         ),
     ),
     Switch(
@@ -2221,6 +2223,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_dataset_links",
+        purpose="rollout",
+        issue=7285,
+        introduced="2026-11-12",
+        config_keys=("semantic_layer", "dataset_links_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Dataset links: an admin links a semantic model dataset to a registered table when the automatic "
+            "match fails, and datasets that stay unlinked are reported with a reason. The link is kept apart from "
+            "the model's document, so it survives every sync. Off: the admin routes answer 409 feature_disabled "
+            "and datasets resolve as before. Postgres-only."
+        ),
+    ),
+    Switch(
         name="semantic_source_vault_token",
         purpose="rollout",
         issue=5762,
@@ -3235,6 +3256,28 @@ SWITCHES: tuple[Switch, ...] = (
             "manifest stores character offsets and counts only, never document text, needs no model call, "
             "and adds coverage_docs_flagged, coverage_rows_untied and coverage_flags_by_kind to the run "
             "report. Off: no manifest and no coverage counters."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_coverage_second_pass",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=7356,
+        config_keys=("extraction", "facts", "coverage_second_pass_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction makes one more model call for each document whose first pass left table rows "
+            "untied or amounts unheld: the call carries the document's opening, the table header, only those "
+            "rows and sentences, and the claims already kept for them. Its facts pass the same quote check "
+            "and merge into the document's. An amount on a unit whose entity types have no attribute that "
+            "could hold it becomes an ontology-gap candidate instead of a call. Runs only while "
+            "extraction.facts.coverage_second_pass_max_usd is set, which caps each pass's spend and is read "
+            "at the start of every pass. Off: one pass, as before."
         ),
     ),
     Switch(
@@ -5220,7 +5263,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Server resources for admins: a card on the /admin dashboard with the data disk (used, free, a bar, "
             "graded by the disk guard's floor), the size of the synced extracts per source, memory (host and "
             "container limit) and CPU (cores, container quota, load), `GET /api/admin/dashboard/resources`, "
-            "`agnes admin resources`, and a \"Data disk almost full\" row in Needs fixing when the disk is at or "
+            '`agnes admin resources`, and a "Data disk almost full" row in Needs fixing when the disk is at or '
             "below twice the floor. Off: none of these exist and the route answers 404, as before. Live, read on "
             "every request."
         ),
@@ -5348,8 +5391,52 @@ SWITCHES: tuple[Switch, ...] = (
             "`client_session_projections`, instead of the whole session on every batch. The rows are the same as "
             "a full projection; a run falls back to the full projection whenever it cannot prove that, and every "
             "job result says which path it took and why (`projection`, `fallback`). Sessions with an uploaded "
-            "transcript merged in always project in full. Off: every run projects the whole session, as before. "
-            "Postgres only. Read on every job."
+            "transcript merged in project in full unless `session_projection_merged_incremental` is on. Off: every "
+            "run projects the whole session, as before. Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="session_projection_reattribution",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-11-13",
+        config_keys=("features", "session_projection_reattribution"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Marketplace changes without full re-projections: when the marketplace lookup changed since a "
+            "session's projection checkpoint (a curated plugin added, a store entity approved, hidden or "
+            "archived), the incremental projection re-resolves `source` and `ref_id` of the session's stored "
+            "`usage_events` rows in place and stays incremental, instead of projecting the whole session again. "
+            "The rows are the same as a full projection. Each job result carries `reattributed`, the number of "
+            "stored rows it re-attributed in place (0 on a full run, which rewrites every row). Needs "
+            "`session_projection_incremental`. Off: a lookup change makes the next run of "
+            "every session a full one, as before. Postgres only. Read on every job."
+        ),
+    ),
+    Switch(
+        name="session_projection_merged_incremental",
+        purpose="rollout",
+        issue=5359,
+        introduced="2026-11-13",
+        config_keys=("features", "session_projection_merged_incremental"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Incremental projection for sessions with an uploaded transcript merged in: such a session keeps a "
+            "projection checkpoint, carrying the working directory of each agent, so the telemetry batches after "
+            "an upload are projected incrementally. A run falls back to the full projection while the "
+            "transcript's own events are still inside the window (`fallback` `file_window`); each upload is one "
+            "full run. Needs `session_projection_incremental`. Off: these sessions always project in full "
+            "(`fallback` `merged_upload`), as before. Postgres only. Read on every job."
         ),
     ),
     Switch(
@@ -5620,6 +5707,26 @@ SWITCHES: tuple[Switch, ...] = (
             "everyone else, labels it for admins, and its successor lists what it replaces. Off: marks are "
             "kept but ignored, and setting one answers 404. Postgres only. Live: cached for up to five minutes and "
             "cleared when the setting is saved or a table is edited."
+        ),
+    ),
+    Switch(
+        name="table_connection_edit",
+        purpose="rollout",
+        issue=7394,
+        introduced="2026-11-13",
+        config_keys=("features", "table_connection_edit"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Choose a table's source connection: the Connection field in the Edit panel of a Keboola table "
+            "on Admin > Tables, the `connection_id` argument of the MCP tool `admin_register_table` and the "
+            "MCP tool `admin_update_table`. Off: the field is not shown, the MCP tool is hidden from "
+            "`tools/list` and `connection_id` is refused over MCP; `PUT /api/admin/registry/{id}`, "
+            "`POST /api/admin/register-table` and the CLI keep accepting `connection_id`. Read on every request."
         ),
     ),
     Switch(
@@ -6217,6 +6324,26 @@ SWITCHES: tuple[Switch, ...] = (
             "version, and the detail page, the status bar, the hold notification, the CLI and MCP say which "
             "version readers see. Off: every reader sees the current version and its data is held until its "
             "check passes. Read on every request."
+        ),
+    ),
+    Switch(
+        name="jobs_retention",
+        purpose="rollout",
+        issue=7406,
+        introduced="2026-11-13",
+        config_keys=("features", "jobs_retention"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Background job retention: the hourly `jobs-prune` job deletes finished jobs (done or failed) older "
+            "than `retention.jobs_days` (default 30, 0 keeps them forever), in batches of 5,000 for about 20 "
+            "seconds a run. Queued and running jobs stay, and so do agent runs and the SharePoint permission "
+            "refresh and folder reindex jobs, whose finished rows other code reads later. Off: finished jobs "
+            "are kept forever, as before. Read on every run."
         ),
     ),
 )

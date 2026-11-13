@@ -1761,8 +1761,17 @@ def _accessible_valid_documents(
     return [document for document, _ in _accessible_valid_document_entries(user, conn, model_refs)]
 
 
+def _table_reader(user: dict, conn: duckdb.DuckDBPyConnection):
+    from src.rbac import can_access_table
+
+    return lambda table_id: can_access_table(user, table_id, conn)
+
+
 def _accessible_valid_document_entries(
-    user: dict, conn: duckdb.DuckDBPyConnection, model_refs: set[str] | None = None
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    model_refs: set[str] | None = None,
+    with_links: bool = False,
 ) -> list[tuple[dict[str, Any], list[str]]]:
     documents: list[tuple[dict[str, Any], list[str]]] = []
     # Case-folded once, not per row (the match below is case-insensitive like
@@ -1773,7 +1782,7 @@ def _accessible_valid_document_entries(
         for row in semantic_model_repo().list_all()
         if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
     ]
-    for row in effective_rows(readable):
+    for row in effective_rows(readable, with_links=with_links, can_read_table=_table_reader(user, conn)):
         models = row["document_json"].get("semantic_model")
         if not isinstance(models, list):
             continue
@@ -1820,7 +1829,7 @@ def _accessible_valid_rows(user: dict, conn: duckdb.DuckDBPyConnection) -> list[
         if not _can_read_model(user, row, conn):
             continue
         rows.append(row)
-    return effective_rows(rows)
+    return effective_rows(rows, with_links=True, can_read_table=_table_reader(user, conn))
 
 
 # Object detection is best-effort text matching over declared names, not SQL
@@ -2006,7 +2015,9 @@ async def get_semantic_context_endpoint(
     if not isinstance(parsed_selections, list):
         raise HTTPException(status_code=400, detail="selections must be a JSON list of {semantic_type, ids?} objects")
 
-    entries = _accessible_valid_document_entries(user, conn, model_refs=set(model_ids) if model_ids else None)
+    entries = _accessible_valid_document_entries(
+        user, conn, model_refs=set(model_ids) if model_ids else None, with_links=True
+    )
     result = _get_semantic_context([d for d, _ in entries], parsed_selections, [ids for _, ids in entries])
     result["model_hashes"] = {
         row["slug"]: row.get("content_hash") for row in _accessible_valid_rows(user, conn) if row.get("slug")

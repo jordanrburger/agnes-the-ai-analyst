@@ -1201,6 +1201,55 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
 
 
+def _chat_claude_needs(config: dict) -> list:
+    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.copilot_providers import claude_needs
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch, switch_value
+
+    chat = config.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    raw_features = config.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+
+    def switch(name: str) -> bool:
+        key = get_switch(name).config_keys[-1]
+        if key in features:
+            return coerce_flag_value(features[key], get_switch(name).default)
+        return bool(switch_value(name))
+
+    return claude_needs(
+        _resolve_chat_provider(chat),
+        _raw_str(chat, "harness", "claude-code"),
+        chat.get("copilot"),
+        _ai_block(config),
+        switch,
+    )
+
+
+def _setting_at(config: dict, field: str) -> Any:
+    node: Any = config
+    for part in field.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node
+
+
+def _validate_chat_claude(before: dict, prospective: dict) -> None:
+    from app.api.server_config_overview import _chat_enabled
+    from app.chat.copilot_providers import claude_need_message
+    from app.chat.llm_main import NO_CLAUDE, claude_credential
+
+    enabled, cfg = _chat_enabled(prospective)
+    if not enabled or claude_credential(cfg) or _chat_claude_needs(before):
+        return
+    needs = _chat_claude_needs(prospective)
+    if not needs:
+        return
+    changed = [need for need in needs if _setting_at(before, need.field) != _setting_at(prospective, need.field)]
+    need = (changed or needs)[0]
+    raise _ai_routing_refusal(NO_CLAUDE, need.field, claude_need_message(need))
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
     from app.chat.llm_gateway import PROVIDER, configured_base_url
     from app.chat.llm_main import PROVIDER as MAIN
@@ -4581,6 +4630,16 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             or spend_cap < 0
         ):
             raise HTTPException(status_code=422, detail="extraction.facts.daily_spend_cap_usd must be 0 or more")
+        second_pass_cap = facts.get("coverage_second_pass_max_usd")
+        if second_pass_cap is not None and (
+            isinstance(second_pass_cap, bool)
+            or not isinstance(second_pass_cap, (int, float))
+            or not math.isfinite(second_pass_cap)
+            or second_pass_cap < 0
+        ):
+            raise HTTPException(
+                status_code=422, detail="extraction.facts.coverage_second_pass_max_usd must be 0 or more"
+            )
         for key, allowed in (
             ("transport", ("sync", "batch")),
             ("retry_mode", ("off", "on_gate_fail", "always")),
@@ -7560,6 +7619,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read fresh on every request."
             ),
         },
+        "jobs_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "How many days to keep finished background jobs (done or failed) before the hourly "
+                "jobs-prune job deletes them, while the jobs_retention switch is on. Queued and running "
+                "jobs and agent runs are never deleted. 0 = keep forever. Read fresh on every run, so a "
+                "save applies at the next run without a restart."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,
@@ -8701,6 +8770,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("semantic_layer", "annotations_enabled", False),
             "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
         },
+        "dataset_links_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "dataset_links_enabled", False),
+            "hint": "Let an admin link a semantic model dataset to a registered table and report unlinked datasets.",
+        },
     },
     "memory": {
         "rules_budget_tokens": {
@@ -9737,6 +9811,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Records a coverage manifest per extracted document: table rows no kept fact ties, "
                         "and amounts, ids and person names no kept fact holds, as offsets only (the "
                         "extraction_facts_coverage_manifest switch). Off: no manifest."
+                    ),
+                },
+                "coverage_second_pass_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "coverage_second_pass_enabled"), False),
+                    "hint": (
+                        "Makes one more call per document over only the table rows and amounts its first pass "
+                        "left unheld (the extraction_facts_coverage_second_pass switch). Runs only while "
+                        "coverage_second_pass_max_usd is set. Off: one pass."
+                    ),
+                },
+                "coverage_second_pass_max_usd": {
+                    "kind": "float",
+                    "default": 0,
+                    "hint": (
+                        "Most the coverage second pass may spend in one extraction pass, in US dollars. "
+                        "0 means no second pass runs. Read at the start of every pass."
                     ),
                 },
                 "table_part_rows": {
@@ -11324,6 +11415,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
                 "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
                 "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
+            ),
+        },
+        "session_projection_reattribution": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_reattribution", False),
+            "hint": (
+                "When a marketplace change (a curated plugin added, a store entity approved, hidden or archived) "
+                "changes how invocations are attributed, update the attribution of each live session's usage events "
+                "in place on its next projection instead of projecting the whole session again. Same usage rows. "
+                "Needs incremental projection. OFF by default. Takes effect on the next job."
+            ),
+        },
+        "session_projection_merged_incremental": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_merged_incremental", False),
+            "hint": (
+                "Project a live session incrementally after its uploaded transcript was merged into its telemetry, "
+                "instead of projecting the whole session on every batch. Same usage rows. Needs incremental "
+                "projection. OFF by default. Takes effect on the next job."
             ),
         },
         "usage_visible_to_everyone": {
@@ -14328,6 +14438,7 @@ def update_server_config(
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
+        _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )

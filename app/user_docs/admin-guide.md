@@ -61,16 +61,22 @@ Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
 
-When you edit a Keboola table on [Tables](/admin/tables), **Test connection**
-checks the Keboola project selected in that window, using the token stored for
-that project. Only the **Instance-level Keboola (legacy)** choice checks the
-instance-wide token.
+With the `Choose a table's connection` setting on [Instance settings](/admin/server-config)
+turned on, the **Source connection** field in the Edit panel of a Keboola table on
+[Tables](/admin/tables) says which Keboola project the table is read from. It opens on the
+table's own connection; a table registered without one shows **Default Keboola
+connection**, the project its sync reads. Pick another connection and save to
+move the table to that project on the next sync; pick the default to return to
+it. Saving other fields keeps the connection as it is. **Test connection**
+checks the connection selected in that window, using the token stored for it;
+only the default choice checks the instance-wide token.
 
-The project picker opens on the table's own project. A table registered
-without a project opens on **Instance-level Keboola (legacy)**, because that is
-the project its sync reads. When your instance's main data source is not
-Keboola, Discover cannot browse that instance-level project; pick a Keboola
-project to discover its tables.
+The connection of a registered table can be changed outside the page too:
+`agnes admin update-table <table> --connection-id <id>` (`--connection-id=`
+with no value returns it to the default) and, with the same setting on, the
+`admin_update_table` MCP tool. `agnes admin register-table --connection-id` and,
+with the setting on, the `connection_id` argument of the `admin_register_table`
+MCP tool register a table from a named connection; leave it out for the default.
 
 A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
 
@@ -678,6 +684,20 @@ The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
 
+The worker takes the jobs someone is waiting for first: an artifact's
+security check, then a reader's filtered run, a chat file conversion or a
+call result, then a refresh, import or workflow run a person started. Scheduled
+maintenance comes after those, and session telemetry processing comes last, so
+the usage pages fall behind while the worker is busy and catch up when
+it is not.
+
+With the **Background job retention** switch on, an hourly cleanup deletes
+finished jobs (done or failed) after 30 days, so the job list, and views that
+look back further such as the memory pipeline's 90-day range, cover only that
+long. Change the window in **Retention** → **Keep finished background jobs
+for**; 0 keeps them forever. Queued and running jobs and agent runs are never
+deleted.
+
 The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
 Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
 [Instance settings](/admin/server-config) and kept only in the secrets vault;
@@ -907,6 +927,23 @@ now. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
 the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
+
+Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
+or OpenAI-compatible provider as a named provider, turn on **Chat on models
+from other providers**, and pick its models for **Model for chat** and
+**Model for agent runs** (or leave either on **Automatic** and pick its models
+for the three models **Automatic** picks from). Chat then starts without an
+Anthropic key, and the **Chat key** card says no key is needed. While chat has
+no Claude provider, Claude models show as unavailable in every chat model
+picker, including **Models people can choose**, and a save that would put chat
+back on a Claude model, turn one of those switches off or change the chat
+engine is refused with the reason next to the setting. To use Claude models
+again, give chat a Claude provider first: chat's own Anthropic key, or the main
+provider when it is Anthropic or Google Cloud (Vertex AI).
+While a chat setting still uses a Claude model, the overview names it and
+offers to pick a named provider's model for it or to add the chat key. Once
+the last one is moved, the overview says chat starts only when {{ brand }}
+restarts, so ask whoever runs the server to restart it.
 
 ### Route AI calls by task
 

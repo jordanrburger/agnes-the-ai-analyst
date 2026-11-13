@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AppLink } from '../../patterns/AppLink'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
+import { RecordTitle } from '../../patterns/RecordTitle'
 import { ResourceChip } from '../../patterns/ResourceChip'
 import { ReachLineView } from './ReachLineView'
 import type { LandingView } from './useLanding'
@@ -80,7 +81,9 @@ export const ChatLanding = ({
           )}
           {view.setup && (
             <>
-              <h2 className="tw:m-0 tw:text-3xl tw:font-semibold">{view.setup.heading}</h2>
+              <RecordTitle className="chat-landing__title tw:m-0 tw:text-3xl tw:font-semibold">
+                {view.setup.heading}
+              </RecordTitle>
               <p className="tw:m-0 tw:max-w-prose tw:text-base tw:text-muted-foreground">
                 {view.setup.lede}
               </p>

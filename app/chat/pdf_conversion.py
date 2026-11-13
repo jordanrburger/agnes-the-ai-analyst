@@ -20,6 +20,7 @@ from src.ingest.convert import (
     refuse_external_references,
     refuse_oversized_office_markup,
 )
+from src.job_priority import PERSON_WAITING
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -208,6 +209,7 @@ def _enqueue(owner_email: str, chat_id: str, upload_id: str, entry: UploadEntry)
         jobs_repo().enqueue(
             JOB_KIND,
             {"upload_id": upload_id, "owner_email": owner_email, "chat_id": chat_id},
+            priority=PERSON_WAITING,
             idempotency_key=idempotency_key(upload_id, entry.size, entry.mtime_ns),
         )
     except Exception:

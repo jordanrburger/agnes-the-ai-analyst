@@ -220,6 +220,10 @@ class SemanticModelsPgRepository:
                 {"id": model_id},
             )
             conn.execute(
+                sa.text("DELETE FROM semantic_dataset_links WHERE model_id = :id"),
+                {"id": model_id},
+            )
+            conn.execute(
                 sa.text("DELETE FROM semantic_models WHERE id = :id"),
                 {"id": model_id},
             )
