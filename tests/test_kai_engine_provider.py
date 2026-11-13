@@ -6636,7 +6636,7 @@ def test_image_data_in_a_tool_output_never_reaches_a_frame(monkeypatch, images_o
         await handle.kill()
         result = next(f for f in frames if f["type"] == "tool_result")
         assert json.loads(result["result"]) == {
-            "content": [{"type": "image", "mime_type": "image/png", "omitted": True}]
+            "content": [{"type": "image", "mimeType": "image/png", "omitted": True}]
         }
         assert image not in json.dumps(frames)
 

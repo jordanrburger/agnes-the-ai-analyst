@@ -35,8 +35,8 @@ _PILLOW_LOG_FILTER = _BelowInfoDropped()
 
 
 def _quiet_pillow_loggers() -> None:
-    names = ["PIL", *(name for name in logging.Logger.manager.loggerDict if name.startswith("PIL."))]
-    for name in names:
+    registered = tuple(logging.Logger.manager.loggerDict)
+    for name in ("PIL", *(name for name in registered if name.startswith("PIL."))):
         pillow_logger = logging.getLogger(name)
         if _PILLOW_LOG_FILTER not in pillow_logger.filters:
             pillow_logger.addFilter(_PILLOW_LOG_FILTER)
@@ -210,6 +210,39 @@ def _all_withheld(result: ToolCallResult, reason: str, policy: ImagePolicy) -> I
     return ImageOutcome(withheld=withheld, received=len(withheld), policy=policy)
 
 
+def _decoded_length(data: str) -> int:
+    compact = data.translate(_ASCII_WHITESPACE)
+    return max(0, len(compact) * 3 // 4 - (len(compact) - len(compact.rstrip("="))))
+
+
+def _screen(
+    images: tuple[RawImage, ...], omissions: tuple[Any, ...], policy: ImagePolicy
+) -> tuple[list[DeliveredImage], list[WithheldImage]]:
+    delivered: list[DeliveredImage] = []
+    withheld = [WithheldImage(omission.reason, omission.encoded_bytes * 3 // 4) for omission in omissions]
+    total = 0
+    for image in images:
+        if len(delivered) >= policy.max_count:
+            withheld.append(WithheldImage("too_many", _decoded_length(image.data)))
+            continue
+        if total + _decoded_length(image.data) > policy.max_call_bytes:
+            withheld.append(WithheldImage("call_total_exceeded", _decoded_length(image.data)))
+            continue
+        try:
+            reason, size, data = _inspect(image, policy)
+        except Exception as exc:
+            logger.info("an MCP image result could not be checked (%s)", type(exc).__name__)
+            reason, size, data = "undecodable", 0, ""
+        if reason is None and total + size > policy.max_call_bytes:
+            reason = "call_total_exceeded"
+        if reason is not None:
+            withheld.append(WithheldImage(reason, size))
+            continue
+        delivered.append(DeliveredImage(_media_type(image.mime_type), data, size))
+        total += size
+    return delivered, withheld
+
+
 def select_images(
     result: ToolCallResult, *, pii_fields: list[str] | None, is_error: bool, policy: ImagePolicy
 ) -> ImageOutcome:
@@ -223,25 +256,11 @@ def select_images(
         return _all_withheld(result, "pii_masked_tool", policy)
     if is_error:
         return _all_withheld(result, "error_result", policy)
-    _quiet_pillow_loggers()
-    delivered: list[DeliveredImage] = []
-    withheld = [WithheldImage(omission.reason, omission.encoded_bytes * 3 // 4) for omission in omissions]
-    total = 0
-    for image in images:
-        try:
-            reason, size, data = _inspect(image, policy)
-        except Exception as exc:
-            logger.info("an MCP image result could not be checked (%s)", type(exc).__name__)
-            reason, size, data = "undecodable", 0, ""
-        if reason is None and len(delivered) >= policy.max_count:
-            reason = "too_many"
-        if reason is None and total + size > policy.max_call_bytes:
-            reason = "call_total_exceeded"
-        if reason is not None:
-            withheld.append(WithheldImage(reason, size))
-            continue
-        delivered.append(DeliveredImage(_media_type(image.mime_type), data, size))
-        total += size
+    try:
+        delivered, withheld = _screen(tuple(images), tuple(omissions), policy)
+    except Exception as exc:
+        logger.info("MCP image results could not be screened (%s)", type(exc).__name__)
+        return _all_withheld(result, "undecodable", policy)
     return ImageOutcome(
         delivered=tuple(delivered), withheld=tuple(withheld), received=len(images) + len(omissions), policy=policy
     )
@@ -309,16 +328,22 @@ def with_image_summary(text: str, outcome: ImageOutcome) -> str:
     return f"{text}\n\n[{line}]" if text else line
 
 
-_IMAGE_BLOCK_TYPES = frozenset({"image", "media", "image-data", "file-data"})
+def _is_image_block(value: Mapping[str, Any]) -> bool:
+    kind = value.get("type")
+    if not isinstance(kind, str) or not isinstance(value.get("data"), str):
+        return False
+    if kind == "image":
+        return True
+    declared = value.get("mime_type") or value.get("mimeType") or value.get("mediaType")
+    return isinstance(declared, str) and declared.strip().lower().startswith("image/")
 
 
 def without_image_data(value: Any) -> Any:
     if isinstance(value, list):
         return [without_image_data(item) for item in value]
     if isinstance(value, Mapping):
-        if value.get("type") in _IMAGE_BLOCK_TYPES and isinstance(value.get("data"), str):
-            mime_type = value.get("mime_type") or value.get("mimeType") or value.get("mediaType")
-            return {"type": value.get("type"), "mime_type": mime_type, "omitted": True}
+        if _is_image_block(value):
+            return {**{key: item for key, item in value.items() if key != "data"}, "omitted": True}
         return {key: without_image_data(item) for key, item in value.items()}
     return value
 

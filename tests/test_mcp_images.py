@@ -179,9 +179,72 @@ def test_image_data_is_stripped_from_nested_tool_output():
     stripped = without_image_data(output)
     assert image not in repr(stripped)
     assert stripped["content"][0] == {"type": "text", "text": "chart"}
-    assert stripped["content"][1] == {"type": "image", "mime_type": "image/png", "omitted": True}
-    assert stripped["value"][0] == {"type": "media", "mime_type": "image/png", "omitted": True}
+    assert stripped["content"][1] == {"type": "image", "mimeType": "image/png", "omitted": True}
+    assert stripped["value"][0] == {"type": "media", "mediaType": "image/png", "omitted": True}
     assert without_image_data("plain") == "plain"
+
+
+def test_a_block_whose_type_is_not_a_string_is_walked_not_matched():
+    output = {"schema": {"type": ["string", "null"], "items": [{"type": {"kind": "x"}, "data": "keep"}]}}
+    assert without_image_data(output) == output
+
+
+def test_a_non_image_file_block_keeps_its_data_and_metadata():
+    csv = {"type": "file-data", "mediaType": "text/csv", "data": "YSxiCjEsMgo=", "filename": "sales.csv"}
+    media = {"type": "media", "mediaType": "application/pdf", "data": "JVBERi0=", "filename": "q3.pdf"}
+    image = {"type": "file-data", "mediaType": "IMAGE/PNG", "data": _encoded(), "filename": "chart.png"}
+    stripped = without_image_data([csv, media, image])
+    assert stripped[0] == csv
+    assert stripped[1] == media
+    assert stripped[2] == {"type": "file-data", "mediaType": "IMAGE/PNG", "filename": "chart.png", "omitted": True}
+
+
+def test_screening_never_scans_the_logger_registry(monkeypatch):
+    import logging as logging_module
+
+    class _Registry(dict):
+        def __iter__(self):
+            raise RuntimeError("dictionary changed size during iteration")
+
+        def keys(self):
+            raise RuntimeError("dictionary changed size during iteration")
+
+    monkeypatch.setattr(
+        logging_module.Logger.manager, "loggerDict", _Registry(logging_module.Logger.manager.loggerDict)
+    )
+    outcome = _select(_result(_png()))
+    assert len(outcome.delivered) == 1
+
+
+def test_an_unexpected_failure_while_screening_withholds_instead_of_raising(monkeypatch):
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(mcp_images, "DeliveredImage", _boom)
+    outcome = _select(_result(_png(), _png()))
+    assert outcome.delivered == ()
+    assert [w.reason for w in outcome.withheld] == ["undecodable", "undecodable"]
+
+
+def test_images_past_the_count_or_the_call_total_are_withheld_without_decoding(monkeypatch):
+    inspected: list[str] = []
+    real = mcp_images._inspect
+
+    def _counting(image, policy):
+        inspected.append(image.data)
+        return real(image, policy)
+
+    monkeypatch.setattr(mcp_images, "_inspect", _counting)
+    images = [_png(size=(4, 4)) for _ in range(3)]
+    by_count = _select(_result(*images), policy=replace(POLICY, max_count=1))
+    assert [w.reason for w in by_count.withheld] == ["too_many", "too_many"]
+    assert len(inspected) == 1
+
+    inspected.clear()
+    one = len(base64.b64decode(images[0].data))
+    by_total = _select(_result(*images), policy=replace(POLICY, max_call_bytes=one + 1))
+    assert [w.reason for w in by_total.withheld] == ["call_total_exceeded", "call_total_exceeded"]
+    assert len(inspected) == 1
 
 
 def test_the_policy_is_read_per_call_from_the_switch_and_the_settings(monkeypatch):
