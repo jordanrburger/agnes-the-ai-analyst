@@ -403,7 +403,7 @@ export function ResourcePicker({
                   }}
                 >
                   <span className="resource-picker__nav-icon" aria-hidden="true">
-                    <KindGlyph kind={entry.icon} size={16} />
+                    <KindGlyph kind={entry.icon} size={18} />
                   </span>
                   <span className="resource-picker__nav-label">{entry.label}</span>
                   {entry.count !== null && entry.count > 0 && (
@@ -419,7 +419,7 @@ export function ResourcePicker({
                   onClick={() => setSnapshot(reviewing ? null : chosen)}
                 >
                   <span className="resource-picker__nav-icon" aria-hidden="true">
-                    <Check size={16} />
+                    <Check size={18} />
                   </span>
                   <span className="resource-picker__nav-label">Selected</span>
                   <span className="resource-picker__nav-count">{chosen.length}</span>

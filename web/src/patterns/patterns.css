@@ -9783,8 +9783,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 .resource-picker--kinds {
-  grid-template-columns: 248px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
   height: min(560px, calc(100vh - 300px));
 }
 
@@ -9795,12 +9795,12 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .resource-picker__nav {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-height: 0;
-  padding: 6px;
+  margin: -3px 0 -3px -3px;
+  padding: 3px 16px 3px 3px;
   overflow-y: auto;
-  border-radius: var(--ds-radius-lg, 12px);
-  background: var(--ds-surface-sunken);
+  border-right: 1px solid var(--ds-border-light);
 }
 
 .resource-picker__nav-item {
@@ -9809,14 +9809,16 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 6px 10px;
+  min-height: 30px;
+  padding: 4px 8px;
   border: 0;
-  border-radius: var(--ds-radius-btn);
+  border-radius: 8px;
   background: transparent;
   color: var(--ds-text-secondary);
   font: inherit;
-  font-size: var(--fs-13-5, 13.5px);
-  line-height: var(--lhr-13-5);
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-500, 500);
+  line-height: 1.2;
   text-align: left;
   cursor: pointer;
 }
@@ -9827,10 +9829,9 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 .resource-picker__nav-item[aria-current='true'] {
-  color: var(--ds-text-primary);
-  font-weight: var(--fw-500, 500);
-  background: var(--shell-chip, var(--ds-surface));
-  box-shadow: var(--shell-chip-lift, none);
+  color: var(--ds-state-selected-ink);
+  font-weight: var(--fw-600, 600);
+  background: var(--ds-state-selected-bg);
 }
 
 .resource-picker__nav-item:focus-visible {
@@ -9845,11 +9846,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .resource-picker__nav-icon {
   display: inline-flex;
   flex-shrink: 0;
-  color: var(--ds-text-muted);
-}
-
-.resource-picker__nav-item[aria-current='true'] .resource-picker__nav-icon {
-  color: var(--ds-text-primary);
+  justify-content: center;
+  width: 18px;
 }
 
 .resource-picker__nav-label {
