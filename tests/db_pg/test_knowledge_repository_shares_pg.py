@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.db_pg.test_knowledge_repository_isolation_pg import _bearer, _commit, _git, _pat, _push, world
@@ -176,6 +178,15 @@ def test_agnes_narrows_and_never_widens(shared_world):
         headers={**_bearer(w.tokens.owner), "X-Agnes-Client": "mcp"},
     )
     assert from_mcp.status_code == 404
+    w.client.cookies.clear()
+    from_browser = w.client.post(
+        f"{OWNER}/shares/clear-stop", json={"stop_id": stop_id}, cookies={"access_token": w.tokens.owner_session}
+    )
+    w.client.cookies.clear()
+    session_bearer = w.client.post(
+        f"{OWNER}/shares/clear-stop", json={"stop_id": stop_id}, headers=_bearer(w.tokens.owner_session)
+    )
+    assert from_browser.status_code == session_bearer.status_code == 404
     assert _read(w, w.readers.max).status_code == 404
 
     cleared = w.client.post(f"{OWNER}/shares/clear-stop", json={"stop_id": stop_id}, headers=_bearer(w.tokens.owner))
@@ -183,6 +194,20 @@ def test_agnes_narrows_and_never_widens(shared_world):
     assert _read(w, w.readers.max).status_code == 200
     listed = w.client.get(f"{OWNER}/shares", headers=_bearer(w.tokens.owner)).json()
     assert [(s["stop_id"], bool(s["cleared_at"])) for s in listed["cleared_stops"]] == [(stop_id, True)]
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        rows = conn.execute(
+            sa.text(
+                "SELECT params, result FROM audit_log WHERE action = 'knowledge_repository.share_stop_cleared' "
+                "ORDER BY timestamp"
+            )
+        ).all()
+    assert [row[1] for row in rows] == [None, None, None, None, "success"]
+    params = rows[-1][0] if isinstance(rows[-1][0], dict) else json.loads(rows[-1][0])
+    assert params["credential"] == "pat" and params["glob"] == FOLDER
 
 
 def test_a_person_the_share_admits_through_a_group_can_be_stopped_alone(shared_world):

@@ -10357,7 +10357,7 @@ Channel principal get `404`.
   its current members) and `stops`. A stop stays in force until it is cleared,
   however often the vault syncs the same share again. `stops_not_listed` holds
   open stops whose glob no share lists any more (after a write-back or a hand
-  edit), and `cleared_stops` the 50 most recently cleared, with `cleared_at`.
+  edit), and `cleared_stops` those cleared in the last 30 days, with `cleared_at`.
 - `GET /api/v1/me/knowledge-repository/share-reads?since=&person=&limit=` — one
   row per note shown: `at`, the reader, `surface`, `path`, `how` (`read` or
   `shown_in_search`), `admitted_by`, `commit` and `joined_after_share` (admitted
@@ -10383,8 +10383,9 @@ Channel principal get `404`.
   `knowledge_repository.share_stopped`.
 - `POST /api/v1/me/knowledge-repository/shares/clear-stop` `{stop_id}` — the
   only way to end a stop, for `scoutctl kb share` at the owner's keyboard. The
-  owner's own token outside any conversation only: a chat session, an MCP call,
-  an agent token and view-as get `404`. Not offered in the web app, the CLI or
+  owner's own personal access token sent as a bearer, outside any conversation:
+  a browser session, a chat session, an MCP call, an agent token and view-as get
+  `404`. Not offered in the web app, the CLI or
   MCP, because clearing a stop widens what is shared. Audited as
   `knowledge_repository.share_stop_cleared` with the credential kind, as a stop
   is. The server cannot tell a Scout scheduled run on the owner's own PAT from

@@ -1,3 +1,4 @@
+import { formatTimestamp } from '../../patterns'
 import type { SharePrincipal, ShareRead, ShareStop } from './api'
 
 export function principalName(principal: SharePrincipal): string {
@@ -48,4 +49,9 @@ export function stoppedFor(
 
 export function readHow(read: ShareRead): string {
   return read.how === 'read' ? 'Read' : 'Shown in search'
+}
+
+export function clearedText(stop: ShareStop, principals: SharePrincipal[]): string {
+  const when = stop.cleared_at ? formatTimestamp(stop.cleared_at) : ''
+  return `Stop for ${stoppedFor(stop.principal, principals)} cleared ${when}`.trim()
 }

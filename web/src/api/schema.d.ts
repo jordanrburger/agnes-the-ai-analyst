@@ -36428,8 +36428,9 @@ export interface paths {
          * @description Clear one stop, so what your vault shares applies again from the next read.
          *
          *     This widens what is shared, so Agnes never offers it: `scoutctl kb share` calls it when you share
-         *     again at your keyboard. Only on your own token outside any conversation; an agent's token, a chat
-         *     session, a connector and an admin viewing as you get `404`.
+         *     again at your keyboard. Only your own personal access token sent as a bearer, outside any
+         *     conversation; a browser session, an agent's token, a chat session, a connector and an admin viewing as
+         *     you get `404`.
          */
         post: operations["clear_share_stop_api_v1_me_knowledge_repository_shares_clear_stop_post"];
         delete?: never;
@@ -83683,7 +83684,7 @@ export interface components {
         };
         /**
          * SharesResponse
-         * @description What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share; `stops_not_listed` holds stops whose glob the vault no longer lists, and `cleared_stops` the recently cleared ones with `cleared_at`.
+         * @description What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share; `stops_not_listed` holds stops whose glob the vault no longer lists, and `cleared_stops` those cleared in the last 30 days, with `cleared_at`.
          */
         SharesResponse: {
             /**

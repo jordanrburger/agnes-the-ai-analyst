@@ -24,6 +24,7 @@ SHARE_WIDEN = "share_widen_in_vault_only"
 STOP_NOT_FOUND = "share_stop_not_found"
 READ_ACTIONS = ("knowledge_repository.shared_read", "knowledge_repository.shared_searched")
 MAX_READS = 500
+CLEARED_DAYS = 30
 
 
 class ShareRefusal(Exception):
@@ -157,7 +158,8 @@ def current_shares(owner_id: str) -> dict[str, Any]:
             "shares": [],
             "stops_not_listed": [_stop_out(s) for s in stops],
             "cleared_stops": [
-                _stop_out(s) for s in _stops_repo().cleared_stops(reader=RepositoryReader.owner(owner_id), limit=50)
+                _stop_out(s)
+                for s in _stops_repo().cleared_stops(reader=RepositoryReader.owner(owner_id), days=CLEARED_DAYS)
             ],
         }
     rows = _labels(owner_id)
@@ -208,7 +210,8 @@ def current_shares(owner_id: str) -> dict[str, Any]:
         "shares": shares,
         "stops_not_listed": orphaned,
         "cleared_stops": [
-            _stop_out(s) for s in _stops_repo().cleared_stops(reader=RepositoryReader.owner(owner_id), limit=50)
+            _stop_out(s)
+            for s in _stops_repo().cleared_stops(reader=RepositoryReader.owner(owner_id), days=CLEARED_DAYS)
         ],
     }
 

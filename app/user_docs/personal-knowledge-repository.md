@@ -132,7 +132,7 @@ agnes knowledge-repo share-reads --since 2026-11-01
 agnes knowledge-repo shares stop "knowledge-base/projects/agnes/**" --person michal@example.com
 ```
 
-- **`shares`** lists each folder or note you share, the people and groups it names (with each group's current members), how many notes it shares, and how many notes under it are left out because they are private. It also lists your stops: the ones in force, including stops on a folder your vault no longer lists, and the ones you recently cleared.
+- **`shares`** lists each folder or note you share, the people and groups it names (with each group's current members), how many notes it shares, and how many notes under it are left out because they are private. It also lists your stops: the ones in force, including stops on a folder your vault no longer lists, and the ones cleared in the last 30 days, so a clear you did not expect shows.
 - **`share-reads`** lists who was shown which note, when, and from where: opened in full (`read`) or as a snippet in a search result (`shown in search`). It never shows what they searched for. A read by someone who joined a group after you shared with that group is marked.
 - **`shares stop`** stops a share for everyone, or with `--person` for one person (named on it, or a member of a group it names) or one group (`group:<id>`). It is in force from their next read, before your laptop syncs, and it also covers notes you later add to that folder.
 

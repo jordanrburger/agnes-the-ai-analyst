@@ -72,7 +72,7 @@ class Share(BaseModel):
 
 
 class SharesResponse(BaseModel):
-    """What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share; `stops_not_listed` holds stops whose glob the vault no longer lists, and `cleared_stops` the recently cleared ones with `cleared_at`."""
+    """What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share; `stops_not_listed` holds stops whose glob the vault no longer lists, and `cleared_stops` those cleared in the last 30 days, with `cleared_at`."""
 
     federation_enabled: bool
     head: str | None = None
@@ -167,12 +167,18 @@ def keyboard_owner(request: Request, user=Depends(get_current_user)) -> ShareOwn
         or request_chat_session_id(request, user)
         or request.headers.get("X-Agnes-Client") == "mcp"
         or not is_own_person(user, payload)
+        or not _bearer_pat(request, payload)
     ):
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     user_id = str(user["id"])
     if service.own(user_id) is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
     return ShareOwner(user_id=user_id, surface=_surface(request, user, None), credential=_credential(request, None))
+
+
+def _bearer_pat(request: Request, payload: dict | None) -> bool:
+    header = request.headers.get("Authorization") or ""
+    return bool(payload) and payload.get("typ") == "pat" and header[:7].lower() == "bearer "
 
 
 def _refusal(exc: owner_shares.ShareRefusal) -> HTTPException:
@@ -256,8 +262,9 @@ def clear_share_stop(body: ClearStopRequest, owner: ShareOwner = Depends(keyboar
     """Clear one stop, so what your vault shares applies again from the next read.
 
     This widens what is shared, so Agnes never offers it: `scoutctl kb share` calls it when you share
-    again at your keyboard. Only on your own token outside any conversation; an agent's token, a chat
-    session, a connector and an admin viewing as you get `404`.
+    again at your keyboard. Only your own personal access token sent as a bearer, outside any
+    conversation; a browser session, an agent's token, a chat session, a connector and an admin viewing as
+    you get `404`.
     """
     try:
         cleared = owner_shares.clear_stop(owner.user_id, body.stop_id)

@@ -12,8 +12,8 @@ import {
   FactList,
 } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
-import type { RepositoryStatus, Share, ShareRead, SharesResponse } from './api'
-import { principalText, readHow, stopText } from './format'
+import type { RepositoryStatus, Share, ShareRead, SharesResponse, ShareStop } from './api'
+import { clearedText, principalText, readHow, stopText } from './format'
 
 type Loaded<T> = { data?: T; isPending: boolean; isError: boolean; refetch: () => unknown }
 
@@ -49,11 +49,14 @@ function retry(query: Loaded<unknown>, what: string) {
   )
 }
 
-function shareRow(share: Share, onStop: (share: Share) => void) {
+function shareRow(share: Share, cleared: ShareStop[], onStop: (share: Share) => void) {
   const everyoneStopped = share.stops.some((stop) => stop.principal === null)
   const notes = [
     `With ${share.principals.map(principalText).join(', ')}`,
     ...share.stops.map((stop) => stopText(stop, share.principals)),
+    ...cleared
+      .filter((stop) => stop.glob === share.glob)
+      .map((stop) => clearedText(stop, share.principals)),
   ]
   return (
     <ListRow
@@ -62,7 +65,7 @@ function shareRow(share: Share, onStop: (share: Share) => void) {
       title={share.glob}
       sub={`${pluralize(share.notes, 'note')} shared · ${pluralize(share.private_excluded, 'private note')} left out`}
       note={notes.join(' · ')}
-      noteTone={share.stops.length > 0 ? 'warning' : undefined}
+      noteTone={notes.length > 1 ? 'warning' : undefined}
       action={
         everyoneStopped ? undefined : (
           <Button variant="secondary" onClick={() => onStop(share)}>
@@ -74,10 +77,47 @@ function shareRow(share: Share, onStop: (share: Share) => void) {
   )
 }
 
+function unlistedRow(glob: string, stops: ShareStop[], cleared: ShareStop[]) {
+  const notes = [
+    ...stops.map((stop) => stopText(stop, [])),
+    ...cleared.map((stop) => clearedText(stop, [])),
+  ]
+  return (
+    <ListRow
+      key={`unlisted-${glob}`}
+      interactive={false}
+      title={glob}
+      sub="No longer shared in your vault"
+      note={notes.join(' · ')}
+      noteTone="warning"
+    />
+  )
+}
+
+function unlistedRows(data: SharesResponse) {
+  const listed = new Set(data.shares.map((share) => share.glob))
+  const stops = data.stops_not_listed ?? []
+  const cleared = (data.cleared_stops ?? []).filter((stop) => !listed.has(stop.glob))
+  const globs = [
+    ...new Set([...stops.map((stop) => stop.glob), ...cleared.map((stop) => stop.glob)]),
+  ]
+  return globs.map((glob) =>
+    unlistedRow(
+      glob,
+      stops.filter((stop) => stop.glob === glob),
+      cleared.filter((stop) => stop.glob === glob),
+    ),
+  )
+}
+
 function sharesBody(shares: Loaded<SharesResponse>, onStop: (share: Share) => void) {
   if (shares.isPending) return <StateView state="loading" message="Loading what you share" />
   if (shares.isError || !shares.data) return retry(shares, 'What you share')
   const data = shares.data
+  const unlisted = unlistedRows(data)
+  if ((!data.federation_enabled || data.shares.length === 0) && unlisted.length > 0) {
+    return <div className="tw:flex tw:flex-col tw:gap-2">{unlisted}</div>
+  }
   if (!data.federation_enabled || data.shares.length === 0) {
     return (
       <StateView
@@ -100,7 +140,8 @@ function sharesBody(shares: Loaded<SharesResponse>, onStop: (share: Share) => vo
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
           <div className="tw:flex tw:flex-col tw:gap-2">
-            {visible.map((s) => shareRow(s, onStop))}
+            {visible.map((s) => shareRow(s, data.cleared_stops ?? [], onStop))}
+            {unlisted}
           </div>
         )
       }

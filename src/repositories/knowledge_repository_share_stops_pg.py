@@ -27,15 +27,16 @@ class KnowledgeRepositoryShareStopsPgRepository:
             ).mappings()
             return [dict(row) for row in rows]
 
-    def cleared_stops(self, *, reader: RepositoryReader, limit: int) -> list[dict[str, Any]]:
+    def cleared_stops(self, *, reader: RepositoryReader, days: int) -> list[dict[str, Any]]:
         user_id = reader.require_owner()
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     f"SELECT {_COLUMNS} FROM knowledge_repository_share_stops "
-                    "WHERE user_id = :u AND cleared_at IS NOT NULL ORDER BY cleared_at DESC, id LIMIT :n"
+                    "WHERE user_id = :u AND cleared_at IS NOT NULL "
+                    "AND cleared_at >= now() - make_interval(days => :d) ORDER BY cleared_at DESC, id"
                 ),
-                {"u": user_id, "n": int(limit)},
+                {"u": user_id, "d": int(days)},
             ).mappings()
             return [dict(row) for row in rows]
 
