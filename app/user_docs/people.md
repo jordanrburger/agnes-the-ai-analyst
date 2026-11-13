@@ -30,8 +30,12 @@ account but are not in the directory and opens their list under Units. It opens
 on the top of the company and your own line: the people above you, the
 colleagues who share your manager and the people who report to you, with the
 path down to your card drawn in colour and your card marked **(you)**. If you
-are not in the directory yet, it opens from the top and says so. The chart scrolls sideways inside its frame when the company is
-wide, and opens with your own card in view. Above it, **From:** names where the
+are not in the directory yet, it opens from the top and says so. The chart opens on your line: each person above you and you, in a narrow
+column from the top, with a card such as **+ 7 more here** beside each of them
+in place of their peers, so the top and your card fit on screen together; click
+the card to show those peers. Your own direct reports stay visible. **Expand
+all** shows everything and **Collapse all** returns to your line. The chart
+scrolls sideways inside its frame when the company is wide. Above it, **From:** names where the
 chart starts (× goes back to the top), **Expand all** opens every branch it holds
 and loads up to 25 more at a time, **Collapse all** closes them, **Display**
 shows or hides agents and sets how many levels open (2 to 5, 3 by default), and

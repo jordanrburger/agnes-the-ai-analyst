@@ -64,6 +64,7 @@ export interface OrgChartInput {
   tree: LinesTree
   isOpen: (id: string) => boolean
   hasMoreAtTop: boolean
+  stubs?: ReadonlyMap<string, string>
 }
 
 interface Sub {
@@ -79,6 +80,28 @@ export const TOP_MORE_ID = 'more:top'
 
 export function moreId(id: string): string {
   return `more:${id}`
+}
+
+export function stubId(id: string): string {
+  return `stub:${id}`
+}
+
+export function stubCount(node: Pick<LinesNode, 'children_count'>): number {
+  return Math.max(0, node.children_count - 1)
+}
+
+export function stubPlan(
+  tree: LinesTree,
+  chain: readonly string[],
+  expanded: ReadonlySet<string>,
+): Map<string, string> {
+  const plan = new Map<string, string>()
+  chain.slice(0, -1).forEach((id, index) => {
+    const node = tree.nodes.get(id)
+    const next = chain[index + 1]
+    if (node && next && node.children_count > 1 && !expanded.has(id)) plan.set(id, next)
+  })
+  return plan
 }
 
 export function leadsUnit(node: LinesNode): boolean {
@@ -118,13 +141,24 @@ function place(id: string, parentId: string | null, input: OrgChartInput): Sub |
   const node = tree.nodes.get(id)
   if (!node) return null
   const card = leaf({ id, kind: 'card', parentId, w: CARD_W, h: CARD_H })
-  const shown = node.children_count > 0 && isOpen(id) ? (tree.children.get(id) ?? []) : []
+  const open = node.children_count > 0 && isOpen(id)
+  const kept = input.stubs?.get(id)
+  const stubbed = open && kept !== undefined
+  const shown = !open
+    ? []
+    : stubbed
+      ? tree.nodes.has(kept)
+        ? [kept]
+        : []
+      : (tree.children.get(id) ?? [])
   const children: Sub[] = []
   for (const child of shown) {
     const sub = place(child, id, input)
     if (sub) children.push(sub)
   }
-  if (node.children_count > 0 && isOpen(id) && linesMissing(node, tree) > 0)
+  if (stubbed)
+    children.push(leaf({ id: stubId(id), kind: 'more', parentId: id, w: CARD_W, h: MORE_H }))
+  else if (open && linesMissing(node, tree) > 0)
     children.push(leaf({ id: moreId(id), kind: 'more', parentId: id, w: CARD_W, h: MORE_H }))
   let sub: Sub = card
   if (children.length > 0) {

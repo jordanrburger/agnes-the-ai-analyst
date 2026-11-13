@@ -9,9 +9,9 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { useNarrow } from '../../patterns/useNarrow'
 import { peopleApi } from './api'
 import { LinesTree } from './LinesTree'
-import { linesName, personHref } from './model'
+import { linesMissing, linesName, personHref, type LinesNode } from './model'
 import { OrgChart, OrgChartChip, OrgChartControls, OrgChartLegend } from './OrgChart'
-import { collapseAllState, expandAllState } from './orgChartLayout'
+import { collapseAllState, expandAllState, stubPlan } from './orgChartLayout'
 import { personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
 import { NOT_IN_DIRECTORY_PARAM } from './UnitTreePane'
@@ -86,6 +86,10 @@ export function ReportingTree({
     moreRoots,
     toggle,
     setToggled,
+    siblings,
+    setSiblings,
+    full,
+    setFull,
     focusId,
     you,
     path,
@@ -177,11 +181,22 @@ export function ReportingTree({
     onFocus(undefined)
     onFrom(undefined)
   }
-  const collapseAll = () => setToggled(collapseAllState(tree, path))
+  const collapseAll = () => {
+    setFull(false)
+    setSiblings([])
+    setToggled(collapseAllState(tree, path))
+  }
   const expandAll = () => {
+    setFull(true)
     const next = expandAllState(tree)
     setToggled(next.open)
     next.load.forEach((id) => request({ id }))
+  }
+  const stubs =
+    chart && !full && path.size > 1 ? stubPlan(tree, [...path], new Set(siblings)) : undefined
+  const openStub = (node: LinesNode) => {
+    setSiblings((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]))
+    if (linesMissing(node, tree) > 0) request(node)
   }
   const rest = {
     tree,
@@ -268,7 +283,13 @@ export function ReportingTree({
             onLevels={onLevels}
           />
           <OrgChartLegend />
-          <OrgChart {...rest} lead={from ? personId(from) : undefined} resetKey={resetKey} />
+          <OrgChart
+            {...rest}
+            stubs={stubs}
+            onStub={openStub}
+            lead={from ? personId(from) : undefined}
+            resetKey={resetKey}
+          />
         </>
       ) : (
         <>

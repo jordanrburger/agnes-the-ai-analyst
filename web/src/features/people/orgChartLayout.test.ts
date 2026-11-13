@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeLines, type LinesNode } from './model'
+import { linesChain, mergeLines, type LinesNode } from './model'
 import {
   CARD_H,
   CARD_W,
@@ -15,6 +15,9 @@ import {
   pathExtent,
   layoutOrgChart,
   moreId,
+  stubCount,
+  stubId,
+  stubPlan,
   type ChartBox,
   type OrgChartLayout,
 } from './orgChartLayout'
@@ -271,5 +274,55 @@ describe('initialScroll', () => {
     const layout = layoutOrgChart({ tree, isOpen: () => true, hasMoreAtTop: false })
     const [min, max] = pathExtent(layout, new Set(['person:a', 'person:b']))
     expect(max - min).toBe(CARD_W)
+  })
+})
+
+describe('path view', () => {
+  const level = Array.from({ length: 8 }, (_, index) => `person:c${index}`)
+  const nodes = [
+    node('person:root', null, 8),
+    ...level.map((id) => node(id, 'person:root', 8)),
+    ...Array.from({ length: 8 }, (_, index) => node(`person:v${index}`, 'person:c0', 0)),
+  ]
+  const tree = treeOf(nodes)
+  const chain = linesChain(tree, 'person:v0')
+  const reach = (layout: OrgChartLayout) => {
+    const picked = chain.map((id) => layout.byId.get(id) as ChartBox)
+    return Math.max(...picked.map((box) => box.x + box.w)) - Math.min(...picked.map((box) => box.x))
+  }
+
+  it('puts the root, the parent and the viewer within one frame once their peers are stubbed', () => {
+    const wide = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
+    const stubs = stubPlan(tree, chain, new Set())
+    const narrow = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
+    expect(reach(wide)).toBeGreaterThan(1056)
+    expect(reach(narrow)).toBeLessThanOrEqual(1056)
+    expectNoOverlap(narrow)
+  })
+
+  it('counts the peers each stub stands for', () => {
+    const stubs = stubPlan(tree, chain, new Set())
+    expect([...stubs]).toEqual([
+      ['person:root', 'person:c0'],
+      ['person:c0', 'person:v0'],
+    ])
+    expect(stubCount(tree.nodes.get('person:root') as LinesNode)).toBe(7)
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
+    expect(layout.byId.get(stubId('person:root'))?.kind).toBe('more')
+    expect(layout.boxes.filter((box) => box.kind === 'more')).toHaveLength(2)
+    expect(layout.boxes.filter((box) => box.kind === 'card')).toHaveLength(3)
+  })
+
+  it('restores the whole level when a stub is expanded', () => {
+    const stubs = stubPlan(tree, chain, new Set(['person:root']))
+    expect([...stubs.keys()]).toEqual(['person:c0'])
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
+    for (const id of level) expect(layout.byId.has(id)).toBe(true)
+    expect(layout.byId.has(stubId('person:root'))).toBe(false)
+  })
+
+  it('stubs nothing on a line whose nodes have a single child', () => {
+    const lone = treeOf([node('person:a', null, 1), node('person:b', 'person:a', 0)])
+    expect(stubPlan(lone, ['person:a', 'person:b'], new Set()).size).toBe(0)
   })
 })

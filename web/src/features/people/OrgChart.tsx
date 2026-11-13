@@ -28,12 +28,16 @@ import {
   layoutOrgChart,
   moreId,
   pathExtent,
+  stubCount,
+  stubId,
   type ChartBox,
   type ChartFrame,
   type OrgChartLayout,
 } from './orgChartLayout'
 
 export interface OrgChartProps extends LinesTreeProps {
+  stubs?: ReadonlyMap<string, string>
+  onStub: (node: LinesNode) => void
   lead?: string
   resetKey: string
 }
@@ -285,8 +289,12 @@ function Branch({
   const box = layout.byId.get(id)
   if (!node || !box) return null
   const open = node.children_count > 0 && props.isOpen(id)
-  const shown = props.tree.children.get(id) ?? []
-  const missing = linesMissing(node, props.tree)
+  const kept = props.stubs?.get(id)
+  const stubbed = open && kept !== undefined
+  const loaded = props.tree.children.get(id) ?? []
+  const shown = stubbed ? (props.tree.nodes.has(kept) ? [kept] : []) : loaded
+  const missing = stubbed ? 0 : linesMissing(node, props.tree)
+  const extra = stubbed || missing > 0 ? 1 : 0
   return (
     <BranchItem
       current={props.path.has(id)}
@@ -315,11 +323,22 @@ function Branch({
               key={child}
               id={child}
               level={level + 1}
-              setSize={shown.length + (missing > 0 ? 1 : 0)}
+              setSize={shown.length + extra}
               posInSet={index + 1}
               parts={parts}
             />
           ))}
+          {stubbed && (
+            <MoreItem
+              itemKey={stubId(id)}
+              box={layout.byId.get(stubId(id))}
+              level={level + 1}
+              setSize={shown.length + 1}
+              posInSet={shown.length + 1}
+              title={`+ ${formatNumber(stubCount(node))} more here`}
+              onClick={() => props.onStub(node)}
+            />
+          )}
           {missing > 0 && (
             <Rest
               node={node}
@@ -364,7 +383,12 @@ export function OrgChart(props: OrgChartProps) {
   const { tree, rootsMissing, rootsLoading, rootsError, active, resetKey } = props
   const more = Math.min(rootsMissing, 50)
   const extra = rootsLoading || rootsError !== undefined || more > 0
-  const layout = layoutOrgChart({ tree, isOpen: props.isOpen, hasMoreAtTop: extra })
+  const layout = layoutOrgChart({
+    tree,
+    isOpen: props.isOpen,
+    hasMoreAtTop: extra,
+    stubs: props.stubs,
+  })
   const parts: Parts = { props, layout }
   const size = tree.roots.length + (extra ? 1 : 0)
   const scroller = useRef<HTMLDivElement>(null)
