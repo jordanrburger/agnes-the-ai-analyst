@@ -5,6 +5,7 @@ import type { AccessRequest } from './api'
 
 export interface BannerInput {
   trashed: boolean
+  draftBar?: string | null
   showing: number | null
   head: number | null
   showingNote?: string | null
@@ -89,6 +90,7 @@ export function Banners(input: BannerInput) {
         : undefined,
     })
   }
+  if (input.draftBar) items.push({ id: 'draft-bar', tone: 'neutral', title: input.draftBar })
   const version = versionItem(input)
   if (version) items.push(version)
   if (input.draftSavedAt) {

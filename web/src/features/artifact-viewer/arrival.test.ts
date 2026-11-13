@@ -17,17 +17,29 @@ describe('readArrival', () => {
       comments: true,
       thread: null,
       present: false,
+      slide: null,
     })
     expect(readArrival({ search: '', hash: '#rv-thread-th_9a' })).toMatchObject({
       comments: true,
       thread: 'th_9a',
     })
     expect(readArrival({ search: '', hash: '#present=1' }).present).toBe(true)
+    expect(readArrival({ search: '', hash: '#present=7' })).toMatchObject({
+      present: true,
+      slide: 7,
+    })
+    expect(readArrival({ search: '', hash: '#present=0' }).present).toBe(false)
   })
 
   it('ignores malformed values', () => {
     const a = readArrival({ search: '?version=-1&comments=yes', hash: '#rv-thread-<x>' })
-    expect(a).toEqual({ version: null, comments: false, thread: null, present: false })
+    expect(a).toEqual({
+      version: null,
+      comments: false,
+      thread: null,
+      present: false,
+      slide: null,
+    })
     expect(hasArrival(a)).toBe(false)
   })
 })

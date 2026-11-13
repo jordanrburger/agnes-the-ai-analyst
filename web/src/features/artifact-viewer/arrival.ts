@@ -3,10 +3,11 @@ export interface Arrival {
   comments: boolean
   thread: string | null
   present: boolean
+  slide: number | null
 }
 
 const THREAD_RE = /^rv-thread-([A-Za-z0-9_-]{1,128})$/
-const PRESENT_RE = /^present(?:=1)?$/
+const PRESENT_RE = /^present(?:=([1-9][0-9]{0,4}))?$/
 
 function hashKey(hash: string): string {
   const raw = hash.replace(/^#/, '')
@@ -15,6 +16,11 @@ function hashKey(hash: string): string {
   } catch {
     return raw
   }
+}
+
+function slideFrom(key: string): number | null {
+  const n = PRESENT_RE.exec(key)?.[1]
+  return n && Number(n) <= 10000 ? Number(n) : null
 }
 
 export function readArrival(location: { search: string; hash: string }): Arrival {
@@ -28,6 +34,7 @@ export function readArrival(location: { search: string; hash: string }): Arrival
     comments: params.get('comments') === '1' || thread !== null,
     thread,
     present: PRESENT_RE.test(key),
+    slide: slideFrom(key),
   }
 }
 
