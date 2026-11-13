@@ -574,7 +574,19 @@ Where the build deviated from this design:
   not prove that the merge moved the credential, so a row reassigned by any
   other writer resolves the same way. The chat user-memory tools
   accept such a token as the survivor. Browser sessions and the chat-sandbox
-  and agent-session tokens of the merged account stay refused.
+  and agent-session tokens of the merged account stay refused: an
+  agent-session, co-session or channel-session token whose `iat` is earlier
+  than the latest merge into any account it names is refused (the token
+  carries only the session id, so the survivor's own pre-merge tokens are
+  refused too; the next turn mints a new one).
+- The SSO follow refuses an asserted address that any by-address reference
+  already names (`address_has_references`, checked inside the mutation
+  transaction before anything is rewritten); the admin path keeps adopting
+  such rows after its dry run.
+- A rename records its file move in `account_email_changes` (`pending`, then
+  `done` or `partial`). A repeated `change-email` with the same address, the
+  same API call, or the person's next SSO sign-in finishes an unfinished
+  move; `same_email` is answered only when none is pending.
 - Part 3's order changed: the survivor's `users.email` becomes `F` right
   after step 2, before the id moves, so the email-key moves of step 3 know
   who owns `F`.

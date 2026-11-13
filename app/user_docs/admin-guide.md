@@ -300,12 +300,27 @@ renaming them, run `change-email` with `--relink`. It also removes the
 account's linked sign-in identity, its group-sync links and its SharePoint
 membership snapshot, so the next sign-in links the new one.
 
+With single sign-on, an account follows the address its identity provider
+asserts at sign-in only when nothing is stored under that address yet. When
+chats, uploads, access lists, workflow people or connection owners already
+name it, the account keeps its email and the audit log records
+`sso.identity.email_drift` with `address_has_references`; run `change-email`
+with `--dry-run` to see what the account would take over, then run it
+without `--dry-run` if that is what you want.
+
 What to know before you run them:
 
 - **A merge cannot be undone.** The merged account stays deactivated and
   cannot be reactivated.
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
+- **If moving the files fails.** The rename is saved first and the
+  person's folders move right after it. When the move fails, the account
+  already has the new address and the unfinished move is recorded: the
+  person's next sign-in finishes it, or run the same
+  `agnes admin change-email <user id> <new address>` again, which then only
+  moves the files and says so. Use the account id, because the old address
+  no longer finds the account.
 - **Computers.** The person's computers mount the renamed workspace folder
   from their next start. A computer that is running keeps the folder it had
   until it stops.
@@ -314,7 +329,9 @@ What to know before you run them:
   agents that moved to the original, and its connected MCP clients keep
   working, as the original account. The duplicate's web
   sessions end, and so do short-lived tokens tied to one of them, such as
-  the token of a chat that was running. An agent that stayed with the
+  the token of a chat that was running. Every chat, agent, shared-session
+  and channel token issued before the merge to a session of either account
+  stops working, the original's own included; the next turn gets a new one. An agent that stayed with the
   duplicate (the report counts it as kept, for example because the original
   already has an agent with the same slug) stays with the deactivated
   account, and its tokens stop working. An MCP access token issued before
