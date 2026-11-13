@@ -85212,6 +85212,17 @@ export interface components {
             /** Super Admins */
             super_admins: components["schemas"]["SuperAdminResponse"][];
         };
+        /** SupportInboundStatus */
+        SupportInboundStatus: {
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Error At */
+            last_error_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Mode */
+            mode: string;
+        };
         /** SupportSecretBody */
         SupportSecretBody: {
             /** Value */
@@ -85250,6 +85261,7 @@ export interface components {
          * @description What ``GET /api/admin/support-secrets`` answers.
          */
         SupportSecretsStatus: {
+            inbound: components["schemas"]["SupportInboundStatus"];
             /** Min Length */
             min_length: number;
             /** Secrets */

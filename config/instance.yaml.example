@@ -994,6 +994,13 @@ issues:
 #                                  # Whole minutes: a multiple of 60 (the
 #                                  # scheduler rounds anything else up).
 #                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
+#   inbound: push                  # push: the tracker calls POST /api/support/changes
+#                                  # with the push secret. pull: this instance
+#                                  # fetches its changes with the intake secret,
+#                                  # for an instance the tracker cannot reach; needs
+#                                  # the features.support_pull_inbound switch.
+#   pull_interval: 300             # Seconds between fetches when inbound is pull.
+#                                  # Whole minutes, default 300.
 
 # --- Issue triage (optional, needs the `features.issue_triage` switch) ---
 # How the triage job picks a responder for each new issue report while a

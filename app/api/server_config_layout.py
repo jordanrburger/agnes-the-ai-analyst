@@ -603,6 +603,28 @@ FIELDS: dict[str, _Field] = {
         "help": "How often, in seconds, to retry support reports that failed to send. "
         "Use a multiple of 60, at least 60.",
     },
+    "support.inbound": {
+        "label": "How support tracker changes arrive",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Pull is for an instance the support tracker cannot reach. It needs the switch to pull "
+        "changes from the support tracker.",
+        "control": "radio",
+        "option_labels": {
+            "push": ["The tracker sends them", "The support tracker calls this instance, with the push secret"],
+            "pull": ["This instance pulls them", "Every few minutes, with the intake secret. No push secret"],
+        },
+    },
+    "support.pull_interval": {
+        "label": "Pull support tracker changes every",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often, in seconds, this instance pulls support tracker changes. "
+        "Use a multiple of 60, at least 60. Default 300.",
+    },
     "group_sources.okta.enabled": {
         "label": "Okta group sync on",
         "area": "access",
@@ -3502,6 +3524,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
+    },
+    "features.support_pull_inbound": {
+        "label": "Pull changes from the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Lets support tracker changes be pulled, for an instance the support tracker cannot reach. "
+        "Off by default. Turn it on only once the support intake answers changes.",
+        "control": "toggle",
     },
     "features.issue_reply_follow_up": {
         "label": "Open a follow-up ticket on a reply to a closed report",

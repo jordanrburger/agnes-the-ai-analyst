@@ -215,8 +215,10 @@ or its encrypted rows read. They are `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`,
 value is rare, and its PR description says why it cannot live in the store.
 
 **Worked example: mirroring issue reports to an external tracker.** The
-settings (`intake_url`, `cutover_at`, `retry_interval`) are keys of the
-`support:` section, editable in `/admin/server-config`. The two shared secrets
+settings (`intake_url`, `cutover_at`, `retry_interval`, and `inbound` and
+`pull_interval` for an instance that fetches its changes) are keys of the
+`support:` section, editable in `/admin/server-config`. The last two have no
+environment source. The two shared secrets
 are the vault rows `support/intake_secret` and `support/push_secret`, set
 through the write-only `/api/admin/support-secrets` endpoint
 (`agnes admin support-secret`). All of them are read on every call, so turning
