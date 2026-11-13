@@ -114,7 +114,7 @@ from app.chat.profile_context import (
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
-from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
+from src.session_purge import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,

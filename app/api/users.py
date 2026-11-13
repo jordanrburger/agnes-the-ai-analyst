@@ -39,7 +39,7 @@ from src.repositories import (
     users_repo,
 )
 from src.request_memo import ensure_request_memo, memoized, prime, request_memo_scope
-from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
+from src.session_purge import PERMANENT_DELETE_KILL_REASON, PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -900,7 +900,6 @@ async def delete_user(
         raise _owned_content_conflict(owned)
     target_email = target["email"]
     if hard:
-        from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
         from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
 
         await stop_user_sessions(
