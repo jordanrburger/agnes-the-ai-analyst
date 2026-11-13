@@ -11,9 +11,21 @@ def m365(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["m365", "request", *args], capture_output=True, text=True, check=False)
 
 
+def exists(url: str) -> bool:
+    r = m365("--url", url, "--output", "json")
+    if r.returncode == 0:
+        return True
+    if "Request_ResourceNotFound" in r.stderr or "404" in r.stderr:
+        return False
+    sys.exit(f"cannot check {url}: {r.stderr[:500]}")
+
+
 def invite(out: Path, email: str, name: str) -> None:
     if out.exists():
-        print(f"guest already recorded: {json.loads(out.read_text())['id']}")
+        rec = json.loads(out.read_text())
+        if rec.get("email") != email:
+            sys.exit(f"{out} records a guest for another address; run remove first")
+        print(f"guest already recorded: {rec['id']}")
         return
     body = {
         "invitedUserEmailAddress": email,
@@ -22,21 +34,13 @@ def invite(out: Path, email: str, name: str) -> None:
         "sendInvitationMessage": False,
     }
     r = m365(
-        "--method",
-        "post",
-        "--url",
-        f"{GRAPH}/invitations",
-        "--content-type",
-        "application/json",
-        "--body",
-        json.dumps(body),
-        "--output",
-        "json",
+        "--method", "post", "--url", f"{GRAPH}/invitations", "--content-type", "application/json",
+        "--body", json.dumps(body), "--output", "json",
     )
     if r.returncode:
         sys.exit(f"invite failed: {r.stderr[:500]}")
     gid = json.loads(r.stdout)["invitedUser"]["id"]
-    out.write_text(json.dumps({"id": gid}) + "\n")
+    out.write_text(json.dumps({"id": gid, "email": email}) + "\n")
     print(f"guest invited: {gid}")
 
 
@@ -45,18 +49,19 @@ def purge(out: Path) -> None:
         print("no guest recorded")
         return
     gid = json.loads(out.read_text())["id"]
-    m365("--method", "delete", "--url", f"{GRAPH}/users/{gid}", "--output", "none")
+    user, deleted = f"{GRAPH}/users/{gid}", f"{GRAPH}/directory/deletedItems/{gid}"
+    if exists(user):
+        r = m365("--method", "delete", "--url", user, "--output", "none")
+        if r.returncode:
+            sys.exit(f"delete {gid} failed, record kept: {r.stderr[:500]}")
     for _ in range(12):
-        time.sleep(10)
-        if (
-            m365("--method", "delete", "--url", f"{GRAPH}/directory/deletedItems/{gid}", "--output", "none").returncode
-            == 0
-        ):
+        if not exists(deleted):
             break
-    if m365("--url", f"{GRAPH}/users/{gid}", "--output", "none").returncode == 0:
-        sys.exit(f"guest {gid} still exists")
-    if m365("--url", f"{GRAPH}/directory/deletedItems/{gid}", "--output", "none").returncode == 0:
-        sys.exit(f"guest {gid} still in the recycle bin")
+        if m365("--method", "delete", "--url", deleted, "--output", "none").returncode == 0:
+            break
+        time.sleep(10)
+    if exists(user) or exists(deleted):
+        sys.exit(f"guest {gid} still in the tenant or the recycle bin, record kept")
     out.unlink()
     print(f"guest deleted and purged: {gid}")
 

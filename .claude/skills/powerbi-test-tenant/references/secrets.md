@@ -15,8 +15,7 @@ repository. They are files in `PBI_HOME/secrets/`, and a copy of each is a docum
 | `snowflake-pbi-reader.p8`, `.passphrase`, `.pub`, `.json` | key pair of the read-only Snowflake user the Power BI connection uses |
 | `keboola-6583-agnes-dev-token.json`, `.txt` | read-only Storage token of the Keboola dev project 6583 |
 | `admin.env` (from the SharePoint tenant's `secrets/`) | the Global Admin login |
-
-The break-glass account is not in 1Password.
+| `breakglass.env` (from the SharePoint tenant's `secrets/`) | the break-glass Global Admin login |
 
 Restore them on a new machine (signed in to the 1Password CLI) without printing them:
 
@@ -32,7 +31,7 @@ for f in personas.env pbi-admin-reader.json pbi-model-reader.json pbi-model-read
 done
 ```
 
-`admin.env` goes to the SharePoint tenant's `secrets/` folder the same way
+`admin.env` and `breakglass.env` go to the SharePoint tenant's `secrets/` folder the same way
 ([sharepoint-test-tenant](../../sharepoint-test-tenant/SKILL.md)). Then rerun
 `create-personas.sh`, `setup_apps.py`, `setup-groups.sh` and `setup_workspace.py`: they
 rebuild `directory.json` and `state.json` from the tenant and change nothing that already

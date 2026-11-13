@@ -2,7 +2,7 @@
 source "$(dirname "$0")/common.sh"
 : "${MODEL:?set MODEL}"
 : "${ROLE:?set ROLE}"
-: "${SP:?set SP to the sharepoint-test-tenant scripts directory}"
+SP="${SP:-$(cd "$SCRIPTS_DIR/../../sharepoint-test-tenant/scripts" && pwd)}"
 export MODEL ROLE PBI_HOME DOMAIN
 GROUP="${GROUP:-}"
 GUEST_EMAIL="${GUEST_EMAIL:-}"
