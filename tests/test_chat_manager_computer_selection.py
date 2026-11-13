@@ -305,13 +305,18 @@ def test_a_starting_computer_keeps_the_socket_told_until_the_attach_ends(monkeyp
 
     monkeypatch.setattr(chat_api, "_send_answer_frame", send)
     monkeypatch.setattr(chat_api, "_COMPUTER_START_HEARTBEAT_S", 0.05)
-    state = {"starting": False}
-    mgr = SimpleNamespace(starting_on_computer=lambda chat_id: state["starting"])
+    state = {"starting": False, "polls": 0}
+
+    def starting_on_computer(chat_id):
+        state["polls"] += 1
+        return state["starting"]
+
+    mgr = SimpleNamespace(starting_on_computer=starting_on_computer)
 
     async def run():
         stop = asyncio.Event()
         task = asyncio.create_task(chat_api._computer_start_heartbeat(object(), mgr, "chat_1", stop))
-        await asyncio.sleep(0.2)
+        await _wait_until(lambda: state["polls"] >= 1)
         assert sent == []
         state["starting"] = True
         await _wait_until(lambda: len(sent) >= 2)
