@@ -612,6 +612,10 @@ class StoredReader:
         import sqlalchemy as sa
 
         self.sa = sa
+        if dsn == "app":
+            from src.db_pg import _resolve_url
+
+            dsn = _resolve_url()
         options = f"-c default_transaction_read_only=on -c statement_timeout={int(timeout_ms)}"
         self.engine = sa.create_engine(dsn, connect_args={"options": options})
         self.max_scan_rows = max_scan_rows
@@ -814,7 +818,8 @@ def second_pass_estimate(usages: Sequence[Mapping[str, Any]], documents: int, mo
     return {
         "model": model,
         "documents": documents,
-        "documents_called": len(usages),
+        "documents_called": sum(1 for u in usages if u["calls"]),
+        "documents_flagged": len(usages),
         **{key: (round(value, 4) if isinstance(value, float) else value) for key, value in total.items()},
         "usd_per_100k_documents": round(total["usd"] * scale, 2),
         "usd_batch_per_100k_documents": round(total["usd_batch"] * scale, 2),
