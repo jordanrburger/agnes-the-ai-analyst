@@ -280,6 +280,7 @@ class ReaderContext:
     opened_at: datetime | None = None
     speculative: bool = False
     current_version: int | None = None
+    guest: Any = field(default=None, repr=False)
 
     @property
     def share_id(self) -> str:
@@ -293,7 +294,13 @@ class ReaderContext:
     def service_actor(self) -> dict:
         """The actor to hand the service: the signed-in user, or ``{}`` for
         an anonymous public-link reader."""
-        return self.actor if self.actor is not None else {}
+        if self.actor is not None:
+            return self.actor
+        if self.guest is not None:
+            from src.artifacts.guests import guest_actor
+
+            return guest_actor(self.guest)
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +396,7 @@ class _Credentials:
     #: The browser holds a reader session that a view-as change made stale.
     stale: bool = False
     binding: dict | None = None
+    guest: Any = field(default=None, repr=False)
 
 
 def view_as_read_only_error() -> Exception:
@@ -868,7 +876,28 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
             binding=binding,
         )
 
+    guest = _guest_credentials(request, artifact)
+    if guest is not None:
+        return guest
     return _Credentials(stale=session is not None and session_is_stale(session))
+
+
+def _guest_credentials(request: Request, artifact: dict) -> _Credentials | None:
+    from app.artifacts.guest_auth import GUEST_COOKIE, resolve_guest
+
+    if not request.cookies.get(cookie_name(request, GUEST_COOKIE)):
+        return None
+    principal = resolve_guest(request, artifact)
+    if principal is None:
+        return None
+    return _Credentials(level=principal.level, guest=principal)
+
+
+def _guest_cookie_held(request: Request) -> bool:
+    from app.artifacts.guest_auth import GUEST_COOKIE
+    from src.artifacts.guests import guests_enabled
+
+    return bool(request.cookies.get(cookie_name(request, GUEST_COOKIE))) and guests_enabled()
 
 
 def origin_allowed(request: Request) -> bool:
@@ -1003,7 +1032,11 @@ def resolve_reader_context(
 
     opened_at = request_started_at()
     if request.method in _MUTATING:
-        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
+        require_own_origin(
+            request,
+            cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE)))
+            or _guest_cookie_held(request),
+        )
 
     artifact = prefetched_artifact if prefetched_artifact is not None else artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
@@ -1021,14 +1054,14 @@ def resolve_reader_context(
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
     needs_identity = not public_link_active(artifact) or external_denied
-    if needs_identity and credentials.actor is None:
+    if needs_identity and credentials.actor is None and credentials.guest is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
             share_id=str(artifact["share_id"]),
             nonce=nonce,
             location=_handoff_location(str(artifact["share_id"]), nonce),
         )
-    if credentials.stale and credentials.actor is None:
+    if credentials.stale and credentials.actor is None and credentials.guest is None:
         # A browser that WAS signed in here, under a view-as state that has
         # since changed, is signed in again rather than silently read as
         # anonymous: on a public link that would show the wrong person's
@@ -1065,6 +1098,7 @@ def resolve_reader_context(
         user=credentials.user,
         opened_at=opened_at,
         speculative=speculative_request(request.headers),
+        guest=credentials.guest,
     )
 
 

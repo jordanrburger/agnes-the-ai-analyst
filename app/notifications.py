@@ -110,6 +110,7 @@ _REASONS: dict[str, str] = {
     "memory_curator": "You curate this memory area",
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
+    "issue_responder_reply": "Your group responds to this report",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -139,6 +140,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "knowledge_report",
         "memory_curator",
         "issue_responder",
+        "issue_responder_reply",
         "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
     }

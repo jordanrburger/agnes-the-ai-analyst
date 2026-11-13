@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import time
@@ -16,7 +18,7 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic_ai import Agent, ModelRequestContext, ModelResponse, RunContext
 from pydantic_ai.capabilities import AbstractCapability, WrapModelRequestHandler
 from pydantic_ai.exceptions import ToolFailed
-from pydantic_ai.messages import ModelMessage, TextPart, ToolCallPart
+from pydantic_ai.messages import BinaryContent, ModelMessage, TextPart, ToolCallPart, ToolReturn
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets import AbstractToolset, WrapperToolset
 from pydantic_ai.toolsets.abstract import ToolsetTool
@@ -161,6 +163,18 @@ def _result_text(result: mcp_types.CallToolResult) -> str:
     return ""
 
 
+def _result_images(result: mcp_types.CallToolResult) -> list[BinaryContent]:
+    images: list[BinaryContent] = []
+    for block in result.content:
+        if not isinstance(block, mcp_types.ImageContent):
+            continue
+        try:
+            images.append(BinaryContent(data=base64.b64decode(block.data, validate=True), media_type=block.mime_type))
+        except (binascii.Error, ValueError):
+            continue
+    return images
+
+
 class SessionTokenAuth(httpx2.Auth):
     def __init__(self, session_id: str) -> None:
         self._session_id = session_id
@@ -262,7 +276,8 @@ class AgnesToolset(AbstractToolset[None]):
         text = _result_text(result)
         if result.is_error:
             raise ToolFailed(text or f"{name} returned an error.")
-        return text
+        images = _result_images(result)
+        return ToolReturn(return_value=text, content=images) if images else text
 
 
 class Transcript:
@@ -293,6 +308,8 @@ class Transcript:
             frame["approval"] = decision
 
     def result(self, tool_call_id: str, result: Any, is_error: bool) -> None:
+        if isinstance(result, ToolReturn):
+            result = result.return_value
         if tool_call_id in self._calls:
             self.frames.append(
                 {"type": "tool_result", "tool_use_id": tool_call_id, "result": result, "is_error": is_error}

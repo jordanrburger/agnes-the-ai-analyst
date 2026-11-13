@@ -249,6 +249,23 @@ def test_background_admission_receipt_survives_terminal_job_and_refuses_changed_
     assert (row["tokens_in"], row["tokens_out"]) == (None, None)
 
 
+def test_a_background_child_of_a_repository_session_keeps_the_repository_mark(env):
+    from app.chat.types import Surface
+
+    repo, authority, first = _background_admitted(env)
+    with env.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_sessions SET private_since=now(),knowledge_repository_touched_at=now() WHERE id=:c"),
+            {"c": authority["parent_session_id"]},
+        )
+    child = env.chats.create_session(user_email="owner@example.com", surface=Surface.API, agent_id="ag_1")
+    env.jobs.claim_next(kinds=[KIND], worker_id="worker1")
+    repo.bind_session(first["id"], child.id)
+    bound = env.chats.get_session(child.id)
+    assert bound.private_since is not None
+    assert bound.knowledge_repository_touched_at is not None
+
+
 def test_background_parent_stop_waits_for_original_child_and_does_not_touch_successor(env):
     from src.repositories.chat_turns_pg import ChatTurnsPgRepository
 

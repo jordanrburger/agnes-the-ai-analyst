@@ -180,7 +180,7 @@ def project(
     from src.artifacts.space_map import map_enabled, snapshot
     from src.repositories import artifact_spaces_repo, artifacts_repo
 
-    if not map_enabled():
+    if ctx.guest is not None or not map_enabled():
         return None
     repo = artifacts_repo()
     spaces = artifact_spaces_repo()
