@@ -453,26 +453,6 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
 def bind_external_identity(
     *, provider_type: str, subject: str, tenant_id: str, email: str, name: str
 ) -> tuple[dict | None, str | None, str | None]:
-    """The binding algorithm (design, Scope piece 3): ``(user, error_code)``.
-
-    "This login's identity" is ``(provider_type, <token realm>, <token
-    subject>)`` — the VALIDATED token's claims (``tid``/``oid`` for Entra,
-    ``iss``/``sub`` for an issuer-located preset), never the configured
-    tenant or issuer string.
-
-    1. Subject hit -> that user, after an explicit ``active`` check (the
-       subject-hit path bypasses ``ensure_user``, so without the check here a
-       deactivated user would get a fresh cookie and then 401 on every
-       request). Subject binding beats email; email drift is logged at INFO,
-       never rewritten on either side.
-    2. Miss -> email attach via the shared ``ensure_user`` provisioning path
-       (JIT create, Everyone membership once, deactivated rejection), then
-       INSERT — replacing a stale row from a no-longer-configured tenant or
-       protocol, refusing a same-tenant conflicting subject (email recycling
-       at the customer: the successor must not inherit the predecessor's
-       account), and resolving a concurrent-first-login unique violation by
-       re-reading the winner.
-    """
     from src.repositories import users_repo
     from src.repositories.user_external_identities_pg import IdentityLinkConflictError
 
@@ -614,24 +594,6 @@ def _resolve_link_race(
 
 
 def preview_binding(*, provider_type: str, subject: str, tenant_id: str, email: str) -> dict[str, Any]:
-    """Read-only mirror of :func:`bind_external_identity` for the admin test
-    sign-in: what a REAL sign-in with these validated claims would do, with
-    no user row, identity write, ``last_login_at`` touch, or audit row.
-
-    Returns ``{"outcome", "refusal", "account_email"}`` where ``outcome`` is
-    ``sign_in`` (subject already bound), ``rename`` (subject already bound
-    and the account takes the email the token asserts right after sign-in),
-    ``attach`` (first SSO sign-in links
-    an existing account), ``replace`` (the account holds a stale binding
-    from a re-pointed tenant/protocol which a real sign-in replaces —
-    barring a concurrent-login race, which the real flow resolves by
-    refusing), ``create`` (a new account would be provisioned), or
-    ``refused`` (with ``refusal`` carrying the same error code the real
-    callback would redirect with). A subject hit also carries
-    ``rename_refusal``: why the account keeps its email although the token
-    asserts a different one, or ``None``. Kept in lockstep with the binding
-    algorithm — a rule added there belongs here too, or the test page lies.
-    """
     from src.repositories import users_repo
 
     ids_repo = user_external_identities_repo()
