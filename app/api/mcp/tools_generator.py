@@ -371,7 +371,7 @@ async def _forward_with_gates(
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
     text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
-    return passthrough_tool_result(with_image_summary(text, images), data, images.wire())
+    return passthrough_tool_result(with_image_summary(text, images, tool_name=call.original_name), data, images.wire())
 
 
 def passthrough_annotations(mutating: Any) -> ToolAnnotations:

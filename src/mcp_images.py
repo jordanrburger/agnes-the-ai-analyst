@@ -6,6 +6,7 @@ import binascii
 import contextlib
 import contextvars
 import io
+import json
 import logging
 import math
 from collections import Counter
@@ -321,11 +322,39 @@ def image_summary(outcome: ImageOutcome) -> str:
     return " ".join(parts)
 
 
-def with_image_summary(text: str, outcome: ImageOutcome) -> str:
+def with_image_summary(text: str, outcome: ImageOutcome, *, tool_name: str = "") -> str:
+    from src import mcp_tooling
+
     line = image_summary(outcome)
     if not line:
         return text
-    return f"{text}\n\n[{line}]" if text else line
+    if not text:
+        return line
+    summary = f"\n\n[{line}]"
+    cap = mcp_tooling.passthrough_max_chars()
+    if cap <= 0 or len(text) + len(summary) <= cap:
+        return text + summary
+    room = max(0, cap - len(summary))
+    note = (
+        f"\n\n[{tool_name}: result shortened from {len(text):,} to {room:,} characters before reaching "
+        "the model. Narrow the request (a smaller page, a section, specific ids) to see the rest.]"
+    )
+    return text[: max(0, room - len(note))] + note + summary
+
+
+def without_image_data_in_text(text: str) -> str:
+    if not text.lstrip().startswith(("{", "[")):
+        return text
+    try:
+        parsed = json.loads(text)
+        if not isinstance(parsed, (dict, list)):
+            return text
+        stripped = without_image_data(parsed)
+        if stripped == parsed:
+            return text
+        return json.dumps(stripped, ensure_ascii=False)
+    except (ValueError, RecursionError):
+        return text
 
 
 def _is_image_block(value: Mapping[str, Any]) -> bool:

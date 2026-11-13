@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
 import logging
 import struct
 import zlib
@@ -17,7 +18,15 @@ from PIL import Image
 from app import instance_config, switches
 from connectors.mcp.client import ImageOmission, RawImage, ToolCallResult
 from src import mcp_images
-from src.mcp_images import ImagePolicy, image_policy, image_summary, select_images, without_image_data
+from src.mcp_images import (
+    ImagePolicy,
+    image_policy,
+    image_summary,
+    select_images,
+    with_image_summary,
+    without_image_data,
+    without_image_data_in_text,
+)
 
 POLICY = ImagePolicy(
     enabled=True,
@@ -166,11 +175,22 @@ def test_image_bytes_never_reach_logs_reprs_or_audit_params(caplog):
         assert image.data not in text
 
 
-def test_the_summary_line_says_what_was_delivered_and_what_was_withheld():
+def test_the_summary_line_says_what_was_delivered_and_what_was_withheld(monkeypatch):
+    from src import mcp_tooling
+
     mixed = _select(_result(_png(), RawImage("image/svg+xml", "PHN2Zy8+")))
     line = image_summary(mixed)
     assert line.startswith("The tool returned 1 image (image/png")
     assert "1 image withheld: unsupported type" in line
+
+    monkeypatch.setattr(mcp_tooling, "passthrough_max_chars", lambda: 1000)
+    capped = with_image_summary("x" * 1000, mixed, tool_name="view")
+    assert len(capped) <= 1000
+    assert capped.endswith(f"[{line}]")
+    assert "[view: result shortened from 1,000 to " in capped
+    assert with_image_summary("short", mixed, tool_name="view") == f"short\n\n[{line}]"
+    monkeypatch.setattr(mcp_tooling, "passthrough_max_chars", lambda: 0)
+    assert with_image_summary("x" * 1000, mixed, tool_name="view") == "x" * 1000 + f"\n\n[{line}]"
 
     none_delivered = image_summary(_select(_result(_png(size=(64, 64))), policy=replace(POLICY, max_bytes=10)))
     assert "No image was delivered" in none_delivered
@@ -235,6 +255,12 @@ def test_image_data_is_stripped_from_tool_output_and_everything_else_is_kept():
     assert stripped["value"][2] == csv
     assert stripped["schema"] == schema["schema"]
     assert without_image_data("plain") == "plain"
+
+    as_text = json.dumps(output)
+    assert image not in without_image_data_in_text(as_text)
+    assert json.loads(without_image_data_in_text(as_text)) == stripped
+    for unchanged in ("plain text", '{"rows": [1, 2]} ', "[1, 2", '"quoted"', "[" * 100_000 + "]" * 100_000):
+        assert without_image_data_in_text(unchanged) == unchanged
 
 
 def test_the_tool_runtime_hands_images_to_the_model_and_keeps_their_bytes_out_of_transcript_and_review():

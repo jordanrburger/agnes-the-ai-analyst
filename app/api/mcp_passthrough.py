@@ -489,7 +489,7 @@ async def invoke_passthrough_tool(
     text, data = outcome.text, outcome.data
     if body.for_model and not outcome.is_error:
         text, data = cap_passthrough_result(text, data, tool_name=outcome.tool["original_name"])
-        text = with_image_summary(text, outcome.images)
+        text = with_image_summary(text, outcome.images, tool_name=outcome.tool["original_name"])
     return InvokeResponse(
         is_error=outcome.is_error,
         text=text,

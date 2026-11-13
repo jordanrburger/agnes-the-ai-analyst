@@ -6624,6 +6624,14 @@ def test_image_data_in_a_tool_output_never_reaches_a_frame_even_with_images_off(
                         "toolCallId": "call-i",
                         "output": {"content": [{"type": "image", "data": image, "mimeType": "image/png"}]},
                     },
+                    {"type": "tool-input-available", "toolCallId": "call-s", "toolName": "view", "input": {}},
+                    {
+                        "type": "tool-output-available",
+                        "toolCallId": "call-s",
+                        "output": json.dumps({"content": [{"type": "image", "data": image, "mimeType": "image/png"}]}),
+                    },
+                    {"type": "tool-input-available", "toolCallId": "call-t", "toolName": "view", "input": {}},
+                    {"type": "tool-output-available", "toolCallId": "call-t", "output": '{"rows": [1, 2]}  '},
                     {"type": "finish"},
                 ]
             }
@@ -6633,10 +6641,10 @@ def test_image_data_in_a_tool_output_never_reaches_a_frame_even_with_images_off(
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
         await handle.kill()
-        result = next(f for f in frames if f["type"] == "tool_result")
-        assert json.loads(result["result"]) == {
-            "content": [{"type": "image", "mimeType": "image/png", "omitted": True}]
-        }
+        results = [f["result"] for f in frames if f["type"] == "tool_result"]
+        stripped = {"content": [{"type": "image", "mimeType": "image/png", "omitted": True}]}
+        assert [json.loads(result) for result in results[:2]] == [stripped, stripped]
+        assert results[2] == '{"rows": [1, 2]}  '
         assert image not in json.dumps(frames)
 
     asyncio.run(_run())
