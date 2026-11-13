@@ -29,9 +29,12 @@ class RotateChallengeKeyResponse(BaseModel):
 def rotate_guest_challenge_key(user: dict = Depends(require_admin)) -> RotateChallengeKeyResponse:
     """Replace the secret that guest sign-in codes and links are checked with, then end every guest session and unused code and link. The new value is never returned."""
     from src.artifacts.guests import GuestSessionsNotEnded, rotate_challenge_key
+    from src.repositories import RequiresPostgresBackend
 
     try:
         rotate_challenge_key(actor_user_id=str(user.get("id") or "") or None)
+    except RequiresPostgresBackend:
+        raise
     except GuestSessionsNotEnded as exc:
         raise HTTPException(
             status_code=503,

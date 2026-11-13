@@ -369,6 +369,8 @@ def guest_sign_out(request: Request, share_id: str, csrf_token: str = Form("")) 
     if refused is not None:
         return refused
     claims = guest_claims(request)
+    if claims is not None and claims.artifact_id != str(artifact["id"]):
+        return _page(request, pages.guest_signed_out_page(share_id), form=False)
     if claims is not None:
         try:
             guests.end_guest_session(claims.guest_id, claims.generation)

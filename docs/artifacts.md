@@ -4636,7 +4636,8 @@ same per-artifact lock. A member session (the reader-host
 combine. `POST /p/{share}/guest/signout` ends the guest's sessions server-side
 by moving the invitation's `generation` (every browser of that guest is signed
 out) and clears only `pub_guest`; if that cannot be recorded it answers 503 and
-keeps the cookie. Audit actions: `artifact.guest.sign_in_requested`,
+keeps the cookie. A sign-out form of a different document than the one the
+guest cookie belongs to ends nothing and leaves that cookie in place. Audit actions: `artifact.guest.sign_in_requested`,
 `artifact.guest.sign_in`, `artifact.guest.sign_in_failed`,
 `artifact.guest.sign_out`, `artifact.guest.invite`, `artifact.guest.update`,
 `artifact.guest.revoke`, `artifact.guest.sessions_invalidated` and

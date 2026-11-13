@@ -490,3 +490,25 @@ def test_a_rotation_that_cannot_end_sessions_reports_it(world, monkeypatch):
     with pytest.raises(guests.GuestSessionsNotEnded):
         guests.rotate_challenge_key(actor_user_id="admin-1")
     assert vault.rows[guests.VAULT_KEY_NAME]
+
+
+def test_a_rotation_on_a_duckdb_instance_is_refused_before_the_key_is_written(world, monkeypatch, seeded_app):
+    from src.repositories import RequiresPostgresBackend
+
+    vault = _Vault()
+    vault.rows[guests.VAULT_KEY_NAME] = "k" * 64
+
+    def duckdb_only():
+        raise RequiresPostgresBackend("artifact_guests")
+
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: vault)
+    monkeypatch.setattr("src.repositories.artifact_guests_repo", duckdb_only)
+    with pytest.raises(RequiresPostgresBackend):
+        guests.rotate_challenge_key(actor_user_id="admin-1")
+    refused = seeded_app["client"].post(
+        "/api/admin/artifact-guests/challenge-key/rotate",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert refused.status_code == 501, refused.text
+    assert vault.rows == {guests.VAULT_KEY_NAME: "k" * 64}
+    assert not any(row["action"] == "artifact.guest.challenge_key_rotate" for row in world["audit"])

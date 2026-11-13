@@ -353,6 +353,47 @@ def test_a_sign_out_that_cannot_be_recorded_keeps_the_cookie_and_does_not_claim_
     assert not any(row["action"] == "artifact.guest.sign_out" for row in world["audit"])
 
 
+def test_a_sign_out_form_of_another_document_leaves_the_current_guest_session_alone(client, world):
+    other_share, other_id = "shareGuestR2", "pub_guest_r2"
+    with world["engine"].begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES (:a, :s, 'owner-r', 'Other', now(), now())"
+            ),
+            {"a": other_id, "s": other_share},
+        )
+    _invite("ada@example.org")
+    guests.invite_guest(
+        {"id": other_id, "share_id": other_share, "status": "draft", "data_mode": "none"},
+        email="ada@example.org",
+        display_name="Ada",
+        level="read",
+        expires_at=datetime.now(UTC) + timedelta(days=30),
+        actor_user_id="owner-r",
+    )
+    csrf = _sign_in(client, world)
+    page = client.get(f"/p/{other_share}/guest")
+    client.post(
+        f"/p/{other_share}/guest/code", data={"email": "ada@example.org", "csrf_token": _csrf(page)}, headers=ORIGIN
+    )
+    code, _cid, _token = _sent(world, "ada@example.org")
+    signed = client.post(
+        f"/p/{other_share}/guest/verify",
+        data={"email": "ada@example.org", "code": code, "csrf_token": _csrf(page)},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
+    assert signed.status_code == 303
+    other_token = client.cookies.get(GUEST_COOKIE)
+
+    stale = client.post(f"/p/{SHARE}/guest/signout", data={"csrf_token": csrf}, headers=ORIGIN)
+    assert stale.status_code == 200 and _state(stale) == "signed-out"
+    assert client.cookies.get(GUEST_COOKIE) == other_token
+    assert _state(client.get(f"/p/{other_share}/guest")) == "guest"
+    assert not any(row["action"] == "artifact.guest.sign_out" for row in world["audit"])
+
+
 def test_signing_out_ends_the_session_for_a_copied_cookie_too(client, world):
     _invite("ada@example.org")
     csrf = _sign_in(client, world)

@@ -434,8 +434,9 @@ class GuestSessionsNotEnded(GuestError):
 
 
 def rotate_challenge_key(*, actor_user_id: str | None) -> None:
-    from src.repositories import RequiresPostgresBackend, system_secrets_repo
+    from src.repositories import system_secrets_repo
 
+    _repo()
     system_secrets_repo().upsert(VAULT_KEY_NAME, secrets.token_urlsafe(48))
     _audit(
         "artifact.guest.challenge_key_rotate",
@@ -445,8 +446,6 @@ def rotate_challenge_key(*, actor_user_id: str | None) -> None:
     )
     try:
         invalidate_all_guest_sessions(actor_user_id=actor_user_id, reason="key_rotate")
-    except RequiresPostgresBackend:
-        return
     except Exception as exc:
         raise GuestSessionsNotEnded(
             "artifact_guest_sessions_not_ended", "the key was replaced but guest sessions could not be ended"
