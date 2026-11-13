@@ -11,6 +11,8 @@ import {
   uploadCommentImage,
 } from './commentImages'
 
+const UPLOADS_AT_ONCE = 2
+
 export function useCommentImages({
   artifactId,
   csrfToken,
@@ -26,6 +28,33 @@ export function useCommentImages({
   const [uploading, setUploading] = useState(0)
   const counter = useRef(0)
   const dropZone = useRef<HTMLDivElement>(null)
+
+  const queue = useRef<{ file: File; alt: string; placeholder: string }[]>([])
+  const running = useRef(0)
+
+  const pump = () => {
+    while (running.current < UPLOADS_AT_ONCE && queue.current.length > 0) {
+      const next = queue.current.shift()
+      if (!next) return
+      const { file, alt, placeholder } = next
+      running.current += 1
+      uploadCommentImage(artifactId, file, csrfToken)
+        .then(({ marker }) =>
+          setBody((previous) => previous.replace(placeholder, `![${alt}](${marker})`)),
+        )
+        .catch((error: unknown) => {
+          setBody((previous) => previous.replace(placeholder, ''))
+          setProblem(
+            error instanceof Error ? error.message : 'The image could not be added. Try again.',
+          )
+        })
+        .finally(() => {
+          running.current -= 1
+          setUploading((count) => count - 1)
+          pump()
+        })
+    }
+  }
 
   const add = (files: File[]) => {
     const images = files.filter(isCommentImage)
@@ -45,19 +74,8 @@ export function useCommentImages({
     )
     if (images.length === files.length) setProblem(null)
     setUploading((count) => count + batch.length)
-    for (const { file, alt, placeholder } of batch) {
-      uploadCommentImage(artifactId, file, csrfToken)
-        .then(({ marker }) =>
-          setBody((previous) => previous.replace(placeholder, `![${alt}](${marker})`)),
-        )
-        .catch((error: unknown) => {
-          setBody((previous) => previous.replace(placeholder, ''))
-          setProblem(
-            error instanceof Error ? error.message : 'The image could not be added. Try again.',
-          )
-        })
-        .finally(() => setUploading((count) => count - 1))
-    }
+    queue.current.push(...batch)
+    pump()
   }
 
   const drop = useReplyFileDrop(add, dropZone)

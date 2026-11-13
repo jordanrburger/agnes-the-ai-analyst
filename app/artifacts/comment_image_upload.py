@@ -78,32 +78,33 @@ async def receive(request: Request, *, svc: Any, actor: dict, artifact: dict) ->
     declared = _declared_length(request)
     if declared is not None and declared > limit:
         raise comment_images.too_large(limit)
-    await run_in_threadpool(svc.charge_comment_image, actor=actor, artifact_id=artifact_id)
     try:
-        with person_slot(user_id), asset_service.upload_slot():
-            spool = asset_service.AssetSpool(limit)
-            try:
-                async for chunk in request.stream():
-                    try:
-                        spool.write(chunk)
-                    except TooLarge as exc:
-                        raise comment_images.too_large(limit) from exc
-                spool.close()
-                if spool.size == 0:
-                    raise InvalidContent("the image is empty")
-                comment_images.require_image(asset_service.classify(spool.head)[1])
-                row, created = await run_in_threadpool(
-                    asset_service.upload,
-                    artifact_id=artifact_id,
-                    actor_id=user_id,
-                    spool=spool,
-                    filename=None,
-                    authorize=_guard(svc, actor, artifact_id),
-                    store=svc.store,
-                    holder=comment_images.lease_holder(user_id),
-                )
-            finally:
-                spool.discard()
+        with person_slot(user_id):
+            await run_in_threadpool(svc.charge_comment_image, actor=actor, artifact_id=artifact_id)
+            with asset_service.upload_slot():
+                spool = asset_service.AssetSpool(limit)
+                try:
+                    async for chunk in request.stream():
+                        try:
+                            spool.write(chunk)
+                        except TooLarge as exc:
+                            raise comment_images.too_large(limit) from exc
+                    spool.close()
+                    if spool.size == 0:
+                        raise InvalidContent("the image is empty")
+                    comment_images.require_image(asset_service.classify(spool.head)[1])
+                    row, created = await run_in_threadpool(
+                        asset_service.upload,
+                        artifact_id=artifact_id,
+                        actor_id=user_id,
+                        spool=spool,
+                        filename=None,
+                        authorize=_guard(svc, actor, artifact_id),
+                        store=svc.store,
+                        holder=comment_images.lease_holder(user_id),
+                    )
+                finally:
+                    spool.discard()
     except ClientDisconnect as exc:
         raise ArtifactError("upload_interrupted", 400, "the upload was cut off before it finished") from exc
     return row, created, user_id

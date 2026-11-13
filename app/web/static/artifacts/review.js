@@ -208,6 +208,9 @@
 
   var uploadCount = 0;
   var uploadsRunning = 0;
+  var uploadsActive = 0;
+  var uploadQueue = [];
+  var UPLOADS_AT_ONCE = 2;
   var UPLOAD_WAIT = "Wait for the image to finish uploading.";
 
   function addImages(getBox, errBox, files) {
@@ -225,18 +228,34 @@
     });
     insertAtCursor(getBox(), batch.map(function (item) { return item.placeholder; }).join("\n"));
     batch.forEach(function (item) {
-      var file = item.file;
-      var alt = item.alt;
-      var placeholder = item.placeholder;
-      uploadsRunning += 1;
-      uploadImage(file).then(function (data) {
-        uploadsRunning -= 1;
-        swapText(getBox(), placeholder, "![" + alt + "](" + data.marker + ")");
-      }, function (err) {
-        uploadsRunning -= 1;
-        swapText(getBox(), placeholder, "");
-        setError(errBox, err.message);
-      });
+      item.getBox = getBox;
+      item.errBox = errBox;
+      uploadQueue.push(item);
+    });
+    uploadsRunning += batch.length;
+    pumpUploads();
+  }
+
+  function pumpUploads() {
+    while (uploadsActive < UPLOADS_AT_ONCE && uploadQueue.length) {
+      startUpload(uploadQueue.shift());
+    }
+  }
+
+  function startUpload(item) {
+    uploadsActive += 1;
+    function finished() {
+      uploadsActive -= 1;
+      uploadsRunning -= 1;
+      pumpUploads();
+    }
+    uploadImage(item.file).then(function (data) {
+      swapText(item.getBox(), item.placeholder, "![" + item.alt + "](" + data.marker + ")");
+      finished();
+    }, function (err) {
+      swapText(item.getBox(), item.placeholder, "");
+      setError(item.errBox, err.message);
+      finished();
     });
   }
 
