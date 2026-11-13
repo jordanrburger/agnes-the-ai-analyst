@@ -135,12 +135,26 @@
     answer(request);
   }
 
+  function keyTarget() {
+    var focused = document.activeElement;
+    return focused && focused !== document.body && document.documentElement.contains(focused) ? focused : document;
+  }
+
   function press(name) {
     if (!presenting()) { return; }
+    var target = keyTarget();
     attempt(function () {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
     });
     reportSoon();
+  }
+
+  function stop() {
+    if (presenting()) { press("Escape"); }
+    window.setTimeout(function () {
+      reported = JSON.stringify(state(""));
+      post(state(""));
+    }, 0);
   }
 
   new MutationObserver(report).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
@@ -154,7 +168,8 @@
     if (message.type === "pub-data-refresh") { refresh(); }
     else if (message.type === "pub-data-sync") { sync(); }
     else if (message.type === "pub-present") { present(message); }
-    else if (message.type === "pub-present-stop") { press("Escape"); }
+    else if (message.type === "pub-present-stop") { stop(); }
+    else if (message.type === "pub-nav-ready") { navigationReady = true; }
     else if (message.type === "pub-present-key" && KEYS.indexOf(message.key) !== -1) { press(message.key); }
   });
 
@@ -167,12 +182,21 @@
     return null;
   }
 
-  function destination(link) {
+  function readerUrl(link) {
     if (link.hasAttribute("download")) { return null; }
     var raw = String(link.getAttribute("href") || "");
     if (!raw || raw.charAt(0) === "#") { return null; }
     var url = attempt(function () { return new URL(raw, document.baseURI); });
-    if (!url || url.origin !== READER || url.username || url.password || url.search) { return null; }
+    return url && url.origin === READER ? url : null;
+  }
+
+  function authorTarget(link) {
+    var target = String(link.getAttribute("target") || "");
+    return target !== "" && target !== "_self" ? target : "";
+  }
+
+  function destination(link, url) {
+    if (authorTarget(link) || url.username || url.password || url.search) { return null; }
     var match = PATH.exec(url.pathname);
     if (!match) { return null; }
     var anchor = url.hash ? url.hash.slice(1) : "";
@@ -188,17 +212,32 @@
     return request;
   }
 
+  function outOfFrame(link) {
+    if (authorTarget(link) === "_blank") { return; }
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+  }
+
+  var navigationReady = false;
   var navigatedAt = 0;
+  var navigatedTo = "";
   window.addEventListener("click", function (event) {
-    if (!event.isTrusted || event.defaultPrevented || event.button !== 0) { return; }
+    if (!navigationReady || !event.isTrusted || event.defaultPrevented || event.button !== 0) { return; }
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return; }
     var link = linkOf(event.target);
-    var request = link ? destination(link) : null;
-    if (!request) { return; }
+    var url = link ? readerUrl(link) : null;
+    if (!url) { return; }
+    var request = destination(link, url);
+    if (!request) {
+      outOfFrame(link);
+      return;
+    }
     event.preventDefault();
     var now = Date.now();
-    if (now - navigatedAt < NAVIGATE_MS) { return; }
+    var key = JSON.stringify(request);
+    if (key === navigatedTo && now - navigatedAt < NAVIGATE_MS) { return; }
     navigatedAt = now;
+    navigatedTo = key;
     post(request);
   }, true);
 

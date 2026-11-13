@@ -526,7 +526,7 @@
     /* The link first: a link inside a highlighted quote both opens its
        thread and follows — in a new tab, never inside this frame. */
     var link = linkOf(event.target);
-    if (link && opensInNewTab(link)) {
+    if (link && !event.defaultPrevented && opensInNewTab(link)) {
       link.setAttribute("target", "_blank");
       link.setAttribute("rel", "noopener noreferrer");
     }
