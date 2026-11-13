@@ -90,7 +90,8 @@ def run(
             typer.echo(f"  Missing permission: {row['missing_scope']}")
         if row.get("message"):
             typer.echo(f"  {row['message']}")
-        again = again or bool(row["remaining"])
+        stalled = bool(row.get("blocked")) and not (row["updated"] or row["unchanged"] or row["gone"])
+        again = again or (bool(row["remaining"]) and not stalled)
     if body["timed_out"]:
         typer.echo("The run stopped at its time limit.")
     if again:

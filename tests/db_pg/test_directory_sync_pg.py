@@ -238,6 +238,8 @@ def test_a_person_blocked_on_a_missing_permission_is_not_remaining_work(setup):
     assert (entra["failed"], entra["remaining"], entra["blocked"]) == (1, 0, 1)
     assert entra["missing_scope"] == "User.Read.All"
     assert "User.Read.All" in entra["message"]
+    assert "granted in the provider" in entra["message"]
+    assert "Run it again" not in entra["message"]
 
 
 def test_switch_off_reads_nothing_answers_409_and_hides_the_tools(setup, tmp_path):

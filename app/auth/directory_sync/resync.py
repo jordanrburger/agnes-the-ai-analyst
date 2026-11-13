@@ -216,13 +216,20 @@ def _person(email: str) -> dict[str, Any]:
     return {"id": row["id"], "email": row["email"]}
 
 
+def stalled(tally: dict[str, Any]) -> bool:
+    return bool(tally["blocked"]) and not (tally["updated"] or tally["unchanged"] or tally["gone"])
+
+
 def _message(tally: dict[str, Any]) -> str | None:
     parts: list[str] = []
     if tally["blocked"]:
         permission = tally["missing_scope"] or "the read permission"
         parts.append(
-            f"{tally['blocked']} could not be read until {permission} is granted; they are not counted as remaining."
+            f"{tally['blocked']} could not be read until {permission} is granted in the provider; "
+            "they are not counted as remaining."
         )
+        if tally["remaining"] and stalled(tally):
+            parts.append(f"Grant {permission} in the provider first: running it again reads nobody until then.")
     if tally["recently_read"]:
         parts.append(
             f"{tally['recently_read']} read in the last {RESYNC_WINDOW_MINUTES} minutes were skipped; "

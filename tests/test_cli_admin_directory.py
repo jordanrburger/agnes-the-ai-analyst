@@ -200,3 +200,41 @@ def test_sync_run_prints_the_next_step_and_sends_the_email(monkeypatch):
     assert result.exit_code == 0, result.output
     assert sent["email"] == "a@x.com"
     assert "Connect its group source" in result.output
+
+
+def _blocked_reply(remaining: int):
+    row = {
+        "provider": "okta",
+        "skipped": False,
+        "read": 1,
+        "updated": 0,
+        "unchanged": 0,
+        "gone": 0,
+        "failed": 1,
+        "not_eligible": 0,
+        "remaining": remaining,
+        "blocked": 1,
+        "recently_read": 0,
+        "missing_scope": "okta.users.read",
+        "message": "1 could not be read until okta.users.read is granted in the provider.",
+    }
+    return Reply(200, {"providers": [row], "timed_out": False})
+
+
+def test_sync_run_with_only_blocked_people_says_what_to_grant_and_not_to_run_again(monkeypatch):
+    for remaining in (0, 1):
+        monkeypatch.setattr(
+            "cli.commands.admin_directory_sync.api_post", lambda path, _r=remaining, **kwargs: _blocked_reply(_r)
+        )
+        result = CliRunner().invoke(admin_directory_sync_app, ["run"])
+        assert result.exit_code == 0, result.output
+        assert "okta.users.read" in result.output
+        assert "Run it again" not in result.output
+
+
+def test_sync_run_still_says_to_run_again_when_people_are_due(monkeypatch):
+    reply = _blocked_reply(3)
+    reply.json()["providers"][0].update(updated=2, failed=0, blocked=0, missing_scope=None, message=None)
+    monkeypatch.setattr("cli.commands.admin_directory_sync.api_post", lambda path, **kwargs: reply)
+    result = CliRunner().invoke(admin_directory_sync_app, ["run"])
+    assert "Run it again to continue." in result.output
