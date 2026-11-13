@@ -169,6 +169,7 @@ export interface DialogShellProps {
   size?: 'small' | 'large' | 'wide'
   handOff?: (() => void) | null
   dirty?: boolean
+  onEscape?: () => boolean
 }
 
 export function DialogShell({
@@ -183,6 +184,7 @@ export function DialogShell({
   size = 'small',
   handOff,
   dirty,
+  onEscape,
 }: DialogShellProps) {
   const guard = useDiscardGuard({ open, dirty })
   const content = useRef<HTMLDivElement | null>(null)
@@ -202,6 +204,9 @@ export function DialogShell({
           }
           ref={content}
           onInputCapture={guard.touch}
+          onEscapeKeyDown={(event) => {
+            if (onEscape?.()) event.preventDefault()
+          }}
           onSubmitCapture={guard.settle}
           onOpenAutoFocus={(event) => {
             event.preventDefault()
