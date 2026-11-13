@@ -237,6 +237,28 @@ describe('initialScroll', () => {
     expect(left + view.width).toBeGreaterThanOrEqual(3000 + CARD_W)
   })
 
+  it('centres the path column with the stubs beside it when they fit a 639px frame', () => {
+    const narrow = { width: 639, height: 500 }
+    const plan = { target: box(300, 200), pathMin: 300, pathMax: 300 + CARD_W, centre: false }
+    const { left } = initialScroll({ ...plan, reachMax: 300 + 2 * CARD_W + GAP_X }, narrow)
+    expect(left).toBeLessThanOrEqual(300)
+    expect(left + narrow.width).toBeGreaterThanOrEqual(300 + 2 * CARD_W + GAP_X)
+  })
+
+  it('keeps the path column whole with a margin when the stubs do not fit', () => {
+    const narrow = { width: 639, height: 500 }
+    const plan = {
+      target: box(300, 200),
+      pathMin: 300,
+      pathMax: 300 + CARD_W,
+      reachMax: 300 + 4 * CARD_W,
+      centre: false,
+    }
+    const { left } = initialScroll(plan, narrow)
+    expect(left).toBe(300 - MARGIN)
+    expect(left + narrow.width).toBeGreaterThanOrEqual(300 + CARD_W + MARGIN)
+  })
+
   it('shows the viewer with their parent when the root is too far to fit', () => {
     const plan = {
       target: box(300, 300),

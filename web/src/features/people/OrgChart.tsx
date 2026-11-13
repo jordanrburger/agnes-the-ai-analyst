@@ -28,6 +28,7 @@ import {
   layoutOrgChart,
   moreId,
   pathExtent,
+  stubReach,
   stubCount,
   stubId,
   type ChartBox,
@@ -400,6 +401,7 @@ export function OrgChart(props: OrgChartProps) {
   const parentX = above?.x
   const parentY = above?.y
   const [pathMin, pathMax] = pathExtent(layout, props.path)
+  const reachMax = stubReach(layout, props.path)
   const targetX = target?.x
   const targetY = target?.y
   useEffect(() => {
@@ -423,12 +425,13 @@ export function OrgChart(props: OrgChartProps) {
               : undefined,
           pathMin,
           pathMax,
+          reachMax,
           centre,
         },
         { width: box.clientWidth, height: box.clientHeight },
       ),
     )
-  }, [resetKey, targetX, targetY, parentX, parentY, pathMin, pathMax, centre])
+  }, [resetKey, targetX, targetY, parentX, parentY, pathMin, pathMax, reachMax, centre])
   const topBox = layout.byId.get(TOP_MORE_ID)
   const label = `Show ${formatNumber(more)} more at the top`
   return (

@@ -300,6 +300,7 @@ export interface ScrollPlan {
   parent?: ScrollTarget
   pathMin: number
   pathMax: number
+  reachMax?: number
   centre: boolean
 }
 
@@ -316,13 +317,17 @@ export function initialScroll(
   const { target } = plan
   const middle = target.x + target.w / 2
   if (plan.centre) return { left: Math.max(0, middle - view.width / 2), top: 0 }
-  const span = plan.pathMax - plan.pathMin
+  const reach = Math.max(plan.pathMax, plan.reachMax ?? plan.pathMax)
+  const span = reach - plan.pathMin
+  const column = plan.pathMax - plan.pathMin
   const nearMin = plan.parent ? Math.min(plan.parent.x, target.x) : target.x
   const nearMax = plan.parent
     ? Math.max(plan.parent.x + plan.parent.w, target.x + target.w)
     : target.x + target.w
   let left = middle - view.width / 2
-  if (span > 0 && span <= view.width) left = (plan.pathMin + plan.pathMax) / 2 - view.width / 2
+  if (span > 0 && span <= view.width) left = (plan.pathMin + reach) / 2 - view.width / 2
+  else if (plan.reachMax !== undefined && column > 0 && column <= view.width - 2 * MARGIN)
+    left = plan.pathMin - MARGIN
   else if (nearMax - nearMin <= view.width) left = (nearMin + nearMax) / 2 - view.width / 2
   if (target.x < left) left = target.x - MARGIN
   if (target.x + target.w > left + view.width) left = target.x + target.w + MARGIN - view.width
@@ -331,4 +336,12 @@ export function initialScroll(
     left: Math.max(0, left),
     top: bottom > view.height ? bottom - view.height : 0,
   }
+}
+
+export function stubReach(layout: OrgChartLayout, ids: ReadonlySet<string>): number | undefined {
+  const rights = [...ids].flatMap((id) => {
+    const box = layout.byId.get(stubId(id))
+    return box ? [box.x + box.w] : []
+  })
+  return rights.length > 0 ? Math.max(...rights) : undefined
 }
