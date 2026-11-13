@@ -2847,11 +2847,14 @@ def reader_space_map(request: Request, ctx: ReaderContext = _READ) -> Response:
 
 @router.get("/static/spa/{asset:path}", dependencies=[Depends(_require_host_scope)])
 def reader_map_asset(asset: str) -> Response:
-    from app.artifacts.space_map_reader import STATIC, bundle
-    from src.artifacts.space_map import require_map_enabled
+    from app.artifacts.space_map_reader import PAGE_MAP_ENTRY, STATIC, bundle
+    from src.artifacts.space_map import map_enabled
 
-    require_map_enabled()
-    _, allowed = bundle()
+    allowed: set[str] = set()
+    if map_enabled():
+        allowed |= bundle()[1]
+    if space_reader_enabled():
+        allowed |= bundle(PAGE_MAP_ENTRY)[1]
     if asset not in allowed:
         raise NotFound("Map asset not found")
     target = STATIC / "spa" / asset
@@ -2885,6 +2888,7 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
     if len(queries) > 1 or len(q) > 200:
         raise InvalidContent("Use one filter of at most 200 characters")
     filter_enabled = len(rows) > 6 or bool(q)
+    page_map = "" if q else _page_map(ctx, rows, parent)
     if q:
         import unicodedata
 
@@ -2929,11 +2933,48 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
             following=following,
             filter_url=filter_url if filter_enabled else None,
             q=q,
+            before=page_map,
         )
     )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
     return response
+
+
+def _page_map(ctx: ReaderContext, rows: list, parent: dict | None) -> str:
+    from app.artifacts.space_map_reader import page_map_html
+    from src.artifacts.revision_links import page_graph
+
+    live = [row for row in rows if row.get("trashed_at") is None and row.get("head_version") is not None]
+    graph = page_graph(ctx.artifact_id, live)
+    if graph is None:
+        return ""
+    unreachable = set(graph["unreachable"]) if graph["complete"] else set()
+    nodes = [
+        {
+            "id": graph["home"],
+            "title": str(ctx.artifact["title"]),
+            "url": _context_path("/p/" + quote(ctx.share_id, safe=""), parent),
+            "home": True,
+            "unreachable": False,
+        }
+    ] + [
+        {
+            "id": str(row["id"]),
+            "title": str(row["title"]),
+            "url": _context_path(_page_path(ctx, str(row["id"])), parent),
+            "home": False,
+            "unreachable": str(row["id"]) in unreachable,
+        }
+        for row in live
+    ]
+    return page_map_html(
+        {
+            "nodes": nodes,
+            "edges": [{"source": source, "target": target} for source, target in graph["edges"]],
+            "complete": graph["complete"],
+        }
+    )
 
 
 @router.get("/p/{share_id}/pages/{page_id}", dependencies=[Depends(_require_host_scope)])
