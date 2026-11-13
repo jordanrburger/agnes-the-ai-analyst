@@ -1317,15 +1317,16 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), each person's private Recently opened history (behind artifact_recently_opened: recorded from the artifact page and the reader host only for an interactive browser sign-in, readable only by that person and their own personal artifact agent, bounded by a server retention a person can shorten), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), each person's private Recently opened history (behind artifact_recently_opened: recorded from the artifact page and the reader host only for an interactive browser sign-in, readable only by that person and their own personal artifact agent, bounded by a server retention a person can shorten), the Reader, Commenter and Editor role model, and Sheets behind artifact_sheets (creation empty or from xlsx, and the one shared Sheet draft per Sheet with revision-checked, retry-safe writes, change polling for the browser editor, import, reset, rebase and retry-safe publication through the artifact service). Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
-  - → `apiArtifactsService` Artifacts service — Publishes, versions, comments, decisions, watches and settings [in-process]
+  - → `apiArtifactsService` Artifacts service — Publishes, versions, comments, decisions, watches and settings; creates a Sheet and publishes its draft with the rendered page and workbook [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
   - → `apiSearchModelClient` Search model client — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
+  - → `apiSheetEngine` Sheet engine — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh [in-process]
@@ -1375,7 +1376,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
@@ -1408,7 +1409,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Publishes a Library .html or .md file as an artifact [in-process]
-  - ← `apiArtifacts` Artifacts API — Publishes, versions, comments, decisions, watches and settings [in-process]
+  - ← `apiArtifacts` Artifacts API — Publishes, versions, comments, decisions, watches and settings; creates a Sheet and publishes its draft with the rendered page and workbook [in-process]
   - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Builds and publishes page versions through the shared author and blob protocol [in-process]
   - ← `apiWorkflows` Workflows API — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
@@ -1494,6 +1495,17 @@ The embedding and re-ranking calls of artifact search. Each call runs in a separ
 - Used by:
   - ← `apiArtifacts` Artifacts API — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Embeds heading sections of home documents and Pages for semantic search [in-process]
+
+##### Sheet engine — `apiSheetEngine`
+
+*Component · Python, IronCalc*
+
+The spreadsheet engine of Sheets (IronCalc, the same version as the browser editor): creates a workbook, imports xlsx after checking the archive in the parent, applies cell inputs and the editor's opaque change bytes, reads cell ranges and renders a published version's read-only HTML and xlsx. It is never imported in the API process: every operation runs a fresh python -m src.\_sheet_engine_worker child in its own process group with a scrubbed environment, a private temp directory and memory, CPU, file-size and file-count limits (fail closed on Linux), killed at its deadline; at most sheet_calc_concurrency children run at once with a short queue, beyond that the caller gets sheet_engine_busy. Limits are read from artifacts.limits on every call.
+
+- Uses:
+  - → `sheetEngineWorker` Sheet engine worker — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
+- Used by:
+  - ← `apiArtifacts` Artifacts API — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
 
 ##### Content systems — `apiContentSystems`
 
@@ -3385,6 +3397,15 @@ Short-lived Python child process, one per artifact live-data run over MCP fetche
 
 - Used by:
   - ← `apiArtifactsLiveData` Artifacts live data — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
+
+### Sheet engine worker — `sheetEngineWorker`
+
+*Container · Python, IronCalc*
+
+Short-lived Python child process, one per Sheet operation (create, import, apply, read, render): started by the api with a minimal environment in its own session and a private working directory, held to the Sheet limits (address space sheet_calc_memory_mb, CPU sheet_calc_seconds, file size and open files), runs the IronCalc engine on the workbook and inputs it is handed as files, writes its result there and exits; its process group is killed at the deadline.
+
+- Used by:
+  - ← `apiSheetEngine` Sheet engine — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
 
 ### kai-agent engine — `kaiAgent`
 

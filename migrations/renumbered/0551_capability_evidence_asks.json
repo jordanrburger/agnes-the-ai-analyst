@@ -2,7 +2,9 @@
   "apply": [
     "0546_support_pull_state",
     "0547_mcp_source_everyone_scope",
-    "0548_artifact_comment_asset_refs"
+    "0548_artifact_comment_asset_refs",
+    "0549_artifact_content_kind",
+    "0550_sheet_drafts"
   ],
-  "stamp": "0554_capability_evidence_asks"
+  "stamp": "0556_capability_evidence_asks"
 }

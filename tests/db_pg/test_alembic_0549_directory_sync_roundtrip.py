@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0550_agent_units_capabilities"
-_THIS = "0551_directory_sync"
+_PREV = "0552_agent_units_capabilities"
+_THIS = "0553_directory_sync"
 
 _SOURCE = (
     "INSERT INTO org_sources (source, generated_at, imported_at, imported_by, row_count, matched_count, "

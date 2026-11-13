@@ -4684,6 +4684,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_sheets",
+        purpose="rollout",
+        issue=7233,
+        introduced="2026-11-11",
+        config_keys=("features", "artifact_sheets"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Sheets: an artifact that is a spreadsheet with formulas. A person creates a Sheet (empty, or from an "
+            "uploaded xlsx file), and everyone who may edit the artifact, agents with an edit grant included, works "
+            "on one shared Sheet draft in the browser or through the CLI and MCP tools; publishing turns the draft "
+            "into a version readers see as a read-only page with an xlsx download. Off: creating a Sheet and every "
+            "draft write (apply, import, publish, reset, rebase) answer 404 artifact_sheets_disabled and no draft is "
+            "started; an existing draft stays readable and downloadable by its editors, and published Sheets and "
+            "their downloads are unaffected."
+        ),
+    ),
+    Switch(
         name="better_search",
         purpose="rollout",
         issue=2982,

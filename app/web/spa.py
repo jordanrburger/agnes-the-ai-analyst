@@ -221,6 +221,12 @@ def _artifact_web_editor_available() -> bool:
     return _artifacts_available() and bool(switch_value("artifact_web_editor"))
 
 
+def _artifact_sheets_available() -> bool:
+    from app.switches import switch_value
+
+    return _artifacts_available() and bool(switch_value("artifact_sheets"))
+
+
 def _chat_channels_available() -> bool:
     from src.chat_channels.config import channels_enabled
     from src.repositories import use_pg
@@ -329,6 +335,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "computers": computers_nav_enabled,
     "artifacts": _artifacts_available,
     "artifact_web_editor": _artifact_web_editor_available,
+    "artifact_sheets": _artifact_sheets_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
@@ -372,6 +379,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",
+        "artifact_sheets",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -2421,6 +2429,16 @@ def _editor_assistant_settings() -> dict[str, bool]:
     return {"enabled": True, "configured": llm_configured(), "max_document_chars": MAX_DOCUMENT_CHARS}
 
 
+def _sheet_engine_version() -> str:
+    from app.switches import switch_value
+
+    if not bool(switch_value("artifact_sheets")):
+        return ""
+    from src.artifacts.sheets.engine import ENGINE_VERSION
+
+    return ENGINE_VERSION
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
     from app.switches import switch_value
@@ -2432,6 +2450,8 @@ def _artifact_settings() -> dict[str, Any]:
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
+        "sheets": bool(switch_value("artifact_sheets")),
+        "sheet_engine_version": _sheet_engine_version(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",

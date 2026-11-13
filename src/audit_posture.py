@@ -1305,6 +1305,12 @@ POSTURE: dict[str, str] = {
     # fallback middleware writes the row; the codes themselves never reach
     # `params`. Redemption rides the embed route's own posture below.
     "POST /api/artifacts/{artifact_id}/embed-codes": "artifact.embed_code.create",
+    "POST /api/artifacts/sheets": "artifact.sheet.create",
+    "POST /api/artifacts/{artifact_id}/sheet/apply": "artifact.sheet.write",
+    "POST /api/artifacts/{artifact_id}/sheet/import": "artifact.sheet.import",
+    "POST /api/artifacts/{artifact_id}/sheet/publish": "artifact.sheet.publish",
+    "POST /api/artifacts/{artifact_id}/sheet/reset": "artifact.sheet.reset",
+    "POST /api/artifacts/{artifact_id}/sheet/rebase": "artifact.sheet.rebase",
     "POST /api/artifacts/working-copies": "artifact.working_copy.create",
     "PUT /api/artifacts/working-copies/{working_copy_id}": "exempt:noise",
     "DELETE /api/artifacts/working-copies/{working_copy_id}": "artifact.working_copy.delete",
@@ -2771,6 +2777,10 @@ READ_POSTURE: dict[str, str] = {
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
+    "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
+    "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
+    "GET /api/artifacts/{artifact_id}/sheet/changes": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/cover": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
@@ -2808,6 +2818,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/sheet.xlsx": "artifact.read",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
     # The read-only preview the main origin's compare modal frames: the same
     # act of reading one version as the route above, so the same posture.
@@ -3786,6 +3797,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_page_outline": "artifact.read",
     "artifact_page_section_read": "artifact.read",
     "artifact_page_section_replace": "artifact.page.version.create",
+    "artifact_sheet_create": "artifact.sheet.create",
+    "artifact_sheet_read": "artifact.sheet.read",
+    "artifact_sheet_write": "artifact.sheet.write",
+    "artifact_sheet_publish": "artifact.sheet.publish",
     "artifact_page_convert_media": "artifact.page.version.create",
     "artifact_link_add": "artifact.related.add",
     "artifact_link_remove": "artifact.related.remove",

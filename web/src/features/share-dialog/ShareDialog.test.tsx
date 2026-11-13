@@ -150,6 +150,7 @@ function mountArtifact(
         artifact={{
           id: 'a3',
           title: 'Report',
+          content_kind: 'document',
           visibility,
           instance_audience: 'shared',
         }}
@@ -242,6 +243,7 @@ describe('artifact sharing panels', () => {
           artifact={{
             id: 'a3',
             title: 'Report',
+            content_kind: 'document',
             visibility: 'instance',
             instance_audience: 'shared',
           }}

@@ -439,6 +439,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         _guard(where, normalize_summary, revision.summary)
         _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
         _guard(where, validate_properties, revision.properties)
+        if revision.source_type == "sheet":
+            raise ArchiveInvalid("a Sheet cannot be imported from an archive", reason="unsupported", member=where)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
     per_page: dict[str, int] = {}
@@ -454,6 +456,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         _guard(where, normalize_summary, revision.summary)
         _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
         _guard(where, validate_properties, revision.properties)
+        if revision.source_type == "sheet":
+            raise ArchiveInvalid("a Sheet cannot be imported from an archive", reason="unsupported", member=where)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
         if revision.source_type == "html":

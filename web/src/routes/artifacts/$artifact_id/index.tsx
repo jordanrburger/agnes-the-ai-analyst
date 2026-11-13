@@ -58,6 +58,7 @@ function ArtifactRoute() {
     bootstrap.instance.brand_short || 'Agnes',
     bootstrap.instance.name,
     bootstrap.flags?.guards.agent_profiles !== false,
+    bootstrap.artifacts?.sheets === true,
     !viewerOn,
   )
   if (viewerOn) {

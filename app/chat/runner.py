@@ -368,6 +368,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_page_reserve_ids",
         "artifact_page_section_read",
         "artifact_page_versions",
+        "artifact_sheet_read",
         "artifact_query",
         "artifact_read",
         "artifact_reads",

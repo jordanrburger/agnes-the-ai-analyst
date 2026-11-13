@@ -173,6 +173,12 @@ user sees there, and when to send them.
   version and its original quote shown as present, repeated or gone in the
   version being viewed. It exists only while the `artifact_knowledge_spaces`
   and `artifact_space_reader` switches are on.
+- `/artifacts/sheet/{id}` — the Sheet editor: a Sheet's one shared draft as a
+  spreadsheet with formulas, edited by everyone with edit access, then
+  *Publish* to make it the version readers see as a read-only table they can
+  download as xlsx. Reached from *Edit sheet* on the Sheet's page; a new Sheet
+  comes from *New → New sheet* on `/artifacts` (empty, or from an .xlsx file).
+  Only while the `artifact_sheets` switch is on.
 - `/artifacts/access-requests/{request_id}` — answering one access request:
   who asks, their message, a Reader / Commenter / Editor choice and *Share* or
   *Decline*. Opened from the owner's request email (*Share as …*, *Decline*),
