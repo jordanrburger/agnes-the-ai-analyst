@@ -1,5 +1,5 @@
 import { Presentation, X } from '@keboola/design/icons'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { ApiError } from '../api/errors'
 import { IconButton } from './IconButton'
 import type { QueryLike } from './IndexPage'
@@ -54,6 +54,8 @@ export interface ViewerPageProps<T> {
   lastPanel?: string | null
   presenting?: boolean
   onPresentingChange?: (presenting: boolean) => void
+  presentNotes?: (entity: T) => ReactNode
+  onPresentKey?: (key: string) => void
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
@@ -64,39 +66,67 @@ function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
 }
 
-function Present({ onExit, children }: { onExit: () => void; children: ReactNode }) {
-  const root = useRef<HTMLDivElement | null>(null)
+function usePresenting(
+  stage: RefObject<HTMLDivElement | null>,
+  presenting: boolean,
+  onExit: () => void,
+  onKey?: (key: string) => void,
+) {
   const exit = useRef(onExit)
   exit.current = onExit
+  const key = useRef(onKey)
+  key.current = onKey
   useEffect(() => {
-    const node = root.current
-    node?.focus()
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') exit.current()
+    if (!presenting) return
+    const node = stage.current
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const frame = node?.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')
+    if (frame) frame.focus()
+    else node?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        exit.current()
+        return
+      }
+      if (key.current && PRESENT_KEYS.includes(event.key)) {
+        event.preventDefault()
+        key.current(event.key)
+      }
     }
     let entered = false
     const onFullscreen = () => {
       if (document.fullscreenElement) entered = true
       else if (entered) exit.current()
     }
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKeyDown)
     document.addEventListener('fullscreenchange', onFullscreen)
     void node?.requestFullscreen?.().catch(() => undefined)
     return () => {
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('fullscreenchange', onFullscreen)
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
+      if (trigger?.isConnected) trigger.focus()
     }
-  }, [])
+  }, [presenting, stage])
+}
+
+const PRESENT_KEYS: readonly string[] = [
+  'ArrowRight',
+  'ArrowLeft',
+  ' ',
+  'PageDown',
+  'PageUp',
+  'Home',
+  'End',
+]
+
+function PresentHint({ onExit }: { onExit: () => void }) {
   return (
-    <div ref={root} className="viewer-page__present" tabIndex={-1} role="dialog" aria-modal>
-      {children}
-      <div className="viewer-page__present-hint">
-        <span>Esc to leave</span>
-        <IconButton label="Leave presentation" variant="invisible" size="icon" onClick={onExit}>
-          <X aria-hidden size={16} />
-        </IconButton>
-      </div>
+    <div className="viewer-page__present-hint">
+      <span>Esc to leave</span>
+      <IconButton label="Leave presentation" variant="invisible" size="icon" onClick={onExit}>
+        <X aria-hidden size={16} />
+      </IconButton>
     </div>
   )
 }
@@ -115,6 +145,8 @@ export function ViewerPage<T>({
   lastPanel = null,
   presenting = false,
   onPresentingChange,
+  presentNotes,
+  onPresentKey,
   loading,
   failed,
   notFound,
@@ -123,6 +155,10 @@ export function ViewerPage<T>({
   const pageRef = useRef<HTMLDivElement | null>(null)
   const focusPanel = useRef(false)
   const focusToggle = useRef(false)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const present = presenting && !!onPresentingChange
+  const leave = () => onPresentingChange?.(false)
+  usePresenting(stageRef, present, leave, onPresentKey)
   useEffect(() => {
     const page = pageRef.current
     if (!page) return
@@ -150,6 +186,7 @@ export function ViewerPage<T>({
   const active = tabs.find((t) => t.value === panel) ?? null
   const shown = canvas(entity)
   const notices = banners?.(entity)
+  const presented = present ? presentNotes?.(entity) : null
   const reopen = tabs.find((t) => t.value === lastPanel) ?? tabs[0] ?? null
   const lead = onLeadingChange ? (leading?.(entity) ?? null) : null
   return (
@@ -227,9 +264,20 @@ export function ViewerPage<T>({
             {lead.body}
           </ViewerLeadPanel>
         )}
-        <div className="viewer-page__stage">
-          {notices && <div className="viewer-page__banners">{notices}</div>}
+        <div
+          ref={stageRef}
+          className="viewer-page__stage"
+          data-presenting={present || undefined}
+          tabIndex={present ? -1 : undefined}
+          role={present ? 'dialog' : undefined}
+          aria-modal={present || undefined}
+          aria-label={present ? head.title : undefined}
+        >
+          {present
+            ? presented && <div className="viewer-page__banners">{presented}</div>
+            : notices && <div className="viewer-page__banners">{notices}</div>}
           <div className="viewer-page__canvas">{shown}</div>
+          {present && <PresentHint onExit={leave} />}
         </div>
         {active && (
           <aside
@@ -279,9 +327,6 @@ export function ViewerPage<T>({
           </aside>
         )}
       </div>
-      {presenting && onPresentingChange && (
-        <Present onExit={() => onPresentingChange(false)}>{shown}</Present>
-      )}
       {children}
     </div>
   )
