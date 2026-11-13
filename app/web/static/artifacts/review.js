@@ -135,7 +135,58 @@
   var IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
   function insideRanges(ranges, at) {
-    return ranges.some(function (range) { return range[0] <= at && at < range[1]; });
+    var low = 0;
+    var high = ranges.length - 1;
+    while (low <= high) {
+      var middle = (low + high) >> 1;
+      if (at < ranges[middle][0]) { high = middle - 1; }
+      else if (at >= ranges[middle][1]) { low = middle + 1; }
+      else { return true; }
+    }
+    return false;
+  }
+
+  function pairTicks(text, runs, spans) {
+    var following = [];
+    var latest = {};
+    for (var back = runs.length - 1; back >= 0; back -= 1) {
+      var size = runs[back][1] - runs[back][0];
+      following[back] = Object.prototype.hasOwnProperty.call(latest, size) ? latest[size] : -1;
+      latest[size] = back;
+    }
+    var byLength = null;
+    var index = 0;
+    while (index < runs.length) {
+      var start = runs[index][0];
+      var end = runs[index][1];
+      var width = end - start;
+      var closing = following[index];
+      if (start > 0 && text.charAt(start - 1) === "\\") {
+        var slashes = 1;
+        while (start - slashes > 0 && text.charAt(start - slashes - 1) === "\\") { slashes += 1; }
+        if (slashes % 2) {
+          width -= 1;
+          if (byLength === null) {
+            byLength = {};
+            runs.forEach(function (other, position) {
+              var key = other[1] - other[0];
+              (byLength[key] = byLength[key] || []).push(position);
+            });
+          }
+          var candidates = byLength[width] || [];
+          var low = 0;
+          var high = candidates.length;
+          while (low < high) {
+            var middle = (low + high) >> 1;
+            if (candidates[middle] <= index) { low = middle + 1; } else { high = middle; }
+          }
+          closing = low < candidates.length ? candidates[low] : -1;
+        }
+      }
+      if (width === 0 || closing === -1) { index += 1; continue; }
+      spans.push([end - width, runs[closing][1]]);
+      index = closing + 1;
+    }
   }
 
   function codeRanges(text) {
@@ -156,40 +207,28 @@
       offset += line.length;
     });
     if (fence !== null) { fences.push([opened, text.length]); }
-    var barriers = [];
-    var blanks = /\n[ \t]*(?=\n)/g;
-    var blank;
-    while ((blank = blanks.exec(text)) !== null) { barriers.push(blank.index); }
-    fences.forEach(function (range) { barriers.push(range[0], range[1]); });
-    function paragraphOf(at) {
-      return barriers.filter(function (edge) { return edge <= at; }).length;
-    }
-    var runs = [];
-    var ticks = /`+/g;
-    var tick;
-    while ((tick = ticks.exec(text)) !== null) {
-      if (insideRanges(fences, tick.index)) { continue; }
-      var slashes = 0;
-      while (tick.index - slashes > 0 && text.charAt(tick.index - slashes - 1) === "\\") { slashes += 1; }
-      var tickEnd = tick.index + tick[0].length;
-      runs.push({ start: tick.index, end: tickEnd, opens: tick[0].length - (slashes % 2), paragraph: paragraphOf(tick.index) });
-    }
     var spans = [];
-    var index = 0;
-    while (index < runs.length) {
-      var run = runs[index];
-      var closing = -1;
-      for (var later = index + 1; later < runs.length && run.opens > 0; later += 1) {
-        if (runs[later].paragraph === run.paragraph && runs[later].end - runs[later].start === run.opens) {
-          closing = later;
-          break;
+    var ticks = /`+/g;
+    var blanks = /\n[ \t]*(?=\n)/g;
+    var cursor = 0;
+    fences.concat([[text.length, text.length]]).forEach(function (region) {
+      var segment = [];
+      var segmentEnd = -1;
+      ticks.lastIndex = cursor;
+      for (var tick = ticks.exec(text); tick && tick.index < region[0]; tick = ticks.exec(text)) {
+        if (tick.index >= segmentEnd) {
+          pairTicks(text, segment, spans);
+          segment = [];
+          blanks.lastIndex = tick.index;
+          var blank = blanks.exec(text);
+          segmentEnd = blank && blank.index < region[0] ? blank.index : region[0];
         }
+        segment.push([tick.index, tick.index + tick[0].length]);
       }
-      if (closing === -1) { index += 1; continue; }
-      spans.push([run.end - run.opens, runs[closing].end]);
-      index = closing + 1;
-    }
-    return fences.concat(spans);
+      pairTicks(text, segment, spans);
+      cursor = region[1];
+    });
+    return fences.concat(spans).sort(function (left, right) { return left[0] - right[0]; });
   }
 
   function resolveImages(source, threadId) {

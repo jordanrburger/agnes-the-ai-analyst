@@ -16,8 +16,18 @@ type Range = [number, number]
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 
-const inside = (ranges: Range[], at: number) =>
-  ranges.some(([start, end]) => start <= at && at < end)
+function inside(ranges: Range[], at: number): boolean {
+  let low = 0
+  let high = ranges.length - 1
+  while (low <= high) {
+    const middle = (low + high) >> 1
+    const [start, end] = ranges[middle] as Range
+    if (at < start) high = middle - 1
+    else if (at >= end) low = middle + 1
+    else return true
+  }
+  return false
+}
 
 export function codeRanges(text: string): Range[] {
   const fences: Range[] = []
@@ -44,42 +54,77 @@ export function codeRanges(text: string): Range[] {
     offset += line.length
   }
   if (fence !== null) fences.push([opened, text.length])
-  const barriers = [
-    ...[...text.matchAll(/\n[ \t]*(?=\n)/g)].map((blank) => blank.index ?? 0),
-    ...fences.flat(),
-  ]
-  const paragraphOf = (at: number) => barriers.filter((edge) => edge <= at).length
-  const runs: { start: number; end: number; opens: number; paragraph: number }[] = []
-  for (const tick of text.matchAll(/`+/g)) {
-    const start = tick.index ?? 0
-    if (inside(fences, start)) continue
-    let slashes = 0
-    while (start - slashes > 0 && text[start - slashes - 1] === '\\') slashes += 1
-    const end = start + tick[0].length
-    runs.push({ start, end, opens: end - start - (slashes % 2), paragraph: paragraphOf(start) })
-  }
   const spans: Range[] = []
+  const ticks = /`+/g
+  const blanks = /\n[ \t]*(?=\n)/g
+  let cursor = 0
+  for (const [regionStart, regionEnd] of [...fences, [text.length, text.length] as Range]) {
+    let segment: Range[] = []
+    let segmentEnd = -1
+    ticks.lastIndex = cursor
+    for (let tick = ticks.exec(text); tick && tick.index < regionStart; tick = ticks.exec(text)) {
+      if (tick.index >= segmentEnd) {
+        pairTicks(text, segment, spans)
+        segment = []
+        blanks.lastIndex = tick.index
+        const blank = blanks.exec(text)
+        segmentEnd = blank && blank.index < regionStart ? blank.index : regionStart
+      }
+      segment.push([tick.index, tick.index + tick[0].length])
+    }
+    pairTicks(text, segment, spans)
+    cursor = regionEnd
+  }
+  return [...fences, ...spans].sort((left, right) => left[0] - right[0])
+}
+
+function pairTicks(text: string, runs: Range[], spans: Range[]): void {
+  const following: number[] = Array.from({ length: runs.length }, () => -1)
+  const latest = new Map<number, number>()
+  for (let position = runs.length - 1; position >= 0; position -= 1) {
+    const [start, end] = runs[position] as Range
+    following[position] = latest.get(end - start) ?? -1
+    latest.set(end - start, position)
+  }
+  let byLength: Map<number, number[]> | null = null
   let index = 0
   while (index < runs.length) {
-    const run = runs[index]
-    if (!run) break
-    let closing = -1
-    for (let later = index + 1; later < runs.length && run.opens > 0; later += 1) {
-      const next = runs[later]
-      if (next && next.paragraph === run.paragraph && next.end - next.start === run.opens) {
-        closing = later
-        break
+    const [start, end] = runs[index] as Range
+    let width = end - start
+    let closing = following[index] ?? -1
+    if (start > 0 && text[start - 1] === '\\') {
+      let slashes = 1
+      while (start - slashes > 0 && text[start - slashes - 1] === '\\') slashes += 1
+      if (slashes % 2) {
+        width -= 1
+        if (byLength === null) {
+          const lengths = new Map<number, number[]>()
+          runs.forEach(([runStart, runEnd], position) => {
+            const list = lengths.get(runEnd - runStart) ?? []
+            list.push(position)
+            lengths.set(runEnd - runStart, list)
+          })
+          byLength = lengths
+        }
+        const candidates = byLength.get(width) ?? []
+        let low = 0
+        let high = candidates.length
+        while (low < high) {
+          const middle = (low + high) >> 1
+          if ((candidates[middle] ?? 0) <= index) low = middle + 1
+          else high = middle
+        }
+        closing = candidates[low] ?? -1
       }
     }
     const close = runs[closing]
-    if (closing === -1 || !close) {
+    if (width === 0 || closing === -1 || !close) {
       index += 1
       continue
     }
-    spans.push([run.end - run.opens, close.end])
+    spans.push([end - width, close[1]])
     index = closing + 1
   }
-  return [...fences, ...spans]
 }
 
 export function plainCommentImages(source: string): string {

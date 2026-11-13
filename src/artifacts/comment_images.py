@@ -22,10 +22,6 @@ _TICKS = re.compile(r"`+")
 _BLANK = re.compile(r"\n[ \t]*(?=\n)")
 
 
-def _inside(ranges: list[tuple[int, int]], at: int) -> bool:
-    return any(start <= at < end for start, end in ranges)
-
-
 def code_ranges(text: str) -> list[tuple[int, int]]:
     fences: list[tuple[int, int]] = []
     fence: str | None = None
@@ -47,39 +43,69 @@ def code_ranges(text: str) -> list[tuple[int, int]]:
         offset += len(line)
     if fence is not None:
         fences.append((opened, len(text)))
-    barriers = sorted([m.start() for m in _BLANK.finditer(text)] + [edge for fenced in fences for edge in fenced])
-    runs = []
-    for m in _TICKS.finditer(text):
-        if _inside(fences, m.start()):
-            continue
-        slashes = 0
-        while m.start() - slashes > 0 and text[m.start() - slashes - 1] == "\\":
-            slashes += 1
-        opens = m.end() - m.start() - (slashes % 2)
-        runs.append((m.start(), m.end(), opens, bisect.bisect_right(barriers, m.start())))
     spans: list[tuple[int, int]] = []
+    cursor = 0
+    for region_start, region_end in [*fences, (len(text), len(text))]:
+        segment: list[tuple[int, int]] = []
+        segment_end = -1
+        for tick in _TICKS.finditer(text, cursor, region_start):
+            run = tick.span()
+            if run[0] >= segment_end:
+                _pair_ticks(text, segment, spans)
+                segment = []
+                blank = _BLANK.search(text, run[0], region_start)
+                segment_end = blank.start() if blank else region_start
+            segment.append(run)
+        _pair_ticks(text, segment, spans)
+        cursor = region_end
+    return sorted(fences + spans)
+
+
+def _pair_ticks(text: str, runs: list[tuple[int, int]], spans: list[tuple[int, int]]) -> None:
+    count = len(runs)
+    following = [-1] * count
+    latest: dict[int, int] = {}
+    for position in range(count - 1, -1, -1):
+        start, end = runs[position]
+        following[position] = latest.get(end - start, -1)
+        latest[end - start] = position
+    by_length: dict[int, list[int]] | None = None
     index = 0
-    while index < len(runs):
-        start, end, opens, paragraph = runs[index]
-        closing = next(
-            (
-                later
-                for later in range(index + 1, len(runs))
-                if runs[later][3] == paragraph and runs[later][1] - runs[later][0] == opens
-            ),
-            None,
-        )
-        if opens == 0 or closing is None:
+    while index < count:
+        start, end = runs[index]
+        width = end - start
+        closing = following[index]
+        if start and text[start - 1] == "\\":
+            slashes = 1
+            while start - slashes > 0 and text[start - slashes - 1] == "\\":
+                slashes += 1
+            if slashes % 2:
+                width -= 1
+                if by_length is None:
+                    by_length = {}
+                    for position, (run_start, run_end) in enumerate(runs):
+                        by_length.setdefault(run_end - run_start, []).append(position)
+                candidates = by_length.get(width, [])
+                found = bisect.bisect_right(candidates, index)
+                closing = candidates[found] if found < len(candidates) else -1
+        if width == 0 or closing == -1:
             index += 1
             continue
-        spans.append((end - opens, runs[closing][1]))
+        spans.append((end - width, runs[closing][1]))
         index = closing + 1
-    return fences + spans
+
+
+def _covered(ranges: list[tuple[int, int]], starts: list[int], at: int) -> bool:
+    found = bisect.bisect_right(starts, at) - 1
+    return found >= 0 and at < ranges[found][1]
 
 
 def _images(text: str) -> list[re.Match[str]]:
+    if "agnes-asset:" not in text:
+        return []
     code = code_ranges(text)
-    return [match for match in _IMAGE.finditer(text) if not _inside(code, match.start())]
+    starts = [start for start, _end in code]
+    return [match for match in _IMAGE.finditer(text) if not _covered(code, starts, match.start())]
 
 
 def lease_holder(user_id: str) -> str:
