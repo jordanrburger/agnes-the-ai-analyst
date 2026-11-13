@@ -710,6 +710,9 @@ def test_q_ranks_the_matching_subject_first(pg_env, repo):
         ("Parts Authority", parts_authority),
         ("Alpha Logistics", alpha_logistics),
         ("Beta Industries", beta_industries),
+        ("Beta Industries.", beta_industries),
+        ("Alpha (Logistics)", alpha_logistics),
+        ("organization:Parts Authority", parts_authority),
     ):
         result = repo.search(_scope(_dict_user("alice")), type="organization", q=query)
         assert result["subjects"], f"q={query!r} returned nothing"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from itertools import batched
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -147,9 +148,9 @@ def _live() -> Any:
     return live_data_service()
 
 
-def _head_queries(pub: dict) -> dict[str, str | None]:
+def _head_queries(pub: dict, live: Any = None) -> dict[str, str | None]:
     try:
-        manifest = _live().manifest(pub)
+        manifest = (live or _live()).manifest(pub)
     except ArtifactError:
         return {}
     return {q.name: q.description for q in manifest.queries}
@@ -650,7 +651,10 @@ def delete_pin(pin_id: str, user: Any = Depends(get_current_user), svc: Any = De
 
 
 @router.get("/tile-candidates", response_model=TileCandidateList)
+@read_once_per_request
 def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> TileCandidateList:
+    from src.artifacts.live_data import MANIFEST_PREFETCH_WORKERS
+
     uid = human_id(user)
     filters = _list_filters(user, view="all", tag=None, keyword=None, watching=False, made_by_agents=False)
     rows, _total = artifacts_repo().list_view(
@@ -665,24 +669,29 @@ def tile_candidates(user: Any = Depends(get_current_user), svc: Any = Depends(_s
     pins = _repo().list_for_user(uid)
     pinned = {(p["artifact_id"], p["query_name"]) for p in pins if p.get("kind") == "artifact"}
     out: list[TileCandidate] = []
-    for row in rows:
-        mode = row.get("data_mode")
-        if mode not in ("shared", "viewer") or row.get("status") == "trashed":
-            continue
-        for name, description in _head_queries(row).items():
-            if len(out) >= CANDIDATE_LIMIT:
-                break
-            out.append(
-                TileCandidate(
-                    artifact_id=row["id"],
-                    artifact_title=row.get("title"),
-                    query_name=name,
-                    description=description,
-                    data_mode=mode,
-                    pinned=(row["id"], name) in pinned,
-                    artifact_updated_at=row.get("updated_at"),
-                )
-            )
+    rows = [r for r in rows if r.get("data_mode") in ("shared", "viewer") and r.get("status") != "trashed"]
+    live = None
+    for batch in batched(rows, MANIFEST_PREFETCH_WORKERS):
+        if live is None:
+            live = _live()
+        with live.prefetch_manifests(batch):
+            for row in batch:
+                for name, description in _head_queries(row, live).items():
+                    if len(out) >= CANDIDATE_LIMIT:
+                        break
+                    out.append(
+                        TileCandidate(
+                            artifact_id=row["id"],
+                            artifact_title=row.get("title"),
+                            query_name=name,
+                            description=description,
+                            data_mode=row["data_mode"],
+                            pinned=(row["id"], name) in pinned,
+                            artifact_updated_at=row.get("updated_at"),
+                        )
+                    )
+                if len(out) >= CANDIDATE_LIMIT:
+                    break
         if len(out) >= CANDIDATE_LIMIT:
             break
     return TileCandidateList(

@@ -52,6 +52,7 @@ from urllib.parse import quote
 from src.data_semantics_scaffold import _dump_yaml, humanize
 from src.semantic.addresses import glossary_entries
 from src.semantic.dialect import is_unknown_dialect_metric, model_metrics, unknown_dialect_view
+from src.semantic.effective import resolved_table_of
 
 # Fáze 1 open question #1 (semanticlayer/plan.md §5.1) — "default TTL cache
 # (24h? per-source per sync schedule?)" is explicitly unresolved by product.
@@ -94,6 +95,15 @@ def _truncate(text: str, limit: int = 80) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
+def _table_cell(resolved: Any) -> str:
+    if not isinstance(resolved, dict):
+        return "—"
+    if resolved.get("status") == "linked":
+        table_id = resolved.get("table_id")
+        return f"`{table_id}`" if table_id else "a table you cannot read"
+    return "unknown, do not guess"
+
+
 def _brief_body(row: dict[str, Any], models: list[dict], datasets: list[dict], metrics: list[dict]) -> str:
     slug = row.get("slug") or ""
     name = row.get("name") or slug or humanize(slug)
@@ -112,10 +122,14 @@ def _brief_body(row: dict[str, Any], models: list[dict], datasets: list[dict], m
 
     lines += ["## Datasets", ""]
     if datasets:
-        lines.append("| Dataset | Source |")
-        lines.append("|---|---|")
+        with_tables = any(resolved_table_of(d) is not None for d in datasets)
+        lines.append("| Dataset | Source | Table |" if with_tables else "| Dataset | Source |")
+        lines.append("|---|---|---|" if with_tables else "|---|---|")
         for d in datasets:
-            lines.append(f"| `{d.get('name', '?')}` | `{d.get('source', '—')}` |")
+            cells = f"| `{d.get('name', '?')}` | `{d.get('source', '—')}` |"
+            if with_tables:
+                cells += f" {_table_cell(resolved_table_of(d))} |"
+            lines.append(cells)
     else:
         lines.append("_No datasets declared._")
     lines.append("")

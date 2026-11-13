@@ -54,7 +54,7 @@ One-line purposes quoted from each script's header docstring.
 | `smoke-test-materialized-bq.sh` | Smoke test — `query_mode='materialized'` for BigQuery |
 | `sync_bundled_seed.sh` | Sync the bundled seed snapshot (`src/_bundled_seed/`) to a specific ref of the OSS seed repo |
 | `tls-fetch.sh` | Fetch a TLS artifact (cert chain or private key) from a URL to a local path |
-| `typecheck-core.sh` | Blocking type check over the "typed core" modules |
+| `typecheck-core.sh` | Blocking mypy check over the listed clean packages (`CORE_MODULES`); add a package there once it has no errors |
 | `c4.py` | Check, show, diff and render to Markdown the C4 model under `docs/c4/` |
 | `bootstrap-gcp.sh` | One-off, idempotent GCP project bootstrap for an Agnes deployment |
 
