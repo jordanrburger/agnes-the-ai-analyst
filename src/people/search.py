@@ -320,7 +320,7 @@ def _tier(row: dict[str, Any]) -> int:
     return 3
 
 
-def _all_effective_units(hidden_ids: set[str]) -> list[list[str]]:
+def _all_effective_units(hidden_ids: set[str], caller_id: str, admin: bool) -> list[list[str]]:
     every = agents_repo().list_for_admin()
     agents = [
         a
@@ -330,6 +330,8 @@ def _all_effective_units(hidden_ids: set[str]) -> list[list[str]]:
         and agent_status(a) == "ready"
         and a.get("owner_user_id") not in hidden_ids
     ]
+    allowed = nameable_agent_ids(caller_id, [a["id"] for a in agents], admin=admin)
+    agents = [a for a in agents if a["id"] in allowed]
     if not agents:
         return []
     places = agent_place_repo().places([a["id"] for a in every])
@@ -390,7 +392,7 @@ def unit_tree(caller_id: str, *, admin: bool) -> dict[str, Any]:
             for node in ensure(path):
                 node["member_count"] += 1
     _add_agent_led(roots, by_path, set(hidden.values()), caller_id, admin)
-    for path in _all_effective_units(set(hidden.values())):
+    for path in _all_effective_units(set(hidden.values()), caller_id, admin):
         for depth in range(1, len(path) + 1):
             found = by_path.get(tuple(path[:depth]))
             if found is not None:

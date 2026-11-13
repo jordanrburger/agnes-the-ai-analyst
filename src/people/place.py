@@ -240,7 +240,7 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str, *, admin: b
                 "id": lead_of["id"],
                 "name": lead_of["name"],
                 "unit_path": lead_of["unit_path"],
-                "agent_count": lead_of["agent_count"],
+                "agent_count": len(nameable_agent_ids(caller_id, lead_of["ready_members"], admin=admin)),
             }
             if lead_of
             else None,

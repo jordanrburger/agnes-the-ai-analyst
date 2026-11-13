@@ -112,7 +112,7 @@ class UnitNode(BaseModel):
     name: str
     unit_path: list[str]
     member_count: int = Field(description="Everyone in this unit or below it.")
-    agent_count: int = Field(description="Ready agents whose unit is this one or one below it.")
+    agent_count: int = Field(description="Ready agents you may run whose unit is this one or one below it; an admin with admin rights active counts all.")
     children: list[UnitNode] = Field(default_factory=list)
     kind: Literal["people", "agent_led"] = Field(
         default="people", description="An Agent-led Unit's members are the agents under its lead agent."

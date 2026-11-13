@@ -54,7 +54,11 @@ to Admin → Directory there.
 Leads and Agents views. **Units** lists the company's units beside the one you
 open, with **Find a unit** above them and **Not in the directory** at the end
 for the accounts the directory does not know yet. **My card** in the header
-opens your own card.
+opens your own card. A unit's agent count is the ready agents you may run; an
+agent you cannot run is not counted, the same as in the list, and an admin with
+admin rights active sees all of them. A person's card keeps a separate **private
+agents** number: how many of their ready agents you cannot see, counted, never
+named.
 
 ## Finding someone
 

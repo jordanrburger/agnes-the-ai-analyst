@@ -92,7 +92,7 @@ def unit_records() -> list[dict[str, Any]]:
                 "parent_path": list(parent_path),
                 "unit_path": [*parent_path, r["name"]],
                 "members": [m["id"] for m in under],
-                "agent_count": sum(1 for m in under if m.get("status") == "ready"),
+                "ready_members": [m["id"] for m in under if m.get("status") == "ready"],
             }
         )
     with_directory_names(record["accountable"] for record in out)

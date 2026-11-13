@@ -221,6 +221,32 @@ class TestPeopleSearchAndJobDescription:
             agents = [(n["id"], n["parent_id"]) for n in nodes["nodes"] if n["kind"] == "agent"]
             assert agents == [(f"agent:{a}", "person:analyst@test.com") for a in expected]
 
+    def test_the_units_tree_counts_only_the_agents_the_caller_may_run(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agents_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        agents_repo().create(id="ag_alone", owner_user_id="analyst1", name="Alone", slug="alone", status="ready")
+
+        def counts(token):
+            units = client.get("/api/directory/units", headers=_auth(token)).json()["units"]
+            finance = units[0]
+            controlling = next(c for c in finance["children"] if c["name"] == "Controlling")
+            return finance["agent_count"], controlling["agent_count"]
+
+        def listed(token):
+            params = {"view": "agents", "unit": "Finance / Controlling"}
+            rows = client.get("/api/directory/people", params=params, headers=_auth(token)).json()["data"]
+            return [r["key"] for r in rows]
+
+        petra = create_access_token("petra1", "petra@test.com")
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        assert counts(petra) == (0, 0)
+        assert listed(petra) == []
+        assert counts(analyst) == (1, 1)
+        assert listed(analyst) == ["ag_alone"]
+        assert counts(admin_token) == (1, 1)
+
     @pytest.mark.parametrize(
         "path", ["/api/directory/people", "/api/directory/units", "/api/directory/me/job-description"]
     )
