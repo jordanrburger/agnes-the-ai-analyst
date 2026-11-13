@@ -331,3 +331,51 @@ def test_member_composers_learn_what_live_guests_can_read(world):
     assert guests.guest_visibility({**artifact, "comments_visible": False}) == "own"
     world["client"].delete(f"{PATH}/{guest['id']}", headers=world["editor"])
     assert guests.guest_visibility(artifact) is None
+
+
+def test_the_review_page_tells_members_what_live_guests_can_read_and_never_guests_or_anonymous(world):
+    from types import SimpleNamespace
+
+    from app.api.artifacts_reader import _member_guest_note, _member_guest_visibility
+    from app.artifacts import pages
+
+    artifact = {"id": ARTIFACT_ID, "comments_visible": True}
+    member = SimpleNamespace(artifact=artifact, actor={"id": "analyst1"}, guest=None)
+    anonymous = SimpleNamespace(artifact=artifact, actor=None, guest=None)
+    assert _member_guest_note(member) is None
+    _invite(world)
+    guest = SimpleNamespace(artifact=artifact, actor=None, guest=object())
+    assert _member_guest_visibility(member) == "all"
+    assert _member_guest_visibility(guest) is None and _member_guest_visibility(anonymous) is None
+    note = _member_guest_note(member)
+    assert note and "guests can read this discussion" in note
+    shown = pages.review_page(SHARE, "Pricing plan", version=1, comments_open=True, signed_in=True, guest_note=note)
+    assert 'id="rv-guest-note"' in shown and note in shown
+    hidden = pages.review_page(SHARE, "Pricing plan", version=1, comments_open=True, signed_in=True)
+    assert 'id="rv-guest-note"' not in hidden
+
+
+def test_two_invitations_racing_for_the_last_slot_cannot_both_get_it(monkeypatch):
+    import threading
+
+    from app.api import artifact_guests
+    from app.auth.rate_limit import limiter
+
+    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_RECIPIENT", "5/day")
+    limiter.reset()
+    monkeypatch.setattr(limiter, "enabled", True)
+    for _ in range(4):
+        assert artifact_guests._take_invite_quota("u-race", "pub_race", "eve@example.org")
+    barrier = threading.Barrier(2)
+    results: list[bool] = []
+
+    def take():
+        barrier.wait()
+        results.append(artifact_guests._take_invite_quota("u-race", "pub_race", "eve@example.org"))
+
+    threads = [threading.Thread(target=take) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert sorted(results) == [False, True]

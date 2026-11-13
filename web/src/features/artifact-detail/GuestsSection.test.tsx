@@ -75,6 +75,8 @@ describe('GuestsSection', () => {
     expect(screen.getByText(/including earlier and resolved threads/)).toBeTruthy()
     expect(screen.getByText(/the read is recorded under their name/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Invite guest' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Guests' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Invite a guest' })).toBeTruthy()
   })
 
   it('keeps an ended invitation quiet: no status mark, the end said in its line', async () => {

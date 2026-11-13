@@ -218,15 +218,11 @@ def _take_invite_quota(inviter: str, artifact_id: str, email: str) -> bool:
     from limits import parse
 
     buckets = [
-        (parse(INVITE_LIMIT_PER_INVITER), f"inviter:{inviter}"),
-        (parse(INVITE_LIMIT_PER_ARTIFACT), f"artifact:{artifact_id}"),
         (parse(INVITE_LIMIT_PER_RECIPIENT), f"recipient:{artifact_id}:{email}"),
+        (parse(INVITE_LIMIT_PER_ARTIFACT), f"artifact:{artifact_id}"),
+        (parse(INVITE_LIMIT_PER_INVITER), f"inviter:{inviter}"),
     ]
-    if not all(limiter.limiter.test(item, "artifact-guest-invite", key) for item, key in buckets):
-        return False
-    for item, key in buckets:
-        limiter.limiter.hit(item, "artifact-guest-invite", key)
-    return True
+    return all(limiter.limiter.hit(item, "artifact-guest-invite", key) for item, key in buckets)
 
 
 def _validated_invite(body: ArtifactGuestInvite) -> tuple[str, str, datetime]:

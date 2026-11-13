@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { humanError, placeErrors } from '../../api/errorMessages'
-import { ConfirmAction, ListRow, Note, StateView } from '../../patterns'
+import { ConfirmAction, ListRow, Note, StateView, useSectionSubheadingTag } from '../../patterns'
 import { dateTime, relativeAgo } from '../../patterns/moment'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
@@ -39,6 +39,8 @@ export function guestErrorText(error: unknown): string {
 }
 
 const DAY_MS = 86_400_000
+
+const HEADING = 'tw:m-0 tw:text-base tw:font-semibold section-subheading'
 
 function inDays(days: number): string {
   return new Date(Date.now() + days * DAY_MS).toISOString()
@@ -83,6 +85,7 @@ export interface GuestsSectionProps {
 
 export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSectionProps) {
   const ids = { email: useId(), name: useId(), role: useId(), validity: useId() }
+  const Heading = useSectionSubheadingTag()
   const queryClient = useQueryClient()
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
@@ -158,7 +161,7 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
-      <p className="tw:m-0 tw:font-semibold">Guests</p>
+      <Heading className={HEADING}>Guests</Heading>
       <p className="tw:m-0 tw:text-muted-foreground">
         People outside your organization, invited by email to this artifact only. They sign in with
         a code sent to that email and never get an account.
@@ -260,7 +263,7 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
           ) : (
             data && (
               <div className="tw:flex tw:flex-col tw:gap-2">
-                <p className="tw:m-0 tw:font-semibold">Invite a guest</p>
+                <Heading className={HEADING}>Invite a guest</Heading>
                 <Note tone="warn">{guestsWarning(data.comments_visible)}</Note>
                 <div className="tw:grid tw:gap-2 tw:sm:grid-cols-2">
                   <FormGroup>

@@ -4731,7 +4731,7 @@ invitations; all `409`. A role and an end date sent together change in one
 transaction (`ArtifactGuestsPgRepository.update`). Invitations are limited per
 inviter (50 a day), per artifact (200 a day) and per address on one artifact
 (5 a day), `429 guest_invite_rate_limited`; a request refused before the
-limit check uses no quota. The default end is 30 days, at most 365.
+limit check uses no quota, and the limits are taken with the limiter's atomic `hit()`, so two requests cannot share the last slot. The default end is 30 days, at most 365.
 The invitation email (`artifact_guest_invite_email` in
 `app/auth/email_templates.py`, plain and HTML) is sent after the response,
 only if the invitation is still live with the same `generation` and the
@@ -4744,7 +4744,7 @@ status, end date, last sign-in, who invited) with change role, extend and
 remove, and an invite form that warns that guests see comments as the
 artifact's comment visibility says, including earlier and resolved threads,
 and that their reads are recorded; every member composer (the artifact page, the viewer
-and editor comment panels, and replies) says so too while the artifact has a
+and editor comment panels, replies, and the reader host's review page) says so too while the artifact has a
 live guest, from `guest_visibility` (`all` or `own`) on the comments list. MCP has only the read-only `artifact_guests` tool,
 by design; the CLI is `agnes artifact guests list|invite|role|extend|remove`.
 The admin's End all guest sessions and Replace guest sign-in key actions are

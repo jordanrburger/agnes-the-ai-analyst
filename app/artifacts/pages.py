@@ -2080,6 +2080,7 @@ def review_page(
     head_revision: int | None = None,
     identity: str | None = None,
     sign_out_csrf: str | None = None,
+    guest_note: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2134,6 +2135,7 @@ def review_page(
         return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
 
     flow_attr = ' data-comment-flow="1"' if comment_flow else ""
+    guest_note_html = f'\n<p class="rv-hint" id="rv-guest-note">{html.escape(guest_note)}</p>' if guest_note else ""
     embeds_tag = '\n<script src="/_static/review-embed.js"></script>' if embeds else ""
 
     body = f"""<div class="rv" id="rv-root">
@@ -2159,7 +2161,7 @@ def review_page(
 <div class="rv-info">
 <h2>who you are</h2>
 <p class="rv-hint" id="rv-identity">{who}</p>{sign_out}
-<h2>comment</h2>
+<h2>comment</h2>{guest_note_html}
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
 <div id="rv-composer" hidden>

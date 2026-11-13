@@ -503,6 +503,18 @@ def update_guest(guest_id: str, *, level: Any, expires_at: Any, actor_user_id: s
     return row
 
 
+def guest_discussion_note(visibility: str | None) -> str | None:
+    if visibility == "all":
+        return "Invited guests can read this discussion, not only members."
+    if visibility == "own":
+        return "Invited guests can read the threads they start, including the replies in them."
+    return None
+
+
+def member_guest_visibility(artifact: dict, *, member: bool) -> str | None:
+    return guest_visibility(artifact) if member else None
+
+
 def guest_visibility(artifact: dict) -> str | None:
     from src.repositories import RequiresPostgresBackend
 

@@ -4478,6 +4478,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             closed_note=_closed_note(ctx),
             identity=_guest_identity_note(ctx),
             sign_out_csrf=token,
+            guest_note=_member_guest_note(ctx),
         )
     )
     set_csrf_cookie(response, request, token)
@@ -4485,6 +4486,18 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
     if ctx.guest is not None:
         _allow_own_form_origin(response)
     return response
+
+
+def _member_guest_visibility(ctx: ReaderContext) -> str | None:
+    from src.artifacts.guests import member_guest_visibility
+
+    return member_guest_visibility(ctx.artifact, member=ctx.actor is not None and ctx.guest is None)
+
+
+def _member_guest_note(ctx: ReaderContext) -> str | None:
+    from src.artifacts.guests import guest_discussion_note
+
+    return guest_discussion_note(_member_guest_visibility(ctx))
 
 
 def _closed_note(ctx: ReaderContext) -> str:
@@ -4568,6 +4581,7 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             closed_note=_closed_note(ctx),
             identity=_guest_identity_note(ctx),
             sign_out_csrf=token,
+            guest_note=_member_guest_note(ctx),
             page_id=str(page["id"]),
             revision=int(row["number"]),
             head_revision=int(page["head_version"]),
@@ -4802,6 +4816,7 @@ def list_comments(
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_attach_images": bool(out["may_comment"]) and not ctx.read_only and _comment_images_on(ctx),
             "may_moderate": out["may_moderate"],
+            "guest_visibility": _member_guest_visibility(ctx),
             "threads": _thread_payload(
                 out["data"],
                 names,
