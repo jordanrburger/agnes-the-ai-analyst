@@ -216,7 +216,9 @@ def _roster(artifact_id: str, version: int, page: str | None) -> tuple[int, list
 async def get_presence(
     request: Request,
     version: int = Query(..., ge=1, le=1_000_000_000, description="The version the viewer shows."),
-    page: str | None = Query(default=None, pattern=_PAGE_ID, description="The Page; the home document when omitted."),
+    page_id: str | None = Query(
+        default=None, pattern=_PAGE_ID, description="The Page's id; the home document when omitted."
+    ),
     ctx: Any = Depends(_require_read),
 ) -> dict:
     """Who is reading this version (or Page) now, for the artifact viewer.
@@ -231,18 +233,18 @@ async def get_presence(
     await asyncio.to_thread(
         _under_limit, PRESENCE_RATE_LIMIT, "artifact-viewer-presence", human_id(user), str(pub["id"])
     )
-    gate = await asyncio.to_thread(_roster_gate, request, user, pub, version, page)
+    gate = await asyncio.to_thread(_roster_gate, request, user, pub, version, page_id)
     if gate is None:
         return {"enabled": False, "visibility": "unset", "count": 0, "people": []}
     person, visibility = gate
-    count, people = _roster(str(pub["id"]), version, page)
-    if _ROSTER_AUDIT.should_log((person, str(pub["id"]), version, page or "")):
+    count, people = _roster(str(pub["id"]), version, page_id)
+    if _ROSTER_AUDIT.should_log((person, str(pub["id"]), version, page_id or "")):
         await asyncio.to_thread(
             log_safe,
             user_id=person,
             action="artifact.presence.read",
             resource=f"artifact:{pub['id']}",
-            params={"version": version, "page": bool(page), "listed": len(people)},
+            params={"version": version, "page": bool(page_id), "listed": len(people)},
         )
     return {"enabled": True, "visibility": visibility, "count": count, "people": people}
 

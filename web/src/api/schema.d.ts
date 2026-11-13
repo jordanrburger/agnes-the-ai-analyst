@@ -128236,8 +128236,8 @@ export interface operations {
             query: {
                 /** @description The version the viewer shows. */
                 version: number;
-                /** @description The Page; the home document when omitted. */
-                page?: string | null;
+                /** @description The Page's id; the home document when omitted. */
+                page_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

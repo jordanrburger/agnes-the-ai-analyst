@@ -57,7 +57,7 @@ export function usePresence(
       const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/presence', {
         params: {
           path: { artifact_id: id },
-          query: { version: version!, ...(page ? { page } : {}) },
+          query: { version: version!, ...(page ? { page_id: page } : {}) },
         },
         signal,
       } as never)
