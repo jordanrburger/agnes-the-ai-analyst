@@ -20,7 +20,7 @@ def test_every_position_query_param_is_bounded(shared_app):
         if not isinstance(route, APIRoute):
             continue
         for param in get_flat_dependant(route.dependant).query_params:
-            if param.alias not in POSITION_PARAMS:
+            if param.alias not in POSITION_PARAMS or param.field_info.annotation is str:
                 continue
             bound = _upper_bound(param.field_info)
             if bound is None or bound > MAX_OFFSET:

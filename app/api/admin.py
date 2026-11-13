@@ -11422,6 +11422,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ones it published. OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_viewer": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_viewer", False),
+            "hint": (
+                "Open artifacts in the in-app viewer: a slim bar, the page on a full canvas, Comments and "
+                "Details beside it and a settings sheet. OFF: an artifact opens on the classic detail page. "
+                "Takes effect on the next request."
+            ),
+        },
         "better_search": {
             "kind": "bool",
             "default": _flag_default("features", "better_search", False),
@@ -18135,8 +18144,10 @@ def register_table_precheck(
     source_table = (request.source_table or "").strip()
     fq = f"{project_id}.{dataset}.{source_table}"
 
+    from connectors.bigquery.auth import resolve_credentials
+
     try:
-        client = bigquery.Client(project=project_id)
+        client = bigquery.Client(project=project_id, credentials=resolve_credentials())
         bq_table = client.get_table(fq)
     except google_exc.NotFound as e:
         raise HTTPException(status_code=404, detail=f"BigQuery table not found: {fq} ({e})") from e

@@ -462,3 +462,18 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
   the sign-in photo or Gravatar over them once it loads, and replaces `Avatar`
   in all of those places.
 - **Source:** artifact cards design pass, 2026-11-11.
+
+### DS-27 Fields, selects and secondary buttons on a tinted surface
+
+- **Need:** fields, selects and secondary buttons that sit on a tinted (sunken)
+  group read as the same grey as the group. `TextInput`, `Select` and
+  `DateInput` paint `bg-muted` and `secondary` buttons paint `bg-primary/10`,
+  and each component re-declares its colour tokens, so a parent can't
+  re-scope `--muted`. A surface prop or a `data-surface="sunken"` context the
+  components read would let them switch to the raised surface.
+- **Where:** the artifact Settings sheet's grey groups; the same applies to
+  every `SettingGroup` on a sunken surface.
+- **Workaround:** `patterns.css` gives `[class~='tw:bg-muted']` and
+  `[data-variant='secondary']` inside `.settings-sheet__pane .setting-group__rows`
+  the card colour (white in light, the raised surface in dark).
+- **Source:** artifact settings polish, 2026-11-13.

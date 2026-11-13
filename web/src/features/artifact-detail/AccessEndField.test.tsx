@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { AccessEndField } from './AccessEndField'
 
@@ -26,5 +27,30 @@ describe('AccessEndField', () => {
     expect(
       screen.getByRole('button', { name: 'Clear the access end date for Finance' }),
     ).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('shows an Add end date link until someone asks for a date', async () => {
+    render(<AccessEndField target="Finance" endsAt={null} onChange={vi.fn()} />)
+    expect(screen.queryByLabelText('Access ends for Finance')).toBeNull()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add an access end date for Finance' }),
+    )
+    expect(screen.getByLabelText('Access ends for Finance')).toHaveFocus()
+  })
+
+  it('shows the date and Clear when an end date is set, and collapses after Clear', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <AccessEndField target="Finance" endsAt="2026-12-12T23:59:59Z" onChange={onChange} />,
+    )
+    expect(screen.getByLabelText('Access ends for Finance')).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Clear the access end date for Finance' }),
+    )
+    expect(onChange).toHaveBeenCalledWith(null)
+    rerender(<AccessEndField target="Finance" endsAt={null} onChange={onChange} />)
+    expect(
+      screen.getByRole('button', { name: 'Add an access end date for Finance' }),
+    ).toBeInTheDocument()
   })
 })
