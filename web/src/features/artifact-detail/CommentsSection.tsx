@@ -15,7 +15,13 @@ import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type CommentFilter, type CommentStatus } from './api'
 import { CommentCard } from './CommentCard'
 import { AddImageButton, useCommentImages } from './CommentImageDrop'
-import { COMMENT_BODY_MAX, COMMENT_TITLE_MAX, commentHeading, emptyText } from './comments'
+import {
+  COMMENT_BODY_MAX,
+  COMMENT_TITLE_MAX,
+  commentHeading,
+  emptyText,
+  guestDiscussionNote,
+} from './comments'
 import { humanError } from '../../api/errorMessages'
 
 const FILTERS: { value: CommentFilter; label: string }[] = [
@@ -41,7 +47,6 @@ export interface CommentsSectionProps {
   liveVersions: number[]
   importedFirst?: boolean
   imagesEnabled?: boolean
-  liveGuests?: number
   onChanged: () => void
 }
 
@@ -57,7 +62,6 @@ export function CommentsSection({
   liveVersions,
   importedFirst = false,
   imagesEnabled = false,
-  liveGuests = 0,
   onChanged,
 }: CommentsSectionProps) {
   const ids = { title: useId(), body: useId() }
@@ -246,12 +250,8 @@ export function CommentsSection({
               onValueChange={setBody}
             />
             {head && <FormGroup.Help>About v{head} (the current version).</FormGroup.Help>}
-            {liveGuests > 0 && (
-              <FormGroup.Help>
-                {commentsVisible
-                  ? 'Invited guests can read this discussion, not only members.'
-                  : 'Invited guests can read the threads they start and the replies in them.'}
-              </FormGroup.Help>
+            {guestDiscussionNote(data?.guest_visibility) && (
+              <FormGroup.Help>{guestDiscussionNote(data?.guest_visibility)}</FormGroup.Help>
             )}
             {images.problem && <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>}
           </FormGroup>

@@ -45665,6 +45665,11 @@ export interface components {
             counts: components["schemas"]["ArtifactCommentCounts"];
             /** Data */
             data: components["schemas"]["ArtifactCommentThread"][];
+            /**
+             * Guest Visibility
+             * @description Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when they see every thread, `own` when they see only the threads they start. Null without live guests.
+             */
+            guest_visibility?: ("all" | "own") | null;
             /** May Comment */
             may_comment: boolean;
             /** May Moderate */
@@ -46743,6 +46748,8 @@ export interface components {
              * @default 365
              */
             max_days: number;
+            /** @description Why no guest's role or end date can be changed right now; null when it can. Removing a guest is always possible. */
+            update_unavailable?: components["schemas"]["ArtifactGuestRefusal"] | null;
         };
         /** ArtifactHeadSystem */
         ArtifactHeadSystem: {
@@ -47722,12 +47729,6 @@ export interface components {
              * @enum {string}
              */
             level: "read" | "contribute" | "manage" | "owner" | "admin";
-            /**
-             * Live Guests
-             * @description How many invited guests can open this artifact right now.
-             * @default 0
-             */
-            live_guests: number;
             /**
              * My Tags
              * @description The caller's private labels; null when labels are unavailable or it is in the trash.

@@ -9,11 +9,24 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from pydantic import BaseModel, Field
 
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
+from app.auth.dependencies import require_own_person_credential
 from src.artifacts import guests
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
+
+def _rolled_out() -> None:
+    from app.switches import switch_value
+
+    if not switch_value(guests.ROLLOUT_SWITCH):
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "Not found"})
+
+
+router = APIRouter(
+    prefix="/api/artifacts",
+    tags=["artifacts"],
+    dependencies=[Depends(require_artifacts_enabled), Depends(_rolled_out)],
+)
 
 _require_manage = require_artifact_level("manage")
 
@@ -21,6 +34,7 @@ DEFAULT_INVITATION_DAYS = 30
 MAX_INVITATION_DAYS = guests.MAX_INVITATION_DAYS
 INVITE_LIMIT_PER_INVITER = "50/day"
 INVITE_LIMIT_PER_ARTIFACT = "200/day"
+INVITE_LIMIT_PER_RECIPIENT = "5/day"
 
 GuestRole = Literal["read", "contribute"]
 GuestStatus = Literal["live", "expired", "removed"]
@@ -54,6 +68,11 @@ class ArtifactGuestsResponse(BaseModel):
     invite_unavailable: ArtifactGuestRefusal | None = Field(
         default=None, description="Why no guest can be invited right now; null when inviting is possible."
     )
+    update_unavailable: ArtifactGuestRefusal | None = Field(
+        default=None,
+        description="Why no guest's role or end date can be changed right now; null when it can. Removing a guest "
+        "is always possible.",
+    )
     comments_visible: bool = Field(
         description="Whether guests see every comment thread (true) or only their own (false), "
         "per the artifact's comment visibility setting."
@@ -84,20 +103,13 @@ def _refuse(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"error": code, "message": message})
 
 
-def _rolled_out() -> None:
-    from app.switches import switch_value
-
-    if not switch_value(guests.ROLLOUT_SWITCH):
-        raise _refuse(404, "not_found", "Not found")
-
-
 def _smtp_configured() -> bool:
     from app.auth._common import smtp_configured
 
     return smtp_configured()
 
 
-def invite_unavailable(artifact: dict, *, need_email: bool = True) -> ArtifactGuestRefusal | None:
+def update_unavailable(artifact: dict) -> ArtifactGuestRefusal | None:
     from app.switches import switch_value
 
     if not switch_value(guests.KILL_SWITCH):
@@ -108,14 +120,27 @@ def invite_unavailable(artifact: dict, *, need_email: bool = True) -> ArtifactGu
         return ArtifactGuestRefusal(
             code="external_access_denied", message="This instance does not let people outside the organization in."
         )
-    if need_email and not _smtp_configured():
-        return ArtifactGuestRefusal(
-            code="smtp_not_configured", message="This instance cannot send email, so it cannot invite guests."
-        )
     if artifact.get("status") == "trashed":
         return ArtifactGuestRefusal(code="artifact_trashed", message="Restore this artifact from the bin first.")
     if (artifact.get("data_mode") or "none") != "none":
         return ArtifactGuestRefusal(code="artifact_live_data", message="An artifact with live data cannot have guests.")
+    return None
+
+
+def invite_unavailable(artifact: dict) -> ArtifactGuestRefusal | None:
+    refusal = update_unavailable(artifact)
+    if refusal is not None:
+        return refusal
+    if guest_sign_in_url(artifact) is None:
+        return ArtifactGuestRefusal(
+            code="reader_host_not_configured",
+            message="This instance has no address for shared artifacts yet, so an invitation would have no link. "
+            "Ask an admin to set it.",
+        )
+    if not _smtp_configured():
+        return ArtifactGuestRefusal(
+            code="smtp_not_configured", message="This instance cannot send email, so it cannot invite guests."
+        )
     return None
 
 
@@ -180,19 +205,43 @@ def _guest_of(artifact_id: str, guest_id: str) -> dict:
 
 
 def _translate(exc: guests.GuestError) -> HTTPException:
-    if exc.code in ("invalid_email", "invalid_name", "invalid_expiry", "invalid_level"):
+    if exc.code in ("invalid_email", "invalid_name", "invalid_expiry", "invalid_level", "nothing_to_change"):
         return _refuse(422, exc.code, exc.message)
     return _refuse(409, exc.code, exc.message)
 
 
-def _under_invite_limits(inviter: str, artifact_id: str) -> bool:
-    from app.api.artifacts_guest import _under_limits
+def _take_invite_quota(inviter: str, artifact_id: str, email: str) -> bool:
+    from app.auth.rate_limit import limiter
 
-    return _under_limits(
-        "artifact-guest-invite",
-        (INVITE_LIMIT_PER_INVITER, f"inviter:{inviter}"),
-        (INVITE_LIMIT_PER_ARTIFACT, f"artifact:{artifact_id}"),
-    )
+    if not limiter.enabled:
+        return True
+    from limits import parse
+
+    buckets = [
+        (parse(INVITE_LIMIT_PER_INVITER), f"inviter:{inviter}"),
+        (parse(INVITE_LIMIT_PER_ARTIFACT), f"artifact:{artifact_id}"),
+        (parse(INVITE_LIMIT_PER_RECIPIENT), f"recipient:{artifact_id}:{email}"),
+    ]
+    if not all(limiter.limiter.test(item, "artifact-guest-invite", key) for item, key in buckets):
+        return False
+    for item, key in buckets:
+        limiter.limiter.hit(item, "artifact-guest-invite", key)
+    return True
+
+
+def _validated_invite(body: ArtifactGuestInvite) -> tuple[str, str, datetime]:
+    email = guests.canonical_email(body.email)
+    if email is None:
+        raise _refuse(422, "invalid_email", "enter a valid email address")
+    name = guests.clean_display_name(body.name)
+    if name is None:
+        raise _refuse(422, "invalid_name", f"a guest's name is 1 to {guests.DISPLAY_NAME_MAX_LENGTH} characters")
+    expires_at = body.expires_at or datetime.now(UTC) + timedelta(days=DEFAULT_INVITATION_DAYS)
+    try:
+        moment = guests.validated_expiry(expires_at)
+    except guests.GuestError as exc:
+        raise _translate(exc) from None
+    return email, name, moment
 
 
 def guest_sign_in_url(artifact: dict) -> str | None:
@@ -238,18 +287,23 @@ def send_invitation(guest_id: str, generation: int, inviter_name: str) -> None:
 @router.get("/{artifact_id}/guests", response_model=ArtifactGuestsResponse)
 def list_guests(ctx: Any = Depends(_require_manage)) -> ArtifactGuestsResponse:
     """List the guests invited to this artifact, with their role, status and expiry. Editor or above."""
-    _rolled_out()
     _user, pub, _level = ctx
     rows = _repo().list_for_artifact(str(pub["id"]))
     names = _inviters(rows)
     return ArtifactGuestsResponse(
         guests=[_item(row, names) for row in rows],
         invite_unavailable=invite_unavailable(pub),
+        update_unavailable=update_unavailable(pub),
         comments_visible=bool(pub.get("comments_visible", True)),
     )
 
 
-@router.post("/{artifact_id}/guests", response_model=ArtifactGuest, status_code=201)
+@router.post(
+    "/{artifact_id}/guests",
+    response_model=ArtifactGuest,
+    status_code=201,
+    dependencies=[Depends(require_own_person_credential)],
+)
 def invite_guest(
     body: ArtifactGuestInvite, request: Request, background: BackgroundTasks, ctx: Any = Depends(_require_manage)
 ) -> ArtifactGuest:
@@ -257,21 +311,24 @@ def invite_guest(
 
     The guest gets an email naming who invited them, the artifact and until when, with a link to the guest
     sign-in page. Inviting an address again renews its invitation and ends its open sessions."""
-    _rolled_out()
     user, pub, _level = ctx
     _person_only(request, user)
     refusal = invite_unavailable(pub)
     if refusal is not None:
         raise _refuse(409, refusal.code, refusal.message)
+    email, name, expires_at = _validated_invite(body)
     inviter = human_id(user)
-    if not _under_invite_limits(inviter, str(pub["id"])):
-        raise _refuse(429, "guest_invite_rate_limited", "Too many invitations. Try again tomorrow.")
-    expires_at = body.expires_at or datetime.now(UTC) + timedelta(days=DEFAULT_INVITATION_DAYS)
+    if not _take_invite_quota(inviter, str(pub["id"]), email):
+        raise _refuse(
+            429,
+            "guest_invite_rate_limited",
+            "Too many invitations from you, to this artifact or to this address today.",
+        )
     try:
         row = guests.invite_guest(
             pub,
-            email=body.email,
-            display_name=body.name,
+            email=email,
+            display_name=name,
             level=body.role,
             expires_at=expires_at,
             actor_user_id=inviter,
@@ -283,14 +340,17 @@ def invite_guest(
     return _item(row, names)
 
 
-@router.patch("/{artifact_id}/guests/{guest_id}", response_model=ArtifactGuest)
+@router.patch(
+    "/{artifact_id}/guests/{guest_id}",
+    response_model=ArtifactGuest,
+    dependencies=[Depends(require_own_person_credential)],
+)
 def update_guest(
     guest_id: str, body: ArtifactGuestUpdate, request: Request, ctx: Any = Depends(_require_manage)
 ) -> ArtifactGuest:
     """Change a guest's role or extend their invitation. Editor or above; a person, not an agent.
 
     A role change, or an end date that shortens or revives the invitation, ends the guest's open sessions."""
-    _rolled_out()
     user, pub, _level = ctx
     _person_only(request, user)
     if body.role is None and body.expires_at is None:
@@ -298,16 +358,11 @@ def update_guest(
     current = _guest_of(str(pub["id"]), guest_id)
     if current.get("revoked_at") is not None:
         raise _refuse(409, "guest_removed", "This guest was removed. Invite them again instead.")
-    refusal = invite_unavailable(pub, need_email=False)
+    refusal = update_unavailable(pub)
     if refusal is not None:
         raise _refuse(409, refusal.code, refusal.message)
-    actor = human_id(user)
-    row: dict | None = current
     try:
-        if body.expires_at is not None:
-            row = guests.extend_guest(guest_id, body.expires_at, actor_user_id=actor)
-        if row is not None and body.role is not None and body.role != row["level"]:
-            row = guests.set_guest_level(guest_id, body.role, actor_user_id=actor)
+        row = guests.update_guest(guest_id, level=body.role, expires_at=body.expires_at, actor_user_id=human_id(user))
     except guests.GuestError as exc:
         raise _translate(exc) from None
     if row is None:
@@ -319,7 +374,6 @@ def update_guest(
 def remove_guest(guest_id: str, ctx: Any = Depends(_require_manage)) -> Response:
     """Remove a guest: their sessions and unused sign-in codes end at once. Their comments stay, labelled as theirs.
     Editor or above."""
-    _rolled_out()
     _user, pub, _level = ctx
     current = _guest_of(str(pub["id"]), guest_id)
     if current.get("revoked_at") is None:

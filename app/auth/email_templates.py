@@ -244,7 +244,7 @@ def artifact_guest_invite_email(
     for a one-time code on the sign-in page the link opens."""
     name = _instance_name()
     who = _one_line(inviter, 120) or "Someone"
-    document = _one_line(title, 120) or "an artifact"
+    document = _one_line(title, 120) or "Untitled"
     moment = expires_at.astimezone(UTC)
     until = f"{moment.day} {moment:%B %Y}, {moment:%H:%M} UTC"
     can = "read and comment on" if can_comment else "read"
@@ -261,14 +261,14 @@ def artifact_guest_invite_email(
     body_text, body_html = _render(
         instance_name=name,
         preheader=f"{who} shared “{document}” with you.",
-        heading="You've been invited to a document",
+        heading="You've been invited to an artifact",
         intro_text=intro_text,
         intro_html=intro_html,
-        cta_label="Open the document",
+        cta_label="Open the artifact",
         cta_url=link,
         validity=None,
         footer_text=(
-            f"You're receiving this because {who} invited this address to one document at {_link_host(link)}. "
+            f"You're receiving this because {who} invited this address to one artifact at {_link_host(link)}. "
             f"If you weren't expecting it, you can safely ignore this email."
         ),
     )

@@ -274,17 +274,18 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
 def _guest_context(pub: dict) -> dict:
     from app.switches import switch_value
     from src.artifacts import guests
-
-    if not switch_value(guests.ROLLOUT_SWITCH):
-        return {"guests_enabled": False, "live_guests": 0}
     from src.repositories import RequiresPostgresBackend, artifact_guests_repo
 
     try:
-        rows = artifact_guests_repo().list_for_artifact(str(pub["id"]))
+        if not switch_value(guests.ROLLOUT_SWITCH):
+            return {"guests_enabled": False}
+        artifact_guests_repo()
     except RequiresPostgresBackend:
-        return {"guests_enabled": False, "live_guests": 0}
-    live = sum(1 for row in rows if row.get("live")) if guests.guests_enabled() else 0
-    return {"guests_enabled": True, "live_guests": live}
+        return {"guests_enabled": False}
+    except Exception:
+        logger.warning("artifact page: could not tell whether artifact guests are available", exc_info=True)
+        return {"guests_enabled": False}
+    return {"guests_enabled": True}
 
 
 def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bool, brand: str) -> dict:

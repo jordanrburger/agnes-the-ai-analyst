@@ -1,11 +1,12 @@
-import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput, Tooltip } from '@keboola/design'
 import { Mail } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { humanError, placeErrors } from '../../api/errorMessages'
-import { ConfirmAction, ListRow, Note, StateView, StatusMark } from '../../patterns'
+import { ConfirmAction, ListRow, Note, StateView } from '../../patterns'
 import { dateTime, relativeAgo } from '../../patterns/moment'
+import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type ArtifactGuest } from './api'
 
@@ -16,12 +17,10 @@ const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: 'contribute', label: 'Commenter', hint: 'Reads and comments' },
 ]
 
-const VALIDITY = [
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-  { value: '90', label: '90 days' },
-  { value: '365', label: '1 year' },
-]
+const VALIDITY = [7, 30, 90, 365].map((days) => ({
+  value: String(days),
+  label: pluralize(days, 'day'),
+}))
 
 const INVITE_FIELDS = { email: ['invalid_email'], name: ['invalid_name'] } as const
 
@@ -56,15 +55,11 @@ function roleWord(role: Role): string {
   return ROLES.find((item) => item.value === role)?.label ?? role
 }
 
-function GuestStatus({ guest }: { guest: ArtifactGuest }) {
-  if (guest.status === 'removed') return <StatusMark tone="stopped" label="Removed" />
-  if (guest.status === 'expired') return <StatusMark tone="stopped" label="Expired" />
-  return null
-}
-
-function guestSub(guest: ArtifactGuest): string {
+export function guestSub(guest: ArtifactGuest): string {
   const parts = [guest.email]
-  if (guest.status === 'live') parts.push(`until ${dateTime(guest.expires_at)}`)
+  if (guest.status === 'live') parts.push(`access until ${dateTime(guest.expires_at)}`)
+  else if (guest.status === 'expired') parts.push(`access ended ${dateTime(guest.expires_at)}`)
+  else parts.push(`removed ${dateTime(guest.removed_at ?? guest.expires_at)}`)
   parts.push(
     guest.last_sign_in_at ? `signed in ${relativeAgo(guest.last_sign_in_at)}` : 'not signed in yet',
   )
@@ -145,6 +140,7 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
   })
   const data = list.data
   const refusal = data?.invite_unavailable ?? null
+  const blocked = data?.update_unavailable ?? null
   const placed = placeErrors(invite.error, INVITE_FIELDS)
   const emailProblem = placed.at('email')
   const nameProblem = placed.at('name')
@@ -159,7 +155,6 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
     (remove.isPending && remove.variables?.id === guest.id)
   const extendDays = data?.default_days ?? 30
   const maxDays = data?.max_days ?? 365
-  const blocked = refusal && refusal.code !== 'smtp_not_configured' ? refusal : null
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
@@ -183,10 +178,7 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
       ) : (
         <>
           {data && data.guests.length === 0 && (
-            <p className="tw:m-0 tw:text-muted-foreground">
-              No guests yet.{' '}
-              {refusal ? 'Inviting is not available right now.' : 'Invite one below.'}
-            </p>
+            <p className="tw:m-0 tw:text-muted-foreground">No guests yet.</p>
           )}
           {data?.guests.map((guest) => {
             const live = guest.status === 'live'
@@ -200,25 +192,34 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
                 sub={guestSub(guest)}
                 muted={!live}
                 mark={<Mail size={16} aria-hidden />}
-                meta={<GuestStatus guest={guest} />}
                 action={
                   guest.status === 'removed' ? undefined : (
                     <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-                      <div className="tw:w-36">
-                        <Select
-                          aria-label={`Role for ${guest.name}`}
-                          items={ROLES}
-                          value={guest.role}
-                          disabled={busy || !!blocked}
-                          onValueChange={(value) => {
-                            if (
-                              (value === 'read' || value === 'contribute') &&
-                              value !== guest.role
-                            )
-                              update.mutate({ guest, role: value })
-                          }}
-                        />
-                      </div>
+                      <Tooltip
+                        tooltip={
+                          blocked
+                            ? blocked.message
+                            : busy
+                              ? 'Wait until saving finishes.'
+                              : undefined
+                        }
+                      >
+                        <div className="tw:w-36">
+                          <Select
+                            aria-label={`Role for ${guest.name}`}
+                            items={ROLES}
+                            value={guest.role}
+                            disabled={busy || !!blocked}
+                            onValueChange={(value) => {
+                              if (
+                                (value === 'read' || value === 'contribute') &&
+                                value !== guest.role
+                              )
+                                update.mutate({ guest, role: value })
+                            }}
+                          />
+                        </div>
+                      </Tooltip>
                       <Button
                         variant="secondary"
                         size="small"
@@ -229,12 +230,12 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
                             : busy
                               ? 'Wait until saving finishes.'
                               : !until
-                                ? `Access already lasts the longest allowed, ${maxDays} days.`
+                                ? `Access already lasts the longest allowed, ${pluralize(maxDays, 'day')}.`
                                 : undefined
                         }
                         onClick={() => until && update.mutate({ guest, until })}
                       >
-                        {`Extend ${extendDays} days`}
+                        {`Extend ${pluralize(extendDays, 'day')}`}
                       </Button>
                       <Button
                         variant="danger"
@@ -255,7 +256,7 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
             )
           })}
           {refusal ? (
-            <Note tone="neutral">You cannot invite guests here: {refusal.message}</Note>
+            <Note tone="neutral">You cannot invite guests: {refusal.message}</Note>
           ) : (
             data && (
               <div className="tw:flex tw:flex-col tw:gap-2">

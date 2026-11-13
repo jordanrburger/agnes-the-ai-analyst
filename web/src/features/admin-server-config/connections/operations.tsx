@@ -7,6 +7,7 @@ import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import { ConnectionCard, type ConnectionTone } from '../../../patterns/ConnectionCard'
 import { formatTimestamp } from '../../../patterns'
+import { toast } from '../../../patterns/toast'
 import { modelOption } from '../copy'
 import { messageOf, OVERVIEW_QUERY_KEY, type ServerConfigApi, type SettingsResponse } from '../api'
 import {
@@ -574,11 +575,10 @@ const GUEST_ACTIONS: Record<
   },
 }
 
-function GuestAccessConnection({ api }: { api: ApiClient }) {
+function GuestAccessConnection({ api, allowed }: { api: ApiClient; allowed: boolean }) {
   const [asking, setAsking] = useState<GuestAction | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [message, setMessage] = useState<string | null>(null)
   const run = async (action: GuestAction) => {
     setBusy(true)
     setError(null)
@@ -586,7 +586,7 @@ function GuestAccessConnection({ api }: { api: ApiClient }) {
       if (action === 'end') await unwrap(api.POST('/api/admin/artifact-guests/end-sessions'))
       else await unwrap(api.POST('/api/admin/artifact-guests/challenge-key/rotate'))
       setAsking(null)
-      setMessage(GUEST_ACTIONS[action].done)
+      toast.success(GUEST_ACTIONS[action].done)
     } catch (err) {
       setError(plainError(err).message)
     } finally {
@@ -599,7 +599,11 @@ function GuestAccessConnection({ api }: { api: ApiClient }) {
       id="card-artifact-guests"
       title="Artifact guests"
       about="People outside your organization invited to one artifact sign in with a code sent by email. Use these if a guest sign-in may have leaked or guests must leave at once."
-      status={{ tone: 'ok', text: 'On' }}
+      status={
+        allowed
+          ? { tone: 'ok', text: 'On' }
+          : { tone: 'off', text: 'Off' }
+      }
       note={
         <WriteControls>
           <div className="tw:flex tw:flex-wrap tw:gap-2">
@@ -619,9 +623,6 @@ function GuestAccessConnection({ api }: { api: ApiClient }) {
               </Button>
             ))}
           </div>
-          <p className="connection__result" role="status" aria-live="polite">
-            {message}
-          </p>
           {open && asking && (
             <ConfirmAction
               open
@@ -664,7 +665,10 @@ export const operationsModules: ConnectionModule[] = [
     replaces: [],
     render: ({ data, api }) =>
       valueOf(data, 'features.artifact_guests') === true ? (
-        <GuestAccessConnection api={api} />
+        <GuestAccessConnection
+          api={api}
+          allowed={valueOf(data, 'features.artifact_guests_enabled') !== false}
+        />
       ) : null,
   },
 ]

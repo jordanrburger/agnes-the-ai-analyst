@@ -204,7 +204,6 @@ const baseContext: PageContext = {
   settings_redesign_enabled: false,
   quick_share_enabled: false,
   guests_enabled: false,
-  live_guests: 0,
   knowledge_spaces_enabled: false,
   confluence_import_enabled: false,
   imported_first: false,

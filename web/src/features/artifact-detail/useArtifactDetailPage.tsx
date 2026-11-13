@@ -1291,7 +1291,6 @@ export function useArtifactDetailPage(
               liveVersions={liveVersions}
               importedFirst={Boolean(context.imported_first)}
               imagesEnabled={Boolean(context.knowledge_spaces_enabled)}
-              liveGuests={context.live_guests ?? 0}
               onChanged={refresh}
             />
           ),

@@ -39,11 +39,14 @@ You cannot invite guests, and the form is not shown, when:
 
 - your admins have turned guests off, or do not let people outside the
   organization in at all;
-- {{ brand }} cannot send email;
+- {{ brand }} cannot send email, or has no address for shared artifacts;
 - the artifact has live data, or is in the bin.
 
-One person can send at most 50 invitations a day, and one artifact can
-receive at most 200 a day.
+Without email you can still change the role of guests you already invited,
+extend their access or remove them.
+
+One person can send at most 50 invitations a day, one artifact can receive at
+most 200 a day, and one address at most 5 a day for the same artifact.
 
 ## Manage guests
 
@@ -56,8 +59,8 @@ invited them. For each guest you can:
 - **remove** them — you are asked first; their access ends at once and their
   comments stay.
 
-While an artifact has a guest who can still sign in, the comment box tells
-members that guests can read the discussion.
+While an artifact has a guest who can still sign in, every comment and reply
+box tells members what guests can read.
 
 From the command line: `agnes artifact guests list|invite|role|extend|remove
 <artifact>`.

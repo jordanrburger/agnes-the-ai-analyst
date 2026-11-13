@@ -181,6 +181,43 @@ class ArtifactGuestsPgRepository:
                 self._close_challenges(conn, guest_id)
             return row
 
+    def update(self, guest_id: str, *, level: str | None, expires_at: datetime | None) -> dict | None:
+        with self._engine.begin() as conn:
+            artifact_id = conn.execute(
+                sa.text("SELECT artifact_id FROM artifact_guests WHERE id = :g"), {"g": guest_id}
+            ).scalar()
+            if artifact_id is None:
+                return None
+            if expires_at is not None and not self._artifact_accepts_guests(conn, str(artifact_id)):
+                raise ArtifactRefusesGuests()
+            current = _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT g.level, (g.expires_at > now() AND CAST(:x AS timestamptz) > g.expires_at) AS later "
+                        "FROM artifact_guests g WHERE g.id = :g AND g.revoked_at IS NULL FOR UPDATE"
+                    ),
+                    {"g": guest_id, "x": expires_at},
+                )
+            )
+            if current is None:
+                return None
+            role_changes = level is not None and level != current["level"]
+            ends_sessions = role_changes or (expires_at is not None and not current["later"])
+            row = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_guests AS g SET level = COALESCE(CAST(:l AS varchar), g.level), "
+                        "expires_at = COALESCE(CAST(:x AS timestamptz), g.expires_at), "
+                        "generation = CASE WHEN :bump THEN g.generation + 1 ELSE g.generation END "
+                        f"WHERE g.id = :g RETURNING {_GUEST_COLUMNS}"
+                    ),
+                    {"g": guest_id, "l": level, "x": expires_at, "bump": ends_sessions},
+                )
+            )
+            if ends_sessions:
+                self._close_challenges(conn, guest_id)
+            return row
+
     def end_session(self, guest_id: str, generation: int) -> None:
         with self._engine.begin() as conn:
             row = _row(

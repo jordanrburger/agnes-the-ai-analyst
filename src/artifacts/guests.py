@@ -471,6 +471,55 @@ def extend_guest(guest_id: str, expires_at: Any, *, actor_user_id: str) -> dict 
     return row
 
 
+def validated_expiry(expires_at: Any) -> datetime:
+    return _validated_expiry(expires_at)
+
+
+def update_guest(guest_id: str, *, level: Any, expires_at: Any, actor_user_id: str) -> dict | None:
+    from src.repositories.artifact_guests_pg import ArtifactRefusesGuests
+
+    chosen = None if level is None else _validated_level(level)
+    moment = None if expires_at is None else _validated_expiry(expires_at)
+    if chosen is None and moment is None:
+        raise GuestError("nothing_to_change", "give a new role, a new end date, or both")
+    if external_access_denied():
+        raise GuestError("guests_not_allowed", "this artifact cannot have guests")
+    try:
+        row = _repo().update(guest_id, level=chosen, expires_at=moment)
+    except ArtifactRefusesGuests:
+        raise GuestError("guests_not_allowed", "this artifact cannot have guests") from None
+    if row is not None:
+        params: dict[str, Any] = {"guest_id": guest_id, "generation": int(row["generation"])}
+        if chosen is not None:
+            params["level"] = chosen
+        if moment is not None:
+            params["expires_at"] = moment.isoformat()
+        _audit(
+            "artifact.guest.update",
+            actor_user_id=actor_user_id,
+            resource=f"artifact:{row['artifact_id']}",
+            params=params,
+        )
+    return row
+
+
+def guest_visibility(artifact: dict) -> str | None:
+    from src.repositories import RequiresPostgresBackend
+
+    if not guests_enabled():
+        return None
+    try:
+        rows = _repo().list_for_artifact(str(artifact["id"]))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.warning("artifact guests: could not count live guests", exc_info=True)
+        return None
+    if not any(row.get("live") for row in rows):
+        return None
+    return "all" if artifact.get("comments_visible", True) else "own"
+
+
 def revoke_guest(guest_id: str, *, actor_user_id: str) -> dict | None:
     row = _repo().revoke(guest_id)
     if row is not None:

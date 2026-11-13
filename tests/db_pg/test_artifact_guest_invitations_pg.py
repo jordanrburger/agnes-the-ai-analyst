@@ -18,17 +18,20 @@ PATH = f"/api/artifacts/{ARTIFACT_ID}/guests"
 
 
 @pytest.fixture
-def world(seeded_app, pg_engine_at_head, monkeypatch):
+def world(state_backend, seeded_app_both, monkeypatch):
+    if state_backend != "pg":
+        pytest.skip("Artifact guests are Postgres-only (A3 ratchet)")
     from app import switches
-    from src.repositories.artifact_guests_pg import ArtifactGuestsPgRepository
-    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from app.auth.jwt import create_access_token
+    from src.db_pg import get_engine
+    from src.repositories import artifact_guests_repo, users_repo
 
-    with pg_engine_at_head.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO users (id, email, name, created_at) VALUES ('owner-i', 'owner-i@example.com', 'Olga', now())"
-            )
-        )
+    users = users_repo()
+    users.create(id="owner-i", email="owner-i@example.com", name="Olga")
+    users.create(id="viewer1", email="viewer@test.com", name="Viewer")
+    users.create(id="outsider1", email="outsider@test.com", name="Outsider")
+    engine = get_engine()
+    with engine.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
@@ -45,8 +48,6 @@ def world(seeded_app, pg_engine_at_head, monkeypatch):
         )
     state = {"rollout": True, "kill": True, "smtp": True, "mail": [], "audit": []}
     config = {"enabled": True, "host": HOST, "external_access": "allow", "default_visibility": "instance"}
-    artifacts = ArtifactsPgRepository(pg_engine_at_head)
-    guest_repo = ArtifactGuestsPgRepository(pg_engine_at_head)
     real = switches.switch_value
 
     def switch(name):
@@ -59,8 +60,6 @@ def world(seeded_app, pg_engine_at_head, monkeypatch):
     monkeypatch.setattr(switches, "switch_value", switch)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: config)
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: artifacts)
-    monkeypatch.setattr("src.repositories.artifact_guests_repo", lambda: guest_repo)
     monkeypatch.setattr("src.artifacts.guests.challenge_key", lambda: KEY)
     monkeypatch.setattr("app.auth._common.smtp_configured", lambda: state["smtp"])
     monkeypatch.setattr(
@@ -68,11 +67,11 @@ def world(seeded_app, pg_engine_at_head, monkeypatch):
         lambda to, subject, body, html=None: state["mail"].append((to, subject, body, html or "")),
     )
     monkeypatch.setattr("src.audit_helpers.log_safe", lambda **row: state["audit"].append(row))
-    state.update(config=config, engine=pg_engine_at_head, repo=guest_repo, client=seeded_app["client"])
-    state["editor"] = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
-    state["reader"] = {"Authorization": f"Bearer {seeded_app['viewer_token']}"}
-    state["outsider"] = {"Authorization": f"Bearer {seeded_app['km_admin_token']}"}
-    state["admin"] = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    state.update(config=config, engine=engine, repo=artifact_guests_repo(), client=seeded_app_both["client"])
+    state["editor"] = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
+    state["admin"] = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    state["reader"] = {"Authorization": f"Bearer {create_access_token('viewer1', 'viewer@test.com')}"}
+    state["outsider"] = {"Authorization": f"Bearer {create_access_token('outsider1', 'outsider@test.com')}"}
     return state
 
 
@@ -129,11 +128,15 @@ def test_a_reader_member_gets_403_and_someone_without_access_gets_404(world):
     assert world["client"].get(PATH, headers=world["outsider"]).status_code == 404
 
 
-def test_every_guest_route_answers_404_while_the_rollout_switch_is_off(world):
+def test_every_guest_route_answers_404_to_every_caller_while_the_rollout_switch_is_off(world):
     world["rollout"] = False
-    assert world["client"].get(PATH, headers=world["editor"]).status_code == 404
-    assert _invite(world).status_code == 404
-    assert world["client"].delete(f"{PATH}/agu_x", headers=world["editor"]).status_code == 404
+    for who in ("editor", "reader", "outsider"):
+        headers = world[who]
+        assert world["client"].get(PATH, headers=headers).status_code == 404
+        assert _invite(world, as_=who).status_code == 404
+        assert world["client"].post(PATH, json={"email": 7}, headers=headers).status_code == 404
+        assert world["client"].patch(f"{PATH}/agu_x", json={"role": "owner"}, headers=headers).status_code == 404
+        assert world["client"].delete(f"{PATH}/agu_x", headers=headers).status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -144,6 +147,7 @@ def test_every_guest_route_answers_404_while_the_rollout_switch_is_off(world):
         ("deny", "external_access_denied"),
         ("live_data", "artifact_live_data"),
         ("trashed", "artifact_trashed"),
+        ("no_reader_host", "reader_host_not_configured"),
     ],
 )
 def test_an_invitation_is_refused_with_its_reason(world, change, code):
@@ -153,6 +157,8 @@ def test_an_invitation_is_refused_with_its_reason(world, change, code):
         world["kill"] = False
     elif change == "deny":
         world["config"]["external_access"] = "deny"
+    elif change == "no_reader_host":
+        world["config"]["host"] = ""
     elif change == "live_data":
         _sql(world, "UPDATE artifacts SET data_mode = 'shared' WHERE id = :a")
     else:
@@ -163,6 +169,8 @@ def test_an_invitation_is_refused_with_its_reason(world, change, code):
     assert refused.json()["detail"]["error"] == code
     listed = world["client"].get(PATH, headers=world[who])
     assert listed.json()["invite_unavailable"]["code"] == code
+    only_invites = change in ("smtp", "no_reader_host")
+    assert (listed.json()["update_unavailable"] is None) is only_invites
     assert world["mail"] == []
     assert world["repo"].list_for_artifact(ARTIFACT_ID) == []
 
@@ -227,3 +235,99 @@ def test_removing_a_guest_ends_their_signed_in_session_at_once(world):
     assert principal() is not None
     assert world["client"].delete(f"{PATH}/{guest['id']}", headers=world["editor"]).status_code == 204
     assert principal() is None
+
+
+def test_an_mcp_connector_token_cannot_invite_or_widen_a_guest(world):
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    guest = _invite(world).json()
+    connector = {"Authorization": f"Bearer {mint_mcp_oauth_token('analyst1', 'analyst@test.com')}"}
+    refused = world["client"].post(PATH, json={"email": "eve@example.org", "name": "Eve"}, headers=connector)
+    assert refused.status_code == 403, refused.text
+    patched = world["client"].patch(f"{PATH}/{guest['id']}", json={"role": "contribute"}, headers=connector)
+    assert patched.status_code == 403, patched.text
+    assert [row["email_canonical"] for row in world["repo"].list_for_artifact(ARTIFACT_ID)] == ["ada@example.org"]
+    assert world["repo"].get(guest["id"])["level"] == "read"
+
+
+def test_a_role_and_end_date_change_lands_together_or_not_at_all(world):
+    guest = _invite(world, role="contribute").json()
+    _sql(world, "UPDATE artifact_guests SET expires_at = now() - interval '1 day' WHERE id = :g", g=guest["id"])
+    before = world["repo"].get(guest["id"])
+    later = datetime.now(UTC) + timedelta(days=10)
+
+    with pytest.raises(sa.exc.IntegrityError):
+        world["repo"].update(guest["id"], level="manage", expires_at=later)
+    unchanged = world["repo"].get(guest["id"])
+    assert (unchanged["level"], unchanged["live"], unchanged["generation"]) == (
+        "contribute",
+        False,
+        before["generation"],
+    )
+
+    world["audit"].clear()
+    both = world["client"].patch(
+        f"{PATH}/{guest['id']}", json={"role": "read", "expires_at": later.isoformat()}, headers=world["editor"]
+    )
+    assert both.status_code == 200, both.text
+    after = world["repo"].get(guest["id"])
+    assert (after["level"], after["live"]) == ("read", True)
+    assert after["generation"] == before["generation"] + 1
+    updates = [row for row in world["audit"] if row["action"] == "artifact.guest.update"]
+    assert len(updates) == 1 and {"level", "expires_at"} <= set(updates[0]["params"])
+
+
+def test_changes_to_existing_guests_follow_their_own_availability(world):
+    guest = _invite(world).json()
+    world["smtp"] = False
+    listed = world["client"].get(PATH, headers=world["editor"]).json()
+    assert listed["invite_unavailable"]["code"] == "smtp_not_configured"
+    assert listed["update_unavailable"] is None
+    assert (
+        world["client"].patch(f"{PATH}/{guest['id']}", json={"role": "contribute"}, headers=world["editor"]).status_code
+        == 200
+    )
+    _sql(world, "UPDATE artifacts SET data_mode = 'shared' WHERE id = :a")
+    listed = world["client"].get(PATH, headers=world["editor"]).json()
+    assert listed["update_unavailable"]["code"] == "artifact_live_data"
+    refused = world["client"].patch(f"{PATH}/{guest['id']}", json={"role": "read"}, headers=world["editor"])
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "artifact_live_data"
+    assert world["client"].delete(f"{PATH}/{guest['id']}", headers=world["editor"]).status_code == 204
+
+
+def test_one_address_gets_only_so_many_invitations_and_a_refused_request_uses_no_quota(world, monkeypatch):
+    from app.api import artifact_guests
+    from app.auth.rate_limit import limiter
+
+    monkeypatch.setattr(artifact_guests, "INVITE_LIMIT_PER_RECIPIENT", "2/day")
+    limiter.reset()
+    monkeypatch.setattr(limiter, "enabled", True)
+    assert _invite(world, "not an address").status_code == 422
+    assert _invite(world, "bob@example.org").status_code == 201
+    assert _invite(world, "BOB@example.org").status_code == 201
+    limited = _invite(world, "bob@example.org")
+    assert limited.status_code == 429
+    assert len(world["mail"]) == 2
+    assert _invite(world, "carol@example.org").status_code == 201
+
+
+def test_an_artifact_page_still_loads_when_guest_availability_cannot_be_read(monkeypatch):
+    from app.artifacts.page_context import _guest_context
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+
+    def broken():
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr("src.repositories.artifact_guests_repo", broken)
+    assert _guest_context({"id": "pub_x"}) == {"guests_enabled": False}
+
+
+def test_member_composers_learn_what_live_guests_can_read(world):
+    artifact = {"id": ARTIFACT_ID, "comments_visible": True}
+    assert guests.guest_visibility(artifact) is None
+    guest = _invite(world).json()
+    assert guests.guest_visibility(artifact) == "all"
+    assert guests.guest_visibility({**artifact, "comments_visible": False}) == "own"
+    world["client"].delete(f"{PATH}/{guest['id']}", headers=world["editor"])
+    assert guests.guest_visibility(artifact) is None

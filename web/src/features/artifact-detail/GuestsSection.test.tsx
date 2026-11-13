@@ -33,6 +33,7 @@ function listing(overrides: Record<string, unknown> = {}) {
   return {
     guests: [ADA],
     invite_unavailable: null,
+    update_unavailable: null,
     comments_visible: true,
     default_days: 30,
     max_days: 365,
@@ -76,6 +77,52 @@ describe('GuestsSection', () => {
     expect(screen.getByRole('button', { name: 'Invite guest' })).toBeTruthy()
   })
 
+  it('keeps an ended invitation quiet: no status mark, the end said in its line', async () => {
+    handlers.set('GET /api/artifacts/a1/guests', () =>
+      json(listing({ guests: [{ ...ADA, status: 'expired' }] })),
+    )
+    mount()
+    expect(await screen.findByText(/access ended/)).toBeTruthy()
+    expect(screen.queryByText('Expired')).toBeNull()
+    expect(screen.queryByText('Removed')).toBeNull()
+  })
+
+  it('disables role and extend with the reason while changes are refused, but still lets you remove', async () => {
+    const reason = 'An artifact with live data cannot have guests.'
+    handlers.set('GET /api/artifacts/a1/guests', () =>
+      json(
+        listing({
+          invite_unavailable: { code: 'artifact_live_data', message: reason },
+          update_unavailable: { code: 'artifact_live_data', message: reason },
+        }),
+      ),
+    )
+    mount()
+    const extend = await screen.findByRole('button', { name: /Extend 30 days/ })
+    expect(extend.hasAttribute('disabled') || extend.getAttribute('aria-disabled') === 'true').toBe(
+      true,
+    )
+    expect(screen.getAllByText(new RegExp(reason)).length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy()
+  })
+
+  it('without email only inviting is unavailable: role and extend stay usable', async () => {
+    handlers.set('GET /api/artifacts/a1/guests', () =>
+      json(
+        listing({
+          invite_unavailable: {
+            code: 'smtp_not_configured',
+            message: 'This instance cannot send email, so it cannot invite guests.',
+          },
+        }),
+      ),
+    )
+    mount()
+    const extend = await screen.findByRole('button', { name: /Extend 30 days/ })
+    expect(extend.hasAttribute('disabled')).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Invite guest' })).toBeNull()
+  })
+
   it('hides the invite form and says why when inviting is unavailable', async () => {
     handlers.set('GET /api/artifacts/a1/guests', () =>
       json(
@@ -91,6 +138,7 @@ describe('GuestsSection', () => {
     mount()
     expect(await screen.findByText(/cannot send email/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Invite guest' })).toBeNull()
+    expect(screen.getByText('No guests yet.')).toBeTruthy()
   })
 
   it('shows a failed state with Try again when the list cannot load', async () => {

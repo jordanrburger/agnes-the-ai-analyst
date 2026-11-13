@@ -25,7 +25,7 @@ import {
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { humanError, placeErrors } from '../../api/errorMessages'
-import { originallyLabel } from '../artifact-detail/comments'
+import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
 import { CommentText } from '../artifact-detail/CommentText'
 
@@ -339,6 +339,11 @@ function ReplyBox({
             send.mutate()
         }}
       />
+      {guestDiscussionNote(state.query.data?.guest_visibility) && (
+        <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+          {guestDiscussionNote(state.query.data?.guest_visibility)}
+        </p>
+      )}
       {withImages && images.problem && <Note tone="danger">{images.problem}</Note>}
       {send.error && (
         <Note tone="danger">
@@ -652,6 +657,9 @@ export function CommentComposer({
               : `About v${head ?? '—'}, the current version.`}{' '}
             Markdown works.
           </FormGroup.Help>
+        )}
+        {expanded && guestDiscussionNote(state.query.data?.guest_visibility) && (
+          <FormGroup.Help>{guestDiscussionNote(state.query.data?.guest_visibility)}</FormGroup.Help>
         )}
         {server.at('body') && <FormGroup.Error role="alert">{server.at('body')}</FormGroup.Error>}
         {withImages && images.problem && (

@@ -1207,6 +1207,11 @@ class ArtifactCommentsResponse(_Out):
     counts: ArtifactCommentCounts
     may_comment: bool
     may_moderate: bool
+    guest_visibility: Literal["all", "own"] | None = Field(
+        default=None,
+        description="Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when "
+        "they see every thread, `own` when they see only the threads they start. Null without live guests.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1794,7 +1799,6 @@ class ArtifactPageContext(_Out):
         description="Artifact guests are rolled out on this instance (switch `artifact_guests`, Postgres only), "
         "so Editors see the Guests section.",
     )
-    live_guests: int = Field(default=0, description="How many invited guests can open this artifact right now.")
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     imported_first: bool = False

@@ -13120,6 +13120,22 @@
             "title": "Data",
             "type": "array"
           },
+          "guest_visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "own"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when they see every thread, `own` when they see only the threads they start. Null without live guests.",
+            "title": "Guest Visibility"
+          },
           "may_comment": {
             "title": "May Comment",
             "type": "boolean"
@@ -16893,6 +16909,17 @@
             "default": 365,
             "title": "Max Days",
             "type": "integer"
+          },
+          "update_unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactGuestRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no guest's role or end date can be changed right now; null when it can. Removing a guest is always possible."
           }
         },
         "required": [
@@ -20678,12 +20705,6 @@
             ],
             "title": "Level",
             "type": "string"
-          },
-          "live_guests": {
-            "default": 0,
-            "description": "How many invited guests can open this artifact right now.",
-            "title": "Live Guests",
-            "type": "integer"
           },
           "my_tags": {
             "anyOf": [
