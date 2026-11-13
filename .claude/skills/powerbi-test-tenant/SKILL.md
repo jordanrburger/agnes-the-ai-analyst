@@ -37,7 +37,8 @@ SP=.claude/skills/sharepoint-test-tenant/scripts
 is specific to one tenant and never goes into the repository: `secrets/` (persona
 passwords, the app's client secret), `directory.json` (object IDs of users, apps and
 groups), `state.json` (workspace, model and report IDs), `model/` (generated
-`.bim` files, the downloaded `.pbix`) and the verification evidence. Record every
+`.bim` files, the downloaded `.pbix`) and the verification evidence. Where the secrets are
+backed up and how to restore them: [references/secrets.md](references/secrets.md). Record every
 tenant change with its undo in a `TENANT_CHANGES.md` next to it, and in the tenant's
 shared change log if it has one. A snapshot of the log for the tenant this spec
 describes is in `spec/TENANT_CHANGES.md`; refresh it when you push, so teardown does not
