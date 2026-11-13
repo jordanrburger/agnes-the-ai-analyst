@@ -1,0 +1,204 @@
+import { describe, expect, it } from 'vitest'
+import { mergeLines, type LinesNode } from './model'
+import {
+  CARD_H,
+  CARD_W,
+  FRAME_HEAD,
+  GAP_X,
+  GAP_Y,
+  MARGIN,
+  TOP_MORE_ID,
+  collapseAllState,
+  expandAllState,
+  layoutOrgChart,
+  moreId,
+  type ChartBox,
+  type OrgChartLayout,
+} from './orgChartLayout'
+
+function node(
+  id: string,
+  parent: string | null,
+  children: number,
+  included = true,
+  extra: Partial<LinesNode> = {},
+): LinesNode {
+  return {
+    id,
+    kind: id.startsWith('agent:') ? 'agent' : 'person',
+    name: id,
+    email: null,
+    user_id: null,
+    title: null,
+    unit: null,
+    unit_path: null,
+    parent_id: parent,
+    root_reason: parent ? null : 'no_manager',
+    level: 0,
+    children_count: children,
+    descendants_count: children,
+    children_included: included,
+    agent: null,
+    ...extra,
+  }
+}
+
+function treeOf(nodes: LinesNode[]) {
+  return mergeLines([
+    {
+      answer: {
+        nodes,
+        root_ids: [],
+        roots_total: nodes.length,
+        focus_id: null,
+        total: nodes.length,
+        outside_directory_count: 0,
+        directory_empty: false,
+        viewer_outside_directory: false,
+      },
+      at: 1,
+    },
+  ])
+}
+
+const overlap = (a: ChartBox, b: ChartBox) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+function expectNoOverlap(layout: OrgChartLayout) {
+  for (let i = 0; i < layout.boxes.length; i += 1)
+    for (let j = i + 1; j < layout.boxes.length; j += 1)
+      expect(overlap(layout.boxes[i] as ChartBox, layout.boxes[j] as ChartBox)).toBe(false)
+}
+
+const open = () => true
+
+describe('layoutOrgChart', () => {
+  it('centres a parent over its children and drops each level one row down', () => {
+    const tree = treeOf([
+      node('person:a', null, 2),
+      node('person:b', 'person:a', 0),
+      node('person:c', 'person:a', 0),
+    ])
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
+    const a = layout.byId.get('person:a') as ChartBox
+    const b = layout.byId.get('person:b') as ChartBox
+    const c = layout.byId.get('person:c') as ChartBox
+    expect(a.y).toBe(MARGIN)
+    expect(b.y).toBe(MARGIN + CARD_H + GAP_Y)
+    expect(c.x - b.x).toBe(CARD_W + GAP_X)
+    expect(a.x + a.w / 2).toBe((b.x + b.w / 2 + c.x + c.w / 2) / 2)
+    expect(layout.links).toHaveLength(2)
+    expect(layout.links[0]).toMatchObject({ from: 'person:a', to: 'person:b' })
+    expectNoOverlap(layout)
+  })
+
+  it('leaves the children of a collapsed node out and keeps its card', () => {
+    const tree = treeOf([node('person:a', null, 1), node('person:b', 'person:a', 0)])
+    const layout = layoutOrgChart({ tree, isOpen: () => false, hasMoreAtTop: false })
+    expect(layout.boxes.map((box) => box.id)).toEqual(['person:a'])
+    expect(layout.links).toEqual([])
+    expect(layout.height).toBe(CARD_H + 2 * MARGIN)
+  })
+
+  it('adds a Show more box after the children of a branch it only holds in part', () => {
+    const tree = treeOf([node('person:a', null, 5, false), node('person:b', 'person:a', 0)])
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
+    const ids = layout.boxes.map((box) => box.id)
+    expect(ids).toEqual(['person:a', 'person:b', moreId('person:a')])
+    expect(layout.byId.get(moreId('person:a'))?.kind).toBe('more')
+    expectNoOverlap(layout)
+  })
+
+  it('puts the roots side by side and ends them with the Show more at the top box', () => {
+    const tree = treeOf([node('person:a', null, 0), node('person:z', null, 0)])
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: true })
+    expect(layout.boxes.map((box) => box.id)).toEqual(['person:a', 'person:z', TOP_MORE_ID])
+    expect(layout.links).toEqual([])
+    expect(layout.width).toBe(MARGIN * 2 + 3 * CARD_W + 2 * GAP_X)
+  })
+
+  it('frames an agent-led unit around its agent and the agents under it', () => {
+    const lead = node('agent:lead', 'person:a', 2, true, {
+      agent: {
+        status: 'ready',
+        leads_unit: { id: 'u1', name: 'Reporting', agent_count: 3 },
+      } as LinesNode['agent'],
+    })
+    const tree = treeOf([
+      node('person:a', null, 1),
+      lead,
+      node('agent:x', 'agent:lead', 0),
+      node('agent:y', 'agent:lead', 0),
+    ])
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
+    expect(layout.frames).toHaveLength(1)
+    const frame = layout.frames[0]
+    const inside = ['agent:lead', 'agent:x', 'agent:y'].map((id) => layout.byId.get(id) as ChartBox)
+    for (const box of inside) {
+      expect(box.x).toBeGreaterThanOrEqual((frame?.x ?? 0) + 1)
+      expect(box.x + box.w).toBeLessThanOrEqual((frame?.x ?? 0) + (frame?.w ?? 0))
+      expect(box.y + box.h).toBeLessThanOrEqual((frame?.y ?? 0) + (frame?.h ?? 0))
+    }
+    expect(inside[0]?.y).toBe((frame?.y ?? 0) + FRAME_HEAD)
+    const into = layout.links.find((link) => link.to === 'agent:lead')
+    expect(into?.y2).toBe(frame?.y)
+    expect(into?.x2).toBe((inside[0]?.x ?? 0) + CARD_W / 2)
+    expectNoOverlap(layout)
+  })
+
+  it('lays a wide company out in one row without overlaps and nests the subtrees', () => {
+    const managers = Array.from({ length: 40 }, (_, index) => `person:m${index}`)
+    const nodes = [
+      node('person:ceo', null, managers.length),
+      ...managers.flatMap((id, index) => [
+        node(id, 'person:ceo', 3),
+        ...[0, 1, 2].map((kid) => node(`${id}:r${kid}`, id, index % 2 === 0 ? 1 : 0)),
+        ...(index % 2 === 0
+          ? [0, 1, 2].map((kid) => node(`${id}:r${kid}:s`, `${id}:r${kid}`, 0))
+          : []),
+      ]),
+    ]
+    const layout = layoutOrgChart({ tree: treeOf(nodes), isOpen: open, hasMoreAtTop: false })
+    expect(layout.boxes).toHaveLength(nodes.length)
+    expect(layout.width).toBeGreaterThan(40 * (3 * CARD_W))
+    expectNoOverlap(layout)
+    const ceo = layout.byId.get('person:ceo') as ChartBox
+    expect(ceo.x + CARD_W / 2).toBeGreaterThan(layout.width / 2 - CARD_W)
+    expect(ceo.x + CARD_W / 2).toBeLessThan(layout.width / 2 + CARD_W)
+  })
+
+  it('keeps a parent inside the chart when one child is much wider than the card', () => {
+    const tree = treeOf([
+      node('person:a', null, 1),
+      node('person:b', 'person:a', 3),
+      node('person:b1', 'person:b', 0),
+      node('person:b2', 'person:b', 0),
+      node('person:b3', 'person:b', 0),
+    ])
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
+    for (const box of layout.boxes) {
+      expect(box.x).toBeGreaterThanOrEqual(MARGIN)
+      expect(box.x + box.w).toBeLessThanOrEqual(layout.width - MARGIN)
+    }
+  })
+})
+
+describe('expand and collapse state', () => {
+  const tree = treeOf([
+    node('person:a', null, 2),
+    node('person:b', 'person:a', 4, false),
+    node('person:c', 'person:a', 0),
+  ])
+
+  it('collapses every branch except the kept line', () => {
+    expect(collapseAllState(tree, new Set(['person:a']))).toEqual({ 'person:b': false })
+  })
+
+  it('opens every branch and asks for the ones it holds in part, at most the limit', () => {
+    expect(expandAllState(tree)).toEqual({
+      open: { 'person:a': true, 'person:b': true },
+      load: ['person:b'],
+    })
+    expect(expandAllState(tree, 0).load).toEqual([])
+  })
+})

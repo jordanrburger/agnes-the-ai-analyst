@@ -1,0 +1,243 @@
+import { linesMissing, type LinesNode, type LinesTree } from './model'
+
+export const CARD_W = 208
+export const CARD_H = 112
+export const MORE_H = 56
+export const GAP_X = 20
+export const GAP_Y = 48
+export const FRAME_PAD = 14
+export const FRAME_HEAD = 56
+export const FRAME_MIN_W = 264
+export const MARGIN = 24
+export const EXPAND_LOAD_MAX = 25
+export const DEFAULT_LEVELS = 3
+export const MIN_LEVELS = 2
+export const MAX_LEVELS = 5
+
+export function clampLevels(value: number): number {
+  return Number.isFinite(value)
+    ? Math.min(MAX_LEVELS, Math.max(MIN_LEVELS, Math.round(value)))
+    : DEFAULT_LEVELS
+}
+
+export type ChartBoxKind = 'card' | 'more'
+
+export interface ChartBox {
+  id: string
+  kind: ChartBoxKind
+  parentId: string | null
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface ChartFrame {
+  id: string
+  x: number
+  y: number
+  w: number
+  h: number
+  head: number
+}
+
+export interface ChartLink {
+  from: string
+  to: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
+export interface OrgChartLayout {
+  width: number
+  height: number
+  boxes: ChartBox[]
+  frames: ChartFrame[]
+  links: ChartLink[]
+  byId: ReadonlyMap<string, ChartBox>
+}
+
+export interface OrgChartInput {
+  tree: LinesTree
+  isOpen: (id: string) => boolean
+  hasMoreAtTop: boolean
+}
+
+interface Sub {
+  w: number
+  h: number
+  anchor: number
+  boxes: ChartBox[]
+  frames: ChartFrame[]
+  links: ChartLink[]
+}
+
+export const TOP_MORE_ID = 'more:top'
+
+export function moreId(id: string): string {
+  return `more:${id}`
+}
+
+export function leadsUnit(node: LinesNode): boolean {
+  return node.kind === 'agent' && Boolean(node.agent?.leads_unit)
+}
+
+function shift(sub: Sub, dx: number, dy: number): void {
+  for (const box of sub.boxes) {
+    box.x += dx
+    box.y += dy
+  }
+  for (const frame of sub.frames) {
+    frame.x += dx
+    frame.y += dy
+  }
+  for (const link of sub.links) {
+    link.x1 += dx
+    link.x2 += dx
+    link.y1 += dy
+    link.y2 += dy
+  }
+}
+
+function leaf(box: Omit<ChartBox, 'x' | 'y'>): Sub {
+  return {
+    w: box.w,
+    h: box.h,
+    anchor: box.w / 2,
+    boxes: [{ ...box, x: 0, y: 0 }],
+    frames: [],
+    links: [],
+  }
+}
+
+function place(id: string, parentId: string | null, input: OrgChartInput): Sub | null {
+  const { tree, isOpen } = input
+  const node = tree.nodes.get(id)
+  if (!node) return null
+  const card = leaf({ id, kind: 'card', parentId, w: CARD_W, h: CARD_H })
+  const shown = node.children_count > 0 && isOpen(id) ? (tree.children.get(id) ?? []) : []
+  const children: Sub[] = []
+  for (const child of shown) {
+    const sub = place(child, id, input)
+    if (sub) children.push(sub)
+  }
+  if (node.children_count > 0 && isOpen(id) && linesMissing(node, tree) > 0)
+    children.push(leaf({ id: moreId(id), kind: 'more', parentId: id, w: CARD_W, h: MORE_H }))
+  let sub: Sub = card
+  if (children.length > 0) {
+    const row = children.reduce((sum, child) => sum + child.w, 0) + GAP_X * (children.length - 1)
+    let at = 0
+    const anchors: number[] = []
+    for (const child of children) {
+      anchors.push(at + child.anchor)
+      at += child.w + GAP_X
+    }
+    const centre = ((anchors[0] ?? 0) + (anchors[anchors.length - 1] ?? 0)) / 2
+    const left = centre - CARD_W / 2
+    const dx = Math.max(0, -left)
+    const width = Math.max(row + dx, left + dx + CARD_W)
+    const top = CARD_H + GAP_Y
+    const boxes = [...card.boxes.map((box) => ({ ...box, x: left + dx }))]
+    const frames: ChartFrame[] = []
+    const links: ChartLink[] = []
+    let offset = dx
+    children.forEach((child, index) => {
+      shift(child, offset, top)
+      offset += child.w + GAP_X
+      boxes.push(...child.boxes)
+      frames.push(...child.frames)
+      links.push(...child.links)
+      links.push({
+        from: id,
+        to: child.boxes[0]?.id ?? '',
+        x1: centre + dx,
+        y1: CARD_H,
+        x2: (anchors[index] ?? 0) + dx,
+        y2: top,
+      })
+    })
+    sub = {
+      w: width,
+      h: top + Math.max(...children.map((child) => child.h)),
+      anchor: centre + dx,
+      boxes,
+      frames,
+      links,
+    }
+  }
+  if (!leadsUnit(node)) return sub
+  const width = Math.max(sub.w + 2 * FRAME_PAD, FRAME_MIN_W)
+  const inset = (width - sub.w) / 2
+  shift(sub, inset, FRAME_HEAD)
+  return {
+    w: width,
+    h: sub.h + FRAME_HEAD + FRAME_PAD,
+    anchor: sub.anchor + inset,
+    boxes: sub.boxes,
+    frames: [
+      { id, x: 0, y: 0, w: width, h: sub.h + FRAME_HEAD + FRAME_PAD, head: FRAME_HEAD },
+      ...sub.frames,
+    ],
+    links: sub.links,
+  }
+}
+
+export function layoutOrgChart(input: OrgChartInput): OrgChartLayout {
+  const subs: Sub[] = []
+  for (const id of input.tree.roots) {
+    const sub = place(id, null, input)
+    if (sub) subs.push(sub)
+  }
+  if (input.hasMoreAtTop)
+    subs.push(leaf({ id: TOP_MORE_ID, kind: 'more', parentId: null, w: CARD_W, h: MORE_H }))
+  const boxes: ChartBox[] = []
+  const frames: ChartFrame[] = []
+  const links: ChartLink[] = []
+  let at = MARGIN
+  let height = 0
+  for (const sub of subs) {
+    shift(sub, at, MARGIN)
+    at += sub.w + GAP_X
+    height = Math.max(height, sub.h)
+    boxes.push(...sub.boxes)
+    frames.push(...sub.frames)
+    links.push(...sub.links)
+  }
+  return {
+    width: subs.length === 0 ? 2 * MARGIN : at - GAP_X + MARGIN,
+    height: height + 2 * MARGIN,
+    boxes,
+    frames,
+    links,
+    byId: new Map(boxes.map((box) => [box.id, box])),
+  }
+}
+
+export function collapseAllState(
+  tree: LinesTree,
+  keep: ReadonlySet<string>,
+): Record<string, boolean> {
+  return Object.fromEntries(
+    [...tree.nodes.values()]
+      .filter((node) => node.children_count > 0 && !keep.has(node.id))
+      .map((node) => [node.id, false]),
+  )
+}
+
+export interface ExpandAllState {
+  open: Record<string, boolean>
+  load: string[]
+}
+
+export function expandAllState(tree: LinesTree, limit = EXPAND_LOAD_MAX): ExpandAllState {
+  const open: Record<string, boolean> = {}
+  const load: string[] = []
+  for (const node of tree.nodes.values()) {
+    if (node.children_count === 0) continue
+    open[node.id] = true
+    if (linesMissing(node, tree) > 0 && load.length < limit) load.push(node.id)
+  }
+  return { open, load }
+}
