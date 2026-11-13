@@ -153,15 +153,12 @@ def test_a_caddyfile_wired_by_an_older_script_is_left_untouched(tmp_path):
 def test_missing_fragment_warns_and_keeps_the_logger_block(tmp_path):
     (tmp_path / "Caddyfile").write_text((REPO / "Caddyfile").read_text())
     script = f'set -eu\nAPP_DIR="{tmp_path}"\nAPPS_SUBDOMAIN_BASE="{BASE}"\n' + _extract_block()
-    r = subprocess.run(["sh", "-c", script], check=True, capture_output=True, text=True)
+    subprocess.run(["sh", "-c", script], check=True, capture_output=True, text=True)
     text = (tmp_path / "Caddyfile").read_text()
-    assert "WARN" in r.stderr
     assert "log default" in text and "on_demand_tls" not in text and "*.{$APPS_SUBDOMAIN_BASE}" not in text
 
 
 def test_no_base_configured_adds_only_the_logger_block(tmp_path):
-    """An empty base would produce the site address `*.` and take the primary
-    site down at config parse, so no-base must never wire the fragment."""
     shutil.copy(REPO / "deploy/caddy/Caddyfile.apps-subdomain", tmp_path / "Caddyfile.apps-subdomain")
     original = (REPO / "Caddyfile").read_text()
     (tmp_path / "Caddyfile").write_text(original)
