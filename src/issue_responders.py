@@ -16,6 +16,7 @@ from src.issue_triage import (
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
 SWITCH = "issue_responders"
+REPLY_ITEMS_SWITCH = "issue_responder_reply_items"
 MAX_REASSIGN_REASON_CHARS = 2000
 
 
@@ -38,6 +39,12 @@ def responders_switch_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def reply_items_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(REPLY_ITEMS_SWITCH))
 
 
 def active_rubric() -> Rubric | None:

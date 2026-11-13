@@ -505,6 +505,9 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_participants": SweptFlag(("features", "issue_participants")),
     "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
+    "issue_responder_reply_items": SweptFlag(
+        ("features", "issue_responder_reply_items"), inert_while_off=("issue_triage", "issue_responders")
+    ),
     "issue_duplicates": SweptFlag(
         ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
     ),

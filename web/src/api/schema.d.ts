@@ -47975,6 +47975,8 @@ export interface components {
             anonymous?: boolean | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /** Guest Id */
+            guest_id?: string | null;
             /** Id */
             id?: string | null;
             /** Read At */
@@ -47994,6 +47996,8 @@ export interface components {
             anonymous: boolean;
             /** Email */
             email?: string | null;
+            /** Guest Id */
+            guest_id?: string | null;
             /** Kind */
             kind: string;
             /** Last Read At */

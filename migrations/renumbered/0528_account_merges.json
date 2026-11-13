@@ -24,7 +24,8 @@
     "0549_artifact_content_kind",
     "0550_sheet_drafts",
     "0551_artifact_guests",
-    "0552_artifact_guest_observed"
+    "0552_artifact_guest_observed",
+    "0553_artifact_guest_reads"
   ],
-  "stamp": "0553_account_merges"
+  "stamp": "0554_account_merges"
 }

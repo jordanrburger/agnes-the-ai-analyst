@@ -21337,6 +21337,17 @@
             ],
             "title": "Artifact Id"
           },
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
+          },
           "id": {
             "anyOf": [
               {
@@ -21431,6 +21442,17 @@
               }
             ],
             "title": "Email"
+          },
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
           },
           "kind": {
             "title": "Kind",
