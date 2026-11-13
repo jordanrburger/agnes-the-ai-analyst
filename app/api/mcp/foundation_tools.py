@@ -244,7 +244,11 @@ def _updated_at(row: dict) -> datetime:
 
 
 def _plain_error(detail: Any) -> str | None:
-    if not isinstance(detail, dict) or not set(detail) <= {"code", "message"}:
+    if not isinstance(detail, dict):
+        return None
+    if isinstance(detail.get("error"), str) and isinstance(detail.get("message"), str) and detail["message"].strip():
+        return f"{detail['message'].strip()} ({detail['error'].strip()})"
+    if not set(detail) <= {"code", "message"}:
         return None
     code = detail.get("code")
     code = code.strip() if isinstance(code, str) else ""
@@ -1203,6 +1207,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_job_description",
     "directory_job_description_set",
     "directory_correction_report",
+    "admin_directory_corrections",
+    "admin_directory_correction_decide",
+    "admin_directory_orphans",
     "find_capability",
     "capabilities_list",
     "capability_declare",
@@ -2190,6 +2197,9 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_job_description",
         "directory_job_description_set",
         "directory_correction_report",
+        "admin_directory_corrections",
+        "admin_directory_correction_decide",
+        "admin_directory_orphans",
     }
 )
 DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
@@ -8909,16 +8919,16 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def directory_unit(name: str) -> dict:
-        """One unit of the company from the imported directory: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing.
+    async def directory_unit(unit: str) -> dict:
+        """One unit of the company from the imported directory: its place in the tree (``unit_path``), the units directly below it (``sub_units``), ``member_count`` (people in it or below it), ``direct_member_count`` and ``direct_members`` (only the people whose own unit it is). Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing, and it names no lead for a unit of people.
 
         Args:
-            name: The unit's name as the directory spells it (``Data Platform``).
+            unit: The unit's name as the directory spells it (``Data Platform``), or its path with `` / `` between the levels (``Engineering / Operations``) when several branches share the name (``directory_unit_ambiguous`` lists the paths).
 
         Mirrors ``GET /api/directory/unit`` and ``agnes directory unit``. 404 for a name no imported row carries.
         """
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": name}, timeout=30)
+            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": unit}, timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -8953,22 +8963,72 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def directory_correction_report(about_email: str, field: str, proposed: str, note: str = "") -> dict:
+    async def directory_correction_report(email: str, field: str, proposed: str, note: str = "") -> dict:
         """Report that the directory has someone's manager, unit, title or name wrong, when the person you work for says so. An admin applies or declines the report and the person gets an Inbox update; nothing changes until then.
 
         Args:
-            about_email: Whose place is wrong.
+            email: Whose place is wrong.
             field: ``manager``, ``unit``, ``title``, ``name`` or ``other``.
-            proposed: What it should be: the manager's email, the unit (or its path with `` / `` between the levels), the title, the name, or for ``other`` what is wrong.
+            proposed: What it should be: the manager's email address (``correction_manager_not_email`` otherwise), the unit (or its path with `` / `` between the levels), the title, the name, or for ``other`` what is wrong.
             note: Optional context for the admin.
 
-        Only a person can report, not an agent run (``person_credential_required``); at most 10 reports in 24 hours (``correction_rate_limited``); a ``name`` correction for someone whose account has a name answers ``correction_name_from_account``, because the account's name always wins. Mirrors ``POST /api/directory/corrections`` and ``agnes directory correction``. 404 for an email nobody has.
+        Only a person can report, not an agent run (``person_credential_required``); at most 10 reports in 24 hours (``correction_rate_limited``); a ``name`` correction for someone whose account has a name answers ``correction_name_from_account``, because the account's name always wins. Reporting the same thing twice returns your open report instead of a second one. Mirrors ``POST /api/directory/corrections`` and ``agnes directory correction``. 404 for an email nobody has.
         """
-        body: dict[str, Any] = {"about_email": about_email.strip(), "field": field.strip(), "proposed": proposed}
+        body: dict[str, Any] = {"about_email": email.strip(), "field": field.strip(), "proposed": proposed}
         if note.strip():
             body["note"] = note.strip()
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}/api/directory/corrections", headers=headers_fn(), json=body, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_corrections(state: str = "open", limit: int = 100, cursor: str = "") -> dict:
+        """The directory correction reports people made about a wrong manager, unit, title or name (admin only), open ones first. Each shows ``current`` and ``current_source`` next to what the reporter ``proposed``; ``open_count`` says how many wait.
+
+        Args:
+            state: ``open`` for the reports that wait, ``all`` for every report.
+            limit: Reports per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/corrections`` and ``agnes admin directory corrections``. ``people_disabled`` while the People section is off.
+        """
+        params: dict[str, str | int] = {"state": state.strip() or "open", "limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/corrections", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_correction_decide(correction_id: str, decision: str) -> dict:
+        """Apply or decline one directory correction report (admin only). ``apply`` stores the proposal as an admin edit of that one field, which no later import or sync overwrites; ``decline`` closes the report without a change. The reporter gets an Inbox update either way, so decide only when the admin you work for says so.
+
+        Args:
+            correction_id: The report's ``id`` from ``admin_directory_corrections``.
+            decision: ``apply`` or ``decline``.
+
+        Mirrors ``POST /api/admin/directory/corrections/{correction_id}/decide`` and ``agnes admin directory decide``. 404 ``directory_correction_not_found``; 409 ``directory_correction_decided`` for a report already decided and ``correction_not_applicable`` for a report about something ``other`` or an unusable proposal.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/corrections/{_path_segment(correction_id)}/decide",
+                headers=headers_fn(),
+                json={"decision": decision.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_orphans() -> dict:
+        """Agents whose owner was deactivated (admin only), oldest deactivation first, each with who could take it over: its backup, then the former owner's manager, each only while they have an active account.
+
+        Mirrors ``GET /api/admin/directory/orphans`` and ``agnes admin directory orphans``. ``people_disabled`` while the People section is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/orphans", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -8981,7 +9041,7 @@ def register_foundation_tools(
         limit: int = 20,
         cursor: str = "",
     ) -> dict:
-        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask before you guess; it describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it.
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it.
 
         Args:
             query: Words to find; empty lists everyone in the view.
@@ -9101,9 +9161,9 @@ def register_foundation_tools(
     async def find_capability(
         query: str, person: str = "", agent_id: str = "", limit: int = 20, cursor: str = ""
     ) -> dict:
-        """Who can help with something: Capabilities of people and of agents the person you work for may run, confirmed ones first (confirmed by the people who received the work), then declared, then stale. Use it before naming someone for a kind of work; for who *answers* for something, ``directory_search`` ranks Responsibilities too. Never shows the evidence itself. Mirrors ``GET /api/directory/capabilities`` and ``agnes directory capabilities``.
+        """Who can help with something: Capabilities of people and of agents the person you work for may run, confirmed ones first (confirmed by the people who received the work), then declared, then stale. Use it before naming someone for a kind of work they can be asked for; to look someone up by name, title or unit, or to find who answers for an area, use ``directory_search``. Never shows the evidence itself. Mirrors ``GET /api/directory/capabilities`` and ``agnes directory capabilities``.
 
-        Every word of ``query`` must appear in a Capability's name or description; case and accents do not matter. Each item carries ``name``, ``state`` (``confirmed``, ``declared`` or ``stale``), ``confirmations`` (how many people confirmed work behind it in the last 180 days) and ``holder`` (a person, or an agent with ``accountable``, the person who answers for it). A declared Capability is the holder's own word, not yet confirmed by anyone.
+        Every word of ``query`` must appear in a Capability's name or description; case and accents do not matter. Each item carries ``name``, ``state`` (``confirmed``, ``declared`` or ``stale``), ``confirmations`` (how many people confirmed work behind it in the last 180 days) and ``holder`` (a person, or an agent with ``accountable``, the person who answers for it). A declared Capability is the holder's own word (``holder_agreed_at``), not yet confirmed by anyone; ``confirmations`` counts only the people who received the work.
 
         Args:
             query: Words to find; empty lists every Capability you may see.

@@ -14,24 +14,26 @@ def _fail(resp) -> None:
     try:
         body = resp.json()
         detail = body.get("detail") or body.get("error") or resp.text
-        msg = detail.get("error") if isinstance(detail, dict) else detail
-        paths = detail.get("paths") if isinstance(detail, dict) else None
     except (ValueError, AttributeError):
-        msg, paths = resp.text, None
-    typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
-    for path in paths or []:
-        typer.echo(f"  {' / '.join(path)}", err=True)
-    if paths:
-        typer.echo('Name the unit by its path, e.g. agnes directory unit "Sales / Operations".', err=True)
+        detail = resp.text
+    if isinstance(detail, dict):
+        message = detail.get("message")
+        code = detail.get("error") or detail.get("code")
+        if message:
+            typer.echo(f"Error: {message}" + (f" ({code})" if code else ""), err=True)
+        else:
+            typer.echo(f"Error ({resp.status_code}): {code}", err=True)
+    else:
+        typer.echo(f"Error ({resp.status_code}): {detail}", err=True)
     raise typer.Exit(1)
 
 
-def _code(resp) -> str | None:
-    try:
-        detail = resp.json().get("detail")
-    except (ValueError, AttributeError):
-        return None
-    return detail.get("error") if isinstance(detail, dict) else None
+def _noun(count: int, one: str, many: str) -> str:
+    return f"{count:,} {one if count == 1 else many}"
+
+
+def _source() -> None:
+    typer.echo("source: server")
 
 
 def _card(card: dict) -> str:
@@ -48,7 +50,11 @@ def person(
     email: str | None = typer.Argument(None, help="Whose card; your own when left out"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Show where a person sits: unit, manager, title and direct reports."""
+    """Show where a person sits: unit, manager, title and direct reports.
+
+    The directory lives only on the server, imported by an admin, so there is no local copy to choose;
+    the output ends with `source: server`.
+    """
     resp = api_get("/api/directory/person", params={"email": email} if email else None)
     if resp.status_code != 200:
         _fail(resp)
@@ -65,6 +71,7 @@ def person(
         typer.echo(f"  reports to: {_card(body['manager'])}")
     for report in body.get("reports") or []:
         typer.echo(f"  direct report: {_card(report)}")
+    _source()
 
 
 @directory_app.command("unit")
@@ -72,7 +79,11 @@ def unit(
     name: str = typer.Argument(..., help="The unit's name, or its path with ' / ' between levels"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Show one unit: its place in the tree, its sub-units and its people."""
+    """Show one unit: its place in the tree, its sub-units and the people whose own unit it is.
+
+    The directory lives only on the server, imported by an admin, so there is no local copy to choose;
+    the output ends with `source: server`. A unit of people names no lead.
+    """
     resp = api_get("/api/directory/unit", params={"name": name})
     if resp.status_code != 200:
         _fail(resp)
@@ -80,11 +91,14 @@ def unit(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo(f"{' / '.join(body['unit_path'])} ({body['member_count']} people in it or below)")
+    below = _noun(body["member_count"], "person", "people")
+    direct = body["direct_member_count"]
+    typer.echo(f"{' / '.join(body['unit_path'])} ({below} in it or below, {direct:,} directly in it)")
     for sub in body.get("sub_units") or []:
         typer.echo(f"  sub-unit: {sub}")
-    for member in body.get("members") or []:
+    for member in body.get("direct_members") or []:
         typer.echo(f"  {_card(member)}")
+    _source()
 
 
 _VIEWS = {"everyone": "everyone", "my-unit": "my_unit", "leads": "leads"}
@@ -104,7 +118,7 @@ def _row_line(row: dict) -> str:
     if not row.get("in_directory"):
         line += " · not in the directory"
     if row.get("agent_count"):
-        line += f" · {row['agent_count']} agents"
+        line += f" · {_noun(row['agent_count'], 'agent', 'agents')}"
     return line
 
 
@@ -120,7 +134,8 @@ def search(
 ) -> None:
     """Find colleagues by name, title, unit or Responsibility.
 
-    People whose Responsibility matched come first, with the matched line under them.
+    People whose Responsibility matched come first, with the matched line under them. The directory
+    lives only on the server, so there is no local copy to choose; the output ends with `source: server`.
     """
     if view not in _VIEWS:
         typer.echo("Error: --view is everyone, my-unit or leads", err=True)
@@ -143,6 +158,7 @@ def search(
         return
     if body.get("view_unavailable") == "not_in_directory":
         typer.echo("The directory does not know your unit; try --view everyone.")
+        _source()
         return
     if body.get("directory_empty"):
         typer.echo("No directory has been imported yet; only accounts are listed.")
@@ -154,12 +170,13 @@ def search(
     shown = len(body.get("data") or [])
     if body.get("has_more"):
         typer.echo(f"({shown} of {body['total']}; more: add --cursor {body['next_cursor']})")
+    _source()
 
 
 def _tree(nodes: list[dict], depth: int) -> None:
     for node in nodes:
-        people = "1 person" if node["member_count"] == 1 else f"{node['member_count']} people"
-        agents = "1 agent" if node["agent_count"] == 1 else f"{node['agent_count']} agents"
+        people = _noun(node["member_count"], "person", "people")
+        agents = _noun(node["agent_count"], "agent", "agents")
         if node.get("kind") == "agent_led":
             lead = (node.get("lead") or {}).get("name") or "an agent"
             person = (node.get("accountable") or {}).get("name") or (node.get("accountable") or {}).get("email")
@@ -174,7 +191,11 @@ def _tree(nodes: list[dict], depth: int) -> None:
 def units(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Show the company's units as a tree, with people and agents in each."""
+    """Show the company's units as a tree, with people and agents in each.
+
+    The directory lives only on the server, so there is no local copy to choose; the output ends with
+    `source: server`. A unit of people names no lead; an agent-led unit names its lead agent.
+    """
     resp = api_get("/api/directory/units")
     if resp.status_code != 200:
         _fail(resp)
@@ -183,6 +204,7 @@ def units(
         typer.echo(json.dumps(body, indent=2))
         return
     _tree(body.get("units") or [], 0)
+    _source()
 
 
 def _line_node(node: dict, focus_id: str | None) -> str:
@@ -240,8 +262,6 @@ def reporting_lines(
     if roots_offset:
         params["roots_offset"] = roots_offset
     resp = api_get("/api/directory/reporting-lines", params=params)
-    if resp.status_code == 404:
-        typer.echo("Nobody in the reporting lines has that email; find them with agnes directory search.", err=True)
     if resp.status_code == 422 and root and focus:
         typer.echo(
             f"{focus} is not under {root} in the reporting lines; leave out --root to open their line from the top.",
@@ -352,13 +372,7 @@ def correction(
     if note:
         payload["note"] = note
     resp = api_post("/api/directory/corrections", json=payload)
-    if resp.status_code == 409 and _code(resp) == "correction_name_from_account":
-        typer.echo(
-            f"{email} has a name on their own account, and that name is the one People shows; ask them to change it.",
-            err=True,
-        )
-        raise typer.Exit(1)
-    if resp.status_code != 201:
+    if resp.status_code not in (200, 201):
         _fail(resp)
     body = resp.json()
     if as_json:
@@ -366,6 +380,8 @@ def correction(
         return
     current = body.get("current") or "nothing"
     typer.echo(f"Reported: {body['field']} of {body['about']['email']} should be {body['proposed']} (now {current})")
+    if resp.status_code == 200:
+        typer.echo("You already reported this and it is still open; no second report was made.")
     typer.echo("An admin decides; you get an Inbox update either way.")
 
 
@@ -380,9 +396,10 @@ def capabilities(
 ) -> None:
     """Find who can help with something, confirmed Capabilities first.
 
-    Then declared ones, then stale ones.
+    Then declared ones, then stale ones. Capabilities live only on the server, so there is no local copy
+    to choose; the output ends with `source: server`.
     """
-    from cli.commands.capabilities import capability_line, fail
+    from cli.commands.capabilities import capability_line
 
     params: dict = {"limit": limit}
     if cursor:
@@ -395,7 +412,7 @@ def capabilities(
         params["agent_id"] = agent
     resp = api_get("/api/directory/capabilities", params=params)
     if resp.status_code != 200:
-        fail(resp)
+        _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -403,8 +420,10 @@ def capabilities(
     items = body.get("data") or []
     if not items:
         typer.echo("Nobody has declared a Capability that matches.")
+        _source()
         return
     for item in items:
         typer.echo(capability_line(item))
     if body.get("has_more"):
         typer.echo(f"({len(items)} of {body['total']}; more: add --cursor {body['next_cursor']})")
+    _source()

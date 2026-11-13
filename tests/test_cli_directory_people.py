@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from cli.commands.directory import directory_app
+from tests._cli import CliRunner
+
+
+class Reply:
+    def __init__(self, status: int, body: dict):
+        self.status_code = status
+        self._body = body
+        self.text = json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+def _run(monkeypatch, name: str, reply: Reply, args: list[str]):
+    monkeypatch.setattr(f"cli.commands.directory.{name}", lambda *a, **k: reply)
+    return CliRunner().invoke(directory_app, args)
+
+
+_CARD = {"email": "ann@example.com", "name": "Ann", "in_directory": True, "unit_path": ["Eng"]}
+_UNIT = {
+    "unit": "Eng",
+    "unit_path": ["Eng"],
+    "sub_units": [],
+    "member_count": 1,
+    "direct_member_count": 0,
+    "direct_members": [],
+}
+_ROWS = {"data": [], "has_more": False, "total": 0}
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "args"),
+    [
+        ("api_get", _CARD, ["person"]),
+        ("api_get", _UNIT, ["unit", "Eng"]),
+        ("api_get", {"units": []}, ["units"]),
+        ("api_get", _ROWS, ["search"]),
+        ("api_get", _ROWS, ["capabilities"]),
+    ],
+)
+def test_reads_end_with_the_server_label(monkeypatch, name, body, args):
+    result = _run(monkeypatch, name, Reply(200, body), args)
+    assert result.exit_code == 0, result.output
+    assert result.output.rstrip().endswith("source: server")
+
+
+def test_a_unit_says_what_each_count_covers_and_uses_the_right_plural(monkeypatch):
+    result = _run(monkeypatch, "api_get", Reply(200, _UNIT), ["unit", "Eng"])
+    assert "Eng (1 person in it or below, 0 directly in it)" in result.output
+
+
+def test_json_output_has_no_label(monkeypatch):
+    result = _run(monkeypatch, "api_get", Reply(200, _UNIT), ["unit", "Eng", "--json"])
+    assert "source: server" not in result.output
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"error": "correction_name_from_account", "message": "The name of ann@example.com comes from their account."},
+        {"error": "directory_person_not_found", "message": "Nobody with that email is in the directory."},
+    ],
+)
+def test_a_refusal_prints_the_servers_message(monkeypatch, error):
+    result = _run(
+        monkeypatch,
+        "api_post",
+        Reply(409, {"detail": error}),
+        ["correction", "ann@example.com", "--field", "name", "--proposed", "Ann"],
+    )
+    assert result.exit_code == 1
+    assert f"Error: {error['message']} ({error['error']})" in result.output
+    assert "Error (4" not in result.output
+
+
+def test_a_repeated_report_says_so(monkeypatch):
+    body = {"id": "c1", "field": "title", "about": {"email": "ann@example.com"}, "proposed": "Lead", "current": None}
+    result = _run(
+        monkeypatch,
+        "api_post",
+        Reply(200, body),
+        ["correction", "ann@example.com", "--field", "title", "--proposed", "Lead"],
+    )
+    assert result.exit_code == 0
+    assert "already reported" in result.output
+
+
+def test_a_read_refusal_prints_the_servers_message(monkeypatch):
+    detail = {
+        "error": "directory_unit_ambiguous",
+        "message": "Several units have that name: A / X; B / X.",
+        "paths": [],
+    }
+    result = _run(monkeypatch, "api_get", Reply(409, {"detail": detail}), ["unit", "X"])
+    assert result.exit_code == 1
+    assert "Error: Several units have that name" in result.output

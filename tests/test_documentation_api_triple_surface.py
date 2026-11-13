@@ -42,6 +42,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/directory/reporting-lines": ("directory reporting-lines", "directory_reporting_lines"),
     "/api/directory/me/job-description": ("directory job-description show", "directory_job_description"),
     "/api/directory/corrections": ("directory correction", "directory_correction_report"),
+    "/api/admin/directory/corrections": ("admin directory corrections", "admin_directory_corrections"),
+    "/api/admin/directory/corrections/{correction_id}/decide": (
+        "admin directory decide",
+        "admin_directory_correction_decide",
+    ),
+    "/api/admin/directory/orphans": ("admin directory orphans", "admin_directory_orphans"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
@@ -2711,25 +2717,13 @@ _EXEMPT: dict[str, str] = {
         "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import` (with `--dry-run`) "
         "and `agnes admin directory remove-source`, deliberately never MCP-exposed: it replaces or removes the "
         "unit, manager and title of every person a source knows in one call from a bulk personnel file, a "
-        "human admin action rather than an agent tool; the admin directory's MCP tools are the sync status and "
-        "run only"
+        "human admin action rather than an agent tool; the admin directory's MCP tools are the sync status "
+        "and run and the correction queue"
     ),
     "/api/admin/directory/sources": (
         "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
         "reports import counts an agent has no use for, the agent-facing reads are `directory_person` and "
         "`directory_unit`"
-    ),
-    "/api/admin/directory/corrections": (
-        "the directory's admin queue stays admin-only with no MCP surface (spec 2026-11-06 §3.2: the sources, the import and the admin queue have no MCP write); CLI-reachable via "
-        "`agnes admin directory corrections|decide|orphans`"
-    ),
-    "/api/admin/directory/corrections/{correction_id}/decide": (
-        "the directory's admin queue stays admin-only with no MCP surface (spec 2026-11-06 §3.2: the sources, the import and the admin queue have no MCP write); CLI-reachable via "
-        "`agnes admin directory corrections|decide|orphans`"
-    ),
-    "/api/admin/directory/orphans": (
-        "the directory's admin queue stays admin-only with no MCP surface (spec 2026-11-06 §3.2: the sources, the import and the admin queue have no MCP write); CLI-reachable via "
-        "`agnes admin directory corrections|decide|orphans`"
     ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "

@@ -3505,6 +3505,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "directory_job_description": "directory.job_description_read",
     "directory_job_description_set": "directory.job_description_update",
     "directory_correction_report": "directory.correction_report",
+    "admin_directory_corrections": "directory.corrections_read",
+    "admin_directory_correction_decide": "directory.correction_decide",
+    "admin_directory_orphans": "directory.orphans_read",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
