@@ -23,7 +23,8 @@ beforeEach(() => {
   handlers.clear()
   requests.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const target = typeof input === 'string' && input.startsWith('/') ? `http://localhost${input}` : input
+    const target =
+      typeof input === 'string' && input.startsWith('/') ? `http://localhost${input}` : input
     const req = new Request(target, init)
     requests.push(req.clone())
     const url = new URL(req.url)
