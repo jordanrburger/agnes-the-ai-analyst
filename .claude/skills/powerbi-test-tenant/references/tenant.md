@@ -30,8 +30,31 @@ not change objects that are not prefixed `pbi-` or listed in this skill's spec.
    Open the device-code page and sign in as the Global Admin with the password from
    `admin.env`. Check with `m365 tenant id get`: it must print the tenant id above;
    every script here stops when it does not.
-3. For the browser steps (tenant settings, RLS role members), start the isolated admin
-   browser (`M365_PROFILE=<new profile dir> $SP/browser.sh`) and sign in there as the
-   Global Admin once; the profile keeps the session.
+3. For the browser steps (tenant settings, RLS role members), export the profile for
+   the whole shell, so `browser.sh` and every later `cdp.py` call use the same one
+   (`cdp.py` refuses a browser started with another profile), start the isolated admin
+   browser and sign in there as the Global Admin once; the profile keeps the session:
+
+   ```bash
+   export M365_PROFILE=$HOME/.chrome-profiles/m365-trial-agnes
+   $SP/browser.sh
+   ```
 
 Use the break-glass account only when the Global Admin cannot sign in.
+
+## Snowflake source
+
+`setup_workspace.py` needs `PBI_HOME/sources.json` for the models that read Snowflake
+(format in [spec.md](spec.md)). The values for this tenant (none are secrets; the key and
+passphrase files come from 1Password):
+
+```json
+{"snowflake": {"host": "rl74503-com_keboola_gcp_us_east4.snowflakecomputing.com",
+  "warehouse": "KEBOOLA_SMALL", "database": "KBC_USE4_6583", "schema": "in.c-pbi-rehearsal",
+  "user": "KBC_USE4_WORKSPACE_61702650",
+  "private_key": "secrets/snowflake-pbi-reader.p8",
+  "passphrase": "secrets/snowflake-pbi-reader.passphrase",
+  "connection": "pbi-snowflake-reader"}}
+```
+
+The user is a read-only Keboola workspace of the dev project 6583.

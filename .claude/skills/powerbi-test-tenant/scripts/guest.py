@@ -54,12 +54,20 @@ def purge(out: Path) -> None:
         r = m365("--method", "delete", "--url", user, "--output", "none")
         if r.returncode:
             sys.exit(f"delete {gid} failed, record kept: {r.stderr[:500]}")
-    for _ in range(12):
-        if not exists(deleted):
-            break
-        if m365("--method", "delete", "--url", deleted, "--output", "none").returncode == 0:
-            break
-        time.sleep(10)
+        for _ in range(30):
+            if exists(deleted):
+                break
+            time.sleep(10)
+        else:
+            sys.exit(f"guest {gid} did not reach the recycle bin in 5 minutes, record kept; run remove again")
+    if exists(deleted):
+        r = m365("--method", "delete", "--url", deleted, "--output", "none")
+        if r.returncode:
+            sys.exit(f"purge {gid} failed, record kept: {r.stderr[:500]}")
+        for _ in range(30):
+            if not exists(deleted):
+                break
+            time.sleep(10)
     if exists(user) or exists(deleted):
         sys.exit(f"guest {gid} still in the tenant or the recycle bin, record kept")
     out.unlink()

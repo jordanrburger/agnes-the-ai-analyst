@@ -31,6 +31,7 @@ for f in personas.env pbi-admin-reader.json pbi-model-reader.json pbi-model-read
 done
 ```
 
+Write `PBI_HOME/sources.json` from [tenant.md](tenant.md#snowflake-source).
 `admin.env` and `breakglass.env` go to the SharePoint tenant's `secrets/` folder the same way
 ([sharepoint-test-tenant](../../sharepoint-test-tenant/SKILL.md)). Then rerun
 `create-personas.sh`, `setup_apps.py`, `setup-groups.sh` and `setup_workspace.py`: they
