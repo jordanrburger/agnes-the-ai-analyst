@@ -694,6 +694,7 @@ def apply_filename_fallback(
     *,
     k: int = 10,
     prepare: Any = None,
+    body_unavailable: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str, set]:
     """Let file NAMES answer when they explain the question better than any body.
 
@@ -728,7 +729,7 @@ def apply_filename_fallback(
     # passage that explains the whole question but ranked k+1 would otherwise
     # be invisible here and the pass would fire on a partial view.
     # (Devin Review on #1267.)
-    best_body_cover = max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
+    best_body_cover = 0.0 if body_unavailable else max((_cover(ch.get("text", "")) for ch in chunks), default=0.0)
     if best_body_cover >= _NAME_PASS_BODY_CEILING:
         # Some passage already explains the WHOLE question — no name can beat
         # that, so neither the pass nor whatever `prepare` loads is needed.
@@ -757,7 +758,7 @@ def apply_filename_fallback(
         name_cover = _cover(filename_of(pair[1].get("file_id")) or "")
         if name_cover <= best_body_cover:
             continue
-        if _cover(pair[1].get("text", "")) >= name_cover:
+        if not body_unavailable and _cover(pair[1].get("text", "")) >= name_cover:
             continue
         name_hits.append(pair)
         if len(name_hits) >= k:
@@ -888,8 +889,15 @@ def _search_with_meta(
     # second ceiling on the same candidate set, so the SQL LIMIT is the
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
-    body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
-    body_timed_out = bool(getattr(body_chunks, "partial", False))
+    try:
+        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
+    except sa.exc.OperationalError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        body_chunks = []
+        body_timed_out = True
+    else:
+        body_timed_out = bool(getattr(body_chunks, "partial", False))
     body_capped = len(body_chunks) >= cap or body_timed_out
 
     # Filename-match candidates, kept SEPARATE from `body_chunks` (see the
@@ -999,7 +1007,14 @@ def _search_with_meta(
     # `_load_pool_names` resolves names for exactly that pool — never an
     # unbounded full corpus listing.
     top, confidence, filename_ids = apply_filename_fallback(
-        fallback_pool, query, _filename, top, confidence, k=k, prepare=_load_pool_names
+        fallback_pool,
+        query,
+        _filename,
+        top,
+        confidence,
+        k=k,
+        prepare=_load_pool_names,
+        body_unavailable=body_timed_out and not body_chunks,
     )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))

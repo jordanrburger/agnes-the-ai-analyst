@@ -61,6 +61,7 @@ except ImportError:  # pragma: no cover - boto3 is a declared dependency
     AWSRequest = None  # type: ignore[assignment]
     Credentials = None  # type: ignore[assignment]
 
+from connectors.keboola.scratch_meter import sample_scratch, watch_scratch
 from src.parquet_publish import atomic_publish
 
 logger = logging.getLogger(__name__)
@@ -183,8 +184,10 @@ def hold_scratch_owner_lock(scratch_dir: str):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         os.rename(staged, lock_path)
+        watch_scratch(scratch_dir)
         yield
     finally:
+        sample_scratch()
         os.close(fd)
 
 

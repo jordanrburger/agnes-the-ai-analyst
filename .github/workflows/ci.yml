@@ -1408,7 +1408,7 @@ jobs:
       - name: Build Docker image
         env:
           DOCKER_BUILDKIT: "1"
-        run: docker build --cache-from "ghcr.io/${GITHUB_REPOSITORY}:stable" --build-arg BUILD_CACHE_DATE="$(date -u +%Y-%m-%d)" -t data-analyst:test .
+        run: docker build --cache-from "ghcr.io/${GITHUB_REPOSITORY}:stable" --cache-from "ghcr.io/${GITHUB_REPOSITORY}:web-cache" --build-arg BUILD_CACHE_DATE="$(date -u +%Y-%m-%d)" -t data-analyst:test .
 
       # Boot the image the way a deployed VM runs it and render the pages.
       # Building alone proved nothing about runtime: an image whose every HTML

@@ -26,6 +26,8 @@ BASE_VARS: dict = {
     "postgres_image": "",
     "app_mem_limit": "4g",
     "scheduler_mem_limit": "1g",
+    "postgres_mem_limit": "",
+    "caddy_mem_limit": "",
     "app_cpus": "2.0",
     "scheduler_cpus": "0.5",
     "upgrade_mode": "auto",
