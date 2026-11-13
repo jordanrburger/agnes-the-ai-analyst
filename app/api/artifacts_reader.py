@@ -173,6 +173,11 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "guest-reader.js": ("artifacts/guest-reader.js", "application/javascript; charset=utf-8"),
     "guest-reader.css": ("artifacts/guest-reader.css", "text/css; charset=utf-8"),
+    "guest-theme.js": ("artifacts/guest-theme.js", "application/javascript; charset=utf-8"),
+    "design-tokens.css": ("css/design-tokens.css", "text/css; charset=utf-8"),
+    "color-scales.css": ("css/color-scales.css", "text/css; charset=utf-8"),
+    "look-next.css": ("css/look-next.css", "text/css; charset=utf-8"),
+    "color-roles.css": ("css/color-roles.css", "text/css; charset=utf-8"),
     "guest-frame.js": ("artifacts/guest-frame.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "embeds.js": ("artifacts/embeds.js", "application/javascript; charset=utf-8"),
@@ -2745,7 +2750,14 @@ def _guest_reader(
 ) -> Response | None:
     if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request, strict=True):
         return None
-    from app.instance_config import artifacts_config, get_artifact_viewer_enabled, get_instance_name
+    from app.instance_config import (
+        artifacts_config,
+        get_artifact_viewer_enabled,
+        get_instance_name,
+        get_instance_theme,
+        get_theme_css_overrides,
+    )
+    from app.web.look import look_mode
     from src.artifacts.reader_menu import READER_MENU_ITEMS
 
     pub = ctx.artifact
@@ -2796,6 +2808,9 @@ def _guest_reader(
         presentable=presentable,
         markdown_url=markdown_url,
         copy_url=_host_origin() + copy_path,
+        theme=get_instance_theme(),
+        look_next=look_mode() == "on",
+        theme_overrides=get_theme_css_overrides(),
         head_prefix=(_preview_snippet(ctx) + _ai_snippet(ctx, number)).decode("utf-8"),
     )
     response = HTMLResponse(page)

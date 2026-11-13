@@ -103,9 +103,42 @@ def test_guest_frame_is_the_document_framed_by_the_reader_host_only(guest):
     assert "reader-menu.js" not in response.text
 
 
-@pytest.mark.parametrize("name", ["guest-reader.js", "guest-reader.css", "guest-frame.js"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "guest-reader.js",
+        "guest-reader.css",
+        "guest-frame.js",
+        "guest-theme.js",
+        "design-tokens.css",
+        "color-scales.css",
+        "look-next.css",
+        "color-roles.css",
+    ],
+)
 def test_guest_assets_are_served(guest, name):
     assert guest.get(f"/_static/{name}").status_code == 200
+
+
+def test_guest_page_reads_the_app_colour_roles(guest, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_instance_theme", lambda: "paper")
+    monkeypatch.setattr("app.web.look.look_mode", lambda: "on")
+    monkeypatch.setattr(
+        "app.instance_config.get_theme_css_overrides",
+        lambda: {"--ds-primary": "#123456", "--bad;}": "x", "--ds-ink": "red;}</style>"},
+    )
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert '<html lang="en" data-theme="paper" data-look="next" data-palette="next">' in body
+    sheets = [line for line in body.splitlines() if 'rel="stylesheet"' in line]
+    assert [s.split('href="')[1].split('"')[0] for s in sheets] == [
+        "/_static/design-tokens.css",
+        "/_static/look-next.css",
+        "/_static/color-scales.css",
+        "/_static/color-roles.css",
+        "/_static/guest-reader.css",
+    ]
+    assert "--ds-primary: #123456;" in body
+    assert "--bad" not in body and "red;}" not in body
 
 
 def test_a_script_sending_html_accept_without_fetch_metadata_gets_the_document(guest):

@@ -2447,6 +2447,9 @@ def guest_reader_page(
     presentable: bool,
     markdown_url: str,
     copy_url: str,
+    theme: str = "blue",
+    look_next: bool = False,
+    theme_overrides: dict[str, str] | None = None,
     head_prefix: str = "",
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
@@ -2549,18 +2552,41 @@ def guest_reader_page(
 </div>
 <script src="/_static/when.js"></script>
 <script src="/_static/guest-reader.js"></script>"""
+    look_attrs = ' data-look="next" data-palette="next"' if look_next else ""
+    look_sheet = '<link rel="stylesheet" href="/_static/look-next.css">\n' if look_next else ""
     return (
         "<!DOCTYPE html>\n"
-        '<html lang="en">\n<head>\n'
+        f'<html lang="en" data-theme="{html.escape(theme, quote=True)}"{look_attrs}>\n<head>\n'
         f"{head_prefix}"
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{html.escape(shown)}</title>\n"
+        '<script src="/_static/guest-theme.js"></script>\n'
+        '<link rel="stylesheet" href="/_static/design-tokens.css">\n'
+        f"{look_sheet}"
+        '<link rel="stylesheet" href="/_static/color-scales.css">\n'
+        '<link rel="stylesheet" href="/_static/color-roles.css">\n'
+        f"{_guest_theme_overrides(theme_overrides or {})}"
         '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
         "</head>\n<body>\n"
         f"{body}\n"
         "</body>\n</html>\n"
     )
+
+
+_CSS_VAR_NAME = re.compile(r"--[A-Za-z0-9-]+")
+
+
+def _guest_theme_overrides(overrides: dict[str, str]) -> str:
+    safe = {
+        name: value
+        for name, value in overrides.items()
+        if _CSS_VAR_NAME.fullmatch(name) and not any(ch in value for ch in "<>{};")
+    }
+    if not safe:
+        return ""
+    body = "".join(f"{name}: {value};" for name, value in safe.items())
+    return f"<style>:root, :root[data-theme], :root[data-theme][data-theme-variant] {{{body}}}</style>\n"
 
 
 def guest_frame_script_tag() -> str:
