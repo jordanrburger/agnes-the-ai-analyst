@@ -922,6 +922,10 @@ def replay_command(args: argparse.Namespace) -> int:
         )
     )
     documents = reader.documents(args.collection)
+    if args.sample > 1:
+        documents = [
+            d for d in documents if int(hashlib.sha256(str(d["file_id"]).encode()).hexdigest(), 16) % args.sample == 0
+        ]
     if args.limit:
         documents = documents[: args.limit]
     ledger = reader.ledger()
@@ -960,6 +964,7 @@ def replay_command(args: argparse.Namespace) -> int:
     replayed = {str(r["file_id"]) for r in records}
     summary: dict[str, Any] = {
         "files": len(documents),
+        "sample_one_in": max(1, args.sample),
         "files_without_claims": sum(without_claims.values()),
         "files_without_claims_by_ledger_status": dict(sorted(without_claims.items())),
         "files_without_text": without_text,
@@ -1043,6 +1048,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     replay.add_argument("--max-prompt-tokens", type=int, default=0)
     replay.add_argument("--pause-ms", type=int, default=0)
     replay.add_argument("--progress", type=int, default=0)
+    replay.add_argument("--sample", type=int, default=0)
     replay.add_argument("--model", default=REPLAY_MODEL)
     replay.add_argument("--lock", type=Path)
     replay.add_argument("--compare-lock", type=Path)
