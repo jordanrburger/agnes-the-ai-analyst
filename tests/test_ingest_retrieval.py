@@ -700,21 +700,6 @@ def test_search_with_meta_all_terms_database_error(e2e_env, monkeypatch, sqlstat
     assert excinfo.value.reason == "capped_no_match"
 
 
-def test_search_with_meta_all_terms_timeout_still_returns_the_file_named_after_the_query(e2e_env, monkeypatch):
-    from src.ingest import retrieval
-
-    cid = _seed_files(
-        "rs-db-error-named", [("annual-report.txt", [{"ordinal": 0, "text": "annual report for the board"}])]
-    )
-    failing = _FailingCandidates(retrieval.corpus_chunks_repo(), _database_error("57014"))
-    monkeypatch.setattr(retrieval, "corpus_chunks_repo", lambda: failing)
-
-    meta = retrieval.search_with_meta(collection_scope([cid]), "annual report")
-
-    assert meta["timed_out"] is True
-    assert [r["filename"] for r in meta["results"]] == ["annual-report.txt"]
-
-
 def test_search_query_too_broad_reports_which_reason(e2e_env, monkeypatch):
     """The two refusal reasons are distinguishable — a caller renders a
     different next step for "your query has no real word" than for "the cap
