@@ -792,6 +792,7 @@ from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_analytics import router as admin_analytics_router
+from app.api.admin_artifact_guests import router as admin_artifact_guests_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
@@ -4045,6 +4046,7 @@ def create_app() -> FastAPI:
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)
+    app.include_router(admin_artifact_guests_router)
     app.include_router(admin_doctor_router)
     app.include_router(admin_keboola_test_router)
     app.include_router(access_router)
@@ -4448,9 +4450,11 @@ def create_app() -> FastAPI:
     # depends on the scope tag ArtifactsHostMiddleware sets, so on the main
     # origin the whole `/_pub` prefix answers 404 (and does so by route
     # dependency rather than by whether the feature happens to be enabled).
+    from app.api.artifacts_guest import router as artifacts_guest_router
     from app.api.artifacts_reader import router as artifacts_reader_router
 
     app.include_router(artifacts_reader_router)
+    app.include_router(artifacts_guest_router)
 
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.

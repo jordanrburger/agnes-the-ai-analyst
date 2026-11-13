@@ -349,6 +349,7 @@ __all__ = [
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "artifact_access_ends_repo",
+    "artifact_guests_repo",
     "workflows_repo",
     "workflow_activations_repo",
     "workflow_borrowed_copies_repo",
@@ -1333,6 +1334,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_ends": {
         PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
+    },
+    "artifact_guests": {
+        PG: ("src.repositories.artifact_guests_pg", "ArtifactGuestsPgRepository"),
     },
     "workflows": {
         PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
@@ -2632,6 +2636,10 @@ def artifact_decisions_repo() -> Any:
 def artifact_access_ends_repo() -> Any:
     """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
+
+
+def artifact_guests_repo() -> Any:
+    return _build("artifact_guests")
 
 
 def workflows_repo() -> Any:

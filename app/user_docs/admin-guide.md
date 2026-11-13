@@ -658,6 +658,16 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   then shortened before the chat model sees it, and a note says so: a list
   keeps whole items with a count, any other text is cut. It is off until you
   switch it on, and a change applies to the next tool call.
+  A tool can also return an image, such as a dashboard view rendered as a
+  picture. Switch on **Images from MCP tools** in
+  [Instance settings](/admin/server-config) and the image reaches the agent
+  as an image. Agnes checks each one first: PNG, JPEG, GIF or WebP, not
+  animated, and within the image limits in the same group (default 3.5 MB an
+  image, 7 MB and 4 images a result, 8,000 pixels a side). An image that
+  fails a check is withheld, never cut, and a one-line note in the tool
+  result says what was returned and what was withheld. Images from a tool
+  that masks personal fields, and from a call that failed, are always
+  withheld, because an image cannot be masked.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from. Its
   **Repository** tab links a Git repository (HTTPS URL, optional branch,
