@@ -258,6 +258,7 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # call retries. An admin has to see WHICH, and a bodyless 204 cannot
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
+        "/api/admin/directory/sources/{source}",
         # Library membership remove returns the row's authoritative,
         # post-removal `access` block (spec §5.2: "never the request's own
         # optimistic guess") — the same reason `agnes library remove` prints
