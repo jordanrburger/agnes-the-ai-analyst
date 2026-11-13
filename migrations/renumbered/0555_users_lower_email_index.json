@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0551_artifact_guests",
+    "0552_artifact_guest_observed"
+  ],
+  "stamp": "0557_users_lower_email_index"
+}

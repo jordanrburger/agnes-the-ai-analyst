@@ -1,7 +1,9 @@
 {
   "apply": [
     "0549_artifact_content_kind",
-    "0550_sheet_drafts"
+    "0550_sheet_drafts",
+    "0551_artifact_guests",
+    "0552_artifact_guest_observed"
   ],
-  "stamp": "0553_directory_sync"
+  "stamp": "0555_directory_sync"
 }

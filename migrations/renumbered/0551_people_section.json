@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0551_artifact_guests",
+    "0552_artifact_guest_observed"
+  ],
+  "stamp": "0553_people_section"
+}

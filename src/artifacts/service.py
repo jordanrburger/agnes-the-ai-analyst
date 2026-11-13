@@ -2741,6 +2741,7 @@ class ArtifactsService:
             artifact = self._require(artifact_id)
             self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
+            self._refuse_live_data_with_guests(artifact_id, patch)
             self._check_data_settings_gates(
                 actor=actor,
                 artifact=artifact,
@@ -2751,6 +2752,17 @@ class ArtifactsService:
             guard = self._fetch_free_head_guard(artifact_id) if patch.get("data_mode") == "shared" else None
             self.repo.set_data_settings(artifact_id, guard=guard, **patch)
         return artifact
+
+    def _refuse_live_data_with_guests(self, artifact_id: str, patch: dict[str, Any]) -> None:
+        if (patch.get("data_mode") or "none") == "none":
+            return
+        if self.repo.live_guest_count(artifact_id) > 0:
+            raise ArtifactError(
+                "artifact_has_guests",
+                409,
+                "this artifact has guests, and guests can only read artifacts without live data",
+                hint="remove its guests first, then turn on live data",
+            )
 
     def _check_interval(self, value: Any) -> int:
         floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)

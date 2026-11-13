@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.mcp_policy import (
     AgentIdentityUnavailable,
@@ -59,6 +59,7 @@ from app.services.passthrough_call import PassthroughContext, PassthroughOutcome
 from connectors.mcp.client import call_tool_async
 from src.agent_credentials import AgentCredentialUnavailable
 from src.mcp_catalog import match_catalog_entry, own_display_name
+from src.mcp_images import with_image_summary
 from src.mcp_tooling import cap_passthrough_result
 from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -102,10 +103,16 @@ class InvokeRequest(BaseModel):
     for_model: bool = False
 
 
+class InvokeImage(BaseModel):
+    mime_type: str
+    data: str = Field(repr=False)
+
+
 class InvokeResponse(BaseModel):
     is_error: bool
     text: str
     data: Any | None = None
+    images: list[InvokeImage] = Field(default_factory=list)
 
 
 class SourceToolDTO(BaseModel):
@@ -477,4 +484,10 @@ async def invoke_passthrough_tool(
     text, data = outcome.text, outcome.data
     if body.for_model and not outcome.is_error:
         text, data = cap_passthrough_result(text, data, tool_name=outcome.tool["original_name"])
-    return InvokeResponse(is_error=outcome.is_error, text=text, data=data)
+        text = with_image_summary(text, outcome.images, tool_name=outcome.tool["original_name"])
+    return InvokeResponse(
+        is_error=outcome.is_error,
+        text=text,
+        data=data,
+        images=[InvokeImage(**image) for image in outcome.images.wire()],
+    )

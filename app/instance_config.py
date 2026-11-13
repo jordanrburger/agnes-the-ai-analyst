@@ -87,6 +87,9 @@ _last_built_instance_config_id: int | None = None
 # — not wired up there yet.
 _static_config_error: str | None = None
 
+_instance_config_lock = threading.Lock()
+_reset_generation = 0
+
 # Keys already warned about once this process — see `_warn_once`. Process
 # lifetime, like `_loaded_once` above: a retired config value should log a
 # single line at boot, not spam every request that calls the resolver.
@@ -184,8 +187,10 @@ def reset_cache() -> None:
 
     Also clears every derived cache ``_clear_derived_config_caches`` knows
     about (currently ``get_bq_access``) — see its docstring."""
-    global _instance_config
-    _instance_config = None
+    global _instance_config, _reset_generation
+    with _instance_config_lock:
+        _instance_config = None
+        _reset_generation += 1
     from src.request_memo import clear as clear_request_memo
 
     clear_request_memo()
@@ -286,47 +291,65 @@ def normalize_renamed_feature_keys(layer: Any) -> Any:
 
 
 def _load_instance_config(*, strict: bool = False) -> dict:
-    global _instance_config, _loaded_once, _last_good_config, _static_config_error
-    global _overlay_cache_fingerprint, _last_built_instance_config_id
-
-    # Resolve via _state_dir() so the path matches the writer in
-    # app/api/admin.py — under the flat-mount layout (STATE_DIR=/data-state)
-    # both the configure-endpoint and the server-config-endpoint write
-    # ``/data-state/instance.yaml``; reading from ``/data/state/...`` here
-    # would silently load stale config from the regenerable data disk.
-    # Resolved up front, even on the cache-hit path below, because the
-    # staleness check needs it before it knows whether it can return early.
     from app.secrets import _state_dir
 
     overlay_path = _overlay_file(_state_dir())
-    current_fingerprint = _overlay_fingerprint(overlay_path)
+    config: dict = {}
+    for _attempt in range(2):
+        generation = _reset_generation
+        fingerprint = _overlay_fingerprint(overlay_path)
+        cached = _cached_instance_config(overlay_path, fingerprint)
+        if cached is not None:
+            return cached
+        config, good = _build_instance_config(overlay_path, strict=strict)
+        if _publish_instance_config(overlay_path, fingerprint, generation, config, good=good):
+            return config
+    with _instance_config_lock:
+        if _instance_config is not None:
+            return _instance_config
+    return config
 
-    if _instance_config is not None:
-        if id(_instance_config) != _last_built_instance_config_id:
-            # Something OTHER than this function set `_instance_config` —
-            # see `_last_built_instance_config_id`'s docstring. Trust it as-
-            # is; there is no fingerprint recorded for it to compare
-            # against, and manufacturing one would be a guess.
-            return _instance_config
-        if current_fingerprint == _overlay_cache_fingerprint:
-            return _instance_config
-        # The overlay changed on disk since this process last built its
-        # cache: a save this process did NOT handle (a multi-container
-        # deployment runs `app`/`scheduler`/`extraction-worker` as separate
-        # processes off the same image, each with its own copy of this
-        # module-level cache) or a manual edit. Invalidate and fall through
-        # to rebuild below — this is what lets a process that did not
-        # perform the save still observe the new value within seconds, with
-        # no restart and no explicit `reset_cache()` call from here.
-        logger.info(
-            "instance.yaml overlay at %s changed on disk since this process's "
-            "cached config was built (%r -> %r) — reloading",
-            overlay_path,
-            _overlay_cache_fingerprint,
-            current_fingerprint,
-        )
+
+def _cached_instance_config(overlay_path: Any, fingerprint: tuple[int, int] | None) -> dict | None:
+    global _instance_config
+    with _instance_config_lock:
+        cached = _instance_config
+        if cached is None:
+            return None
+        if id(cached) != _last_built_instance_config_id or fingerprint == _overlay_cache_fingerprint:
+            return cached
+        previous = _overlay_cache_fingerprint
         _instance_config = None
-        _clear_derived_config_caches()
+    logger.info(
+        "instance.yaml overlay at %s changed on disk since this process's "
+        "cached config was built (%r -> %r) — reloading",
+        overlay_path,
+        previous,
+        fingerprint,
+    )
+    _clear_derived_config_caches()
+    return None
+
+
+def _publish_instance_config(
+    overlay_path: Any, fingerprint: tuple[int, int] | None, generation: int, config: dict, *, good: bool
+) -> bool:
+    global _instance_config, _loaded_once, _last_good_config
+    global _overlay_cache_fingerprint, _last_built_instance_config_id
+    with _instance_config_lock:
+        if generation != _reset_generation or _overlay_fingerprint(overlay_path) != fingerprint:
+            return False
+        _instance_config = config
+        if good:
+            _last_good_config = config
+            _loaded_once = True
+        _overlay_cache_fingerprint = fingerprint
+        _last_built_instance_config_id = id(config)
+        return True
+
+
+def _build_instance_config(overlay_path: Any, *, strict: bool = False) -> tuple[dict, bool]:
+    global _static_config_error
 
     import yaml
 
@@ -450,22 +473,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
                     overlay_path,
                     exc,
                 )
-                _instance_config = _last_good_config
-                # Without these two, the top-of-function staleness check
-                # would see this same broken file again on the very next
-                # call (its fingerprint hasn't moved) and repeat this whole
-                # attempt — re-reading, re-failing, re-logging — on every
-                # request, exactly the log storm the comment above already
-                # guards against for the OLD "no mtime check" cache. This is
-                # that same guard, extended to the new staleness check;
-                # `_last_built_instance_config_id` also has to move together
-                # with `_instance_config` or the NEXT call's identity check
-                # would treat this fallback value as "someone else set it"
-                # and skip the staleness check (and the fingerprint update)
-                # entirely.
-                _overlay_cache_fingerprint = current_fingerprint
-                _last_built_instance_config_id = id(_instance_config)
-                return _instance_config
+                return _last_good_config, False
             raise InstanceConfigUnreadable(
                 f"cannot read the instance.yaml overlay at {overlay_path}: {exc}. "
                 "The file exists but is not readable by this process — it is mode 0600, "
@@ -528,10 +536,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
             "until the file is repaired",
             overlay_path,
         )
-        _instance_config = _last_good_config
-        _overlay_cache_fingerprint = current_fingerprint
-        _last_built_instance_config_id = id(_instance_config)
-        return _instance_config
+        return _last_good_config, False
 
     # LAST, over both layers: a deployment-pinned credential endpoint wins
     # over whatever instance.yaml (static or overlay) holds underneath it.
@@ -541,12 +546,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     # already-pinned config.
     base = _apply_config_endpoint_locks(base)
 
-    _instance_config = base
-    _last_good_config = base
-    _loaded_once = True
-    _overlay_cache_fingerprint = current_fingerprint
-    _last_built_instance_config_id = id(_instance_config)
-    return _instance_config
+    return base, True
 
 
 def _log_missing_static_config(error: Exception, overlay_path: Any, *, overlay_applied: bool) -> None:
