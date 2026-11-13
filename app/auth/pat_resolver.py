@@ -686,6 +686,8 @@ def resolve_token_to_user(
         channel_principal, channel_reason = build_channel_principal(session_id, turn_id, attempt)
         if channel_principal is None:
             return None, channel_reason or "invalid_token"
+        if _minted_before_merge(payload, [*channel_principal.member_user_ids, channel_principal.actor_user_id]):
+            return None, "invalid_token"
         from app.auth.run_identity import session_agent_is_paused
 
         if session_agent_is_paused(session_id):
@@ -708,6 +710,8 @@ def resolve_token_to_user(
             participants = chat_session_participants_repo().get_session_participants(co_session_id)
             if not participants:
                 return None, "invalid_token"  # no live participants -> deny
+            if _minted_before_merge(payload, [p.user_id for p in participants]):
+                return None, "invalid_token"
             emails = [p.user_email for p in participants]
             principal = SessionPrincipal(
                 session_id=co_session_id,
