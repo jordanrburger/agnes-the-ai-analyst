@@ -55,7 +55,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -67,11 +67,28 @@ from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
 from src.product_events import emit as product_events
+from src.request_memo import active as request_memo_active
 from src.request_memo import memoized
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
 log = logging.getLogger(__name__)
+
+MANIFEST_PREFETCH_WORKERS = 4
+_MANIFEST_READS = ThreadPoolExecutor(max_workers=MANIFEST_PREFETCH_WORKERS, thread_name_prefix="artifact-manifest")
+_MANIFEST_READ_SLOTS = threading.BoundedSemaphore(MANIFEST_PREFETCH_WORKERS)
+
+
+def _prefetch_manifest_bytes(store: Any, key: str) -> Future:
+    _MANIFEST_READ_SLOTS.acquire()
+    try:
+        future = _MANIFEST_READS.submit(store.get_bytes, key)
+    except BaseException:
+        _MANIFEST_READ_SLOTS.release()
+        raise
+    future.add_done_callback(lambda _: _MANIFEST_READ_SLOTS.release())
+    return future
+
 
 #: Worker job kind Task 4 implements; named here because
 #: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
@@ -213,6 +230,29 @@ class LiveDataService:
         """
         key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
         return memoized(key, lambda: self._load_manifest(artifact))
+
+    @contextlib.contextmanager
+    def prefetch_manifests(self, artifacts: Sequence[dict]) -> Iterator[None]:
+        if len(artifacts) > MANIFEST_PREFETCH_WORKERS:
+            raise ValueError("a manifest prefetch batch exceeds the read limit")
+        if not request_memo_active():
+            yield
+            return
+        pending = memoized(("artifact_manifest_prefetch",), dict)
+        created: dict[str, Future] = {}
+        try:
+            for artifact in artifacts:
+                version = self._head_version(artifact)
+                key = (version or {}).get("queries_key")
+                if not key:
+                    continue
+                if key not in pending:
+                    created[key] = pending[key] = _prefetch_manifest_bytes(self.store, key)
+            yield
+        finally:
+            for key, future in created.items():
+                pending.pop(key, None)
+                future.cancel()
 
     def _load_manifest(self, artifact: dict) -> Manifest:
         raw = self._stored_manifest(artifact)
@@ -2033,7 +2073,8 @@ class LiveDataService:
         key = (version or {}).get("queries_key")
         if not key:
             return None
-        raw = self.store.get_bytes(key)
+        pending = memoized(("artifact_manifest_prefetch",), dict).get(key)
+        raw = pending.result() if pending is not None else self.store.get_bytes(key)
         if not raw:
             return None
         try:
@@ -2050,7 +2091,9 @@ class LiveDataService:
         number = artifact.get("head_version")
         if number is None:
             return None
-        return self.repo.get_version(artifact["id"], number)
+        return memoized(
+            ("artifact_head_version", artifact["id"], number), lambda: self.repo.get_version(artifact["id"], number)
+        )
 
     def _viewer_id(self, viewer: dict | None) -> str | None:
         if not isinstance(viewer, dict):
