@@ -136,7 +136,9 @@ class AgentPlacePgRepository:
         with self._engine.begin() as conn:
             if owner_id:
                 conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agent_place:{owner_id}"})
-                if parent_agent_id and (parent_agent_id == agent_id or agent_id in _ancestors_on(conn, parent_agent_id)):
+                if parent_agent_id and (
+                    parent_agent_id == agent_id or agent_id in _ancestors_on(conn, parent_agent_id)
+                ):
                     return False
             conn.execute(
                 sa.text(

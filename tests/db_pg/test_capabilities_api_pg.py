@@ -554,9 +554,7 @@ class TestCapabilityEvidence:
         from src.people.capabilities import recompute
 
         assert recompute(payouts)["state"] == "confirmed"
-        hidden = client.post(
-            f"{HELP}/hr_only/decide", json={"decision": "hide"}, headers=_auth("p1", "p1@test.com")
-        )
+        hidden = client.post(f"{HELP}/hr_only/decide", json={"decision": "hide"}, headers=_auth("p1", "p1@test.com"))
         assert hidden.status_code == 200, hidden.text
         row = capabilities_repo().get(payouts)
         assert row["state"] == "declared" and row["last_evidence_at"] is None
