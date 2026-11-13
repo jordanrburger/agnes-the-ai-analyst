@@ -103,9 +103,45 @@ def test_guest_frame_is_the_document_framed_by_the_reader_host_only(guest):
     assert "reader-menu.js" not in response.text
 
 
-@pytest.mark.parametrize("name", ["guest-reader.js", "guest-reader.css", "guest-frame.js"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "guest-reader.js",
+        "guest-reader.css",
+        "guest-frame.js",
+        "guest-theme.js",
+        "style-custom.css",
+        "design-tokens.css",
+        "color-scales.css",
+        "look-next.css",
+        "color-roles.css",
+    ],
+)
 def test_guest_assets_are_served(guest, name):
     assert guest.get(f"/_static/{name}").status_code == 200
+
+
+def test_guest_page_reads_the_app_colour_roles(guest, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_instance_theme", lambda: "blue")
+    monkeypatch.setattr("app.web.look.look_mode", lambda: "on")
+    monkeypatch.setattr("app.instance_config.get_theme_css_overrides", lambda: {"--ds-primary": "#123456"})
+    monkeypatch.setattr(
+        "app.instance_config.get_look_next_accent", lambda: {"primary": "#654321", "secondary": "#abcdef"}
+    )
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert '<html lang="en" data-theme="blue" data-look="next" data-palette="next">' in body
+    sheets = [line for line in body.splitlines() if 'rel="stylesheet"' in line]
+    assert [s.split('href="')[1].split('"')[0] for s in sheets] == [
+        "/_static/style-custom.css",
+        "/_static/design-tokens.css",
+        "/_static/look-next.css",
+        "/_static/color-scales.css",
+        "/_static/color-roles.css",
+        "/_static/guest-reader.css",
+    ]
+    assert "--ds-primary: #123456;" in body
+    assert "--ln-blue: #654321;" in body
+    assert body.index("--ln-blue: #654321;") < body.index('href="/_static/guest-reader.css"')
 
 
 def test_a_script_sending_html_accept_without_fetch_metadata_gets_the_document(guest):
