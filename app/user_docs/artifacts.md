@@ -1876,7 +1876,35 @@ once it has expired. A link to a heading in the document
 plays in a window over the page; when the page asks for it without your click,
 the window waits for **Play**. A password-protected public link cannot be read inside
 the viewer: **Open to unlock** opens it on its own page, where you enter the
-password. On the
+password.
+
+An artifact with live data shows when its data was last updated next to the
+**Live data** mark; that menu has **Refresh data**, or says when the next
+refresh may run when the author limits how often it refreshes. Notes under the
+bar say when a source needs connecting (**Connect …** opens Settings →
+Connections in a new tab), when you have no access to a source, when the daily
+limit was reached, when numbers may be incomplete, older or cut at a row
+limit, and when a refresh did not start or failed. While a version's live data
+is held for a check, a note says so with **Contact the author**, and it stays
+on screen while presenting. **Present** shows the same page full screen: the
+arrow keys move between slides and Escape leaves; an artifact the author set
+to open as a presentation starts presenting by itself, and a link ending in
+`#present=3` starts on slide 3. Pages can be presented too. When live cursors
+are on, the bar shows who is reading now, and the first time you are asked
+whether to show your cursor and name to others; you can change it from the
+same menu at any time. A link inside the document to another page or version
+of an artifact opens it in the viewer when you click it; where the browser
+can't tell it was your click, you are asked first. In the **⋯** menu, **Copy
+link** copies the page and version you are reading, **Print…** opens the
+document on its own in a new tab to print it, **Open in {{ brand }} chat**
+starts a chat about it when Ask {{ brand }} is not offered, and **About
+artifacts** explains artifacts; an author can hide the copy link, chat and
+About items from readers. A comment's author and an Editor can delete it, and
+**Copy link** on a comment copies a link straight to that thread. When a space
+turns its navigation off, readers do not see the space trail or the space's
+contents.
+
+On the
 Artifacts page, Space (or the expand button on a row) opens a **Quick look**
 of the artifact, and ← and → step through the list.
 
