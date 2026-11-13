@@ -675,9 +675,14 @@ class StoredReader:
             "WHERE c.corpus_file_id = ANY(:ids) ORDER BY c.corpus_file_id, c.id",
             {"ids": ids},
         )
-        chunks = self.rows(
-            "SELECT file_id, text FROM corpus_chunks WHERE file_id = ANY(:ids) ORDER BY file_id, ordinal",
-            {"ids": ids},
+        claimed = sorted({str(c["corpus_file_id"]) for c in claims})
+        chunks = (
+            self.rows(
+                "SELECT file_id, text FROM corpus_chunks WHERE file_id = ANY(:ids) ORDER BY file_id, ordinal",
+                {"ids": claimed},
+            )
+            if claimed
+            else []
         )
         fact_ids = sorted(
             {str(c["fact_id"]) for c in claims if c["fact_id"]}
@@ -932,9 +937,11 @@ def replay_command(args: argparse.Namespace) -> int:
         handle = (
             None if to_stdout else stack.enter_context((args.out / REPLAY_DOCUMENTS_FILE).open("w", encoding="utf-8"))
         )
-        for start in range(0, len(documents), args.batch):
+        for number, start in enumerate(range(0, len(documents), args.batch)):
             if start and args.pause_ms:
                 time.sleep(args.pause_ms / 1000)
+            if args.progress and number % args.progress == 0:
+                print(f"replay: {start}/{len(documents)} files, {len(records)} replayed", file=sys.stderr, flush=True)
             for stored in reader.batch(documents[start : start + args.batch]):
                 if not stored.claims:
                     without_claims[ledger.get(stored.file_id, "not_in_ledger")] += 1
@@ -1035,6 +1042,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     replay.add_argument("--max-doc-chars", type=int, default=0)
     replay.add_argument("--max-prompt-tokens", type=int, default=0)
     replay.add_argument("--pause-ms", type=int, default=0)
+    replay.add_argument("--progress", type=int, default=0)
     replay.add_argument("--model", default=REPLAY_MODEL)
     replay.add_argument("--lock", type=Path)
     replay.add_argument("--compare-lock", type=Path)
