@@ -2797,6 +2797,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
+    "GET /_pub/p/{share_id}/guest/frame": "exempt:noise",
+    "GET /_pub/p/{share_id}/signin": "exempt:noise",
     # Two exceptions to that blanket, and they are the repo-wide read
     # policy's, not this spec's: a DOWNLOAD and a BUNDLE always get a real
     # action (tests/test_audit_read_posture.py::test_sensitive_reads_are_
@@ -2857,6 +2859,7 @@ READ_POSTURE: dict[str, str] = {
     # above -- because a code that is minted and never redeemed is not a
     # session, and auditing both ends would put two rows on every sign-in.
     "GET /artifacts/handoff": "exempt:noise",
+    "GET /artifacts/open": "exempt:noise",
     # -- app.web.router artifacts pages (plan Task 11) -------------------
     # List/gallery/detail pages assembled from the same PG-only repos the
     # REST API reads -- no content beyond what a caller's own `GET /api/
