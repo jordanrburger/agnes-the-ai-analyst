@@ -4192,12 +4192,19 @@ link**; the created thread and reply carry `url`. A link grants no access.
   call re-checks the approval and author of the version the frame shows and
   of the reader version: a version whose security check has not passed gets
   no rows and runs no query, whichever version the frame shows, while an
-  older approved version reads. A code of the reader's own is recorded as a
-  read and measured as a named visit, with the "reads are recorded" notice
-  when readership is on; an admin's view-as code is neither. A `view` code
+  older approved version reads. A code of the reader's own, minted in their
+  browser session, is recorded as a read and measured as a named visit, with
+  the "reads are recorded" notice when readership is on, and joins live
+  cursors (see *Live cursors*); an admin's view-as code is neither, and a code
+  minted with a personal access token is a read-only preview (a read-only data
+  token, no read, no visit, no cursors). Every view frame also carries the
+  presenter, which starts only when the viewer asks, and the frame bridge
+  (`/_static/view-bridge.js`, see *The viewer's frame bridge* under *Security
+  model*). A view frame never follows the artifact. A `view` code
   can also be minted for one Page (`page_id`) and opened at
-  `/p/{s}/pages/{id}/v/{n}/embed?c=<code>&view=1`: the same helper and
-  channel, the open is recorded as a read of the artifact (as the Page's
+  `/p/{s}/pages/{id}/v/{n}/embed?c=<code>&view=1`: the same helper (whose
+  passage selections then name the Page), presenter, bridge and channel, the
+  open is recorded as a read of the artifact (as the Page's
   reading page records it) and the visit is measured against that Page and
   its version. A Page frame carries no live-data token, as on its reading
   page. A comparison frame (a plain code) records and measures nothing.
@@ -4494,15 +4501,20 @@ versions); readers of different versions never share a room. The review page,
 the editor and embeds carry nothing.
 
 **Who takes part.** Only a signed-in reader whose page was opened with the
-reader-host session (not a personal access token, not a view-as session), on an
+reader-host session, or whose artifact viewer frame was opened with a view code
+the person minted in their own main-origin browser session (not a personal
+access token, not a view-as session), on an
 artifact with the reader menu on and its `live_cursors` setting on (default on;
 an Editor turns it off with `PATCH /api/artifacts/{id}`, `agnes artifact
 settings --no-live-cursors`, the MCP `artifact_settings(live_cursors=False)` or
 the *Live cursors* box under Collaboration settings; export and import carry
 it). The reader menu is required because it holds the roster, the one-time
 notice and the Show/Hide control; without it no tag is added and the ticket is
-refused. An anonymous public-link visitor gets no tag and every presence
-endpoint refuses.
+refused. In the viewer's frame the script only draws and sends cursors: the
+roster, the notice and the choice live in the viewer, which reads them from the
+main origin. The frame's presence token is bound to the code and dies with the
+same logout, deactivation or view-as change. An anonymous public-link visitor
+gets no tag and every presence endpoint refuses.
 
 **Being shown is the reader's choice.** A per-person preference, the same for
 every artifact (`user_preferences.artifact_live_cursors`, migration
@@ -4696,7 +4708,10 @@ visible over the author's hiding.
 
 Controls: Right/Space/PageDown and Left/PageUp move between slides, Home/End
 jump to the first/last, Esc leaves full screen first and then the
-presentation. A live chart or other script-driven content keeps its node
+presentation. In the artifact viewer the presenter runs inside the reading
+frame but only the viewer starts it (Present, `#present[=N]` on the viewer's
+URL, or `start` when the frame confirms the document does not hide its own
+slides), and the viewer forwards the same keys into the frame. A live chart or other script-driven content keeps its node
 (nothing is cloned or re-parented), and a `resize` event fires on every
 slide change so chart libraries that initialised while hidden re-measure.
 
@@ -7534,8 +7549,10 @@ in `src/artifacts/viewer_authors.py`.
   never inherited: exactly `'none'` for the compare modal's plain embed,
   which carries no data token, and exactly the reader host's HTTP(S) origin
   for the docked pane's ask embed (a code minted with `purpose=ask`, opened
-  with `ask=1`) and the viewer's reading canvas (`purpose=view`, `view=1`),
-  never the live-cursor socket. Their `frame-ancestors` names exactly the
+  with `ask=1`) and the viewer's reading canvas (`purpose=view`, `view=1`).
+  The one addition is the live-cursor socket of the same host, named only in
+  a view frame that carries the presence tag (the reader's own code, minted in
+  a browser session, with live cursors on). Their `frame-ancestors` names exactly the
   main Agnes origin. Two documents are framable by the reader host itself
   and nothing else (`frame-ancestors 'self'`): `/p/{s}/review/frame`, for the
   review page, and `/p/{s}/guest/frame`, for the guest reader's page. No
@@ -7803,10 +7820,36 @@ sign-in handoff uses, never `*` and never the reader host itself (`'none'`
 when no public URL is set) — and a `connect-src` written whole: exactly
 `'none'` in the plain embed, because that embed is a read-only preview that
 carries no live-data token, and exactly the reader host's HTTP(S) origin in
-ask and view mode, never the live-cursor socket. View mode (`?view=1` with a
-code minted for `purpose: "view"`) is described under *Versions and review*:
-the reading page's live-data tail, `review-helper.js` bound to the main
-origin, and, for a code of the reader's own, the read and the named visit.
+ask and view mode, plus the same host's live-cursor socket only in a view
+frame that carries the presence tag. View mode (`?view=1` with a code minted
+for `purpose: "view"`) is described under *Versions and review*: the reading
+page's live-data tail, `review-helper.js` bound to the main origin, the
+presenter and the frame bridge, and, for a code of the reader's own minted in
+a browser session, the read, the named visit and live cursors.
+
+**The viewer's frame bridge.** `view-bridge.js` runs in the same realm as the
+author's code, so author code can send everything it sends; the viewer takes
+each message only from its own reading frame and treats it as a hint, never as
+a fact to show. The bridge posts only to the main origin and accepts messages
+only from its parent window at the main origin. It sends payload-free hints
+when the document's live data changed, started fetching or disconnected
+(`pub-data`, `pub-data-progress`, `pub-data-disconnected`, at most one of each
+per second), a `pub-bridge` hello, the presenter's state
+(`pub-present-state`: whether slides are showing, and the slide number and
+count the document reports), and `pub-navigate` when the reader clicks (a
+trusted, unmodified primary click) a link to a reader page of this host:
+`/p/{s}`, a version, a Page or a Page version, with no query string, no
+credentials and at most an anchor of the allowed shapes; it sends the ids
+parsed from the link, never the link itself, and keeps the link from
+navigating the frame. Every other link opens in a new tab as before. In the
+other direction it runs a refresh with the frame's own data token
+(`pub-data-refresh`, at most one per five seconds; the server's cadence and
+token checks decide), asks the live-data helper to re-read `/data`
+(`pub-data-sync`), enters the presenter on a request that carries a request id
+(`pub-present`; with `auto` only when the document does not hide its own
+slides), replays one of seven navigation keys (`pub-present-key`) and leaves
+the presenter (`pub-present-stop`). The presenter in a view frame never starts
+on its own (`data-entry="parent"`: no `start`, no `#present`).
 In **ask
 mode** — `?ask=1` together with a code minted with `purpose: "ask"`; either
 half alone is the plain embed, never an error — the document is rendered
@@ -7988,7 +8031,18 @@ session and never a password-protected artifact. Frames, agents, scripts
 and `?raw=1` keep the document. An anonymous browser that has signed in
 before is sent to `GET /artifacts/open` on the main origin, which sends a
 signed-in member with access on to the viewer and everyone else back to the
-reader with `?reader=1`. `GET /p/{s}/signin` is the guest reader's Sign in
+reader with `?reader=1`. The forward and that check carry the space
+trail (`space`, `space_path`, `space_position`, `space_offset`,
+`space_limit`, `space_q`; dropped unless each has the shape the Space reader
+accepts, and checked against Space membership where the trail is shown) and
+the five `utm_*` tags; a URL fragment rides the redirect as browsers keep it.
+Opening the head document (`/p/{s}`) is followed for the personal artifact
+agent on the forward exactly as the reader followed it before (the same
+`follow_on_open` rules: a person's own top-level click, not a view-as
+session, not an agent); a version, a Page, the review page or the viewer's
+own frames never follow. `?reader=once` (the viewer's Print) serves the
+standalone document once, past both the forward and the guest page, and sets
+or renews no `pub_stay` cookie. `GET /p/{s}/signin` is the guest reader's Sign in
 button: it starts the handoff for a stranger and sends a signed-in member
 with access to the viewer. Three reader-host cookies steer this, each
 `__Host-` prefixed over HTTPS:
@@ -8003,10 +8057,12 @@ with access to the viewer. Three reader-host cookies steer this, each
   that artifact stay on the reader; another artifact, in this tab or
   another, is unaffected. It only steers navigation: access is decided
   exactly as without it.
-- `pub_anchor` (5 minutes): the comment thread or `#present` anchor a reader
-  opened before signing in, written by the sign-in gate's script as
-  `<share id>:<anchor>`, honoured only for that share and only for a thread
-  anchor or `present`, and deleted when the handoff returns.
+- `pub_anchor` (5 minutes): the comment thread, `#present[=N]` or section
+  anchor a reader opened before signing in, written by the sign-in gate's
+  script as `<share id>:<anchor>`, honoured only for that share and only for a
+  thread anchor, `present` with an optional slide number or a section id
+  (a letter, then letters, digits, `-` or `_`), and deleted when the handoff
+  returns.
 
 **Admin view-as.** A handoff made while the main-origin session is in admin
 view-as answers as the viewed-as person, so an admin can see what they see.
