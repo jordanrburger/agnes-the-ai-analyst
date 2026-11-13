@@ -891,7 +891,7 @@ _PYTHON_DIRECTIVE_RE = re.compile(
     r"^#(?:!|\s*(?:noqa|type:\s*ignore|pragma\b|nosec|fmt:|isort:|pyright:|mypy:|pylint:|-\*-\s*coding))"
 )
 _DIRECTIVE_RE = re.compile(
-    r"^\s*#!|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
+    r"^\s*#!|^#cloud-config\b|eslint-(?:disable|enable)|@ts-expect-error|@ts-ignore|prettier-ignore|biome-ignore|"
     r"shellcheck\s|#\s*syntax=|yaml-language-server:|tflint-ignore|SPDX-License-Identifier|^\s*///\s*<reference"
 )
 _HASH = re.compile(r"^\s*#")

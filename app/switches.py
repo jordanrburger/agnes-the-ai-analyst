@@ -3934,6 +3934,123 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="computers",
+        purpose="rollout",
+        issue=6630,
+        introduced="2026-11-05",
+        config_keys=("features", "computers_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Computers: a persistent machine per owner, with its own files, browser and Docker, that the "
+            "owner's agents work in. Covers the `/computers` page and the agent's Computer tab, the `computers` "
+            "REST routes and the CLI. Off by default. Off: the routes answer `404 computers_disabled`, "
+            "the page and tab are not shown and no machine is started. Read on every request."
+        ),
+    ),
+    Switch(
+        name="computer_browser",
+        purpose="rollout",
+        issue=6846,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_browser_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The agent's browser in its computer: a conversation that runs in a computer gets a browser on the "
+            "computer's screen that keeps its sign-ins, and each computer can limit which sites it may open. "
+            "Needs `computers`. Off by default. Off: computer conversations get no browser tools and the sites "
+            "route answers `404 computer_browser_disabled`. Read when a conversation starts."
+        ),
+    ),
+    Switch(
+        name="computer_logins",
+        purpose="rollout",
+        issue=6857,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_logins_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved logins for a computer's browser: the owner saves a username and password for a site on a "
+            "computer, and the agent asks for it to be filled with a tool, without ever seeing the password. "
+            "Needs `computers` and `computer_browser`. Off by default. Off: the logins routes answer "
+            "`404 computer_logins_disabled`, the fill tool is hidden and the browser loads no filler. "
+            "Read when a conversation starts."
+        ),
+    ),
+    Switch(
+        name="computer_teach",
+        purpose="rollout",
+        issue=6865,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_teach_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Teach a task: while the owner holds a computer's screen, the browser records navigations, clicks and "
+            "typed text (never passwords, never screenshots) as steps with the page's accessibility snapshot, and "
+            "the owner saves the recording as a private draft skill in their Library, tests it in the computer and "
+            "publishes it like any skill. Needs `computers` and `computer_browser`. Off by default. Off: the teach "
+            "routes answer `404 computer_teach_disabled` and the browser extension never records. Read on every call."
+        ),
+    ),
+    Switch(
+        name="computer_snapshots",
+        purpose="rollout",
+        issue=6932,
+        introduced="2026-11-08",
+        config_keys=("features", "computer_snapshots_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Snapshots of a computer: the owner takes a snapshot of a computer, keeping the newest five, and "
+            "restores one to put the computer back as it was. Needs `computers`. Off by default. Off: the snapshot "
+            "routes answer `404 computer_snapshots_disabled` and the computer shows no snapshots. Read on every call."
+        ),
+    ),
+    Switch(
+        name="computer_screens",
+        purpose="rollout",
+        issue=6873,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_screens_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A screen of its own for each agent working in a computer: the agent's browser opens on its own display "
+            "and profile instead of the one shared screen, the sites the owner signed in to (cookies and local "
+            "storage, captured when the owner hands the computer back) are carried into each agent's profile from "
+            "the computer's login store, and the owner picks which screen to watch. Needs `computers` and "
+            "`computer_browser`. Off by default. Off: one shared screen and one browser profile, and the "
+            "login store routes answer `404 computer_screens_disabled`. Read when a conversation starts."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         purpose="config",
         config_keys=("personal_agent", "group_precedence"),

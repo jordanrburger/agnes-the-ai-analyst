@@ -819,6 +819,33 @@ def test_a_chat_key_does_not_stand_in_for_a_gateway_ai_key(seeded_app, quiet, mo
     assert "ai_key_missing" in _attention(_overview(seeded_app))
 
 
+def test_the_computers_area_says_whether_computers_can_take_a_conversation(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import server_config_overview as overview
+
+    class Runner:
+        reachable = False
+
+        def probe(self):
+            if not self.reachable:
+                raise OSError("no sidecar")
+            return {}
+
+    runner = Runner()
+    rows = [{"status": "running"}, {"status": "hibernated"}]
+    monkeypatch.setattr("src.computers.runner_client.runner_client", lambda: runner)
+    monkeypatch.setattr("src.repositories.computers_repo", lambda: SimpleNamespace(list_all=lambda: rows))
+    docker = SimpleNamespace(provider="docker")
+    monkeypatch.setattr(overview, "switch_value", lambda name: False)
+    assert overview._computers_area(docker).status == "off"
+    monkeypatch.setattr(overview, "switch_value", lambda name: name == "computers")
+    assert overview._computers_area(SimpleNamespace(provider="kai-agent")).status == "warn"
+    assert "setting computers up" in overview._computers_area(docker).summary
+    runner.reachable = True
+    assert overview._computers_area(docker).model_dump() == {"status": "ok", "summary": "On, 2 computers, 1 running"}
+
+
 def _signals(**overrides):
     from app.api.server_config_ai_providers import ProviderSignals
 

@@ -74,6 +74,10 @@ COMPOSE_FILE="$(_env_get COMPOSE_FILE)"
 # is needed. Wiring the Terraform module to set these by default is a
 # later wave (this one only makes the host scripts role-split-ready).
 SCHEDULER_API_TOKEN="$(_env_get SCHEDULER_API_TOKEN)"
+if [ -x /opt/agnes/scripts/ops/agnes-computers-host.sh ]; then
+  STATE_DIR="${STATE_DIR:-/data/state}" timeout 900 /opt/agnes/scripts/ops/agnes-computers-host.sh \
+    || logger -t agnes-auto-upgrade "computers host setup failed; its reason is in this tick's log"
+fi
 COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"
 # AGNES_IMAGE_REPO: alternate registry/repository for the app image (e.g. a
 # GCP Artifact Registry mirror when the default registry needs auth the VM
@@ -558,6 +562,14 @@ if [ -n "$EXTRACT_CID" ]; then
   extract_host_artifact scripts/ops/agnes-kai-e2b-key-sync.sh "$KAI_E2B_KEY_SYNC" \
     && chmod 0755 "$KAI_E2B_KEY_SYNC" \
     || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-kai-e2b-key-sync.sh from $IMAGE -- keeping existing"
+fi
+
+COMPUTERS_HOST=/opt/agnes/scripts/ops/agnes-computers-host.sh
+if [ -n "$EXTRACT_CID" ]; then
+  mkdir -p "$(dirname "$COMPUTERS_HOST")"
+  extract_host_artifact scripts/ops/agnes-computers-host.sh "$COMPUTERS_HOST" \
+    && chmod 0755 "$COMPUTERS_HOST" \
+    || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-computers-host.sh from $IMAGE -- keeping existing"
 fi
 
 # Data-app subdomains: re-apply the wiring the BOOT script does, because the

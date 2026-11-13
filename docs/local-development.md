@@ -91,6 +91,27 @@ LOCAL_DEV_GROUPS= make local-dev   # empty — the banner just omits the groups 
 
 If you ever see the dev banner in a real deployment's logs, treat it as a P0 incident: the auth boundary is gone.
 
+## Computers lab on a Mac
+
+An owner's computer is an Incus VM or system container with Docker inside it, managed by the `computers-runner` sidecar. Incus needs a Linux host with KVM, so on a Mac the whole stack runs inside a Lima VM shaped like a fleet VM: Ubuntu 24.04, Docker CE, Incus. Nothing in this section touches Docker Desktop or runs Agnes on the Mac itself.
+
+**Prerequisites:** Apple Silicon M3 or newer, macOS 15 or newer (nested virtualization), and Lima 2 from Homebrew (`brew install lima`). The VM takes 8 CPUs, 14 GiB of memory and a 60 GiB sparse disk.
+
+```bash
+bash scripts/dev/lab/up.sh
+curl -s http://localhost:8000/api/health
+limactl shell agnes-lab -- sudo incus info
+```
+
+`up.sh` creates the `agnes-lab` instance from `scripts/dev/lab/agnes-lab.yaml` (`vmType: vz`, `nestedVirtualization: true`, `mountType: virtiofs`), provisions it with `scripts/dev/lab/provision-host.sh`, builds the `agnes-chat-sandbox` image inside it and starts the stack with `docker-compose.yml`, `docker-compose.postgres.yml`, `docker-compose.local-dev.yml` and `docker-compose.lab.yml` under the `apps` and `computers` profiles. It is idempotent: run it again after pulling changes. The first run takes several minutes.
+
+- **Reaching the stack:** port 8000 (Agnes) is forwarded to `localhost`; `computers-runner` is not published and is reachable only inside the compose network. A shell in the VM: `limactl shell agnes-lab`. `up.sh` mounts the main checkout (the parent of the shared `.git`, found with `git rev-parse --git-common-dir`) writable at the same absolute path, so a worktree and its git metadata resolve inside the VM; the mount is fixed when the VM is created, so move a lab to another checkout with `limactl delete -f agnes-lab` and a new `up.sh`. The compose project is pinned to `agnes-lab`, so running `up.sh` from the main checkout or any worktree drives the same stack, volumes and ports.
+- **Secrets:** `APPS_RUNNER_TOKEN` and `POSTGRES_PASSWORD` are generated into the gitignored `scripts/dev/lab/.env.lab` the first time `up.sh` runs, together with `DOCKER_GID` (the group of the VM's Docker socket, which `apps-runner` needs). `docker-compose.lab.yml` hands the app the runner token, the sandbox image prefix and placeholder values for the JWT secret and the model key (the lab has no model credential, so a runner that starts reports a model-auth error), and sets `SERVER_URL` to the VM's bridge address, which is the address a computer reaches the app on.
+- **Incus:** use `sudo incus ...` inside the VM; the `incus-admin` group applies only to new login sessions. The storage pool `agnes` is a 40 GiB btrfs loop file and the network `incusbr0` is NATed on `10.77.0.0/24`.
+- **arm64 firmware:** Ubuntu's Incus 6.0 looks for UEFI firmware under `/usr/share/OVMF`, where arm64 only ships `/usr/share/AAVMF`, so `provision-host.sh` copies the files over. They are copies, not symlinks, because the AppArmor profile Incus gives each VM denies locking a symlink's target.
+
+Tear down with `limactl delete -f agnes-lab`.
+
 ## Cross-links
 
 - [`docs/auth-groups.md`](auth-groups.md) — production Google Workspace groups: GCP setup checklist, the `security` label gotcha, debugging the real Cloud Identity call.
