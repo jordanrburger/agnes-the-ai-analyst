@@ -162,7 +162,11 @@ export function DataMark({
           <DropdownMenu.Label key={fact}>{fact}</DropdownMenu.Label>
         ))}
         {!s.held && self && (
-          <DropdownMenu.Item disabled={busy || !s.can_refresh} onSelect={onRefresh}>
+          <DropdownMenu.Item
+            disabled={busy || !s.can_refresh}
+            title={!busy && !s.can_refresh ? cadence(s.next_allowed_at ?? null) : undefined}
+            onSelect={onRefresh}
+          >
             {busy ? 'Refreshing data…' : 'Refresh data'}
           </DropdownMenu.Item>
         )}
