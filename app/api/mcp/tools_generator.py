@@ -791,9 +791,18 @@ def install_passthrough(
             return passthrough_caller_fn()
         return caller_id_fn() if caller_id_fn else None
 
+    def _listing_caller() -> Any:
+        caller = _caller()
+        if isinstance(caller, str) and _edge_call_is_active():
+            from app.api.mcp_policy import CallerAuthority
+
+            user_id = _active_caller(caller)
+            return CallerAuthority(user_id=user_id) if user_id else None
+        return caller
+
     def _passthrough_tools() -> list[MCPTool]:
         try:
-            caller = _caller()
+            caller = _listing_caller()
             caller_agent_id = caller_agent_fn() if caller_agent_fn else None
             catalog = passthrough_catalog(_is_foundation)
             rows = _visible_catalog_rows(catalog, caller, caller_agent_id)
@@ -842,16 +851,19 @@ def install_passthrough(
 
     def _list(all_tools: list[Any]) -> list[Any]:
         if _edge_call_is_active():
-            return _edge_visible(all_tools, _read_only_names(all_tools))
+            served = all_tools + _passthrough_tools()
+            return _edge_visible(served, _read_only_names(served))
         return _visible(all_tools) + (_passthrough_tools())
+
+    async def _edge_read_only() -> frozenset[str]:
+        served = await sdk_list_tools() + await asyncio.to_thread(_passthrough_tools)
+        return _read_only_names(served)
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
 
     async def _list_tools() -> list[Any]:
         sdk_tools = await sdk_list_tools()
-        if _edge_call_is_active():
-            return sdk_tools
         return sdk_tools + await asyncio.to_thread(_passthrough_tools)
 
     async def _call_passthrough(
@@ -874,9 +886,7 @@ def install_passthrough(
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
 
     async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
-        if _edge_call_is_active() and not await asyncio.to_thread(
-            _edge_may_call, name, _read_only_names(await sdk_list_tools())
-        ):
+        if _edge_call_is_active() and not await asyncio.to_thread(_edge_may_call, name, await _edge_read_only()):
             raise EdgeToolNotAllowed(name)
         if _is_foundation(name):
             return await sdk_call_tool(name, arguments, context)
@@ -898,7 +908,7 @@ def install_passthrough(
         if ctx.method != "tools/list":
             return result
 
-        read_only = _read_only_names(await sdk_list_tools()) if _edge_call_is_active() else None
+        read_only = await _edge_read_only() if _edge_call_is_active() else None
 
         def _hide(tools: list[Any]) -> list[Any]:
             return _visible(tools) if read_only is None else _edge_visible(tools, read_only)
