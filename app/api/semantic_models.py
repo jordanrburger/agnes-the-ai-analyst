@@ -1503,7 +1503,7 @@ def _git_source_or_error(source_id: str) -> dict:
 
 
 @router.put("/api/admin/semantic-sources/{source_id}/secret", status_code=204)
-async def set_semantic_source_secret(
+def set_semantic_source_secret(
     source_id: str, body: SemanticSourceSecretBody, user: dict = Depends(require_admin)
 ):
     """Store (or rotate) the vault-held git token of one ``git`` source.
@@ -1549,7 +1549,7 @@ async def set_semantic_source_secret(
 
 
 @router.delete("/api/admin/semantic-sources/{source_id}/secret", status_code=204)
-async def delete_semantic_source_secret(source_id: str, user: dict = Depends(require_admin)):
+def delete_semantic_source_secret(source_id: str, user: dict = Depends(require_admin)):
     """Drop the vault-held git token of one source; the clone then falls back to
     ``config.token_env``, or to no credential."""
     _require_vault_token_switch()
