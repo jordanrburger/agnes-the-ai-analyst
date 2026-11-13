@@ -12,13 +12,14 @@ import {
   MessageSquare,
   Shield,
   Users,
-  LayersIcon,
+  FolderIcon,
 } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import {
   formatExact,
   formatTimestamp,
   KindTile,
+  SpaceFolderCard,
   StatusMark,
   TagChip,
   type Column,
@@ -36,6 +37,7 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
+import { coverImageUrl } from './ArtifactPreview'
 
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
@@ -290,7 +292,7 @@ function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32
     <Tooltip tooltip={KIND_HINTS[kind]} triggerAsChild>
       <span className="tw:inline-flex tw:shrink-0" aria-label={kind} role="img">
         <KindTile kind={row.app ? 'app' : 'page'} size={size}>
-          {kind === SPACE ? <LayersIcon aria-hidden size={size >= 28 ? 16 : 13} /> : undefined}
+          {kind === SPACE ? <FolderIcon aria-hidden size={size >= 28 ? 16 : 13} /> : undefined}
         </KindTile>
       </span>
     </Tooltip>
@@ -993,19 +995,11 @@ function cardStatus(row: ArtifactRowData): ReactNode {
   return <span className="artifact-card__warn">{STATUS_WORDS.draft}</span>
 }
 
-function CoverCard({
-  row,
-  ctx,
-  preview,
-}: {
-  row: ArtifactRowData
-  ctx: RowContext
-  preview: ReactNode
-}) {
+function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {
   const edited = dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
   const owner = ownerName(row, ctx.me, true)
   const status = seen(ctx, 'status') ? cardStatus(row) : null
-  const parts: { key: string; node: ReactNode }[] = [
+  return [
     ...(seen(ctx, 'made_by')
       ? [
           {
@@ -1044,6 +1038,68 @@ function CoverCard({
       ? [{ key: 'access', node: <span>{ACCESS_SHORT.only_owner}</span> }]
       : []),
   ]
+}
+
+function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
+  if (parts.length === 0) return null
+  return (
+    <span className="artifact-card__meta">
+      {parts.map((part, i) => (
+        <span key={part.key} className="artifact-card__part">
+          {i > 0 && (
+            <span aria-hidden className="artifact-card__dot">
+              ·
+            </span>
+          )}
+          {part.node}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
+  const facts = spaceFacts(row)
+  return (
+    <SpaceFolderCard
+      seed={row.id}
+      titles={row.space_preview ?? []}
+      cover={coverImageUrl(row)}
+      selecting={ctx.checked.size > 0}
+      select={<SelectCell row={row} ctx={ctx} />}
+      actions={
+        <>
+          <WatchButton row={row} ctx={ctx} />
+          <RowMenu row={row} ctx={ctx} />
+        </>
+      }
+      pocket={(sheets) => <PreviewLink row={row} ctx={ctx} preview={sheets} />}
+    >
+      <TitleLine row={row} ctx={ctx} showFlags={false} />
+      {facts && <span className="space-folder-card__facts">{facts}</span>}
+      <CardMeta parts={cardParts(row, ctx)} />
+      {flags.length + tags.length > 0 && (
+        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          {flags}
+          {tags}
+        </span>
+      )}
+    </SpaceFolderCard>
+  )
+}
+
+function CoverCard({
+  row,
+  ctx,
+  preview,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  preview: ReactNode
+}) {
+  const parts = cardParts(row, ctx)
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   return (
@@ -1051,25 +1107,12 @@ function CoverCard({
       <GridPreview row={row} ctx={ctx} preview={preview} />
       <div className="artifact-card__body">
         <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
-        {parts.length > 0 && (
-          <span className="artifact-card__meta">
-            {parts.map((part, i) => (
-              <span key={part.key} className="artifact-card__part">
-                {i > 0 && (
-                  <span aria-hidden className="artifact-card__dot">
-                    ·
-                  </span>
-                )}
-                {part.node}
-              </span>
-            ))}
-          </span>
-        )}
+        <CardMeta parts={parts} />
         {(seen(ctx, 'summary') || spaceFacts(row)) && (
           <span className="artifact-card__row">
             {spaceFacts(row) && (
               <span className="artifact-card__lead" aria-hidden>
-                <LayersIcon size={13} />
+                <FolderIcon size={13} />
               </span>
             )}
             <SummaryLine
@@ -1100,6 +1143,7 @@ export function ArtifactCard({
   ctx: RowContext
   preview?: ReactNode
 }) {
+  if (preview && ctx.look && row.is_space) return <SpaceCard row={row} ctx={ctx} />
   if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} />
   const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
   const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label

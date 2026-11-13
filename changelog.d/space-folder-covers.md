@@ -1,5 +1,7 @@
 ### Changed
-- **Spaces look like folders in the Artifacts grid.** A space's card shows a folder
-  with its first artifacts peeking out as paper sheets, so it no longer looks like a
-  single artifact; hovering the card opens the flap and lifts the sheets. An empty
-  space shows an empty folder.
+- **Spaces are folders in the Artifacts grid.** A space's card is now a folder
+  instead of a rectangle: its first artifacts sit in the pocket as paper sheets and
+  the title and details sit on the front flap, so spaces and artifacts are easy to
+  tell apart at a glance. Hovering lifts the sheets; an empty space shows an empty
+  sheet outline. Spaces also use a folder icon in lists and pickers instead of the
+  layers icon, which already means saved views.

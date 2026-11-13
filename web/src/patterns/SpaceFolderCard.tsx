@@ -1,0 +1,80 @@
+import type { ReactNode } from 'react'
+import { sheetLines } from './PageSheet'
+import './SpaceFolderCard.css'
+
+export interface SpaceFolderCardProps {
+  seed: string
+  titles: string[]
+  cover?: string | null
+  select?: ReactNode
+  actions?: ReactNode
+  selecting?: boolean
+  pocket?: (sheets: ReactNode) => ReactNode
+  children: ReactNode
+}
+
+type Sheet = { key: string; title?: string; cover?: string }
+
+export function SpaceFolderCard({
+  seed,
+  titles,
+  cover,
+  select,
+  actions,
+  selecting = false,
+  pocket,
+  children,
+}: SpaceFolderCardProps) {
+  const sheets: Sheet[] = [
+    ...(cover ? [{ key: 'cover', cover }] : []),
+    ...titles.map((title, index) => ({ key: `${seed}-${index}`, title })),
+  ].slice(0, 3)
+  const drawn = (
+    <span className="space-folder-card__sheets" data-count={sheets.length}>
+      {sheets.length === 0 ? (
+        <span className="space-folder-card__ghost" />
+      ) : (
+        sheets.map((sheet, index) => (
+          <span
+            key={sheet.key}
+            className="space-folder-card__sheet page-sheet"
+            data-slot={index}
+            data-cover={sheet.cover ? '' : undefined}
+          >
+            {sheet.cover ? (
+              <img src={sheet.cover} alt="" loading="lazy" decoding="async" />
+            ) : (
+              <>
+                {index === 0 && (
+                  <span className="space-folder-card__sheet-title">
+                    {sheet.title || 'Untitled artifact'}
+                  </span>
+                )}
+                <span className="page-sheet__lines">
+                  {sheetLines(sheet.key, index === 0 ? 4 : 6).map((width, line) => (
+                    <span key={line} className="page-sheet__line" style={{ width: `${width}%` }} />
+                  ))}
+                </span>
+              </>
+            )}
+          </span>
+        ))
+      )}
+    </span>
+  )
+  return (
+    <div className="space-folder-card" data-selecting={selecting ? '' : undefined}>
+      <span className="space-folder-card__back" aria-hidden="true" />
+      <div className="space-folder-card__pocket" aria-hidden="true">
+        {pocket ? pocket(drawn) : drawn}
+      </div>
+      {select && <span className="space-folder-card__select">{select}</span>}
+      {actions && (
+        <span className="space-folder-card__actions" data-row-actions>
+          {actions}
+        </span>
+      )}
+      <div className="space-folder-card__front">{children}</div>
+    </div>
+  )
+}
