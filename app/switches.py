@@ -5339,7 +5339,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="table_connection_edit",
         purpose="rollout",
-        issue=7340,
+        issue=7394,
         introduced="2026-11-13",
         config_keys=("features", "table_connection_edit"),
         env_var="",
