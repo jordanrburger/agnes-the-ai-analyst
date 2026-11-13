@@ -61,7 +61,7 @@ sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
 
 With the `Choose a table's connection` setting on [Instance settings](/admin/server-config)
-turned on, the **Connection** field in the Edit panel of a Keboola table on
+turned on, the **Source connection** field in the Edit panel of a Keboola table on
 [Tables](/admin/tables) says which Keboola project the table is read from. It opens on the
 table's own connection; a table registered without one shows **Default Keboola
 connection**, the project its sync reads. Pick another connection and save to

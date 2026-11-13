@@ -231,7 +231,7 @@ function kbFields(
           {
             kind: 'select' as const,
             name: 'connection_id',
-            label: 'Connection',
+            label: 'Source connection',
             options: connectionOptions(row, connections),
             help: 'Which Keboola project this table is read from. Changing it moves the table to that project on the next sync.',
           },
