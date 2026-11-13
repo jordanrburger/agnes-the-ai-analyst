@@ -72,7 +72,11 @@ export function ArtifactPanels({
         }}
         extraDirty={extraDirty}
         lead={
-          canManage ? <ShareRequests client={detailClient} artifactId={artifactId} /> : undefined
+          canManage
+            ? (controls) => (
+                <ShareRequests client={detailClient} artifactId={artifactId} controls={controls} />
+              )
+            : undefined
         }
         onClose={closeShare}
         onDeclinesSeen={() => undefined}

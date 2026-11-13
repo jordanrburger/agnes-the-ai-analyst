@@ -32,6 +32,7 @@ let declined: unknown[]
 let seenResponse: () => Response
 let shareResponse: () => Response
 let groupsResponse: () => Response
+let anaLevel: string
 
 beforeEach(() => {
   calls = []
@@ -42,6 +43,7 @@ beforeEach(() => {
   seenResponse = () => json({ acknowledged: 1 })
   shareResponse = () => json({ resource_type: 'agent', resource_id: 'a3', group_ids: ['g_fin'] })
   groupsResponse = () => json(GROUPS)
+  anaLevel = 'contribute'
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
@@ -69,7 +71,7 @@ beforeEach(() => {
         resource_id: 'x1',
         visibility: 'private',
         group_ids: [],
-        users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute' }],
+        users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: anaLevel }],
       })
     if (req.method === 'PUT' && pathname === '/api/sharing/artifact/x1') {
       const body = await req.json()
@@ -537,6 +539,63 @@ describe('ShareDialog on an artifact that edits its own people', () => {
     )
     return { onSaved }
   }
+
+  it('holds Save while an access request answer is saving, then takes in the new access', async () => {
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ShareDialog
+          api={createApiClient('', 'http://localhost')}
+          request={{ resourceType: 'artifact', resourceId: 'x1', title: 'Q3', editPeople: true }}
+          onClose={vi.fn()}
+          onSaved={vi.fn()}
+          onDeclinesSeen={vi.fn()}
+          lead={(controls) => (
+            <div>
+              <button type="button" onClick={controls.begin}>
+                Answer a request
+              </button>
+              <button type="button" onClick={() => void controls.end(true)}>
+                Answer saved
+              </button>
+            </div>
+          )}
+          extra={(people) => (
+            <div>
+              {people.people.map((p) => (
+                <span key={p.id}>{`${p.name} as ${p.level}`}</span>
+              ))}
+              <button
+                type="button"
+                onClick={() =>
+                  people.add({ id: 'u2', email: 'bo@x.io', name: 'Bo', level: 'read' })
+                }
+              >
+                Add Bo
+              </button>
+            </div>
+          )}
+        />
+      </QueryClientProvider>,
+    )
+    await screen.findByText('Ana as contribute')
+    await userEvent.click(screen.getByRole('button', { name: 'Add Bo' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Answer a request' }))
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(save)
+    expect(calls).toEqual([])
+    anaLevel = 'manage'
+    await userEvent.click(screen.getByRole('button', { name: 'Answer saved' }))
+    expect(await screen.findByText('Ana as manage')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+  })
 
   it('lists each person once, editable, and not as a locked row', async () => {
     mountArtifact()

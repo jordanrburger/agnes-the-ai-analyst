@@ -26,6 +26,7 @@ import {
   type OwnershipOffer,
 } from '../../ownership-transfer/api'
 import { transferError } from '../../ownership-transfer/errors'
+import { OfferBanner } from '../../ownership-transfer/OfferBanner'
 import { TransferDialog } from '../../ownership-transfer/TransferDialog'
 
 type Watch = components['schemas']['ArtifactWatch']
@@ -203,17 +204,24 @@ export function NotificationsSection({
   )
 }
 
+const OFFER_DESCRIPTION =
+  'Offering ownership hands it to the new owner when they accept, with its sharing and live data.'
+
 export function OfferOwnership({
   api,
   id,
+  me,
   ownerId,
+  ownerName,
   offer,
   canOffer,
   brand,
 }: {
   api: ApiClient
   id: string
+  me: string | null
   ownerId: string | null | undefined
+  ownerName: string
   offer: OwnershipOffer | null
   canOffer: boolean
   brand: string
@@ -223,30 +231,25 @@ export function OfferOwnership({
   const [open, setOpen] = useState(false)
   const cancel = useMutation({
     mutationFn: (transferId: string) => client.cancel(transferId),
+    meta: { errorShownInline: true },
     onSuccess: () => {
       toast.success('Offer cancelled')
       invalidateTransfer(queryClient, id)
     },
+    onError: () => invalidateTransfer(queryClient, id),
   })
   const waiting = offer?.status === 'pending' ? offer : null
+  if (waiting && me && waiting.to_user.id === me)
+    return <OfferBanner api={api} artifactId={id} offer={waiting} look="page" />
+  if (waiting && waiting.from_user.id !== me)
+    return (
+      <Note tone="warn" role="status">
+        {`${personName(waiting.from_user)} offered ownership to ${personName(waiting.to_user)}`}
+      </Note>
+    )
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      {canOffer && (
-        <SettingGroup>
-          <SettingRow
-            label="Owner"
-            description="Offering ownership hands everything to the new owner when they accept: sharing, live data and agents."
-            control={() =>
-              waiting ? null : (
-                <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
-                  Offer ownership…
-                </Button>
-              )
-            }
-          />
-        </SettingGroup>
-      )}
-      {waiting && (
+      {waiting ? (
         <Note
           tone="warn"
           role="status"
@@ -262,7 +265,19 @@ export function OfferOwnership({
         >
           {`Sent ${relativeAgo(waiting.created_at)}. Nothing changes until they do.`}
         </Note>
-      )}
+      ) : canOffer ? (
+        <SettingGroup>
+          <SettingRow
+            label={ownerName}
+            description={OFFER_DESCRIPTION}
+            control={() => (
+              <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
+                Offer ownership…
+              </Button>
+            )}
+          />
+        </SettingGroup>
+      ) : null}
       {cancel.error && (
         <Note tone="danger" role="alert">
           {`Could not cancel the offer: ${transferError(cancel.error)}`}
@@ -284,10 +299,12 @@ export function TransferSection({
   api,
   id,
   dataMode = null,
+  waitingFor = null,
 }: {
   api: ApiClient
   id: string
   dataMode?: string | null
+  waitingFor?: string | null
 }) {
   const [owner, setOwner] = useState<OwnerChoice | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -326,7 +343,13 @@ export function TransferSection({
             <Button
               variant="secondary"
               size="small"
-              disabledReason={owner ? undefined : 'Pick the new owner first.'}
+              disabledReason={
+                waitingFor
+                  ? `Waiting for ${waitingFor} to accept the owner’s offer.`
+                  : owner
+                    ? undefined
+                    : 'Pick the new owner first.'
+              }
               onClick={() => setConfirming(true)}
             >
               Transfer

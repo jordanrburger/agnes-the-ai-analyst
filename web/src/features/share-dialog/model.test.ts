@@ -234,6 +234,33 @@ describe('access end dates in the artifact dialog', () => {
     expect(withArrivals(removed, STATE)).toBe(removed)
   })
 
+  it('refreshes the role and end of a person nobody touched here', () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const m = withArrivals(open(), later)
+    expect(m.people[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(m.peopleAtOpen[0]).toMatchObject({ level: 'manage', endsAt: null })
+    expect(needsSharingSave(m)).toBe(false)
+    expect(peopleBody(setPersonLevel(m, 'u1', 'read'))).toEqual([
+      { email: 'ana@x.io', level: 'read' },
+    ])
+  })
+
+  it("keeps the person's local edits when the stored access changes", () => {
+    const later = {
+      ...STATE,
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'manage', ends_at: null }],
+    }
+    const edited = setPersonLevel(open(), 'u1', 'contribute')
+    const m = withArrivals(edited, later)
+    expect(m).toBe(edited)
+    expect(m.people[0]?.level).toBe('contribute')
+    const ended = setPersonEnds(open(), 'u1', null)
+    expect(withArrivals(ended, later)).toBe(ended)
+  })
+
   it('sends only the group ends that changed, Everyone under its literal key', () => {
     const m = setGroupEnds(setGroupEnds(open(), 'g_fin', null), 'everyone', END)
     expect(groupEndsBody(m)).toEqual({ g_fin: null, everyone: END })

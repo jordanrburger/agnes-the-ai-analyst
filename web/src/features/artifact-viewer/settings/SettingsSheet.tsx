@@ -16,6 +16,7 @@ import {
 } from './EngagementSections'
 import { useRouteContext } from '@tanstack/react-router'
 import { NotificationsSection, OfferOwnership, TransferSection } from './OtherSections'
+import { personName } from '../../ownership-transfer/api'
 import { DataSection } from './DataSection'
 import { About, Related, Summary, Tags, type DetailsContext } from '../DetailsPanel'
 import { VersionsBody, type VersionsContext } from '../VersionsPanel'
@@ -479,6 +480,11 @@ export function SettingsSheet({
           </div>
         ),
       })
+    const pendingOffer = a.ownership_transfer?.status === 'pending' ? a.ownership_transfer : null
+    const offerTo = pendingOffer ? personName(pendingOffer.to_user) : null
+    const offering = (!trashed && a.owner_user_id === me) || pendingOffer !== null
+    const adminTransfer = isAdmin && a.owner_user_id !== me
+    const youName = `${bootstrap.user.name || bootstrap.user.email || 'You'} (you)`
     if (manage && ownership)
       items.push({
         id: 'ownership',
@@ -495,22 +501,27 @@ export function SettingsSheet({
               trashed={trashed}
               owner={owner}
               transfer={
-                owner || isAdmin ? (
+                offering || adminTransfer ? (
                   <>
-                    {owner &&
-                      ((!trashed && a.owner_user_id === me) ||
-                        a.ownership_transfer?.status === 'pending') && (
-                        <OfferOwnership
-                          api={api}
-                          id={id}
-                          ownerId={a.owner_user_id}
-                          offer={a.ownership_transfer ?? null}
-                          canOffer={!trashed && a.owner_user_id === me}
-                          brand={brand}
-                        />
-                      )}
-                    {isAdmin && (
-                      <TransferSection api={api} id={id} dataMode={a?.data_mode ?? null} />
+                    {offering && (
+                      <OfferOwnership
+                        api={api}
+                        id={id}
+                        me={me}
+                        ownerId={a.owner_user_id}
+                        ownerName={youName}
+                        offer={a.ownership_transfer ?? null}
+                        canOffer={!trashed && a.owner_user_id === me}
+                        brand={brand}
+                      />
+                    )}
+                    {adminTransfer && (
+                      <TransferSection
+                        api={api}
+                        id={id}
+                        dataMode={a?.data_mode ?? null}
+                        waitingFor={offerTo}
+                      />
                     )}
                   </>
                 ) : undefined
@@ -525,7 +536,12 @@ export function SettingsSheet({
         label: 'Ownership',
         body: (
           <div id="sheet-pd-transfer">
-            <TransferSection api={api} id={id} dataMode={a?.data_mode ?? null} />
+            <TransferSection
+              api={api}
+              id={id}
+              dataMode={a?.data_mode ?? null}
+              waitingFor={offerTo}
+            />
           </div>
         ),
       })

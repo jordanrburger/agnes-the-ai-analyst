@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { matchesHistory, useRecentlyOpened } from './RecentlyOpened'
+import { matchesHistory, retentionChoices, useRecentlyOpened } from './RecentlyOpened'
 import { recentArtifactsApi, type RecentArtifact } from './recentApi'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -121,7 +121,17 @@ describe('matchesHistory', () => {
 
   it('never matches the hidden title of a row you lost access to', () => {
     expect(matchesHistory(LOCKED, 'secret')).toBe(false)
-    expect(matchesHistory(LOCKED, 'no longer')).toBe(true)
+    expect(matchesHistory(LOCKED, 'no longer')).toBe(false)
+    expect(matchesHistory(LOCKED, '')).toBe(true)
+  })
+})
+
+describe('retentionChoices', () => {
+  it('offers the presets up to the longest allowed, plus that longest', () => {
+    expect(retentionChoices(SETTINGS)).toEqual([7, 30, 90])
+    expect(retentionChoices({ ...SETTINGS, server_retention_days: 60 })).toEqual([7, 30, 60])
+    expect(retentionChoices({ ...SETTINGS, server_retention_days: 5 })).toEqual([5])
+    expect(retentionChoices({ ...SETTINGS, user_retention_days: 14 })).toEqual([7, 14, 30, 90])
   })
 })
 
@@ -159,9 +169,9 @@ describe('Recently opened', () => {
     })
     await user.click(screen.getByRole('button', { name: 'History settings' }))
     const dialog = await screen.findByRole('dialog', { name: 'History settings' })
-    expect(
-      within(dialog).getByRole('spinbutton', { name: 'Days to keep your history' }),
-    ).toBeTruthy()
+    expect(within(dialog).getByRole('radio', { name: '90 days (default)' })).toBeTruthy()
+    expect(within(dialog).getByText('90 days is the longest your admin allows.')).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: /default/i })).toBeNull()
     await user.click(within(dialog).getByRole('button', { name: 'Clear history…' }))
     const confirm = await screen.findByRole('dialog', { name: 'Clear your history?' })
     await user.click(within(confirm).getByRole('button', { name: 'Clear history' }))
@@ -170,5 +180,31 @@ describe('Recently opened', () => {
       requests.some((r) => r.method === 'DELETE' && r.path === '/api/me/recent-artifacts'),
     ).toBe(true)
     expect(screen.getByLabelText('History count').textContent).toBe('0')
+  })
+
+  it('saves the chosen preset', async () => {
+    const bodies: unknown[] = []
+    handlers.set('PUT /api/me/recent-artifacts/settings', async (req) => {
+      const body = (await req.json()) as { retention_days: number | null }
+      bodies.push(body)
+      return json({
+        effective_retention_days: body.retention_days ?? 90,
+        server_retention_days: 90,
+        user_retention_days: body.retention_days,
+      })
+    })
+    const user = userEvent.setup()
+    mount()
+    await screen.findByRole('list', { name: 'Recently opened artifacts' })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'History settings' }).hasAttribute('disabled'),
+      ).toBe(false),
+    )
+    await user.click(screen.getByRole('button', { name: 'History settings' }))
+    const dialog = await screen.findByRole('dialog', { name: 'History settings' })
+    await user.click(within(dialog).getByRole('radio', { name: '30 days' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(bodies).toEqual([{ retention_days: 30 }]))
   })
 })

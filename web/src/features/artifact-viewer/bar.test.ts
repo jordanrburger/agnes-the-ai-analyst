@@ -70,24 +70,27 @@ describe('offer ownership menu item', () => {
     const items = viewerMenu(
       artifact,
       { level: 'owner' } as never,
-      handlers({ offer: { open, waitingFor: null } }),
+      handlers({ offer: { open, review: vi.fn(), waiting: false } }),
     )
     const item = items.find((i) => i.label === 'Offer ownership…')
     item?.onSelect?.()
     expect(open).toHaveBeenCalled()
   })
 
-  it('says why it is off while an offer waits', () => {
+  it('opens Settings › Ownership while an offer waits', () => {
+    const open = vi.fn()
+    const review = vi.fn()
     const items = viewerMenu(
       artifact,
       { level: 'owner' } as never,
-      handlers({ offer: { open: vi.fn(), waitingFor: 'Jakub Král' } }),
+      handlers({ offer: { open, review, waiting: true } }),
     )
-    const item = items.find((i) => i.label === 'Offer ownership…')
-    expect(item?.disabled).toBe(true)
-    expect(item?.disabledReason).toBe(
-      'Waiting for Jakub Král to accept. Cancel that offer in Settings › Ownership first.',
-    )
+    expect(labels(items)).not.toContain('Offer ownership…')
+    const item = items.find((i) => i.label === 'Ownership offer waiting…')
+    expect(item?.disabled).toBeFalsy()
+    item?.onSelect?.()
+    expect(review).toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('stays out of the menu without a handler or in the trash', () => {
@@ -97,7 +100,7 @@ describe('offer ownership menu item', () => {
       viewerMenu(
         { ...artifact, status: 'trashed' } as ArtifactView,
         { level: 'owner' } as never,
-        handlers({ offer: { open: vi.fn(), waitingFor: null } }),
+        handlers({ offer: { open: vi.fn(), review: vi.fn(), waiting: false } }),
       ),
     )
     expect(trashed).not.toContain('Offer ownership…')

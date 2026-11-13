@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { changeSummary, newModel, setPersonEnds } from '../share-dialog/model'
 import { AccessEndField } from './AccessEndField'
 
 const END = '2099-06-01T00:00:00+02:00'
@@ -122,5 +123,21 @@ describe('AccessEndField', () => {
       'aria-disabled',
       'true',
     )
+  })
+
+  it('counts Give access again as an unsaved end date change', async () => {
+    const past = '2020-01-01T00:00:00+00:00'
+    const onChange = vi.fn()
+    render(<AccessEndField target="Ana" endsAt={past} onChange={onChange} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Give access again to Ana' }))
+    expect(onChange).toHaveBeenCalledWith(null)
+    const model = newModel({ resourceType: 'artifact', resourceId: 'x1', editPeople: true }, [], {
+      group_ids: [],
+      users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'read', ends_at: past }],
+    })
+    expect(changeSummary(model).dirty).toBe(false)
+    const summary = changeSummary(setPersonEnds(model, 'u1', null))
+    expect(summary.dirty).toBe(true)
+    expect(summary.text).toBe('Saving changes 1 access end date.')
   })
 })

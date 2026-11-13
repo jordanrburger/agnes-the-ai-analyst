@@ -1653,7 +1653,7 @@ export function ArtifactsFiltersPage({
     <ArtifactViewTabs
       places={tabPlaces}
       counts={placeCounts}
-      utilities={['systems', 'trash']}
+      utilities={isRecent ? [] : ['systems', 'trash']}
       activePlace={place}
       activeViewId={activeView?.id ?? null}
       views={savedViews.views}
@@ -1672,7 +1672,7 @@ export function ArtifactsFiltersPage({
           ? undefined
           : () => setEditor({ mode: 'create' })
       }
-      newDisabled={lookNext && (isLibrary || isRecent || place === 'trash')}
+      newDisabled={lookNext && (isLibrary || place === 'trash')}
       changedIds={changedIds}
       compact={docked || lookNext}
       narrow={narrow}

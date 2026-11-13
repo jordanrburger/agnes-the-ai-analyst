@@ -82,7 +82,6 @@ export function AccessEndField({
           ) : (
             <Badge.Label asChild>
               <Badge.Button
-                className="tw:gap-1"
                 aria-label={`Change the access end date for ${target}. ${endSummary(endsAt)}`}
                 onClick={() => setOpen(true)}
               >

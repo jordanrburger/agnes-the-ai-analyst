@@ -79,7 +79,7 @@ describe('ArtifactsAccessPage', () => {
     expect(screen.getByText('0 / 1000')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Your name, email and message will be visible to the owner and instance administrators.',
+        'Your name, email and message will be visible to the owner and your admins.',
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Request access' })).toBeInTheDocument()
@@ -108,7 +108,7 @@ describe('ArtifactsAccessPage', () => {
     expect(screen.getByText('Olga Owner, the owner')).toBeInTheDocument()
     expect(screen.getByText('Last updated')).toBeInTheDocument()
     expect(
-      screen.getByText('If the owner has left, Agnes sends it to your admins instead.'),
+      screen.getByText('If the owner has left, Acme Analyst sends it to your admins instead.'),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Message to the owner (optional)')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Request access' })).toBeInTheDocument()
@@ -129,9 +129,11 @@ describe('ArtifactsAccessPage', () => {
     expect(await screen.findByText('Your admins')).toBeInTheDocument()
     expect(screen.queryByText('Last updated')).toBeNull()
     expect(
-      screen.getByText('The owner can’t take requests, so Agnes sends it to your admins instead.'),
+      screen.getByText(
+        'The owner can’t take requests, so Acme Analyst sends it to your admins instead.',
+      ),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Message to the administrators (optional)')).toBeInTheDocument()
+    expect(screen.getByLabelText('Message to your admins (optional)')).toBeInTheDocument()
   })
 
   it('shows when the request was sent and what happens next, with no second form', async () => {
@@ -160,7 +162,7 @@ describe('ArtifactsAccessPage', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Olga Owner gets an email and a notice in Agnes. You get a notice when they answer, and this link opens the artifact.',
+        'Olga Owner gets an email and a notice in Acme Analyst. You get a notice when they answer, and this link opens the artifact.',
       ),
     ).toBeInTheDocument()
     expect(screen.getByText('Sent to')).toBeInTheDocument()

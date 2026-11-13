@@ -22,7 +22,6 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
 import { ShareRequests } from '../artifact-detail/ShareRequests'
 import { OfferBanner } from '../ownership-transfer/OfferBanner'
-import { personName } from '../ownership-transfer/api'
 import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
@@ -859,10 +858,8 @@ export function useArtifactViewer(
           bootstrap.user.id && a.owner_user_id === bootstrap.user.id
             ? {
                 open: () => setOffering(true),
-                waitingFor:
-                  a.ownership_transfer?.status === 'pending'
-                    ? personName(a.ownership_transfer.to_user)
-                    : null,
+                review: () => setSettings('pd-transfer'),
+                waiting: a.ownership_transfer?.status === 'pending',
               }
             : undefined,
         space: spacesOn
@@ -1092,9 +1089,11 @@ export function useArtifactViewer(
           }}
           extraDirty={shareExtraDirty}
           lead={
-            at(data.viewer?.level, 'manage') ? (
-              <ShareRequests client={detailClient} artifactId={id} />
-            ) : undefined
+            at(data.viewer?.level, 'manage')
+              ? (controls) => (
+                  <ShareRequests client={detailClient} artifactId={id} controls={controls} />
+                )
+              : undefined
           }
           onClose={() => {
             setShareExtraDirty(false)

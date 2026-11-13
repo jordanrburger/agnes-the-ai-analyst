@@ -15,5 +15,12 @@ export const Route = createFileRoute('/artifacts-access')({
 function ArtifactsAccessRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const { share } = Route.useSearch()
-  return <AccessRequestPage client={api} share={share ?? ''} email={bootstrap.user.email ?? ''} />
+  return (
+    <AccessRequestPage
+      client={api}
+      share={share ?? ''}
+      email={bootstrap.user.email ?? ''}
+      brand={bootstrap.instance.name}
+    />
+  )
 }

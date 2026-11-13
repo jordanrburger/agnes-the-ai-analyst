@@ -120,13 +120,38 @@ function peopleOf(state: ShareState): SharePerson[] {
 }
 
 export function withArrivals(model: Model, state: ShareState): Model {
+  const fresh = peopleOf(state)
+  const byId = new Map(fresh.map((p) => [p.id, p]))
+  const held = new Map(model.peopleAtOpen.map((p) => [p.id, p]))
+  const untouched = new Set(
+    model.people
+      .filter((p) => {
+        const before = held.get(p.id)
+        return (
+          !!before && before.level === p.level && (before.endsAt ?? null) === (p.endsAt ?? null)
+        )
+      })
+      .map((p) => p.id),
+  )
+  const refresh = (p: SharePerson): SharePerson => {
+    const next = untouched.has(p.id) ? byId.get(p.id) : undefined
+    return next && (next.level !== p.level || (next.endsAt ?? null) !== (p.endsAt ?? null))
+      ? { ...p, level: next.level, endsAt: next.endsAt ?? null }
+      : p
+  }
   const known = new Set([...model.peopleAtOpen, ...model.people].map((p) => p.id))
-  const arrivals = peopleOf(state).filter((p) => !known.has(p.id))
-  if (arrivals.length === 0) return model
+  const arrivals = fresh.filter((p) => !known.has(p.id))
+  const people = model.people.map(refresh)
+  const peopleAtOpen = model.peopleAtOpen.map(refresh)
+  const changed =
+    arrivals.length > 0 ||
+    people.some((p, i) => p !== model.people[i]) ||
+    peopleAtOpen.some((p, i) => p !== model.peopleAtOpen[i])
+  if (!changed) return model
   return {
     ...model,
-    people: [...model.people, ...arrivals],
-    peopleAtOpen: [...model.peopleAtOpen, ...arrivals],
+    people: [...people, ...arrivals],
+    peopleAtOpen: [...peopleAtOpen, ...arrivals],
   }
 }
 

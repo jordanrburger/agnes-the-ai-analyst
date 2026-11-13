@@ -92,7 +92,7 @@ function RequestForm({
             <field.TextareaField
               label={
                 recipient === 'admins'
-                  ? 'Message to the administrators (optional)'
+                  ? 'Message to your admins (optional)'
                   : 'Message to the owner (optional)'
               }
               maxLength={MESSAGE_MAX}
@@ -108,9 +108,7 @@ function RequestForm({
             />
           )}
         </form.AppField>
-        <p>
-          Your name, email and message will be visible to the owner and instance administrators.
-        </p>
+        <p>Your name, email and message will be visible to the owner and your admins.</p>
         <form.SubmitErrorAlert />
         <div className="form-page__actions">
           <form.SubmitButton form={formId}>Request access</form.SubmitButton>
@@ -136,11 +134,11 @@ function recipientName(context: AccessContext): string {
   return context.owner_name ? `${context.owner_name}, the owner` : 'The owner'
 }
 
-function nextSteps(context: AccessContext): string {
+function nextSteps(context: AccessContext, brand: string): string {
   const after = 'You get a notice when they answer, and this link opens the artifact.'
   if (context.recipient === 'admins')
-    return `The owner can’t take requests, so your admins review it in Agnes. ${after}`
-  return `${context.owner_name ?? 'The owner'} gets an email and a notice in Agnes. ${after}`
+    return `The owner can’t take requests, so your admins review it in ${brand}. ${after}`
+  return `${context.owner_name ?? 'The owner'} gets an email and a notice in ${brand}. ${after}`
 }
 
 function Recipient({ context }: { context: AccessContext }) {
@@ -185,6 +183,7 @@ function ContextGate({
   share,
   client,
   email,
+  brand,
   onSent,
 }: {
   data: Mine
@@ -192,6 +191,7 @@ function ContextGate({
   share: string
   client: ApiClient
   email: string
+  brand: string
   onSent: () => Promise<unknown>
 }) {
   const signedIn = (
@@ -214,7 +214,7 @@ function ContextGate({
             'Request sent'
           )
         }
-        lead={nextSteps(context)}
+        lead={nextSteps(context, brand)}
       >
         <FactList facts={[{ label: 'Sent to', value: <Recipient context={context} /> }]} />
         <div className="tw:flex tw:flex-wrap tw:gap-2">
@@ -257,8 +257,8 @@ function ContextGate({
         />
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {context.recipient === 'admins'
-            ? 'The owner can’t take requests, so Agnes sends it to your admins instead.'
-            : 'If the owner has left, Agnes sends it to your admins instead.'}
+            ? `The owner can’t take requests, so ${brand} sends it to your admins instead.`
+            : `If the owner has left, ${brand} sends it to your admins instead.`}
         </p>
       </div>
       <RequestForm share={share} api={client} recipient={context.recipient} onSent={onSent} back />
@@ -271,9 +271,10 @@ export interface AccessRequestPageProps {
   client: ApiClient
   share: string
   email: string
+  brand: string
 }
 
-export function AccessRequestPage({ client, share, email }: AccessRequestPageProps) {
+export function AccessRequestPage({ client, share, email, brand }: AccessRequestPageProps) {
   const queryClient = useQueryClient()
   const key = KEYS.mine(share)
   const query = useQuery({
@@ -335,6 +336,7 @@ export function AccessRequestPage({ client, share, email }: AccessRequestPagePro
             share={share}
             client={client}
             email={email}
+            brand={brand}
             onSent={onSent}
           />
         )}

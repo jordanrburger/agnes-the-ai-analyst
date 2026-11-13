@@ -108,6 +108,13 @@ export interface PeopleEditor {
   dirty: boolean
 }
 
+export interface LeadControls {
+  begin: () => void
+  end: (changed: boolean) => Promise<void>
+}
+
+export const LEAD_SAVING = 'Wait a moment, an access request is still being saved.'
+
 export interface ShareDialogProps {
   api: ApiClient
   request: OpenRequest
@@ -117,7 +124,7 @@ export interface ShareDialogProps {
   onMarkedReady?: () => void
   extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
-  lead?: ReactNode
+  lead?: ReactNode | ((controls: LeadControls) => ReactNode)
 }
 
 export function ShareDialog({
@@ -159,9 +166,29 @@ export function ShareDialog({
   useEffect(() => {
     if (groups.data && state.data && !model) setModel(newModel(request, groups.data, state.data))
   }, [groups.data, state.data, model, request])
+  const [leadHolds, setLeadHolds] = useState(0)
+  const [mergeNeeded, setMergeNeeded] = useState(0)
+  const [merged, setMerged] = useState(0)
   useEffect(() => {
-    if (state.data) setModel((current) => (current ? withArrivals(current, state.data) : current))
-  }, [state.data])
+    if (!state.data) return
+    setModel((current) => (current ? withArrivals(current, state.data) : current))
+    setMerged(state.dataUpdatedAt)
+  }, [state.data, state.dataUpdatedAt])
+  const refetchState = state.refetch
+  const leadControls = useMemo<LeadControls>(
+    () => ({
+      begin: () => setLeadHolds((n) => n + 1),
+      end: async (changed) => {
+        if (changed) {
+          const result = await refetchState()
+          setMergeNeeded((at) => Math.max(at, result.dataUpdatedAt))
+        }
+        setLeadHolds((n) => Math.max(0, n - 1))
+      },
+    }),
+    [refetchState],
+  )
+  const leadSaving = leadHolds > 0 || merged < mergeNeeded
 
   const [query, setQuery] = useState('')
   const [pickerKey, setPickerKey] = useState(0)
@@ -271,7 +298,7 @@ export function ShareDialog({
   }
 
   const save = async (confirmBroadShare = false) => {
-    if (!model) return
+    if (!model || leadSaving) return
     if (!checkExtras()) return
     const hadExtras = extraDirty
     if (!needsSharingSave(model)) {
@@ -475,7 +502,7 @@ export function ShareDialog({
               <StateView state="loading" message="Loading groups…" />
             ) : (
               <div className="tw:flex tw:flex-col">
-                {lead}
+                {typeof lead === 'function' ? lead(leadControls) : lead}
                 {lines.length > 0 && (
                   <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
                     {lines.map((l) => (
@@ -672,8 +699,10 @@ export function ShareDialog({
               <Button
                 type="button"
                 variant="primary"
-                disabled={busy}
-                disabledReason={dirty ? undefined : 'Nothing to save yet.'}
+                disabled={busy || leadSaving}
+                disabledReason={
+                  leadSaving ? LEAD_SAVING : dirty ? undefined : 'Nothing to save yet.'
+                }
                 onClick={() => void save()}
               >
                 {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}

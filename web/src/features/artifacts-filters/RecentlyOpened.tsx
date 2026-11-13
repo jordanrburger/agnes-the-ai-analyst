@@ -1,4 +1,4 @@
-import { Button, FormGroup, NumberInput, SearchInput } from '@keboola/design'
+import { Button, FormGroup, SearchInput } from '@keboola/design'
 import { Lock, XIcon } from '@keboola/design/icons'
 import {
   useInfiniteQuery,
@@ -15,6 +15,7 @@ import {
   IconButton,
   ListRow,
   LoadMore,
+  Segmented,
   StateView,
 } from '../../patterns'
 import { Timestamp } from '../../patterns/Timestamp'
@@ -42,8 +43,8 @@ function rowTitle(row: RecentArtifact): string {
 export function matchesHistory(row: RecentArtifact, query: string): boolean {
   const needle = query.trim().toLocaleLowerCase()
   if (!needle) return true
-  const text = row.accessible ? `${rowTitle(row)} ${row.owner_name ?? ''}` : rowTitle(row)
-  return text.toLocaleLowerCase().includes(needle)
+  if (!row.accessible) return false
+  return `${rowTitle(row)} ${row.owner_name ?? ''}`.toLocaleLowerCase().includes(needle)
 }
 
 function RecentRow({
@@ -114,15 +115,15 @@ function RecentRow({
   )
 }
 
-function retentionHelp(settings: RecentSettings): string {
-  const kept = `Kept for ${pluralize(settings.effective_retention_days, 'day')}`
-  const server = pluralize(settings.server_retention_days, 'day')
-  const now =
-    settings.user_retention_days === null
-      ? `${kept}, this instance’s default.`
-      : `${kept}, your choice. This instance keeps up to ${server}.`
-  const note = settings.note ? ` ${settings.note}` : ''
-  return `${now} A shorter time deletes older entries straight away.${note}`
+const PRESET_DAYS = [7, 30, 90]
+
+export function retentionChoices(settings: RecentSettings): number[] {
+  const max = settings.server_retention_days
+  const days = new Set(PRESET_DAYS.filter((d) => d <= max))
+  days.add(max)
+  if (settings.user_retention_days !== null && settings.user_retention_days <= max)
+    days.add(settings.user_retention_days)
+  return [...days].sort((a, b) => a - b)
 }
 
 function HistorySettingsDialog({
@@ -142,17 +143,16 @@ function HistorySettingsDialog({
   onClear: () => void
   onClose: () => void
 }) {
-  const [days, setDays] = useState<number | null>(settings.effective_retention_days)
   const max = settings.server_retention_days
-  const valid = days !== null && Number.isInteger(days) && days >= 1 && days <= max
-  const changed = days !== settings.user_retention_days
-  const problem = !valid ? `Choose a whole number of days from 1 to ${max}.` : error
+  const [days, setDays] = useState<number>(Math.min(settings.effective_retention_days, max))
+  const chosen = days === max ? null : days
+  const changed = chosen !== settings.user_retention_days
   return (
     <DialogShell
       open
       title="History settings"
       body="Choose how many days your Recently opened history keeps an artifact."
-      dirty={changed && days !== settings.effective_retention_days}
+      dirty={changed}
       initialFocusId={RETENTION_FIELD}
       onDismiss={saving ? () => undefined : onClose}
       actions={
@@ -170,48 +170,34 @@ function HistorySettingsDialog({
           <Button type="button" variant="invisible" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          {settings.user_retention_days !== null && (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={saving}
-              onClick={() => onSave(null)}
-            >
-              Follow server default
-            </Button>
-          )}
           <Button
             type="button"
-            disabled={saving || !valid || !changed}
-            disabledReason={
-              saving
-                ? undefined
-                : !valid
-                  ? `Choose 1 to ${pluralize(max, 'day')}.`
-                  : !changed
-                    ? 'This is already your setting.'
-                    : undefined
-            }
-            onClick={() => days !== null && onSave(days)}
+            disabled={saving || !changed}
+            disabledReason={saving || changed ? undefined : 'This is already your setting.'}
+            onClick={() => onSave(chosen)}
           >
             {saving ? 'Saving…' : 'Save'}
           </Button>
         </>
       }
     >
-      <FormGroup state={problem ? 'error' : undefined}>
-        <NumberInput
-          id={RETENTION_FIELD}
+      <FormGroup state={error ? 'error' : undefined}>
+        <Segmented
+          type="single"
+          size="small"
           aria-label="Days to keep your history"
-          min={1}
-          max={max}
-          step={1}
-          value={days}
+          value={String(days)}
           disabled={saving}
-          onValueChange={(next) => setDays(next === null ? null : Math.round(next))}
-        />
-        <FormGroup.Help>{retentionHelp(settings)}</FormGroup.Help>
-        {problem && <FormGroup.Error>{problem}</FormGroup.Error>}
+          onValueChange={(next: string) => next && setDays(Number(next))}
+        >
+          {retentionChoices(settings).map((d) => (
+            <Segmented.Item key={d} id={d === days ? RETENTION_FIELD : undefined} value={String(d)}>
+              {d === max ? `${pluralize(d, 'day')} (default)` : pluralize(d, 'day')}
+            </Segmented.Item>
+          ))}
+        </Segmented>
+        <FormGroup.Help>{`${pluralize(max, 'day')} is the longest your admin allows.`}</FormGroup.Help>
+        {error && <FormGroup.Error>{error}</FormGroup.Error>}
       </FormGroup>
     </DialogShell>
   )
@@ -303,9 +289,7 @@ export function useRecentlyOpened(
       queryClient.setQueryData(RECENT_KEYS.settings, saved)
       setEditing(false)
       toast.success(
-        saved.user_retention_days === null
-          ? `Your history now follows this instance’s ${pluralize(saved.server_retention_days, 'day')}`
-          : `Your history is now kept for ${pluralize(saved.effective_retention_days, 'day')}`,
+        `Your history is now kept for ${pluralize(saved.effective_retention_days, 'day')}`,
       )
       const cutoff = Date.now() - saved.effective_retention_days * DAY_MS
       return settle((row) => Date.parse(row.last_opened_at) >= cutoff)
@@ -318,7 +302,7 @@ export function useRecentlyOpened(
   const count = !history.isSuccess || history.hasNextPage ? undefined : rows.length
   const toolbar = (
     <>
-      <div className="fbar__search" role="search">
+      <div className="fbar__search" role="search" style={{ flexBasis: 180 }}>
         <SearchInput
           className="fbar__search-input"
           role="searchbox"
@@ -440,7 +424,7 @@ export function useRecentlyOpened(
           onSave={(days) => retention.mutate(days)}
           onClear={() => {
             setEditing(false)
-            clear.reset()
+            if (!clear.isPending) clear.reset()
             setConfirming(true)
           }}
           onClose={() => setEditing(false)}

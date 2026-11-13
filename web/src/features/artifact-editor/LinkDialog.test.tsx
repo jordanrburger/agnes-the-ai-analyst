@@ -105,6 +105,7 @@ describe('link dialog embed choice', () => {
     expect(
       screen.getByText('Cards work for Loom, YouTube, Vimeo, Figma, Google Docs and Sheets.'),
     ).toBeTruthy()
+    expect(screen.queryByText(/^Shows as a link/)).toBeNull()
     expect(screen.getByText('YouTube · Play')).toBeTruthy()
     await userEvent.click(screen.getByRole('radio', { name: /^Card/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
@@ -121,6 +122,11 @@ describe('link dialog embed choice', () => {
     await userEvent.clear(field)
     await userEvent.type(field, 'https://example.com')
     expect(screen.queryByRole('radio', { name: /^Card/ })).toBeNull()
+    expect(
+      screen.getByText(
+        'Shows as a link. Cards work for Loom, YouTube, Vimeo, Figma, Google Docs and Sheets.',
+      ),
+    ).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(composeMarkdown('', editor)).toBe('[Demo](https://example.com)\n')
     editor.destroy()
@@ -131,6 +137,7 @@ describe('link dialog embed choice', () => {
     const editor = openWith(`[Demo](${VIDEO}){embed}\n`)
     editLink(editor)
     expect(screen.queryByRole('radio', { name: /^Card/ })).toBeNull()
+    expect(screen.queryByText(/^Shows as a link/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(composeMarkdown('', editor)).toBe(`[Demo](${VIDEO}){embed}\n`)
     editor.destroy()

@@ -141,6 +141,11 @@ export function LinkDialog({
             }
           }}
         />
+        {embedsOn && typed && !provider && (
+          <FormGroup.Help>
+            Shows as a link. Cards work for Loom, YouTube, Vimeo, Figma, Google Docs and Sheets.
+          </FormGroup.Help>
+        )}
       </FormGroup>
       {provider && typed && (
         <FormGroup>
