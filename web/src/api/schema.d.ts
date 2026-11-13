@@ -58714,6 +58714,11 @@ export interface components {
              * @description True when more than 200 people left and the list is cut.
              */
             removed_truncated: boolean;
+            /**
+             * Renamed From
+             * @description The name this source had before the migration renamed it because that name became reserved.
+             */
+            renamed_from?: string | null;
             /** Row Count */
             row_count: number;
             /** Source */
@@ -58892,6 +58897,11 @@ export interface components {
             kind: string;
             /** Matched Count */
             matched_count: number;
+            /**
+             * Renamed From
+             * @description The name this source had before the migration renamed it because that name became reserved.
+             */
+            renamed_from?: string | null;
             /** Row Count */
             row_count: number;
             /** Source */

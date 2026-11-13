@@ -101,6 +101,9 @@ def list_directory_corrections(
     return {**offset_envelope(shown, total=total, offset=offset), "open_count": repo.open_count()}
 
 
+_FIELD_WORDS = {"manager": "Manager", "unit": "Unit", "title": "Title", "name": "Name", "other": "Other"}
+
+
 def _notify_reporter(row: dict[str, Any], about: dict[str, Any], applied: bool) -> None:
     from app.notifications import publish_notification
 
@@ -111,7 +114,7 @@ def _notify_reporter(row: dict[str, Any], about: dict[str, Any], applied: bool) 
             {
                 "kind": "directory_correction_decided",
                 "title": f"Your correction about {who} was {'applied' if applied else 'declined'}",
-                "body": row["proposed"],
+                "body": f"{_FIELD_WORDS.get(row['field'], row['field'].capitalize())}: {row['proposed']}",
                 "event_key": f"directory_correction:{row['id']}",
                 "url": f"/people/{row['about_email']}",
                 "target_type": "directory_correction",

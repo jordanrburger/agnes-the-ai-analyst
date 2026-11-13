@@ -102,6 +102,9 @@ FEATURES: dict[str, OffFeature] = {
     "people": OffFeature(
         "People", "Who is who, whom they report to and what they answer for.", "people", _people_switch
     ),
+    "directory": OffFeature(
+        "Directory", "Where people sit in the company: imports, admin edits and the directory sync.", "directory"
+    ),
 }
 
 PATH_NAMES: dict[str, tuple[str, str]] = {

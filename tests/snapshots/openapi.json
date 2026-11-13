@@ -53756,6 +53756,18 @@
             "title": "Removed Truncated",
             "type": "boolean"
           },
+          "renamed_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name this source had before the migration renamed it because that name became reserved.",
+            "title": "Renamed From"
+          },
           "row_count": {
             "title": "Row Count",
             "type": "integer"
@@ -54291,6 +54303,18 @@
           "matched_count": {
             "title": "Matched Count",
             "type": "integer"
+          },
+          "renamed_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name this source had before the migration renamed it because that name became reserved.",
+            "title": "Renamed From"
           },
           "row_count": {
             "title": "Row Count",

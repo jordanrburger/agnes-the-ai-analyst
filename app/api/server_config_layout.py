@@ -7615,6 +7615,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("capabilities.",), {"key": "features.capabilities", "values": [True]}),
     (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
+    (("features.directory_sync",), {"key": "features.directory", "values": [True]}),
 ]
 
 

@@ -58,6 +58,10 @@ class DirectorySource(BaseModel):
     matched_count: int
     unmatched_count: int
     kind: str = "import"
+    renamed_from: str | None = Field(
+        default=None,
+        description="The name this source had before the migration renamed it because that name became reserved.",
+    )
 
 
 class DirectoryImportResult(DirectorySource):

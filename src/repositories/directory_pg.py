@@ -14,7 +14,7 @@ from src.user_identity import normalize_email
 
 _SOURCE_COLUMNS = (
     "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, "
-    "kind, last_error, last_error_at, missing_scope"
+    "kind, last_error, last_error_at, missing_scope, renamed_from"
 )
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 ADMIN_SOURCE = "admin"
