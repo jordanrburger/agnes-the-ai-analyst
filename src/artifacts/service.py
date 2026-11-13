@@ -3671,6 +3671,7 @@ class ArtifactsService:
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
         user_id = self._user_id(actor, required=False)
+        self._require_guest_commenter(actor, artifact)
         editor = guest_of(actor) is None and at_least(self._level(actor, artifact), "manage")
         author = self._owns(actor, thread)
         expected: str | None = None
@@ -3697,7 +3698,7 @@ class ArtifactsService:
         updated = self.comments.set_status(
             thread_id,
             before_update=self._then_guest_live(
-                self._status_guard(artifact_id, thread, status, number), actor, need_comment=False
+                self._status_guard(artifact_id, thread, status, number), actor, need_comment=True
             ),
             status=status,
             addressed_in_version=number,
@@ -3726,6 +3727,7 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
+        self._require_guest_commenter(actor, artifact)
         editor = guest_of(actor) is None and at_least(self._level(actor, artifact), "manage")
         if not (editor or self._owns(actor, thread)):
             raise InsufficientLevel("only the comment's author or an Editor may delete it")
@@ -3733,7 +3735,7 @@ class ArtifactsService:
             thread_id,
             events=self._comment_events(artifact_id, actor, "deleted"),
             before_delete=self._then_guest_live(
-                comment_images.release_hook(artifact_id, thread_id), actor, need_comment=False
+                comment_images.release_hook(artifact_id, thread_id), actor, need_comment=True, guest_first=True
             ),
         )
         self._events_committed()
@@ -4928,6 +4930,12 @@ class ArtifactsService:
         return extra
 
     @staticmethod
+    def _require_guest_commenter(actor: Any, artifact: dict) -> None:
+        guest = guest_of(actor)
+        if guest is not None and not guest_may_comment(guest, artifact):
+            raise InsufficientLevel("a guest Reader can read this artifact but not change its comments")
+
+    @staticmethod
     def _refuse_guest_mentions(mentions: Any) -> None:
         if mentions:
             raise InsufficientLevel("a guest cannot mention people on this artifact")
@@ -4944,16 +4952,21 @@ class ArtifactsService:
         return guard
 
     def _then_guest_live(
-        self, first: Callable[[Connection], None] | None, actor: Any, *, need_comment: bool
+        self,
+        first: Callable[[Connection], None] | None,
+        actor: Any,
+        *,
+        need_comment: bool,
+        guest_first: bool = False,
     ) -> Callable[[Connection], None] | None:
         guest_guard = self._guest_write_guard(actor, need_comment=need_comment)
         if guest_guard is None:
             return first
+        steps = [step for step in ((guest_guard, first) if guest_first else (first, guest_guard)) if step is not None]
 
         def guard(conn: Connection) -> None:
-            if first is not None:
-                first(conn)
-            guest_guard(conn)
+            for step in steps:
+                step(conn)
 
         return guard
 
@@ -4965,7 +4978,7 @@ class ArtifactsService:
     @staticmethod
     def _product_actor(actor: Any) -> dict[str, Any]:
         if guest_of(actor) is not None:
-            return {"actor": None, "actor_kind": "anonymous"}
+            return {"actor": None, "actor_kind": "guest"}
         return {"actor": actor}
 
     def _decorated(self, artifact: dict) -> dict:

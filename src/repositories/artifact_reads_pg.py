@@ -153,7 +153,8 @@ class ArtifactReadsPgRepository:
                     sa.text(
                         """
                         SELECT
-                          COUNT(DISTINCT user_id) FILTER (WHERE NOT anonymous) AS readers,
+                          COUNT(DISTINCT COALESCE('u:' || user_id, 'g:' || guest_id)) FILTER (WHERE NOT anonymous)
+                            AS readers,
                           COUNT(*) FILTER (WHERE anonymous) AS anonymous,
                           COUNT(*) AS total,
                           MAX(read_at) AS last_read_at

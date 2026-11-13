@@ -544,6 +544,8 @@ def emit(
                 attrs["agnes.read.kind"], reader_key = "agent", f"p:{user_id}"
             else:
                 attrs["agnes.read.kind"] = "anonymous"
+        elif guest_id:
+            attrs["agnes.actor.kind"] = "guest"
         elif identity:
             attrs.update(_identity_attributes(str(user_id)))
         repo = _repo()

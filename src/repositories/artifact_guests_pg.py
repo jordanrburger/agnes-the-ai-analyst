@@ -381,19 +381,30 @@ class ArtifactGuestsPgRepository:
 
     @staticmethod
     def lock_live(conn: Connection, *, guest_id: str, artifact_id: str, generation: int, epoch: int) -> str | None:
+        eligible = conn.execute(
+            sa.text(
+                "SELECT 1 FROM artifacts WHERE id = :a AND status <> 'trashed' "
+                "AND COALESCE(data_mode, 'none') = 'none' FOR SHARE"
+            ),
+            {"a": artifact_id},
+        ).first()
+        if eligible is None:
+            return None
         level = conn.execute(
             sa.text(
                 "SELECT g.level FROM artifact_guests g "
-                "JOIN artifacts a ON a.id = g.artifact_id "
-                "JOIN artifact_guest_epoch e ON e.id = 1 "
                 "WHERE g.id = :g AND g.artifact_id = :a AND g.revoked_at IS NULL AND g.expires_at > now() "
-                "AND g.generation = :gen AND e.epoch = :ep AND e.observed_on "
-                "AND a.status <> 'trashed' AND COALESCE(a.data_mode, 'none') = 'none' "
-                "FOR SHARE OF g"
+                "AND g.generation = :gen FOR SHARE"
             ),
-            {"g": guest_id, "a": artifact_id, "gen": int(generation), "ep": int(epoch)},
+            {"g": guest_id, "a": artifact_id, "gen": int(generation)},
         ).scalar()
-        return str(level) if level is not None else None
+        if level is None:
+            return None
+        current = conn.execute(
+            sa.text("SELECT 1 FROM artifact_guest_epoch WHERE id = 1 AND epoch = :ep AND observed_on FOR SHARE"),
+            {"ep": int(epoch)},
+        ).first()
+        return str(level) if current is not None else None
 
     def display_names(self, guest_ids: list[str]) -> dict[str, str]:
         if not guest_ids:

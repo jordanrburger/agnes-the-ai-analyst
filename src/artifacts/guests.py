@@ -344,7 +344,7 @@ def guest_may_comment(principal: GuestPrincipal, artifact: dict) -> bool:
 def require_live_in(conn: Any, principal: GuestPrincipal, *, need_comment: bool) -> None:
     from src.artifacts.errors import InsufficientLevel
 
-    if not guests_enabled():
+    if not guests_enabled() or external_access_denied():
         raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
     level = _repo().lock_live(
         conn,
@@ -357,6 +357,8 @@ def require_live_in(conn: Any, principal: GuestPrincipal, *, need_comment: bool)
         raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
     if need_comment and level != "contribute":
         raise InsufficientLevel("a guest Reader can read this artifact but not comment on it")
+    if external_access_denied():
+        raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
 
 
 def guest_labels(guest_ids: Any) -> dict[str, str]:

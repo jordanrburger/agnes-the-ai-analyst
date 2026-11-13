@@ -2235,7 +2235,7 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
         product_events.record(
             "artifact.opened",
             actor=ctx.actor,
-            actor_kind="anonymous" if ctx.actor is None else None,
+            actor_kind=("guest" if ctx.guest is not None else "anonymous") if ctx.actor is None else None,
             object_id=ctx.artifact_id,
             client_kind="web" if ctx.actor is None else None,
             source_ref=("artifact_read", f"{ctx.artifact_id}:{reader_key}:{int(time.time() // 900)}"),
@@ -2859,12 +2859,9 @@ def _guest_reader(
         hidden |= {"present", "markdown", "copy_for_ai", "xlsx"}
     presentable = str(pub.get("presentation") or "available") != "off"
     sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
+    sign_out_csrf = mint_csrf(request) if ctx.guest is not None else ""
     guest_identity = (
-        pages.GuestIdentity(
-            label=ctx.guest.label,
-            sign_out_url=f"/p/{share}/guest",
-            comments_url=f"/p/{share}/review",
-        )
+        pages.GuestIdentity(label=ctx.guest.label, csrf_token=sign_out_csrf, comments_url=f"/p/{share}/review")
         if ctx.guest is not None
         else None
     )
@@ -2897,6 +2894,9 @@ def _guest_reader(
     response = HTMLResponse(page)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
+    if sign_out_csrf:
+        set_csrf_cookie(response, request, sign_out_csrf)
+        _allow_own_form_origin(response)
     return response
 
 
@@ -4469,10 +4469,13 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             embeds=embed_support.embeds_enabled(),
             closed_note=_closed_note(ctx),
             identity=_guest_identity_note(ctx),
+            sign_out_csrf=token,
         )
     )
     set_csrf_cookie(response, request, token)
     apply_chrome_headers(response)
+    if ctx.guest is not None:
+        _allow_own_form_origin(response)
     return response
 
 
@@ -4489,9 +4492,7 @@ def _closed_note(ctx: ReaderContext) -> str:
 def _guest_identity_note(ctx: ReaderContext) -> str | None:
     if ctx.guest is None:
         return None
-    return (
-        f"Signed in as {ctx.guest.label}. Your reads of this document and your comments are recorded under this name."
-    )
+    return f"Signed in as {ctx.guest.label}. Reads and comments are recorded under this name."
 
 
 def _page_comments_enabled() -> bool:
@@ -4558,6 +4559,7 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             embeds=embed_support.embeds_enabled(),
             closed_note=_closed_note(ctx),
             identity=_guest_identity_note(ctx),
+            sign_out_csrf=token,
             page_id=str(page["id"]),
             revision=int(row["number"]),
             head_revision=int(page["head_version"]),
@@ -4566,6 +4568,8 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
     set_csrf_cookie(response, request, token)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
+    if ctx.guest is not None:
+        _allow_own_form_origin(response)
     return response
 
 
@@ -4843,6 +4847,11 @@ def _require_comment_gate(ctx: ReaderContext) -> None:
         raise InsufficientLevel("commenting is not open to you on this artifact")
 
 
+def _require_guest_commenter(ctx: ReaderContext) -> None:
+    if ctx.guest is not None:
+        _require_comment_gate(ctx)
+
+
 @router.post("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
 async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Response:
     """Add a comment.
@@ -5007,6 +5016,7 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
     stays available when commenting is closed or the artifact is trashed
     — the service's rule (Editors; an author withdrawing their own open
     comment) is the authority here."""
+    _require_guest_commenter(ctx)
     body = await _json_body(request)
     await asyncio.to_thread(_bind_thread, ctx, thread_id, body)
     raw_version = body.get("addressed_in_version")
@@ -5036,6 +5046,7 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
 
 @router.delete("/p/{share_id}/comments/{thread_id}", dependencies=[Depends(_require_host_scope)])
 def delete_thread(thread_id: str, ctx: ReaderContext = _READ) -> Response:
+    _require_guest_commenter(ctx)
     _service().delete_thread(actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id)
     _audit_comment(ctx, "artifact.comment.delete", thread_id)
     response = Response(status_code=204)

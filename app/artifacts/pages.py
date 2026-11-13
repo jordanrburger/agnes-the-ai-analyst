@@ -1517,7 +1517,7 @@ def guest_email_page(
 {back}
 <form method="post" action="{action}">
 {_csrf_field(csrf_token)}
-<button type="submit" class="btn btn-wide">Sign out as guest</button>
+<button type="submit" class="btn btn-wide">Sign out</button>
 </form>""",
             state="guest",
         )
@@ -2079,6 +2079,7 @@ def review_page(
     revision: int | None = None,
     head_revision: int | None = None,
     identity: str | None = None,
+    sign_out_csrf: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2120,9 +2121,7 @@ def review_page(
         if signed_in
         else "Sign in to this Agnes instance to comment."
     )
-    if identity:
-        sign_out = html.escape(f"/p/{quote(share_id, safe='')}/guest", quote=True)
-        who += f' <a href="{sign_out}">Sign out</a>'
+    sign_out = guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm") if identity and sign_out_csrf else ""
     copy_button = (
         '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
         'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
@@ -2159,7 +2158,7 @@ def review_page(
 </div>
 <div class="rv-info">
 <h2>who you are</h2>
-<p class="rv-hint" id="rv-identity">{who}</p>
+<p class="rv-hint" id="rv-identity">{who}</p>{sign_out}
 <h2>comment</h2>
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
@@ -2602,15 +2601,15 @@ def _guest_date(value: str | None) -> str:
 @dataclass(frozen=True)
 class GuestIdentity:
     label: str
-    sign_out_url: str
+    csrf_token: str
     comments_url: str
 
 
-def _signed_in_guest_notice(guest: GuestIdentity) -> str:
+def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str) -> str:
+    action = html.escape(_guest_path(share_id, "/signout"), quote=True)
     return (
-        f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
-        f"Signed in as {html.escape(guest.label)}.</strong> Your reads of this document are recorded under "
-        f'this name. <a href="{html.escape(guest.sign_out_url, quote=True)}">Sign out</a></span></div>'
+        f'<form method="post" action="{action}">{_csrf_field(csrf_token)}'
+        f'<button type="submit" class="{html.escape(button_class, quote=True)}">Sign out</button></form>'
     )
 
 
@@ -2653,7 +2652,7 @@ def guest_reader_page(
         + (f" · updated {updated}" if updated else "")
         + "</span>"
     )
-    notices = [_signed_in_guest_notice(guest)] if guest is not None else []
+    notices = []
     if older:
         latest = "/p/" + quote(share_id, safe="")
         notices.append(
@@ -2724,7 +2723,14 @@ def guest_reader_page(
         '<button type="button" class="gr-icon" data-gr="comments" aria-label="Close comments">&times;</button></div>'
         f'<div class="gr-panel-body">{panel_body}</div></aside>'
     )
-    sign_in_button = "" if guest is not None else f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
+    sign_in_button = f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
+    if guest is not None:
+        disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."
+        sign_in_button = (
+            f'<span class="gr-chip" title="{html.escape(disclosure, quote=True)}">{html.escape(guest.label)}</span>'
+            + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
+        )
+        byline = byline.replace("</span>", " · reads are recorded</span>", 1)
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
  data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
