@@ -11375,6 +11375,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tracker holds. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_responder_reply_items": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_responder_reply_items", False),
+            "hint": (
+                "With responder queues on, a reply by the reporter or a participant gives the responder group a "
+                "Needs you item until someone in the group replies, or the report is resolved or reassigned. OFF by "
+                "default. Takes effect on the next request."
+            ),
+        },
         "issue_duplicates": {
             "kind": "bool",
             "default": _flag_default("features", "issue_duplicates", False),

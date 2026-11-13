@@ -1439,3 +1439,58 @@ def test_a_participant_who_leaves_a_waiting_report_loses_its_waiting_item(env):
 
     _invite(env, row["id"], env["analyst_token"], "dup0@test.com")
     assert (_open_awaiting("analyst1"), _open_awaiting("dup0")) == (1, 1)
+
+
+def _reply_items(user_id: str) -> list[tuple[str, str | None]]:
+    return [(r["target_id"], r["resolution"]) for r in _items(user_id, "issue_responder_reply")]
+
+
+def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_answers(env):
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    reporter, member = env["analyst_token"], env["member"]
+
+    add_comment(env["client"], row["id"], reporter, "here is more")
+    add_comment(env["client"], row["id"], reporter, "and more")
+    assert _reply_items("member1") == [(row["id"], None)]
+    assert _reply_items("analyst1") == [] and _reply_items("coord1") == []
+
+    add_comment(env["client"], row["id"], member, "thanks")
+    assert _reply_items("member1") == [(row["id"], "Answered")]
+    add_comment(env["client"], row["id"], reporter, "still broken")
+    assert _reply_items("member1") == [(row["id"], None)]
+    version = _version(env, row["id"], member)
+    done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(member))
+    assert done.status_code == 200, done.text
+    assert _reply_items("member1") == [(row["id"], "Resolved")]
+
+    moved = _triaged(env)
+    add_comment(env["client"], moved["id"], reporter, "any news?")
+    version = _version(env, moved["id"], member)
+    assert _reassign(env, moved["id"], member, to="default", reason="theirs", version=version).status_code == 200
+    assert dict(_reply_items("member1"))[moved["id"]] == "Assigned to another responder"
+
+
+def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):
+    from app.services.issue_responders import reconcile_items
+
+    off = _triaged(env)
+    add_comment(env["client"], off["id"], env["analyst_token"], "switch is off")
+    assert _reply_items("member1") == []
+
+    env["flags"]["issue_responder_reply_items"] = True
+    env["picks"].responder_id = "support"
+    held = _triaged(env)
+    add_comment(env["client"], held["id"], env["analyst_token"], "for the tracker")
+    assert _reply_items("member1") == [] and _reply_items("coord1") == []
+
+    env["flags"]["issue_participants"] = True
+    path = f"/api/issues/{off['id']}"
+    added = env["client"].post(f"{path}/participants", json={"email": "coord@test.com"}, headers=auth(env["member"]))
+    assert added.status_code == 200, added.text
+    add_comment(env["client"], off["id"], env["coordinator"], "seen it too")
+    assert _reply_items("member1") == [(off["id"], None)]
+
+    env["flags"]["issue_responder_reply_items"] = False
+    reconcile_items()
+    assert _reply_items("member1") == [(off["id"], "Responder queues are off")]

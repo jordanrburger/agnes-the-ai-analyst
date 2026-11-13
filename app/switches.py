@@ -988,6 +988,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_responder_reply_items",
+        purpose="rollout",
+        issue=7447,
+        introduced="2026-11-13",
+        config_keys=("features", "issue_responder_reply_items"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "With issue responders on, a reply by the reporter or a participant on a report assigned to a responder "
+            "group gives the group's members a Needs you item, one per report and person. A reply from the group, "
+            "a resolve or a reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
+            "notifies nobody on the responding side, as before. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_duplicates",
         purpose="rollout",
         issue=6172,

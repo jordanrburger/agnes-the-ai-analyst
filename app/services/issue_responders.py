@@ -34,8 +34,11 @@ TRIAGE_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED)
 TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "reported_at")
 
 KIND = "issue_responder"
+REPLY_KIND = "issue_responder_reply"
+REPLY_SWITCH = "issue_responder_reply_items"
 TARGET_TYPE = "issue_report"
 RESOLVED = "Resolved"
+ANSWERED = "Answered"
 MOVED_ON = "Assigned to another responder"
 SWITCHED_OFF = "Responder queues are off"
 
@@ -317,16 +320,65 @@ def _payload(row: Mapping[str, Any], responder: Responder, version: int) -> dict
     }
 
 
+def _reply_payload(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": REPLY_KIND,
+        "event_key": f"{REPLY_KIND}:{row['id']}",
+        "title": f"Report #{row['number']} has a new reply"[:200],
+        "body": "Reply to it, resolve it, or reassign it.",
+        "url": f"/me/issues?scope=assigned&report={row['id']}",
+        "target_type": TARGET_TYPE,
+        "target_id": str(row["id"]),
+    }
+
+
+def reply_items_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(REPLY_SWITCH))
+
+
 def close_items(issue_id: str, resolution: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
+    resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, resolution)
+
+
+def close_reply_items(issue_id: str, by_user_id: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, ANSWERED, by_user_id=by_user_id)
+
+
+def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
+    try:
+        rubric = active_rubric()
+        if rubric is None or not reply_items_on():
+            return
+        from src.repositories import issue_triage_repo
+
+        triage = issue_triage_repo().get(str(row["id"]))
+        if triage is None or triage.get("responder_kind") != "group":
+            return
+        from app.notifications import publish_notification
+
+        responder = resolve_responder(rubric, triage["responder_id"])
+        payload = _reply_payload(row)
+        for member_id in _members_who_see(responder.group_id, row):
+            if member_id != author_id:
+                publish_notification(member_id, payload, reopen=True)
+    except Exception:
+        logger.warning("issue %s: could not tell its responder group about a reply", row.get("id"), exc_info=True)
 
 
 def reconcile_items() -> None:
     from app.notifications import resolve_target_notifications
 
-    if active_rubric() is None:
+    rubric = active_rubric()
+    if rubric is None or not reply_items_on():
+        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, None, SWITCHED_OFF)
+    if rubric is None:
         resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
         return
     from src.repositories import issue_triage_repo

@@ -2470,11 +2470,15 @@ async def add_comment(
     # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
     background.add_task(deliver_comment, comment)
     from app.services.issue_reply_notify import REPLIED, clear_awaiting, notify_staff_reply
+    from app.services.issue_responders import announce_reply, close_reply_items
 
     if kind != "admin":
         background.add_task(clear_awaiting, row["id"], REPLIED)
-    elif not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
-        background.add_task(notify_staff_reply, row, comment)
+        background.add_task(announce_reply, row, author_id)
+    else:
+        background.add_task(close_reply_items, row["id"], author_id)
+        if not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
+            background.add_task(notify_staff_reply, row, comment)
     return {**comment, "uploads": uploads}
 
 
