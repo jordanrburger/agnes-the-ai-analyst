@@ -32,6 +32,7 @@ import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceD
 import {
   directorySourceRows,
   sourceColumns,
+  sourcesMeta,
   type SourceRow,
 } from '../../features/admin-directory/sources'
 import { directorySyncNoticeItems, useSyncNow } from '../../features/admin-directory/SyncStatus'
@@ -41,11 +42,6 @@ import { personName, type CorrectionOut, type OrphanAgent } from '../../features
 
 const SUBTITLE =
   'Where Agnes learns who sits where. Admin edits always win, an import supplies a person, and directory sync fills only what imports and admin edits leave empty. Nothing here grants access.'
-
-const SOURCES_META = 'A higher source wins where both know a field'
-
-const sourcesMeta = (peopleOn: boolean) =>
-  peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`
 
 const DOCS_HREF = '/documentation/admin-directory'
 

@@ -188,8 +188,9 @@ Each import is recorded in the audit log.
 ### Several sources
 
 You can import from more than one source, each under its own name. A person
-appears once: when two sources name the same person, the import made later
-wins and the person then belongs to that source, so they disappear when that
+appears once: a source that names a person replaces all their fields, so when
+two sources name the same person, the import made later wins (fields are not
+merged between imports) and the person then belongs to that source, so they disappear when that
 source stops naming them until the other source is imported again. The simplest
 setup is one source for the whole company.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DirectorySource } from './api'
-import { directorySourceRows } from './sources'
+import { directorySourceRows, sourceColumns, sourcesMeta } from './sources'
 import { missingPrerequisite } from './DirectorySettings'
 
 const source = (patch: Partial<DirectorySource>): DirectorySource => ({
@@ -44,5 +44,16 @@ describe('missingPrerequisite', () => {
     expect(missingPrerequisite('features.capabilities', values)).toBe('Directory')
     values.set('features.directory', true)
     expect(missingPrerequisite('features.capabilities', values)).toBeNull()
+  })
+})
+
+describe('sources copy', () => {
+  it('states the whole-person rule instead of a per-field merge between sources', () => {
+    expect(sourcesMeta(false)).toContain('A source that names a person replaces all their fields')
+    expect(sourcesMeta(true)).toContain('Job Description')
+    expect(sourcesMeta(false)).not.toContain('higher source')
+    const headers = sourceColumns().map((column) => column.header)
+    expect(headers).toContain('Order')
+    expect(headers).not.toContain('Precedence')
   })
 })

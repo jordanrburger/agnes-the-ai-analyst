@@ -156,11 +156,17 @@ function Knows({ row, unmatchedHref }: { row: SourceRow; unmatchedHref?: string 
   )
 }
 
+const SOURCES_META =
+  'A source that names a person replaces all their fields; admin edits always win; sync only fills what imports and admin edits leave empty'
+
+export const sourcesMeta = (peopleOn: boolean) =>
+  peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`
+
 export function sourceColumns(unmatchedHref?: string): Column<SourceRow>[] {
   return [
     {
       id: 'precedence',
-      header: 'Precedence',
+      header: 'Order',
       cell: (row) => (row.precedence === null ? '—' : String(row.precedence)),
       col: { width: '120px' },
     },

@@ -15,7 +15,7 @@ comes only through groups.
 The directory itself, where people sit and whom they report to, is imported by
 an admin from the system that knows the organization, usually HR. A person the
 import does not know appears as **Not in the directory**: they have a card, but
-no unit and no manager.
+no unit and no manager. A source that names a person replaces all their fields.
 
 Everywhere People names a person it uses one name: the name on their Agnes
 account, else the name the directory has for them (an import, the identity
@@ -299,7 +299,7 @@ The import of the directory and how to keep it current are in
 [Admin guide: the directory](/documentation/admin-directory). Directory sync can
 fill managers, titles and units from your identity provider: see
 [Directory sync](/documentation/admin-directory#directory-sync) there. [Admin → Directory](/admin/directory) lists the
-directory sources in their precedence (admin edits first, then imports, newest
+directory sources in their order (admin edits first, then imports, newest
 first, then directory sync), each with how many people it knows and when it was
 last updated, and a provider that is not connected yet with **Connect**. Under
 them, **Settings** shows who is left out of People and whether help counts show
