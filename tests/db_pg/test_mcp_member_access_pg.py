@@ -587,6 +587,22 @@ class TestOAuthSharedByDefault:
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
+    def _register_tools(self, c, source_id: str) -> None:
+        for name, mutating in (("search_issues", False), ("create_issue", True)):
+            r = c.post(
+                "/api/admin/mcp-tools",
+                json={
+                    "tool_id": f"{source_id}__{name}",
+                    "source_id": source_id,
+                    "original_name": name,
+                    "exposed_name": name,
+                    "mode": "passthrough",
+                    "mutating": mutating,
+                },
+                headers=_h(self.admin),
+            )
+            assert r.status_code == 201, r.text
+
     def _join_everyone(self) -> str:
         from src.repositories import user_group_members_repo, user_groups_repo
 
@@ -605,20 +621,7 @@ class TestOAuthSharedByDefault:
         assert r.status_code == 200, r.text
         assert source_id in {s["id"] for s in r.json()["sources"]}
 
-        for name, mutating in (("search_issues", False), ("create_issue", True)):
-            r = c.post(
-                "/api/admin/mcp-tools",
-                json={
-                    "tool_id": f"{source_id}__{name}",
-                    "source_id": source_id,
-                    "original_name": name,
-                    "exposed_name": name,
-                    "mode": "passthrough",
-                    "mutating": mutating,
-                },
-                headers=_h(self.admin),
-            )
-            assert r.status_code == 201, r.text
+        self._register_tools(c, source_id)
         assert _grants(source_id) == {"search_issues": {everyone: False}, "create_issue": {everyone: False}}
         r = c.get("/api/mcp/passthrough/tools", headers=member)
         assert r.status_code == 200, r.text
@@ -641,8 +644,6 @@ class TestOAuthSharedByDefault:
         r = c.get("/api/me/connections", headers=_h(pg["analyst_token"]))
         assert source_id not in {s["id"] for s in r.json()["sources"]}
 
-
-class TestEveryoneReachesEveryPerson:
     @pytest.mark.pg_only
     def test_a_source_shared_with_everyone_reaches_a_person_outside_the_group(self, pg):
         pytest.importorskip("mcp", reason="mcp SDK not installed")
@@ -650,37 +651,13 @@ class TestEveryoneReachesEveryPerson:
         from app.services.per_user_connections import connection_statuses
         from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
-        c, admin = pg["client"], _h(pg["admin_token"])
+        c, self.admin = pg["client"], pg["admin_token"]
+        admin = _h(self.admin)
         everyone = user_groups_repo().get_by_name("Everyone")["id"]
         assert everyone not in user_group_members_repo().list_groups_for_user("analyst1")
         users_repo().create_service_account("svc1", "svc@test.com", "Svc")
-        r = c.post(
-            "/api/admin/mcp-sources",
-            json={
-                "name": "tracker_oauth",
-                "transport": "http",
-                "url": "https://mcp.example.com/mcp",
-                "auth_method": "oauth",
-                "scope": "per_user",
-            },
-            headers=admin,
-        )
-        assert r.status_code == 201, r.text
-        source_id = r.json()["id"]
-        for name, mutating in (("search_issues", False), ("create_issue", True)):
-            r = c.post(
-                "/api/admin/mcp-tools",
-                json={
-                    "tool_id": f"{source_id}__{name}",
-                    "source_id": source_id,
-                    "original_name": name,
-                    "exposed_name": name,
-                    "mode": "passthrough",
-                    "mutating": mutating,
-                },
-                headers=admin,
-            )
-            assert r.status_code == 201, r.text
+        source_id = self._create(c)
+        self._register_tools(c, source_id)
 
         cards = {s["id"]: s for s in connection_statuses({"id": "analyst1"})}
         assert cards[source_id]["can_act"] is True

@@ -113,7 +113,8 @@ def _named_group(group_id: str) -> str:
 def resolve_groups(group_ids: Iterable[str]) -> list[str]:
     from src.repositories import user_groups_repo
 
-    wanted = sorted({_named_group(g) for g in ((g or "").strip() for g in group_ids) if g})
+    stripped = {(g or "").strip() for g in group_ids} - {""}
+    wanted = sorted({_named_group(g) for g in stripped})
     if not wanted:
         raise MemberAccessError("group_ids_required", "Choose at least one group.")
     repo = user_groups_repo()

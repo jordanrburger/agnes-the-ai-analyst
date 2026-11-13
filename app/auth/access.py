@@ -168,7 +168,6 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     find a matching row.
     """
     from src.repositories import use_pg, users_repo
-    from src.service_accounts import is_person
 
     if not use_pg():
         # The DuckDB app-state ladder is frozen and has no `scope` column, so
@@ -179,10 +178,12 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     from src.request_memo import memoized
 
     row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
-    if not row:
-        return True
+    return not row or _row_reaches_everyone(row)
+
+
+def _row_reaches_everyone(row: dict) -> bool:
     from app.auth.system_users import is_check_runner
-    from src.service_accounts import SYSTEM_IDENTITY_KIND
+    from src.service_accounts import SYSTEM_IDENTITY_KIND, is_person
 
     if is_check_runner(row.get("email")) and row.get("kind") == SYSTEM_IDENTITY_KIND:
         return True
@@ -199,15 +200,21 @@ def everyone_tool_group_id() -> str | None:
     return carrier_group_id()
 
 
-def tool_grant_group_ids(user_id: str) -> set[str]:
+def everyone_tool_group_for(user_id: str) -> str | None:
     from src.repositories import users_repo
     from src.request_memo import memoized
 
-    groups = set(_user_group_ids(user_id))
     carrier = everyone_tool_group_id()
-    if carrier is None or not memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id)):
-        return groups
-    return groups | {carrier} if _reaches_everyone_scope(user_id) else groups
+    if carrier is None:
+        return None
+    row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+    return carrier if row and _row_reaches_everyone(row) else None
+
+
+def tool_grant_group_ids(user_id: str) -> set[str]:
+    groups = _user_group_ids(user_id)
+    carrier = everyone_tool_group_for(user_id)
+    return (groups | {carrier}) if carrier else groups
 
 
 def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
