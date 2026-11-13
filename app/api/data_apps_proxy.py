@@ -802,12 +802,14 @@ async def _serve_if_listening_again(
         response = await _proxy(request, slug, path, viewer_headers)
     except (httpx.ConnectError, httpx.ConnectTimeout):
         return None
+    cleared = False
     try:
-        await run_in_threadpool(data_apps_repo().clear_error, row["id"], _NOT_LISTENING_DETAIL)
-    except BaseException:
-        if response.background is not None:
+        cleared = await run_in_threadpool(data_apps_repo().clear_error, row["id"], _NOT_LISTENING_DETAIL)
+    finally:
+        if not cleared and response.background is not None:
             await response.background()
-        raise
+    if not cleared:
+        return None
     _record_open_if_tracked(request, row, user, via_preview, response, path)
     return response
 
