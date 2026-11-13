@@ -192,6 +192,8 @@ def _nest(dotted, value):
         pytest.param("crawler.convert_child_max_rss_mb", ["4096", 4096.5, True], id="convert_child_max_rss_not_int"),
         pytest.param("crawler.convert_spares_per_slot", [-1, 9], id="convert_spares_per_slot_out_of_range"),
         pytest.param("crawler.convert_spares_per_slot", ["2", 2.5, True], id="convert_spares_per_slot_not_int"),
+        pytest.param("crawler.max_file_mb", [-1, 10241, "50", True], id="crawler_max_file_mb_refused"),
+        pytest.param("crawler.item_timeout_s", [-1, 1801, "300", True], id="crawler_item_timeout_s_refused"),
         pytest.param("concurrency", [0, 25], id="concurrency_out_of_range"),
         pytest.param("facts.concurrency", [65], id="facts_concurrency_out_of_range"),
         pytest.param("facts.stream_every", [-1], id="facts_stream_every_out_of_range"),
@@ -232,6 +234,8 @@ def test_run_knobs_out_of_range_or_wrong_type_are_refused(seeded_app, monkeypatc
         pytest.param("crawler.convert_child_memory_limit_mb", [0], id="convert_child_memory_limit_zero"),
         pytest.param("crawler.convert_child_max_rss_mb", [0], id="convert_child_max_rss_zero"),
         pytest.param("crawler.convert_spares_per_slot", [0], id="convert_spares_per_slot_zero"),
+        pytest.param("crawler.max_file_mb", [0, 10240], id="crawler_max_file_mb_boundaries"),
+        pytest.param("crawler.item_timeout_s", [0, 1800], id="crawler_item_timeout_s_boundaries"),
     ],
 )
 def test_in_range_values_are_accepted(seeded_app, monkeypatch, leaf, values):
