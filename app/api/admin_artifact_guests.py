@@ -27,11 +27,20 @@ class RotateChallengeKeyResponse(BaseModel):
 
 @router.post("/challenge-key/rotate", response_model=RotateChallengeKeyResponse)
 def rotate_guest_challenge_key(user: dict = Depends(require_admin)) -> RotateChallengeKeyResponse:
-    """Replace the secret that guest sign-in codes and links are checked with; every unused code and link stops working. The new value is never returned."""
-    from src.artifacts.guests import rotate_challenge_key
+    """Replace the secret that guest sign-in codes and links are checked with, then end every guest session and unused code and link. The new value is never returned."""
+    from src.artifacts.guests import GuestSessionsNotEnded, rotate_challenge_key
 
     try:
         rotate_challenge_key(actor_user_id=str(user.get("id") or "") or None)
+    except GuestSessionsNotEnded as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "artifact_guest_sessions_not_ended",
+                "message": "the guest sign-in key was replaced, but guest sessions could not be ended; run End all "
+                "guest sessions (POST /api/admin/artifact-guests/end-sessions)",
+            },
+        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=503,

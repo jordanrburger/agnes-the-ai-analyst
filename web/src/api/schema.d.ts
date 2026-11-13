@@ -1270,7 +1270,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate Guest Challenge Key
-         * @description Replace the secret that guest sign-in codes and links are checked with; every unused code and link stops working. The new value is never returned.
+         * @description Replace the secret that guest sign-in codes and links are checked with, then end every guest session and unused code and link. The new value is never returned.
          */
         post: operations["rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post"];
         delete?: never;

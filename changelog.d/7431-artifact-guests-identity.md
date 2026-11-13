@@ -7,5 +7,5 @@
   `artifact_guests_enabled` ends every guest session and unused code at once and they stay ended when it is
   turned on again; an Admin can also end every guest session at once
   (`POST /api/admin/artifact-guests/end-sessions`, whatever the switches say) and replace the sign-in key
-  (`POST /api/admin/artifact-guests/challenge-key/rotate`). Reading, commenting and inviting guests come in later releases behind the same switch.
+  (`POST /api/admin/artifact-guests/challenge-key/rotate`, which also ends every guest session). Reading, commenting and inviting guests come in later releases behind the same switch.
   Postgres only.

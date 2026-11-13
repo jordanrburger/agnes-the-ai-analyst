@@ -33,10 +33,10 @@ def end_sessions():
 def rotate_key():
     """Replace the key that guest sign-in codes and links are checked with.
 
-    The server makes the new key itself and never shows it. Every unused sign-in code and link stops working;
-    signed-in guests stay signed in. Admin only.
+    The server makes the new key itself and never shows it. Every guest session and every unused sign-in code
+    and link ends; guests sign in again with a new code. Admin only.
     """
     resp = api_post(f"{_API}/challenge-key/rotate")
     if resp.status_code != 200:
         _fail(resp, "artifact-guests rotate-key")
-    typer.echo("The guest sign-in key was replaced. Unused sign-in codes and links no longer work.")
+    typer.echo("The guest sign-in key was replaced. Every guest session and unused sign-in code has ended.")

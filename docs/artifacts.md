@@ -4585,7 +4585,9 @@ bound to the challenge id under the vault secret
 `artifact_guests/challenge_key` (created on first use, read on every call,
 replaced by an Admin with `POST /api/admin/artifact-guests/challenge-key/rotate`
 or `agnes admin artifact-guests rotate-key`,
-which ends every unused code and link and never returns the value). A
+which then moves the guest epoch, so every guest session and unused code and
+link ends, and never returns the value; a request already past its admission
+read the old key and fails on the epoch check). A
 challenge lives 15 minutes and allows 5 attempts of its own; every attempt is
 counted under a row lock, spending either secret uses the whole challenge,
 and a new request ends the previous challenge. At most five codes are made

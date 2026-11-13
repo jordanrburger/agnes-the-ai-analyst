@@ -436,3 +436,57 @@ def test_an_exhausted_code_is_not_sent(world):
     for _ in range(guests.MAX_ATTEMPTS):
         assert _code(_wrong(issued.code)) is None
     assert guests.challenge_still_live(issued.challenge_id) is False
+
+
+class _Vault:
+    def __init__(self) -> None:
+        self.rows: dict[str, str] = {}
+
+    def get(self, name: str) -> str | None:
+        return self.rows.get(name)
+
+    def insert_if_absent(self, name: str, value: str) -> bool:
+        if name in self.rows:
+            return False
+        self.rows[name] = value
+        return True
+
+    def upsert(self, name: str, value: str, conn=None) -> None:
+        self.rows[name] = value
+
+
+def test_a_request_that_read_the_old_key_before_a_rotation_cannot_sign_in_after_it(world, monkeypatch):
+    vault = _Vault()
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: vault)
+    _invite()
+    earlier = _sign_in()
+    admitted = guests.admit()
+    old_key = guests.challenge_key()
+    pending = guests.issue_challenge(ARTIFACT, EMAIL, old_key, admitted)
+    assert pending is not None
+
+    guests.rotate_challenge_key(actor_user_id="admin-1")
+
+    assert guests.spend_code(ARTIFACT, EMAIL, pending.code, old_key, admitted) is None
+    assert guests.issue_challenge(ARTIFACT, EMAIL, old_key, admitted) is None
+    assert _principal(earlier) is None
+    fresh_epoch = guests.admit()
+    new_key = guests.challenge_key()
+    assert new_key != old_key
+    issued = guests.issue_challenge(ARTIFACT, EMAIL, new_key, fresh_epoch)
+    assert guests.spend_code(ARTIFACT, EMAIL, issued.code, new_key, guests.admit()) is not None
+    actions = [row["action"] for row in world["audit"]]
+    assert "artifact.guest.challenge_key_rotate" in actions and "artifact.guest.sessions_invalidated" in actions
+
+
+def test_a_rotation_that_cannot_end_sessions_reports_it(world, monkeypatch):
+    vault = _Vault()
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: vault)
+
+    def broken():
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(world["repo"], "bump_epoch", broken)
+    with pytest.raises(guests.GuestSessionsNotEnded):
+        guests.rotate_challenge_key(actor_user_id="admin-1")
+    assert vault.rows[guests.VAULT_KEY_NAME]

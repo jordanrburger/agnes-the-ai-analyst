@@ -191,8 +191,8 @@ vault row read on every call, created on first use, and gets a write-only admin
 action that replaces it with a new server-generated value instead of a `PUT`.
 Example: `artifact_guests/challenge_key`, the key artifact guest sign-in codes
 are checked with, rotated by `POST /api/admin/artifact-guests/challenge-key/rotate`
-or `agnes admin artifact-guests rotate-key` (every unused code and link stops
-working; the value is never shown).
+or `agnes admin artifact-guests rotate-key` (it then ends every guest session
+and unused code and link; the value is never shown).
 
 A new value does not use any of these, whatever an existing neighbour does:
 

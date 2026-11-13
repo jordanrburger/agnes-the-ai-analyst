@@ -4388,8 +4388,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.guest.challenge_key_rotate": AuditEvent(
         "artifact.guest.challenge_key_rotate",
         "mutation",
-        "An admin replaced the secret guest sign-in codes and links are checked with; every unused code and link "
-        "stopped working. The row never holds the secret.",
+        "An admin replaced the secret guest sign-in codes and links are checked with; every guest session and unused "
+        "code and link then ended. The row never holds the secret.",
     ),
     "artifact.guest.sessions_invalidated": AuditEvent(
         "artifact.guest.sessions_invalidated",
