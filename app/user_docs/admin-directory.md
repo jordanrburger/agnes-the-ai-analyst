@@ -318,7 +318,9 @@ Settings > Access.
 The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_sync_run`, and for the correction reports and orphaned agents
 `admin_directory_corrections`, `admin_directory_correction_decide` and
-`admin_directory_orphans`.
+`admin_directory_orphans`. Deciding a report over MCP is the same admin write as
+Review here and `agnes admin directory decide`: only an admin can do it, and it
+is recorded in the audit log the same way.
 
 ## Technical details
 

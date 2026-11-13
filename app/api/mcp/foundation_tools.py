@@ -9005,13 +9005,15 @@ def register_foundation_tools(
         if cursor.strip():
             params["cursor"] = cursor.strip()
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/admin/directory/corrections", headers=headers_fn(), params=params, timeout=30)
+            r = await c.get(
+                f"{base_url}/api/admin/directory/corrections", headers=headers_fn(), params=params, timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
     @tool(read_only=False)
     async def admin_directory_correction_decide(correction_id: str, decision: str) -> dict:
-        """Apply or decline one directory correction report (admin only). ``apply`` stores the proposal as an admin edit of that one field, which no later import or sync overwrites; ``decline`` closes the report without a change. The reporter gets an Inbox update either way, so decide only when the admin you work for says so.
+        """Apply or decline one directory correction report (admin only). This is a write to the directory's admin queue, gated and audited like ``POST /api/admin/directory/corrections/{correction_id}/decide``. ``apply`` stores the proposal as an admin edit of that one field, which no later import or sync overwrites; ``decline`` closes the report without a change. The reporter gets an Inbox update either way, so decide only when the admin you work for says so.
 
         Args:
             correction_id: The report's ``id`` from ``admin_directory_corrections``.
