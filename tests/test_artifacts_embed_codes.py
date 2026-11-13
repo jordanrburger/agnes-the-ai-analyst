@@ -994,3 +994,40 @@ def test_a_view_read_is_counted_for_its_reader_not_folded_into_anonymous(hosts, 
     assert _view(hosts["reader"], _view_code(hosts["main"])).status_code == 200
     keys = [kw["source_ref"][1] for event, kw in seen if event == "artifact.opened"]
     assert len(keys) == 1 and ":anon:" not in keys[0]
+
+
+def _personal_token_main(hosts) -> TestClient:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(OWNER, "analyst@test.com", token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=OWNER,
+        name="viewer-frame-pat",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+    )
+    return TestClient(hosts["main"].app, base_url=MAIN_URL, headers={"Authorization": f"Bearer {token}"})
+
+
+def test_a_view_code_minted_with_a_personal_token_is_a_read_only_preview(
+    hosts, live_artifact, measured_visits, reader_state, monkeypatch
+):
+    from app.auth.jwt import verify_token
+
+    calls: list[dict] = []
+    events: list[str] = []
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
+    monkeypatch.setattr("src.product_events.emit.record", lambda event, **kw: events.append(event))
+    response = _view(hosts["reader"], _view_code(_personal_token_main(hosts)))
+    assert response.status_code == 200, response.text
+    claims = verify_token(_data_token(response.content))
+    assert claims["vas"] is True and claims["bnd"]["org"]["k"] == "pat"
+    assert _engagement_token(response.content) is None
+    assert b"read-notice.js" not in response.content
+    assert calls == [] and measured_visits.admitted == [] and "artifact.opened" not in events
