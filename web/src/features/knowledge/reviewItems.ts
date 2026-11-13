@@ -60,7 +60,7 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
 export function useReviewItems() {
   const context = useRouter().options.context as { api: ApiClient; bootstrap: Bootstrap }
   const { api, bootstrap } = context
-  const data = useTopics(api, bootstrap, true)
+  const data = useTopics(api, bootstrap)
   const queues = useKnowledgeData()
   const me = bootstrap.user.id ?? null
   const checks = learnedChecksOn(bootstrap)

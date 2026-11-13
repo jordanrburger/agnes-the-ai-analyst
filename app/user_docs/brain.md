@@ -18,7 +18,7 @@ When sources disagree, agents follow decisions first, then definitions, then wha
 
 ## Needs review
 
-**Needs review** lists what only you can settle: items that disagree, decisions recorded in your name, open questions you can answer, definitions you own that need a look, and learned items to approve.
+**Needs review** lists what only you can settle: items that disagree, decisions recorded in your name, open questions you can answer, definitions you own that need a look, and learned items to approve. Package usage is shown on definition views; it is not needed to open Needs review.
 
 ## Proposals and their checks
 

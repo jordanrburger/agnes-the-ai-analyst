@@ -168,6 +168,59 @@ def test_chat_gateway_boots_only_on_an_allowlisted_address(monkeypatch, tmp_path
     assert _chat_llm_provider_ok(cfg) is False
 
 
+def _main_cfg(**overrides):
+    from app.chat.config import ChatConfig
+
+    kwargs = {"enabled": True, "llm_provider": "anthropic", "follows_main": True, "main_kind": "anthropic"}
+    kwargs.update(overrides)
+    return ChatConfig(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "dispatcher", "switch", "ok"),
+    [
+        ({}, "", True, True),
+        ({}, "", False, False),
+        ({"llm_provider": "vertex", "main_kind": "vertex"}, "", True, False),
+        (
+            {
+                "llm_provider": "vertex",
+                "main_kind": "vertex",
+                "vertex_project_id": "main-proj",
+                "vertex_region": "global",
+            },
+            "",
+            True,
+            True,
+        ),
+        ({"llm_provider": "main", "main_kind": "openai"}, "", True, False),
+        ({"llm_provider": "main", "main_kind": "openai_compat"}, "", True, False),
+        ({"llm_auth": "workload_identity"}, "", True, False),
+        ({}, "http://dispatcher:8600", True, False),
+    ],
+)
+def test_chat_main_provider_boots_only_on_a_claude_main_provider(monkeypatch, overrides, dispatcher, switch, ok):
+    from app.main import _chat_llm_provider_ok
+
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: switch)
+    monkeypatch.setenv("TESTING", "1")
+    monkeypatch.setenv("LLM_DISPATCHER_URL", dispatcher)
+    assert _chat_llm_provider_ok(_main_cfg(**overrides)) is ok
+
+
+def test_chat_main_provider_needs_the_main_key_not_the_chat_key(monkeypatch):
+    from app.chat import llm_main
+    from app.main import _chat_anthropic_key_ok
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    monkeypatch.setattr(llm_main, "main_anthropic_key", lambda: "")
+    assert _chat_anthropic_key_ok(_main_cfg()) is False
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setattr(llm_main, "main_anthropic_key", lambda: "sk-ant-main-KEY")
+    assert _chat_anthropic_key_ok(_main_cfg()) is True
+
+
 # ---------------------------------------------------------------------------
 # Removed-provider refusal (the e2b provider was removed in 0.89.0)
 # ---------------------------------------------------------------------------

@@ -934,6 +934,12 @@ _COPILOT_CHAT = {
             ],
             id="a-chat-setting-counts-for-its-provider-while-copilot-on-named-providers-is-off",
         ),
+        pytest.param(
+            {"chat": {"llm": {"provider": "main"}}},
+            {"chat_on": True, "main_key": True, "chat_key": True, "chat_follows_main": True},
+            [("main", "anthropic", "stored", ["Agnes's own AI calls", "Chat's Claude calls"])],
+            id="chat-following-the-main-provider-is-one-row",
+        ),
     ],
 )
 def test_ai_provider_rows_say_what_uses_each_provider(config, signals, expected):
@@ -941,6 +947,30 @@ def test_ai_provider_rows_say_what_uses_each_provider(config, signals, expected)
 
     rows = ai_provider_rows(config, _signals(**signals))
     assert [(r.id, r.kind, r.key, [u.label for u in r.uses]) for r in rows] == expected
+
+
+@pytest.mark.parametrize(
+    ("config", "main_key", "dispatcher", "blocked"),
+    [
+        ({}, True, "", None),
+        ({}, False, "", "chat_main_provider_no_key"),
+        ({"ai": {"provider": "vertex", "vertex": {"project_id": "main-proj"}}}, False, "", None),
+        ({"ai": {"provider": "vertex"}}, False, "", "chat_main_provider_no_project"),
+        ({"ai": {"provider": "openai"}}, True, "", "chat_main_provider_not_claude"),
+        ({"chat": {"llm": {"auth": "workload_identity"}}}, True, "", "chat_main_provider_workload_identity"),
+        ({}, True, "http://dispatcher:8600", "chat_main_provider_dispatcher"),
+    ],
+)
+def test_chat_can_follow_the_main_provider_only_when_it_can_run_chat(
+    monkeypatch, config, main_key, dispatcher, blocked
+):
+    from app.api.server_config_ai_providers import chat_main
+
+    monkeypatch.setenv("LLM_DISPATCHER_URL", dispatcher)
+    monkeypatch.delenv("ANTHROPIC_VERTEX_PROJECT_ID", raising=False)
+    result = chat_main(config, _signals(main_key=main_key))
+    assert result.blocked == blocked
+    assert (result.reason is None) == (blocked is None)
 
 
 _CLAUDE = [("claude-haiku-5-5", None), ("claude-sonnet-5-5", None), ("claude-opus-5-5", None)]
@@ -998,3 +1028,26 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
     assert chat.sets_models is (expected is not None)
     assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
     assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)
+
+
+@pytest.mark.parametrize(
+    ("running", "expected"),
+    [
+        pytest.param(("anthropic", "", ""), None, id="same-provider-as-at-start"),
+        pytest.param(("vertex", "old-project", "global"), "Google Cloud (Vertex AI) (old-project)", id="main-changed"),
+    ],
+)
+def test_chat_following_the_main_provider_says_when_it_still_runs_on_the_earlier_one(monkeypatch, running, expected):
+    from types import SimpleNamespace
+
+    from app.api import server_config_overview as overview
+
+    provider, project, region = running
+    manager = SimpleNamespace(
+        config=SimpleNamespace(
+            follows_main=True, llm_provider=provider, vertex_project_id=project, vertex_region=region
+        )
+    )
+    monkeypatch.setattr("app.chat.manager.get_current_chat_manager", lambda: manager)
+    now = SimpleNamespace(follows_main=True, llm_provider="anthropic", vertex_project_id="", vertex_region="")
+    assert overview._chat_main_stale(now) == expected

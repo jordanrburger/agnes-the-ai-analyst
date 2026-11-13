@@ -8295,7 +8295,7 @@ now takes `?limit=` (default 25, max 200), returns claims newest first and a
 dst_type?, src_id?, dst_id?, of?: "node"|"edge"|"src"|"dst", attribute?, divided_by?,
 period?: {attribute, value}, filters?: [{attribute, on?, op: "eq"|"gt"|"gte"|"lt"|"lte",
 value, period?}], group_by?: {attribute, on?, period?} | {node: "src"|"dst"},
-limit≤1000, rows_after?, groups_after?}` returns an exact number over what the caller
+limit≤1000, rows_after?, groups_after?, include_provisional?}` returns an exact number over what the caller
 can read and the graph holds (facts extraction missed are absent, and one thing under
 several ids counts more than once; `scope_note` says both), computed in SQL over the same gate as `search` (one type) or `edges` (one
 hop), never a total filtered afterwards. One value per subject per period: the period is
@@ -8305,7 +8305,13 @@ is named; a value that isn't a plain number is left out and counted as `unparsed
 with no value in the period is counted as `no_value`. Response `{metric, value, counted,
 conflicted, unparsed, no_value, exact_over: "caller_readable", scope_note, rows,
 rows_truncated, next_rows_after}`, plus `{group_count, groups, groups_truncated,
-next_groups_after}` with `group_by`, each group carrying its own counts. Rows and groups
+next_groups_after}` with `group_by`, each group carrying its own counts. With
+`graph_document_status` on, a subject whose only value comes from a Provisional Claim (a
+draft, proposed or superseded document by default) is left out and counted as
+`provisional`, a value from a Claim that isn't provisional always wins over one that is,
+and `include_provisional: true` counts them; the response then carries `provisional`,
+`provisional_included`, `provisional` on each group and `provisional: true` on each such
+row. Rows and groups
 page with stable cursors, and every page recomputes the number. Errors: `404` while the
 switch is off, `409 graph_aggregate_unavailable` while `sharepoint.read_model` is
 `document`, `429 graph_aggregate_busy` with `Retry-After` past
@@ -8329,6 +8335,15 @@ the citation's "Open in source" link — validated https-only/length-capped,
 dropped (never rejects the surrounding claim) when absent or invalid; a
 SENT-but-invalid value is itemized on the response's `source_urls_rejected:
 [{doc_id, reason}]` (never an absent one), same shape as `claims_rejected`,
+a `documents[]` entry's OPTIONAL `status` (the source's own Document Status,
+whitespace-collapsed and cut to 64 characters) stored on every claim from that
+document, which otherwise takes the status off the document's own
+`document:<doc_id>` node when exactly one is given in the batch, and failing that
+off the document's first chunk (a `Status:`-style line in its first 15 lines, a
+provisional word in its first heading) or a provisional word in its file name — each
+route can be turned off in `graph.document_status_routes`, and the response's
+`document_status_routes: {route: documents}` counts which route marked how many of
+this batch's documents (the facts extraction pass report sums it),
 `wrong`-correction re-attachment across a subject's delete-then-recreate,
 and a post-ingest orphan sweep (zero-claim subjects deleted and counted).
 `review_items` mixes two self-describing shapes (a `kind` discriminator on

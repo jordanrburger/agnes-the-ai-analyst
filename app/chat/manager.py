@@ -14166,6 +14166,7 @@ class ChatManager:
                             getattr(self._config, "vertex_region", ""),
                         ),
                         session_id=live.chat_id,
+                        follows_main=bool(getattr(self._config, "follows_main", False)),
                     )
             except asyncio.CancelledError:
                 # A pause or a kill cancels every task in ``live.tasks``, this

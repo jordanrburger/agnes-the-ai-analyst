@@ -49,7 +49,6 @@ class _Entry:
 class RunSessions:
     def __init__(self, *, close_timeout_s: float = CLOSE_TIMEOUT_S, failure_grace_s: float = FAILURE_GRACE_S) -> None:
         self._idle: dict[tuple[Hashable, str], list[_Entry]] = {}
-        self._opening: dict[tuple[Hashable, str], asyncio.Lock] = {}
         self._live: set[_Entry] = set()
         self._closed = False
         self._close_timeout_s = close_timeout_s
@@ -64,11 +63,7 @@ class RunSessions:
         key = (slot, credential)
         entry = self._take_idle(key)
         if entry is None:
-            lock = self._opening.setdefault(key, asyncio.Lock())
-            async with lock:
-                entry = self._take_idle(key)
-                if entry is None:
-                    entry = await self._open(slot, credential, opener, probe)
+            entry = await self._open(slot, credential, opener, probe)
         entry.relay.current = probe
         clean = False
         try:

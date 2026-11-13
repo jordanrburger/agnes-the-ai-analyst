@@ -128,7 +128,7 @@ import secrets
 import threading
 import time
 import unicodedata
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -148,6 +148,7 @@ from connectors.sharepoint.facts_prompt import build_system_prompt, table_relati
 from connectors.sharepoint.facts_quotes import node_key as _node_key
 from connectors.sharepoint.facts_retry import failed_identities as _failed_identities
 from connectors.sharepoint.facts_retry import merge_retry_facts
+from connectors.sharepoint.facts_quotes import empty_quote_stats, quote_length_bucket
 from connectors.sharepoint.facts_quotes import retry_listing_entry, trim_evidence_quote_markup
 from connectors.sharepoint.facts_pass_limits import (
     PASS_STOP_REASONS,
@@ -2167,17 +2168,6 @@ def verbatim_failures(
 QUOTE_LENGTH_BUCKETS: Tuple[int, ...] = (40, 80, 160, 240, 320, 400)
 
 
-def _quote_length_bucket(length: int) -> str:
-    for edge in QUOTE_LENGTH_BUCKETS:
-        if length <= edge:
-            return f"<={edge}"
-    return f">{QUOTE_LENGTH_BUCKETS[-1]}"
-
-
-def empty_quote_stats() -> Dict[str, Any]:
-    return {"count": 0, "chars": 0, "max": 0, "buckets": {}}
-
-
 def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
     """Fold every evidence quote's LENGTH in ``facts`` into ``stats``, in place.
 
@@ -2208,7 +2198,7 @@ def fold_quote_lengths(facts: Sequence[dict], stats: Dict[str, Any]) -> None:
             stats["chars"] = int(stats.get("chars", 0)) + length
             if length > int(stats.get("max", 0)):
                 stats["max"] = length
-            bucket = _quote_length_bucket(length)
+            bucket = quote_length_bucket(length, QUOTE_LENGTH_BUCKETS)
             buckets = stats.setdefault("buckets", {})
             buckets[bucket] = int(buckets.get(bucket, 0)) + 1
 
@@ -3053,6 +3043,7 @@ class _Report:
         #: (`EdgeEndpointMissing` in `src/repositories/graph_pg.py`), never
         #: a fault in what THIS pass produced.
         self.edges_skipped_missing_endpoint = 0
+        self.document_status_routes: Counter[str] = Counter()
         self.ingest_batches = 0
         self.ingest_failures: List[Dict[str, Any]] = []
         self.interrupted = False
@@ -3206,6 +3197,7 @@ class _Report:
             "claims_written": self.claims_written,
             "claims_rejected": self.claims_rejected,
             "edges_skipped_missing_endpoint": self.edges_skipped_missing_endpoint,
+            "document_status_routes": dict(self.document_status_routes),
             "ingest_batches": self.ingest_batches,
             "ingest_failures": self.ingest_failures,
             "docs_via_batch": self.docs_via_batch,
@@ -3402,6 +3394,7 @@ class _BatchShipper:
         self._report.claims_written += int(result.get("claims_written") or 0)
         self._report.claims_rejected += len(result.get("claims_rejected") or [])
         self._report.edges_skipped_missing_endpoint += int(result.get("edges_skipped_missing_endpoint") or 0)
+        self._report.document_status_routes.update(result.get("document_status_routes") or {})
         self._correct_ledger(result)
         self._reset()
 

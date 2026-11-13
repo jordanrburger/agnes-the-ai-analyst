@@ -1437,9 +1437,9 @@ reach the support tracker from every instance.
   timeout times its three retries) across at most `max_concurrent` calls that
   started just under the wire. The LIGHT lane's lease is heartbeat-protected,
   so this extends a tick rather than losing the lease.
-- **The scheduler follows the config within a minute.** It re-derives its job
-  rows every minute (`reconcile_tick`), so turning `session_analysis` on, adding
-  a corpus to `corpora` or changing `interval_minutes` registers or re-times the
+- **The scheduler follows the config without a restart.** It re-derives its job
+  rows on a reconcile about once a minute (`reconcile_tick`), so turning `session_analysis` on, adding
+  a corpus to `corpora` or changing `interval` registers or re-times the
   rows without a restart. "Run now" (above) processes a batch at once. An
   `AGNES_SESSION_ANALYSIS_*` or `SCHEDULER_SESSION_*` environment override still
   needs a restart.

@@ -32451,6 +32451,58 @@
         "title": "ChatLlmRuntime",
         "type": "object"
       },
+      "ChatMain": {
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chat_main_provider_not_claude",
+                  "chat_main_provider_workload_identity",
+                  "chat_main_provider_dispatcher",
+                  "chat_main_provider_no_key",
+                  "chat_main_provider_no_project"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked"
+          },
+          "following": {
+            "title": "Following",
+            "type": "boolean"
+          },
+          "main_label": {
+            "title": "Main Label",
+            "type": "string"
+          },
+          "own_key_stored": {
+            "default": false,
+            "title": "Own Key Stored",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "following",
+          "main_label"
+        ],
+        "title": "ChatMain",
+        "type": "object"
+      },
       "ChatMessage": {
         "description": "One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.",
         "properties": {
@@ -32898,6 +32950,11 @@
           },
           "enabled": {
             "title": "Enabled",
+            "type": "boolean"
+          },
+          "follows_main": {
+            "default": false,
+            "title": "Follows Main",
             "type": "boolean"
           },
           "llm_provider": {
@@ -64319,6 +64376,17 @@
             "title": "No Value",
             "type": "integer"
           },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional"
+          },
           "unparsed": {
             "title": "Unparsed",
             "type": "integer"
@@ -64483,6 +64551,28 @@
           "no_value": {
             "title": "No Value",
             "type": "integer"
+          },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional"
+          },
+          "provisional_included": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional Included"
           },
           "rows": {
             "items": {
@@ -64653,6 +64743,11 @@
             ],
             "title": "Groups After"
           },
+          "include_provisional": {
+            "default": false,
+            "title": "Include Provisional",
+            "type": "boolean"
+          },
           "limit": {
             "default": 50,
             "maximum": 1000.0,
@@ -64783,6 +64878,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "provisional": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional"
           },
           "src": {
             "anyOf": [
@@ -115971,6 +116077,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ChatModels"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ai_chat_main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatMain"
               },
               {
                 "type": "null"
