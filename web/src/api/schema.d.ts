@@ -1127,7 +1127,13 @@ export interface paths {
          *     live agent PATs are revoked, since they were issued by the old owner. The
          *     new owner gets an Inbox notice. Audited as ``agent.admin_transfer``.
          *     Refuses the seeded default agent, platform agents, an unknown or
-         *     deactivated person, and the current owner.
+         *     deactivated person, and the current owner. The agents that sat under it
+         *     stay with their owner and no longer sit under it (each keeps its own
+         *     unit); they are listed in ``detached_agents``. The agent itself no longer
+         *     sits under the agent it sat under, named in ``detached_from``, and takes
+         *     its place from the new owner: it sits in the new owner's unit, leads no
+         *     agent-led unit and has no backup until the new owner names one. The
+         *     transfer is all or nothing: a refused one leaves every link as it was.
          */
         post: operations["admin_transfer_agent_api_admin_agents__agent_id__transfer_ownership_post"];
         delete?: never;
@@ -2898,6 +2904,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Directory Corrections
+         * @description The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200), paged by `cursor` from `next_cursor`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["list_directory_corrections_api_admin_directory_corrections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/corrections/{correction_id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Directory Correction
+         * @description Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): no later import or sync overwrites it, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`, which no import overwrites or deletes; a person an import supplied still leaves the directory when a later import of that source no longer lists them. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.
+         */
+        post: operations["decide_directory_correction_api_admin_directory_corrections__correction_id__decide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/orphans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Orphaned Agents
+         * @description Agents whose owner was deactivated, oldest deactivation first, each with who could take it over: the agent's backup, then the former owner's manager from the directory, each only while they have an active account. A person's own Chief of Staff is not listed. Transfer each agent with `POST /api/admin/agents/{agent_id}/transfer-ownership` (`agnes admin agents transfer`). While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["list_orphaned_agents_api_admin_directory_orphans_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/sources": {
         parameters: {
             query?: never;
@@ -2928,10 +2994,50 @@ export interface paths {
         get?: never;
         /**
          * Replace Directory Source
-         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Directory Sync Status
+         * @description The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and last read successfully (`last_success_at`), the last error code, and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), and people whose provider value differs from what an admin edit or an import holds (shadowed). Sync fills only what an admin edit or an import leaves empty. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
+         */
+        get: operations["directory_sync_status_api_admin_directory_sync_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sync/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Directory Sync
+         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
+         */
+        post: operations["run_directory_sync_api_admin_directory_sync_run_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -21754,6 +21860,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find Capabilities
+         * @description Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         */
+        get: operations["find_capabilities_api_directory_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Directory Correction
+         * @description Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
+         */
+        post: operations["report_directory_correction_api_directory_corrections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/me/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Capabilities
+         * @description Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         */
+        get: operations["list_my_capabilities_api_directory_me_capabilities_get"];
+        put?: never;
+        /**
+         * Declare Capability
+         * @description Declare a Capability: one kind of work you, or one of your agents (`agent_id`), can be asked for. A name of 1 to 80 characters, an optional description up to 500 and an optional Conversation Topic. It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: `400 capability_name_invalid`, `400 capability_topic_unknown`, `403 capability_holder_forbidden` (not your agent), `409 capability_name_taken` (you already hold one by that name), `409 capability_limit` (50 active per holder). Only a person declares, in the web UI, with their own token or through their own connector; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         */
+        post: operations["declare_capability_api_directory_me_capabilities_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/me/capabilities/{capability_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Capability
+         * @description Edit one of your Capabilities (or your agent's): its name, description or Conversation Topic, and with `accept: true` take a proposed Capability as your own, which links the confirmed work behind its topic to it. A field left out keeps its value; an empty `topic_id` clears it. Refusals: `404 capability_not_found` (not yours), `400 capability_name_invalid`, `400 capability_topic_unknown`, `409 capability_name_taken`, `409 capability_state_invalid` with `reason` `not_proposed` (accept of a Capability that is not a proposal), `retired` or `dismissed`. Only a person edits; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         */
+        put: operations["update_capability_api_directory_me_capabilities__capability_id__put"];
+        post?: never;
+        /**
+         * Retire Capability
+         * @description Retire one of your Capabilities (or your agent's), or dismiss a proposed one. A retired Capability keeps its evidence and leaves every list but your own; a dismissed proposal is proposed again only when the work behind it doubles. Refusals: `404 capability_not_found` (not yours), `409 capability_state_invalid` with `reason` `retired` or `dismissed`. Only a person retires; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         */
+        delete: operations["retire_capability_api_directory_me_capabilities__capability_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/me/job-description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get My Job Description
+         * @description Your own Job Description: the Markdown text, your Responsibilities and whether your help counts are hidden from your card. Empty when you have not written one. While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["get_my_job_description_api_directory_me_job_description_get"];
+        /**
+         * Put My Job Description
+         * @description Replace your own Job Description: Markdown text (up to 20,000 characters), up to 20 Responsibilities (a line of up to 120 characters, an optional note and cadence) and `help_counts_hidden` to keep how many people you helped off your card. Everyone signed in reads it on your card and finds you by its Responsibilities. Only a person can write it, in the web UI, with their own token or through their own connector; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`.
+         */
+        put: operations["put_my_job_description_api_directory_me_job_description_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search People
+         * @description Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["search_people_api_directory_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/person": {
         parameters: {
             query?: never;
@@ -21763,9 +22001,29 @@ export interface paths {
         };
         /**
          * Get Directory Person
-         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_person_api_directory_person_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/reporting-lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reporting Lines
+         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21783,9 +22041,29 @@ export interface paths {
         };
         /**
          * Get Directory Unit
-         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `members`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_unit_api_directory_unit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/units": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Units
+         * @description The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; `lead` is null when the lead is an agent you may not see (another person's draft or an agent not shared with you), so only its owner, the people it is shared with and admins learn its name; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         */
+        get: operations["get_units_api_directory_units_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31912,7 +32190,7 @@ export interface paths {
         put?: never;
         /**
          * Change Agent Settings
-         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
          */
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
         delete?: never;
@@ -31992,7 +32270,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm Settings Change
-         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.
+         * @description Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.
          */
         post: operations["confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post"];
         delete?: never;
@@ -33836,6 +34114,66 @@ export interface paths {
         post?: never;
         /** Delete Webhook */
         delete: operations["delete_webhook_api_v1_agents__slug__webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/capability-evidence/{evidence_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capability Evidence
+         * @description Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`, and an agent shared with them `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         */
+        get: operations["get_capability_evidence_api_v1_capability_evidence__evidence_key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/capability-evidence/{evidence_key}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Capability Evidence
+         * @description Say that a piece of work someone did for you helped. It counts on the holder's card as one confirmation from you; nobody else sees which piece of work it was. `capability_id` picks which of the holder's Capabilities it belongs to (one of `choices`, else `400 capability_evidence_choice_invalid`); without it the suggested one is used, or none; an explicit `null` links none. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         */
+        post: operations["confirm_capability_evidence_api_v1_capability_evidence__evidence_key__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/capability-evidence/{evidence_key}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Capability Evidence
+         * @description Say that a piece of work someone did for you did not really help. It counts nothing, and Agnes never asks about it again. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         */
+        post: operations["decline_capability_evidence_api_v1_capability_evidence__evidence_key__decline_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -35703,6 +36041,50 @@ export interface paths {
         get: operations["download_shared_agent_file_api_v1_files_shared__token__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Help Records
+         * @description Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`) or ask for one record by `id` (it answers an empty list when it is not yours). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         */
+        get: operations["list_help_records_api_v1_help_records_get"];
+        put?: never;
+        /**
+         * Record Help
+         * @description Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. `capability` names one of the agent's or its owner's Capabilities by name; an unknown name is ignored and none is ever created. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         */
+        post: operations["record_help_api_v1_help_records_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-records/{record_id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Help Record
+         * @description Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. With `confirm`, `capability_id` says which of the agent's or its owner's Capabilities it was about (else `400 capability_evidence_choice_invalid`), or `new_capability` names something else, which becomes a proposed Capability of the owner that they accept or dismiss (`400 capability_name_invalid`, `409 capability_name_taken`, `409 capability_limit`); without either, the Capability the agent named when recording stays. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         */
+        post: operations["decide_help_record_api_v1_help_records__record_id__decide_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -42210,6 +42592,13 @@ export interface components {
         AdminAgentTransferred: {
             /** Agent Id */
             agent_id: string;
+            /**
+             * Detached Agents
+             * @description The agents that sat under this one; they stay with their owner and no longer sit under it.
+             */
+            detached_agents?: components["schemas"]["AgentRefOut"][];
+            /** @description The agent this one sat under before the transfer; it no longer sits under it and now sits in the new owner's unit. */
+            detached_from?: components["schemas"]["AgentRefOut"] | null;
             /** Owner Id */
             owner_id: string;
             /** Owner Name */
@@ -42822,6 +43211,24 @@ export interface components {
              */
             window: "24h" | "7d" | "30d";
         };
+        /** AgentAccountability */
+        AgentAccountability: {
+            backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /** Children */
+            children?: components["schemas"]["AgentRefOut"][];
+            /** Escalation */
+            escalation?: components["schemas"]["EscalationStepOut"][];
+            /** @description The Agent-led Unit this agent leads. */
+            leads_unit?: components["schemas"]["AgentLedUnitRef"] | null;
+            owner: components["schemas"]["app__api__people_models__PersonRefOut"];
+            parent?: components["schemas"]["AgentRefOut"] | null;
+            /** Trust */
+            trust?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+            /** Unit Source */
+            unit_source?: ("agent" | "parent" | "owner" | "agent_led") | null;
+        };
         /**
          * AgentApprovalLevel
          * @description Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.
@@ -43121,6 +43528,8 @@ export interface components {
         };
         /** AgentIndexRow */
         AgentIndexRow: {
+            /** @description Where the agent sits and whom to ask about it. Present only while the People section is on. */
+            accountability?: components["schemas"]["AgentAccountability"] | null;
             /**
              * Asking
              * @description How many of the agent's schedules have a question or approval waiting for the owner.
@@ -43240,6 +43649,23 @@ export interface components {
             };
             /** Visibility */
             visibility: string;
+        };
+        /** AgentLedUnitRef */
+        AgentLedUnitRef: {
+            /**
+             * Agent Count
+             * @description Ready agents under the lead agent, at any depth.
+             */
+            agent_count: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Unit Path
+             * @description The units from the top of the company down to this one.
+             */
+            unit_path: string[];
         };
         /** AgentOut */
         AgentOut: {
@@ -43435,6 +43861,13 @@ export interface components {
             id: string;
             /** Name */
             name: string | null;
+        };
+        /** AgentRefOut */
+        AgentRefOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** AgentResponseFailureDetail */
         AgentResponseFailureDetail: {
@@ -44045,6 +44478,8 @@ export interface components {
                     [key: string]: unknown;
                 } | null;
             } | null;
+            /** Backup User Id */
+            backup_user_id?: string | null;
             /** Channels Allowed */
             channels_allowed?: boolean | null;
             /** Check Before */
@@ -44062,12 +44497,16 @@ export interface components {
             instructions_artifact?: string | null;
             /** Knowledge */
             knowledge?: string[] | null;
+            /** Leads Unit */
+            leads_unit?: string | null;
             /** Lifecycle */
             lifecycle?: ("duplicate" | "save_as_template" | "delete") | null;
             /** My Approval Level */
             my_approval_level?: string | null;
             /** Name */
             name?: string | null;
+            /** Parent Agent Id */
+            parent_agent_id?: string | null;
             /** Paused */
             paused?: boolean | null;
             /** Plugins */
@@ -44109,6 +44548,8 @@ export interface components {
             } | null;
             /** Unattended Tools */
             unattended_tools?: string[] | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
             voice?: components["schemas"]["VoicePatch"] | null;
         };
         /** AgentSettingsScheduleItem */
@@ -44523,6 +44964,20 @@ export interface components {
             /** Used Today Usd */
             used_today_usd: string;
             user: components["schemas"]["PersonRef"];
+        };
+        /** AlsoOwnsItem */
+        AlsoOwnsItem: {
+            /** Href */
+            href?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "metric" | "decision_domain" | "curated_domain";
+            /** Name */
+            name: string;
         };
         /** AmbiguousOrganisation */
         AmbiguousOrganisation: {
@@ -49562,6 +50017,143 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** CapabilityEvidenceAsk */
+        CapabilityEvidenceAsk: {
+            /**
+             * Choices
+             * @description The holder's declared, confirmed and stale Capabilities.
+             */
+            choices?: components["schemas"]["CapabilityOut"][];
+            /** Evidence Key */
+            evidence_key: string;
+            holder: components["schemas"]["CapabilityHolder"];
+            /**
+             * Href
+             * @description The work itself, when you may open it.
+             */
+            href?: string | null;
+            /** Kind */
+            kind: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "confirmed" | "declined";
+            /** Suggested Capability Id */
+            suggested_capability_id?: string | null;
+            /**
+             * Summary
+             * @description What happened, built from the kind and the holder, never from its content.
+             */
+            summary: string;
+        };
+        /** CapabilityEvidenceDecision */
+        CapabilityEvidenceDecision: {
+            /** Capability Id */
+            capability_id?: string | null;
+        };
+        /** CapabilityHolder */
+        CapabilityHolder: {
+            /** @description The person themself, or the agent's owner. */
+            accountable: components["schemas"]["app__api__people_models__PersonRefOut"];
+            agent?: components["schemas"]["AgentRefOut"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "agent";
+            person?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+        };
+        /** CapabilityIn */
+        CapabilityIn: {
+            /**
+             * Agent Id
+             * @description Declare it for one of your agents instead of yourself.
+             */
+            agent_id?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Topic Id */
+            topic_id?: string | null;
+        };
+        /** CapabilityList */
+        CapabilityList: {
+            /** Data */
+            data: components["schemas"]["CapabilityOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total */
+            total: number;
+        };
+        /** CapabilityOut */
+        CapabilityOut: {
+            /**
+             * Confirmations
+             * @description Distinct people who confirmed work behind it in the last 180 days.
+             * @default 0
+             */
+            confirmations: number;
+            /** Confirmed By Holder At */
+            confirmed_by_holder_at?: string | null;
+            /** Description */
+            description?: string | null;
+            holder: components["schemas"]["CapabilityHolder"];
+            /** Id */
+            id: string;
+            /**
+             * Kinds
+             * @description The evidence kinds behind the confirmations; only its holder sees them.
+             */
+            kinds?: string[];
+            /** Last Evidence At */
+            last_evidence_at?: string | null;
+            /**
+             * Mine
+             * @description You hold it, or you own the agent that does.
+             * @default false
+             */
+            mine: boolean;
+            /** Name */
+            name: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "proposed" | "declared" | "confirmed" | "stale" | "retired" | "dismissed";
+            /** @description The Conversation Topic it was proposed from; only its holder sees it. */
+            topic?: components["schemas"]["CapabilityTopic"] | null;
+        };
+        /** CapabilityTopic */
+        CapabilityTopic: {
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** CapabilityUpdate */
+        CapabilityUpdate: {
+            /**
+             * Accept
+             * @description Accept a proposed Capability as your own.
+             * @default false
+             */
+            accept: boolean;
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Topic Id */
+            topic_id?: string | null;
+        };
         /** Capacity */
         Capacity: {
             /** Max */
@@ -50331,7 +50923,7 @@ export interface components {
             /** Channel Id */
             channel_id: string;
             main?: components["schemas"]["SessionChangesOut"] | null;
-            member: components["schemas"]["PersonRefOut"];
+            member: components["schemas"]["app__api__collaborative_seat__PersonRefOut"];
             /** Member Session Thread Id */
             member_session_thread_id?: string | null;
             /** Requests */
@@ -54114,6 +54706,93 @@ export interface components {
             output_tokens: number;
             /** Results */
             results: components["schemas"]["CorrectRefusalLabel"][];
+        };
+        /**
+         * CorrectionDecision
+         * @description `apply` stores the proposal as an admin edit of that one person; `decline` closes the report without a change.
+         */
+        CorrectionDecision: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "apply" | "decline";
+        };
+        /**
+         * CorrectionIn
+         * @description What the directory has wrong about one person. `field` is `manager` (propose their manager's email), `unit` (the unit, or its path from the top with ` / ` between the levels), `title`, `name` (the name the directory shows for someone without an account name), or `other` (say what in `proposed`).
+         */
+        CorrectionIn: {
+            /** About Email */
+            about_email: string;
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "manager" | "unit" | "title" | "name" | "other";
+            /** Note */
+            note?: string | null;
+            /** Proposed */
+            proposed: string;
+        };
+        /** CorrectionList */
+        CorrectionList: {
+            /** Data */
+            data: components["schemas"]["CorrectionOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Open Count
+             * @description How many reports wait for a decision.
+             */
+            open_count: number;
+            /**
+             * Total
+             * @description How many reports match `state`, across every page.
+             */
+            total: number;
+        };
+        /** CorrectionOut */
+        CorrectionOut: {
+            about: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Current
+             * @description What the directory has for this field now.
+             */
+            current?: string | null;
+            /** @description For a `manager` report, the manager the directory has now, with their name. */
+            current_manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /**
+             * Current Source
+             * @description The source the directory row came from.
+             */
+            current_source?: string | null;
+            /** Decided At */
+            decided_at?: string | null;
+            decided_by?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /** Field */
+            field: string;
+            /** Id */
+            id: string;
+            /** Note */
+            note?: string | null;
+            /** Proposed */
+            proposed: string;
+            /** @description For a `manager` report, the proposed manager, with their name. */
+            proposed_manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            reporter: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "applied" | "declined";
         };
         /** CostRowOut */
         CostRowOut: {
@@ -57932,6 +58611,11 @@ export interface components {
             imported_at: string;
             /** Imported By */
             imported_by: string | null;
+            /**
+             * Kind
+             * @default import
+             */
+            kind: string;
             /** Matched Count */
             matched_count: number;
             /** Row Count */
@@ -57945,23 +58629,79 @@ export interface components {
         };
         /** DirectoryPerson */
         DirectoryPerson: {
+            /**
+             * Agents
+             * @description Their agents you may run or own; drafts only on your own card.
+             */
+            agents?: components["schemas"]["PersonAgent"][];
+            /** Also Owns */
+            also_owns?: components["schemas"]["AlsoOwnsItem"][];
+            /** @description A ready agent of theirs you may run through a group grant. */
+            ask_agent?: components["schemas"]["AgentRefOut"] | null;
+            /** @description The backup of most of their agents. */
+            backup?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /**
+             * Capabilities
+             * @description Their Capabilities you may see; on your own card also the proposed ones.
+             */
+            capabilities?: components["schemas"]["CapabilityOut"][];
             /** Email */
             email: string;
+            /** Escalation */
+            escalation?: components["schemas"]["EscalationStepOut"][];
+            /**
+             * Field Sources
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.
+             */
+            field_sources?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Helped Count
+             * @description How many people confirmed their help in the last 90 days; null when hidden.
+             */
+            helped_count?: number | null;
+            /**
+             * Hidden From Listing
+             * @description On your own card: an admin keeps your group out of the People listing and other people's search.
+             * @default false
+             */
+            hidden_from_listing: boolean;
             /**
              * In Directory
              * @description Whether an imported source knows this person.
              */
             in_directory: boolean;
+            /**
+             * Is Self
+             * @default false
+             */
+            is_self: boolean;
+            /**
+             * Job Description
+             * @description Their Job Description, in Markdown.
+             */
+            job_description?: string | null;
+            /** Job Description Updated At */
+            job_description_updated_at?: string | null;
             manager?: components["schemas"]["DirectoryPersonCard"] | null;
             /** Manager Email */
             manager_email?: string | null;
             /** Name */
             name?: string | null;
             /**
+             * Private Agent Count
+             * @description Their ready agents you cannot see.
+             * @default 0
+             */
+            private_agent_count: number;
+            /**
              * Reports
              * @description The people whose manager this person is.
              */
             reports?: components["schemas"]["DirectoryPersonCard"][];
+            /** Responsibilities */
+            responsibilities?: components["schemas"]["Responsibility"][];
             /** Source */
             source?: string | null;
             /** Title */
@@ -57982,6 +58722,13 @@ export interface components {
         DirectoryPersonCard: {
             /** Email */
             email: string;
+            /**
+             * Field Sources
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.
+             */
+            field_sources?: {
+                [key: string]: string;
+            } | null;
             /**
              * In Directory
              * @description Whether an imported source knows this person.
@@ -58016,6 +58763,11 @@ export interface components {
             email: string;
             /** Manager Email */
             manager_email?: string | null;
+            /**
+             * Name
+             * @description The person's name as the source has it, shown for someone whose account has no name or who has no account.
+             */
+            name?: string | null;
             /** Title */
             title?: string | null;
             /** Unit */
@@ -58037,6 +58789,11 @@ export interface components {
             imported_at: string;
             /** Imported By */
             imported_by: string | null;
+            /**
+             * Kind
+             * @default import
+             */
+            kind: string;
             /** Matched Count */
             matched_count: number;
             /** Row Count */
@@ -58050,6 +58807,125 @@ export interface components {
         DirectorySources: {
             /** Sources */
             sources: components["schemas"]["DirectorySource"][];
+        };
+        /** DirectorySyncCounts */
+        DirectorySyncCounts: {
+            /**
+             * Filled
+             * @description People of another source with at least one field filled from this provider.
+             */
+            filled: number;
+            /**
+             * Owned
+             * @description People only this provider knows: no admin edit or import names them.
+             */
+            owned: number;
+            /**
+             * People
+             * @description People this provider reported on its last read of them.
+             */
+            people: number;
+            /**
+             * Shadowed
+             * @description People whose provider value differs from what an admin edit or import holds.
+             */
+            shadowed: number;
+            /**
+             * Stale
+             * @description People this provider stopped reporting; their values stay.
+             */
+            stale: number;
+        };
+        /** DirectorySyncProvider */
+        DirectorySyncProvider: {
+            /**
+             * Configured
+             * @description Whether the provider's Group Source is set up so a read can run.
+             */
+            configured: boolean;
+            counts: components["schemas"]["DirectorySyncCounts"];
+            /** Hint */
+            hint?: string | null;
+            /** Label */
+            label: string;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Error At */
+            last_error_at?: string | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Missing Scope
+             * @description The permission to grant, while `scope` is `missing`.
+             */
+            missing_scope?: string | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "entra" | "okta" | "google";
+            /**
+             * Scope
+             * @description `missing` when the provider refused the read permission, `ok` after a good read, else `unknown`.
+             * @enum {string}
+             */
+            scope: "ok" | "missing" | "unknown";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "sync:entra" | "sync:okta" | "sync:google";
+        };
+        /** DirectorySyncRunIn */
+        DirectorySyncRunIn: {
+            /**
+             * Limit
+             * @description How many people to read per provider at most.
+             * @default 100
+             */
+            limit: number;
+            /**
+             * Provider
+             * @description One provider, or every one when empty.
+             */
+            provider?: ("entra" | "okta" | "google") | null;
+        };
+        /** DirectorySyncRunProvider */
+        DirectorySyncRunProvider: {
+            /** Failed */
+            failed: number;
+            /** Gone */
+            gone: number;
+            /** Missing Scope */
+            missing_scope?: string | null;
+            /** Not Eligible */
+            not_eligible: number;
+            /** Provider */
+            provider: string;
+            /** Read */
+            read: number;
+            /** Remaining */
+            remaining: number;
+            /** Skipped */
+            skipped: boolean;
+            /** Unchanged */
+            unchanged: number;
+            /** Updated */
+            updated: number;
+        };
+        /** DirectorySyncRunResult */
+        DirectorySyncRunResult: {
+            /** Providers */
+            providers: components["schemas"]["DirectorySyncRunProvider"][];
+            /** Timed Out */
+            timed_out: boolean;
+        };
+        /** DirectorySyncStatus */
+        DirectorySyncStatus: {
+            /** Providers */
+            providers: components["schemas"]["DirectorySyncProvider"][];
         };
         /** DirectoryUnit */
         DirectoryUnit: {
@@ -58982,6 +59858,15 @@ export interface components {
              * @enum {string}
              */
             tone: "gone" | "locked" | "broken" | "wait";
+        };
+        /** EscalationStepOut */
+        EscalationStepOut: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "backup" | "manager";
         };
         /** EventWebhookOut */
         EventWebhookOut: {
@@ -62999,6 +63884,87 @@ export interface components {
              */
             state: "refusing" | "missing_events" | "near_limit" | "ok";
         };
+        /** HelpRecordDecision */
+        HelpRecordDecision: {
+            /**
+             * Capability Id
+             * @description With confirm: the agent's or its owner's Capability this help was about.
+             */
+            capability_id?: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "confirm" | "decline" | "hide";
+            /**
+             * New Capability
+             * @description With confirm: something else, as a name of 1 to 80 characters; the owner is asked to accept it.
+             */
+            new_capability?: string | null;
+        };
+        /** HelpRecordIn */
+        HelpRecordIn: {
+            /**
+             * Capability
+             * @description One of your own or your owner's Capabilities this help belongs to, by name; an unknown name is ignored.
+             */
+            capability?: string | null;
+            /** Ref */
+            ref?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * What
+             * @description One line, in the agent's own words, of what it did for the person it works for.
+             */
+            what: string;
+        };
+        /** HelpRecordList */
+        HelpRecordList: {
+            /** Data */
+            data: components["schemas"]["HelpRecordOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total */
+            total: number;
+        };
+        /** HelpRecordOut */
+        HelpRecordOut: {
+            agent: components["schemas"]["AgentRefOut"];
+            /** @description The Capability this help belongs to. */
+            capability?: components["schemas"]["CapabilityOut"] | null;
+            /** Decided At */
+            decided_at?: string | null;
+            helped: components["schemas"]["app__api__people_models__PersonRefOut"];
+            helper: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /** Id */
+            id: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Ref */
+            ref?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "recorded" | "confirmed" | "declined" | "hidden";
+            /** What */
+            what: string;
+            /**
+             * You Are
+             * @enum {string}
+             */
+            you_are: "helper" | "helped";
+        };
         /**
          * HistoryChange
          * @description One line of an entry: the sentence, its area, and the setting it changed (to link to).
@@ -64783,6 +65749,41 @@ export interface components {
             name: string;
             /** Source */
             source: string;
+        };
+        /** JobDescriptionIn */
+        JobDescriptionIn: {
+            /**
+             * Help Counts Hidden
+             * @default false
+             */
+            help_counts_hidden: boolean;
+            /** Responsibilities */
+            responsibilities?: components["schemas"]["Responsibility"][];
+            /**
+             * Text
+             * @description Markdown.
+             * @default
+             */
+            text: string;
+        };
+        /** JobDescriptionOut */
+        JobDescriptionOut: {
+            /**
+             * Help Counts Hidden
+             * @default false
+             */
+            help_counts_hidden: boolean;
+            /** Responsibilities */
+            responsibilities?: components["schemas"]["Responsibility"][];
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /**
          * JobEnvelope
@@ -72225,6 +73226,47 @@ export interface components {
             /** Step */
             step?: string | null;
         };
+        /** OrphanAgent */
+        OrphanAgent: {
+            agent: components["schemas"]["AgentRefOut"];
+            /**
+             * Candidates
+             * @description Who could take the agent over: its backup, then the former owner's manager, each only while they have an active account.
+             */
+            candidates: components["schemas"]["OrphanCandidate"][];
+            owner: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /**
+             * Owner Deactivated At
+             * Format: date-time
+             */
+            owner_deactivated_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "ready";
+        };
+        /** OrphanCandidate */
+        OrphanCandidate: {
+            person: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "backup" | "manager";
+        };
+        /** OrphanList */
+        OrphanList: {
+            /** Data */
+            data: components["schemas"]["OrphanAgent"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** OtlpExportStatus */
         OtlpExportStatus: {
             content_export: components["schemas"]["ContentExportSummary"];
@@ -73429,6 +74471,106 @@ export interface components {
              */
             targets: string[];
         };
+        /** PeopleAgentFacts */
+        PeopleAgentFacts: {
+            /** Description */
+            description?: string | null;
+            /** Needs */
+            needs?: ("you" | "owner") | null;
+            /** Role */
+            role?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "ready";
+            /** Trust */
+            trust?: string | null;
+        };
+        /** PeopleSearchResponse */
+        PeopleSearchResponse: {
+            /** Data */
+            data: components["schemas"]["PeopleSearchRow"][];
+            /**
+             * Directory Empty
+             * @description No directory source has been imported yet.
+             */
+            directory_empty: boolean;
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Total */
+            total: number;
+            /** @description How many match the search in each view: people for `everyone`, `my_unit` (null when the directory does not know you) and `leads`, agents you may run or own for `agents`. */
+            view_counts?: components["schemas"]["PeopleViewCounts"] | null;
+            /** View Unavailable */
+            view_unavailable?: "not_in_directory" | null;
+        };
+        /** PeopleSearchRow */
+        PeopleSearchRow: {
+            accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            agent?: components["schemas"]["PeopleAgentFacts"] | null;
+            /**
+             * Agent Count
+             * @default 0
+             */
+            agent_count: number;
+            /**
+             * Capabilities
+             * @description Their confirmed, declared and stale Capabilities you may see, confirmed first, at most five.
+             */
+            capabilities?: components["schemas"]["CapabilityOut"][];
+            /** Email */
+            email?: string | null;
+            /** In Directory */
+            in_directory: boolean;
+            /**
+             * Key
+             * @description A person's normalized email, or an agent's id.
+             */
+            key: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "agent";
+            manager?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /**
+             * Matched Capability
+             * @description The index into capabilities of the one the query matched, when one did.
+             */
+            matched_capability?: number | null;
+            /**
+             * Matched Responsibility
+             * @description The index of the Responsibility the query matched, when one did.
+             */
+            matched_responsibility?: number | null;
+            /** Name */
+            name?: string | null;
+            /** Responsibilities */
+            responsibilities?: components["schemas"]["Responsibility"][];
+            /** Title */
+            title?: string | null;
+            under?: components["schemas"]["AgentRefOut"] | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** PeopleViewCounts */
+        PeopleViewCounts: {
+            /** Agents */
+            agents: number;
+            /** Everyone */
+            everyone: number;
+            /** Leads */
+            leads: number;
+            /** My Unit */
+            my_unit?: number | null;
+        };
         /**
          * PerUserSecretCoverage
          * @description One analyst who connected their own credential — identity and time only.
@@ -73482,6 +74624,43 @@ export interface components {
             /** Sites Without Drives */
             sites_without_drives: string[];
         };
+        /** PersonAgent */
+        PersonAgent: {
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Mine
+             * @default false
+             */
+            mine: boolean;
+            /** Name */
+            name: string;
+            /** Needs */
+            needs?: ("you" | "owner") | null;
+            /** Role */
+            role?: string | null;
+            /**
+             * Shared Group Count
+             * @default 0
+             */
+            shared_group_count: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "ready";
+            /** Trust */
+            trust?: string | null;
+            /**
+             * Under
+             * @description The id of the agent this one sits under.
+             */
+            under?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+        };
         /** PersonOut */
         PersonOut: {
             /** Email */
@@ -73501,13 +74680,6 @@ export interface components {
             id: string;
             /** Name */
             name: string | null;
-        };
-        /** PersonRefOut */
-        PersonRefOut: {
-            /** Name */
-            name: string;
-            /** User Id */
-            user_id: string;
         };
         /** PersonRow */
         PersonRow: {
@@ -76668,6 +77840,123 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** ReportingLines */
+        ReportingLines: {
+            /**
+             * Directory Empty
+             * @description The directory has no rows, so the tree has no nodes.
+             */
+            directory_empty: boolean;
+            /** Focus Id */
+            focus_id?: string | null;
+            /**
+             * Nodes
+             * @description The nodes of this answer, each after its parent, siblings in name order.
+             */
+            nodes: components["schemas"]["ReportingLinesNode"][];
+            /**
+             * Outside Directory Count
+             * @description People you may see who have an account but no row in the directory; they are not in the tree.
+             */
+            outside_directory_count: number;
+            /**
+             * Root Ids
+             * @description The topmost nodes of this answer: from the top, a page of the top of the company, largest branch first, then by name, plus the top of the `focus` chain.
+             */
+            root_ids: string[];
+            /**
+             * Roots Total
+             * @description How many nodes sit at the top of the whole tree; page through them with `roots_offset`.
+             */
+            roots_total: number;
+            /**
+             * Total
+             * @description Everyone in the whole tree, agents included when asked for.
+             */
+            total: number;
+            /**
+             * Viewer Outside Directory
+             * @description You are not in the tree; a `focus` on yourself is then dropped and the answer starts at the top.
+             * @default false
+             */
+            viewer_outside_directory: boolean;
+        };
+        /** ReportingLinesAgent */
+        ReportingLinesAgent: {
+            /** @description The person who answers for the agent. */
+            accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /** @description The Agent-led Unit this agent leads. */
+            leads_unit?: components["schemas"]["AgentLedUnitRef"] | null;
+            /** Needs */
+            needs?: ("you" | "owner") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "ready";
+        };
+        /** ReportingLinesNode */
+        ReportingLinesNode: {
+            agent?: components["schemas"]["ReportingLinesAgent"] | null;
+            /**
+             * Children Count
+             * @description Its direct reports, and agents under it when agents are included.
+             */
+            children_count: number;
+            /**
+             * Children Included
+             * @description Whether all of its direct reports are in this answer.
+             */
+            children_included: boolean;
+            /**
+             * Descendants Count
+             * @description Everyone below it, at any depth.
+             */
+            descendants_count: number;
+            /** Email */
+            email?: string | null;
+            /**
+             * Id
+             * @description `person:<email>` or `agent:<id>`; stable across calls, and accepted as `root` or `focus`.
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "agent";
+            /**
+             * Level
+             * @description How far below the top of the company it sits; 0 at the top.
+             */
+            level: number;
+            /**
+             * Name
+             * @description The person's name: their account's, else the directory's; null when neither has one, so show the email. An agent's name.
+             */
+            name?: string | null;
+            /**
+             * Parent Id
+             * @description Whom this node reports to (a person) or sits under (an agent); null at the top.
+             */
+            parent_id?: string | null;
+            /**
+             * Root Reason
+             * @description Why a node is at the top: no manager, a manager the directory does not list, a manager loop (a person who is their own manager included), or an agent whose accountable person is not in the directory. Null below the top.
+             */
+            root_reason?: ("no_manager" | "manager_not_listed" | "manager_cycle" | "accountable_not_listed") | null;
+            /**
+             * Title
+             * @description A person's title; an agent's role.
+             */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+            /** User Id */
+            user_id?: string | null;
+        };
         /** RepositoryBacklinkOut */
         RepositoryBacklinkOut: {
             /** Link Text */
@@ -77195,6 +78484,15 @@ export interface components {
              * @description Reports withdrawn from the support tracker (the support tracker only).
              */
             withdrawn: number;
+        };
+        /** Responsibility */
+        Responsibility: {
+            /** Cadence */
+            cadence?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Text */
+            text: string;
         };
         /** RestartAck */
         RestartAck: {
@@ -87542,6 +88840,46 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** UnitNode */
+        UnitNode: {
+            /** @description The person who answers for an Agent-led Unit: its lead agent's owner. */
+            accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /**
+             * Agent Count
+             * @description Ready agents whose unit is this one or one below it.
+             */
+            agent_count: number;
+            /** Children */
+            children?: components["schemas"]["UnitNode"][];
+            /**
+             * Kind
+             * @description An Agent-led Unit's members are the agents under its lead agent.
+             * @default people
+             * @enum {string}
+             */
+            kind: "people" | "agent_led";
+            /** @description An Agent-led Unit's lead agent; null on an Agent-led Unit whose lead is an agent you may not see. */
+            lead?: components["schemas"]["AgentRefOut"] | null;
+            /**
+             * Member Count
+             * @description Everyone in this unit or below it.
+             */
+            member_count: number;
+            /** Name */
+            name: string;
+            /**
+             * Unit Id
+             * @description The Agent-led Unit's id; null for a people unit.
+             */
+            unit_id?: string | null;
+            /** Unit Path */
+            unit_path: string[];
+        };
+        /** UnitTree */
+        UnitTree: {
+            /** Units */
+            units: components["schemas"]["UnitNode"][];
+        };
         /** UnreadCount */
         UnreadCount: {
             /** Admin Signals */
@@ -87592,6 +88930,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
+            /** Backup User Id */
+            backup_user_id?: string | null;
             /** Computer */
             computer?: string | null;
             /** Connections */
@@ -87608,6 +88948,8 @@ export interface components {
             instructions?: string | null;
             /** Knowledge */
             knowledge?: string[] | null;
+            /** Leads Unit */
+            leads_unit?: string | null;
             /** Memory Mode */
             memory_mode?: string | null;
             /** Memory Write Mode */
@@ -87616,6 +88958,8 @@ export interface components {
             model?: string | null;
             /** Name */
             name?: string | null;
+            /** Parent Agent Id */
+            parent_agent_id?: string | null;
             /** Plugins */
             plugins?: string[] | null;
             /** Plugins Mode */
@@ -87646,6 +88990,8 @@ export interface components {
             token_budget_monthly?: number | null;
             /** Tone */
             tone?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
         };
         /** UpdateAvatarRequest */
         UpdateAvatarRequest: {
@@ -91058,6 +92404,13 @@ export interface components {
             /** Token Id */
             token_id: string;
         };
+        /** PersonRefOut */
+        app__api__collaborative_seat__PersonRefOut: {
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
+        };
         /** ResultBody */
         app__api__computer_logins__ResultBody: {
             /** Error */
@@ -91108,6 +92461,15 @@ export interface components {
             attachment_file?: string | null;
             /** Body */
             body: string;
+        };
+        /** PersonRefOut */
+        app__api__people_models__PersonRefOut: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id?: string | null;
         };
         /** PreviewResponse */
         app__api__prompts__PreviewResponse: {
@@ -97408,6 +98770,153 @@ export interface operations {
             };
         };
     };
+    list_directory_corrections_api_admin_directory_corrections_get: {
+        parameters: {
+            query?: {
+                /** @description `open` for the reports that wait, `all` for every report. */
+                state?: "open" | "all";
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_directory_correction_api_admin_directory_corrections__correction_id__decide_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                correction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_orphaned_agents_api_admin_directory_orphans_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_directory_sources_api_admin_directory_sources_get: {
         parameters: {
             query?: never;
@@ -97478,6 +98987,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectoryImportResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    directory_sync_status_api_admin_directory_sync_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySyncStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_directory_sync_api_admin_directory_sync_run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DirectorySyncRunIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySyncRunResult"];
                 };
             };
             /** @description Not authenticated */
@@ -137662,6 +139265,461 @@ export interface operations {
             };
         };
     };
+    find_capabilities_api_directory_capabilities_get: {
+        parameters: {
+            query?: {
+                /** @description Words to find in a Capability's name or description. */
+                q?: string;
+                /** @description Only this person's Capabilities, by email. */
+                person?: string;
+                /** @description Only this agent's Capabilities. */
+                agent_id?: string;
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_directory_correction_api_directory_corrections_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_capabilities_api_directory_me_capabilities_get: {
+        parameters: {
+            query?: {
+                /** @description Only this agent of yours. */
+                agent_id?: string;
+                /** @description Only Capabilities in this state. */
+                state?: ("proposed" | "declared" | "confirmed" | "stale" | "retired" | "dismissed") | null;
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    declare_capability_api_directory_me_capabilities_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapabilityIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_capability_api_directory_me_capabilities__capability_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                capability_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapabilityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retire_capability_api_directory_me_capabilities__capability_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                capability_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_job_description_api_directory_me_job_description_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDescriptionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_my_job_description_api_directory_me_job_description_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobDescriptionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDescriptionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_people_api_directory_people_get: {
+        parameters: {
+            query?: {
+                /** @description Words to find in a name, title, unit or Responsibility. */
+                q?: string;
+                /** @description `my_unit` keeps your own unit and below it; `leads` keeps managers; `agents` keeps the agents you may run or own. */
+                view?: "everyone" | "my_unit" | "leads" | "agents";
+                /** @description A unit path with ` / ` between the levels. */
+                unit?: string;
+                /** @description Also list the agents you may run or own. */
+                include_agents?: boolean;
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeopleSearchResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_directory_person_api_directory_person_get: {
         parameters: {
             query?: {
@@ -137710,6 +139768,62 @@ export interface operations {
             };
         };
     };
+    get_reporting_lines_api_directory_reporting_lines_get: {
+        parameters: {
+            query?: {
+                /** @description Start from this person (email or `person:<email>`) or agent (`agent:<id>`); the top of the company when empty. */
+                root?: string;
+                /** @description How many levels below the start to include; 0 is the start alone. */
+                depth?: number;
+                /** @description Also include the chain from the start down to this person or agent, their peers and their direct reports. */
+                focus?: string;
+                /** @description Also place the agents you may run or own. */
+                include_agents?: boolean;
+                /** @description Without `root`, skip this many nodes at the top of the company; each answer holds at most 50 of them. */
+                roots_offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportingLines"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_directory_unit_api_directory_unit_get: {
         parameters: {
             query: {
@@ -137731,6 +139845,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectoryUnit"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_units_api_directory_units_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnitTree"];
                 };
             };
             /** @description Not authenticated */
@@ -164356,6 +166515,151 @@ export interface operations {
             };
         };
     };
+    get_capability_evidence_api_v1_capability_evidence__evidence_key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                evidence_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityEvidenceAsk"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_capability_evidence_api_v1_capability_evidence__evidence_key__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                evidence_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapabilityEvidenceDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityEvidenceAsk"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decline_capability_evidence_api_v1_capability_evidence__evidence_key__decline_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                evidence_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityEvidenceAsk"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     seat_session_artifact_api_v1_channel_seat_collab_artifact_get: {
         parameters: {
             query?: never;
@@ -169689,6 +171993,158 @@ export interface operations {
                     "text/html": string;
                     "text/plain": string;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_help_records_api_v1_help_records_get: {
+        parameters: {
+            query?: {
+                as?: "all" | "helper" | "helped";
+                state?: ("recorded" | "confirmed" | "declined" | "hidden") | null;
+                id?: string | null;
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpRecordList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_help_api_v1_help_records_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelpRecordIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpRecordOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_help_record_api_v1_help_records__record_id__decide_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelpRecordDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpRecordOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
