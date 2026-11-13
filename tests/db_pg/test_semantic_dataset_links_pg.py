@@ -103,6 +103,20 @@ def test_changing_a_link_moves_the_columns_and_an_orphaned_link_can_be_cleared(t
     assert client.get(f"{URL}/unmapped", headers=_auth(token)).json()["orphaned_links"] == []
 
 
+def test_deleting_a_model_deletes_its_links(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import semantic_dataset_links_repo, semantic_model_repo
+
+    client, token = _seed(tmp_path, monkeypatch, pg_engine)
+    _switch(monkeypatch, True)
+    table = _register("orders_a")
+    params = {"model_id": MODEL_ID, "dataset": "orders"}
+    assert client.put(URL, params=params, json={"table_id": table}, headers=_auth(token)).status_code == 200
+    assert len(semantic_dataset_links_repo().list_for_model(MODEL_ID)) == 1
+
+    semantic_model_repo().delete(MODEL_ID)
+    assert semantic_dataset_links_repo().list_for_model(MODEL_ID) == []
+
+
 def test_a_reader_without_access_to_the_table_does_not_learn_its_id_and_a_link_clears_the_draft_mark(
     tmp_path, monkeypatch, pg_engine
 ):
