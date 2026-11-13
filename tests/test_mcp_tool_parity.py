@@ -411,6 +411,10 @@ SEMANTIC_TOOL_NAMES = frozenset(
         "semantic_model_reattach",
         "semantic_model_link_package",
         "semantic_model_unlink_package",
+        "semantic_dataset_links_list",
+        "semantic_dataset_links_unmapped",
+        "semantic_dataset_link_set",
+        "semantic_dataset_link_clear",
     }
 )
 

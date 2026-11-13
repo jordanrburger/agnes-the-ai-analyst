@@ -5,7 +5,8 @@
     "0540_computer_hand",
     "0541_computer_logins",
     "0542_computer_teach",
-    "0543_ops_turn_outcome_usage"
+    "0543_ops_turn_outcome_usage",
+    "0544_semantic_dataset_links"
   ],
-  "stamp": "0546_directory_sync"
+  "stamp": "0547_directory_sync"
 }

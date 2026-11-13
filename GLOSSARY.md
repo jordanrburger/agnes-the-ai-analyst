@@ -167,6 +167,14 @@ _Avoid_: Chunk, slice, page, batch
 What one Claim Extraction of a Document left unkept: the table rows no kept Claim ties, and the amounts, ids and person names no kept Claim holds, recorded as character offsets and counts, never as text.
 _Avoid_: Coverage report, gap list, miss list
 
+**Coverage Second Pass**:
+One more Claim Extraction call for a Document, over only the table rows and amounts its Coverage Manifest flagged, carrying the Document's opening and the Claims already kept for those lines.
+_Avoid_: Re-extraction, retry, gap fill
+
+**Ontology-Gap Candidate**:
+An amount a Document states on a unit whose entity types, those of the Nodes that quote the unit or that it names, have no attribute or attribute-carrying relationship that could hold it, recorded for ontology review instead of being sent to a Coverage Second Pass.
+_Avoid_: Missing field, schema gap
+
 **Claim Producer**:
 Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
 _Avoid_: Producer (unqualified), caller, crawler
@@ -206,6 +214,10 @@ _Avoid_: Override, patch, local edit, annotation (alone)
 **Semantic Drafter**:
 The system identity the semantic auto-draft sweep runs as, and the `Semantic drafter` system group whose only member it is. It reads only tables in Data Packages granted to that group; its drafts wait for review like anyone's.
 _Avoid_: Drafter bot, auto-drafter, semantic agent
+
+**Dataset Link**:
+An admin's link from one dataset of a semantic model to a registered table, set when the automatic match finds none. It is kept apart from the model's document, so it survives every sync, and a dataset with neither a link nor a match is shown as unmapped with its reason.
+_Avoid_: Dataset mapping, source mapping, binding
 
 **Effective Document**:
 A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.

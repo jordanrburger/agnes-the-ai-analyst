@@ -2221,6 +2221,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_dataset_links",
+        purpose="rollout",
+        issue=7285,
+        introduced="2026-11-12",
+        config_keys=("semantic_layer", "dataset_links_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Dataset links: an admin links a semantic model dataset to a registered table when the automatic "
+            "match fails, and datasets that stay unlinked are reported with a reason. The link is kept apart from "
+            "the model's document, so it survives every sync. Off: the admin routes answer 409 feature_disabled "
+            "and datasets resolve as before. Postgres-only."
+        ),
+    ),
+    Switch(
         name="semantic_source_vault_token",
         purpose="rollout",
         issue=5762,
@@ -3235,6 +3254,28 @@ SWITCHES: tuple[Switch, ...] = (
             "manifest stores character offsets and counts only, never document text, needs no model call, "
             "and adds coverage_docs_flagged, coverage_rows_untied and coverage_flags_by_kind to the run "
             "report. Off: no manifest and no coverage counters."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_coverage_second_pass",
+        purpose="rollout",
+        introduced="2026-11-12",
+        issue=7356,
+        config_keys=("extraction", "facts", "coverage_second_pass_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction makes one more model call for each document whose first pass left table rows "
+            "untied or amounts unheld: the call carries the document's opening, the table header, only those "
+            "rows and sentences, and the claims already kept for them. Its facts pass the same quote check "
+            "and merge into the document's. An amount on a unit whose entity types have no attribute that "
+            "could hold it becomes an ontology-gap candidate instead of a call. Runs only while "
+            "extraction.facts.coverage_second_pass_max_usd is set, which caps each pass's spend and is read "
+            "at the start of every pass. Off: one pass, as before."
         ),
     ),
     Switch(

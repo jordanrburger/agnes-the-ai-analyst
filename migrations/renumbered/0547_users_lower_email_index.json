@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0543_ops_turn_outcome_usage"
+    "0543_ops_turn_outcome_usage",
+    "0544_semantic_dataset_links"
   ],
-  "stamp": "0548_users_lower_email_index"
+  "stamp": "0549_users_lower_email_index"
 }

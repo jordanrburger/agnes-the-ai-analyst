@@ -326,6 +326,14 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "asks only which tables a caller may read, to decide which metrics the Home dialog offers; it reads no row, "
         "column or value, and the metric's value is read through run_catalog_query, which applies the policies"
     ),
+    "app/api/semantic_models.py::_table_reader": (
+        "asks only whether a caller may read a table, to hide that table's id from a semantic model dataset they "
+        "cannot read; it reads no row, column or value"
+    ),
+    "app/services/semantic_model_overview.py::dataset_table": (
+        "asks only whether a caller may read the table a dataset is linked to, to hide its id on the model page; it "
+        "reads no row, column or value"
+    ),
     "app/api/semantic_models.py::semantic_auto_draft_sweep": (
         "asks only whether the semantic-drafter identity may read each uncovered table, to skip the ones it cannot; "
         "it reads no row, column or value, never drafts a table with a policy (draftable), and the drafting session "

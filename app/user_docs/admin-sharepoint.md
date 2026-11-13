@@ -243,6 +243,15 @@ them, while the browser pages still show an admin everything.
   This release shows admins counts only. The run's report counts documents flagged, rows untied and flags
   by kind, and the extraction page shows documents flagged and rows untied
   next to the facts count.
+- **Coverage second pass** in Instance settings (off by default) acts on that
+  manifest. For each document whose table rows or amounts were left unheld,
+  extraction makes one more model call over only those lines, with the
+  document's opening and the facts already kept for them, and keeps what it
+  finds under the same quote check. It runs only while **Second pass spend
+  cap** is above 0, the most one extraction pass may spend on it. An amount
+  that no attribute of its entity types could hold isn't sent; it's counted
+  as an ontology-gap candidate, a sign the ontology needs a field. The run's
+  report shows the spend, the documents sent and the facts added.
 
 ## Keeping it current
 

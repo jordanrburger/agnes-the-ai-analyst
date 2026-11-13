@@ -1082,6 +1082,7 @@ from app.api.recipes import (
 )
 from app.api.scripts import router as scripts_router
 from app.api.semantic_annotations import router as semantic_annotations_router
+from app.api.semantic_dataset_links import router as semantic_dataset_links_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_model_builder import router as semantic_model_builder_router  # semantic-model builder turns
@@ -4074,6 +4075,7 @@ def create_app() -> FastAPI:
     app.include_router(documentation_router)
     app.include_router(setup_advanced_router)
     app.include_router(semantic_annotations_router)
+    app.include_router(semantic_dataset_links_router)
     app.include_router(semantic_models_router)
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)

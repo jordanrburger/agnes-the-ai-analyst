@@ -367,7 +367,9 @@ def counters(report: _Report) -> CoverageCounters:
 
 
 def render(report: _Report) -> dict[str, Any]:
-    return counters(report).render()
+    from connectors.sharepoint import facts_second_pass
+
+    return {**counters(report).render(), **facts_second_pass.render(report)}
 
 
 def manifest_enabled() -> bool:
@@ -449,7 +451,8 @@ def discard(report: _Report, file_id: str, entry: Mapping[str, Any]) -> None:
 
 
 def note_done(report: _Report, work: _Work, result: _DocResult, entry: dict[str, Any]) -> None:
-    from connectors.sharepoint import facts_table_parts
+    from connectors.sharepoint import facts_second_pass, facts_table_parts
 
     facts_table_parts.note_done(report, work, entry)
     note_coverage(report, work, result.nodes, result.edges, entry)
+    facts_second_pass.note_done(report, result, entry)

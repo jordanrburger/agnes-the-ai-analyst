@@ -8026,6 +8026,21 @@ button.resource-chip:active {
   white-space: nowrap;
 }
 
+.row-hover-reveal {
+  opacity: 0;
+}
+
+tr:hover .row-hover-reveal,
+.row-hover-reveal:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .row-hover-reveal {
+    opacity: 1;
+  }
+}
+
 .index-quiet-actions {
   display: inline-flex;
   align-items: center;

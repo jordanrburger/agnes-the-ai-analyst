@@ -2782,6 +2782,23 @@ FIELDS: dict[str, _Field] = {
         "names no kept fact holds, as positions only, and counts them in the run report.",
         "control": "toggle",
     },
+    "extraction.facts.coverage_second_pass_enabled": {
+        "label": "Coverage second pass",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Makes one more model call for each document, over only the table rows and amounts its "
+        "first pass left unheld, and merges what it finds. Needs a second pass spend cap.",
+        "control": "toggle",
+    },
+    "extraction.facts.coverage_second_pass_max_usd": {
+        "label": "Second pass spend cap",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "Most the coverage second pass may spend in one extraction pass. 0 runs no second pass.",
+    },
     "extraction.facts.table_part_rows": {
         "label": "Rows per table part",
         "area": "knowledge",
@@ -4749,6 +4766,17 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins approve reviewed caveats and corrections to semantic "
         "models a source owns; every reader of the model then receives them. "
         "Turning it off hides them without deleting them.",
+        "control": "toggle",
+    },
+    "semantic_layer.dataset_links_enabled": {
+        "label": "Turn on dataset links",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Lets admins link a semantic model's dataset to a registered table "
+        "when the automatic match finds none, and shows datasets that stay "
+        "unlinked. Needs the Postgres backend. Turning it off stops showing the "
+        "links without deleting them.",
         "control": "toggle",
     },
     "materialize.lock_ttl_seconds": {
