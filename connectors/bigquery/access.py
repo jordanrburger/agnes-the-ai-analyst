@@ -601,7 +601,6 @@ def _auth_failed(message: str) -> BqAccessError:
 
 
 def _default_client_factory(projects: BqProjects):
-    """Real BigQuery client construction. Raises BqAccessError on import / auth / config issues."""
     try:
         from google.api_core.client_options import ClientOptions  # type: ignore
         from google.cloud import bigquery  # type: ignore

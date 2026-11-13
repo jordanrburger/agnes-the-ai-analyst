@@ -252,7 +252,9 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 - Credentials: a service account key stored as the `BIGQUERY_SERVICE_ACCOUNT_JSON`
   datasource secret, or Application Default Credentials (ADC). A stored key wins
   over ambient ADC, including the VM's own service account on GCE; only
-  `GOOGLE_APPLICATION_CREDENTIALS` takes precedence over it.
+  `GOOGLE_APPLICATION_CREDENTIALS` takes precedence over it. A
+  `BIGQUERY_SERVICE_ACCOUNT_JSON` environment variable, when set, replaces the
+  vault value, as for every datasource secret.
 
 ### Configuration
 
