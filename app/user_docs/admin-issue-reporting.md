@@ -51,7 +51,7 @@ admins, or through triage to your teams and coordinators.
 | Where | Who | What it shows |
 | --- | --- | --- |
 | [My reports](/me/issues) | everyone | Your own reports. [**Shared with me**](/me/issues?scope=shared): reports you were added to. [**Assigned to my teams**](/me/issues?scope=assigned): the reports your team holds, or the coordinators if you are one. |
-| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team, and with reply alerts on another when its reporter replies. |
+| [Inbox](/inbox) | everyone | Notifications about reports you filed or were added to, including replies and resolves from the team that answers it here, and a Needs you item when one waits for your reply. A team member gets a Needs you item for each report assigned to their team, and another when its reporter replies, with that turned on below. |
 | [Issue reports](/admin/issues) | admins | Every report, its conversation, its status and who holds it. |
 | [Issue triage](/admin/issues/triage), opened from [Issue reports](/admin/issues) | admins | How each team is doing, and every move between teams. |
 
@@ -101,7 +101,7 @@ which you want off, if any.
 | --- | --- | --- | --- |
 | **Triage**: send reports to your own teams first | **Triage issue reports before the support tracker** (`issue_triage`), and a rubric | Every report goes to the support team, or stays with your admins without one. | Coordinators with at least one person, a description of each team, and one AI call per report on your instance's AI key. |
 | **Team queues**: teams answer their reports without being admins | **Responder queues for issue reports** (`issue_responders`) | Only admins answer other people's reports. | Triage |
-| **Reply alerts**: tell a team when the reporter replies | **Tell responder groups when a reporter replies** (`issue_responder_reply_items`) | A team sees a reply only when it opens the report. | Team queues |
+| **Replies in Needs you**: tell a team when the reporter replies | **Tell responder groups when a reporter replies** (`issue_responder_reply_items`) | A team sees a reply only when it opens the report. | Team queues |
 | **Participants**: add colleagues to a report | **Participants on issue reports** (`issue_participants`) | Only the reporter, the team holding it and admins see a report. | With the support team: their side must take participants first, which your operator knows. |
 | **Duplicates**: mark a report a duplicate of another | **Mark issue reports as duplicates** (`issue_duplicates`) | Duplicates are resolved by hand. | Triage, team queues and participants |
 | **Quiet admin queue**: leave reports the support team holds out of the admins' Needs you | **Leave reports sent to the support tracker out of Needs you** (`admin_queue_skips_linked_reports`) | Admins get a Needs you item for every open report, including the ones the support team holds. | The support team |

@@ -1001,8 +1001,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "With issue responders on, a reply by the reporter or a participant on a report assigned to a responder "
-            "group gives the group's members a Needs you item, one per report and person. A reply from the group, "
-            "a resolve or a reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
+            "group gives the group's members a Needs you item, one per report and person, unless the report is "
+            "resolved. A reply from the group or an admin, marking it waiting on the reporter, a resolve or a "
+            "reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
             "notifies nobody on the responding side, as before. Live, read on every call."
         ),
     ),

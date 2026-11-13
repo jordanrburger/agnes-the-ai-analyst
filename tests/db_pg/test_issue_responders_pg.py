@@ -1463,10 +1463,17 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(member))
     assert done.status_code == 200, done.text
     assert _reply_items("member1") == [(row["id"], "Resolved")]
+    add_comment(env["client"], row["id"], reporter, "thanks")
+    assert _reply_items("member1") == [(row["id"], "Resolved")]
 
+    env["flags"]["issue_awaiting_reporter"] = True
     moved = _triaged(env)
     add_comment(env["client"], moved["id"], reporter, "any news?")
     version = _version(env, moved["id"], member)
+    assert _await(env, moved["id"], member, version=version).status_code == 200
+    assert dict(_reply_items("member1"))[moved["id"]] == "Answered"
+    add_comment(env["client"], moved["id"], reporter, "here you go")
+    assert dict(_reply_items("member1"))[moved["id"]] is None
     assert _reassign(env, moved["id"], member, to="default", reason="theirs", version=version).status_code == 200
     assert dict(_reply_items("member1"))[moved["id"]] == "Assigned to another responder"
 

@@ -657,10 +657,11 @@ resolved (here or by support) or moves on; with responder queues off, the
 `issue-triage-sweep` job closes the ones still open, and reopens them once the
 queues are back for reports still open with the same responder. Behind the
 `issue_responder_reply_items` rollout switch, a reply by the reporter or a
-participant on a report assigned to a group gives the same members, except the
-reply's author, a Needs you item of kind `issue_responder_reply`, one open per
-report and person; a reply from a responder or an admin, a resolve or a move
-closes it, and with the switch off the sweep closes the ones still open. The rubric names the
+participant on a report assigned to a group and not resolved gives the same
+members, except the reply's author, a Needs you item of kind
+`issue_responder_reply`, one open per report and person; a reply from a
+responder or an admin, marking the report waiting on its reporter, a resolve or
+a move closes it, and with the switch off the sweep closes the ones still open. The rubric names the
 grant, not the past: changing which group a responder id names moves that
 responder's reports, with its queue, to the new group.
 

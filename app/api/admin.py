@@ -11380,7 +11380,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_responder_reply_items", False),
             "hint": (
                 "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-                "Needs you item until someone in the group replies, or the report is resolved or reassigned. OFF by "
+                "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. OFF by "
                 "default. Takes effect on the next request."
             ),
         },

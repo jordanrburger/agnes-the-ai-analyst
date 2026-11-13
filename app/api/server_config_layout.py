@@ -3608,7 +3608,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
-        "Needs you item until someone in the group replies, or the report is resolved or reassigned. Off by default.",
+        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
         "control": "toggle",
     },
     "features.issue_duplicates": {

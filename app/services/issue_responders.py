@@ -308,23 +308,11 @@ def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
     return [member_id for member_id in _holders(group_id, row) if member_id not in admins]
 
 
-def _payload(row: Mapping[str, Any], responder: Responder, version: int) -> dict[str, Any]:
+def _payload(row: Mapping[str, Any], kind: str, key: str, title: str) -> dict[str, Any]:
     return {
-        "kind": KIND,
-        "event_key": event_key(str(row["id"]), version),
-        "title": f"Report #{row['number']} is assigned to {responder.name}"[:200],
-        "body": "Reply to it, resolve it, or reassign it.",
-        "url": f"/me/issues?scope=assigned&report={row['id']}",
-        "target_type": TARGET_TYPE,
-        "target_id": str(row["id"]),
-    }
-
-
-def _reply_payload(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "kind": REPLY_KIND,
-        "event_key": f"{REPLY_KIND}:{row['id']}",
-        "title": f"Report #{row['number']} has a new reply"[:200],
+        "kind": kind,
+        "event_key": key,
+        "title": title[:200],
         "body": "Reply to it, resolve it, or reassign it.",
         "url": f"/me/issues?scope=assigned&report={row['id']}",
         "target_type": TARGET_TYPE,
@@ -345,7 +333,7 @@ def close_items(issue_id: str, resolution: str) -> None:
     resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, resolution)
 
 
-def close_reply_items(issue_id: str, by_user_id: str) -> None:
+def close_reply_items(issue_id: str, by_user_id: str | None) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, ANSWERED, by_user_id=by_user_id)
@@ -353,21 +341,29 @@ def close_reply_items(issue_id: str, by_user_id: str) -> None:
 
 def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
     try:
-        rubric = active_rubric()
-        if rubric is None or not reply_items_on():
+        if row.get("status") == "resolved" or not reply_items_on():
             return
-        from src.repositories import issue_triage_repo
+        rubric = active_rubric()
+        if rubric is None:
+            return
+        from src.repositories import issue_triage_repo, notifications_inbox_repo
 
-        triage = issue_triage_repo().get(str(row["id"]))
+        issue_id = str(row["id"])
+        triage = issue_triage_repo().get(issue_id)
         if triage is None or triage.get("responder_kind") != "group":
             return
-        from app.notifications import publish_notification
+        from app.notifications import inbox_envelope, publish_notification
 
-        responder = resolve_responder(rubric, triage["responder_id"])
-        payload = _reply_payload(row)
-        for member_id in _members_who_see(responder.group_id, row):
-            if member_id != author_id:
-                publish_notification(member_id, payload, reopen=True)
+        inbox = notifications_inbox_repo()
+        waiting = {user for user, target in inbox.open_target_pairs(REPLY_KIND, TARGET_TYPE) if target == issue_id}
+        members = _members_who_see(resolve_responder(rubric, triage["responder_id"]).group_id, row)
+        fresh = [m for m in members if m != author_id and m not in waiting]
+        payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{issue_id}", f"Report #{row['number']} has a new reply")
+        envelope = inbox_envelope(payload)
+        if not fresh or envelope is None:
+            return
+        for member_id in inbox.upsert_rolling_many(user_ids=fresh, **envelope):
+            publish_notification(member_id, {**payload, **envelope}, inbox=False)
     except Exception:
         logger.warning("issue %s: could not tell its responder group about a reply", row.get("id"), exc_info=True)
 
@@ -393,7 +389,8 @@ def announce_assignment(row: Mapping[str, Any], responder: Responder, version: i
             return
         from app.notifications import publish_notification
 
-        payload = _payload(row, responder, version)
+        title = f"Report #{row['number']} is assigned to {responder.name}"
+        payload = _payload(row, KIND, event_key(str(row["id"]), version), title)
         for member_id in _members_who_see(responder.group_id, row):
             publish_notification(member_id, payload)
     except Exception:
