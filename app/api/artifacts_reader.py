@@ -3965,13 +3965,14 @@ def _embed_code_context(
             read_only=True,
             asset_binding=code_binding,
         ), "embed"
+    reads_as_self = code_binding["cadm"] == str(human_id(user) or "")
     return (
         ReaderContext(
             artifact=as_seen_at(artifact, level),
             current_version=artifact.get("head_version"),
             actor={"id": human_id(user), "level": level},
             level=level,
-            read_only=True,
+            read_only=not (mode == "view" and reads_as_self),
             binding=code_binding,
             user=user,
         ),
