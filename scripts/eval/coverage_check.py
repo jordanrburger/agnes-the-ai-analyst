@@ -830,6 +830,21 @@ class StoredReader:
         return out
 
 
+def guard_app_engine(timeout_ms: int) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    engine = get_engine()
+
+    def read_only(conn: Any) -> None:
+        conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+        conn.exec_driver_sql(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+
+    if not sa.event.contains(engine, "begin", read_only):
+        sa.event.listen(engine, "begin", read_only)
+
+
 @dataclass(frozen=True)
 class ReplaySetup:
     model: str
@@ -851,6 +866,7 @@ def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
         if args.dsn == "app":
             from connectors.sharepoint.facts_extraction import _ontology_models
 
+            guard_app_engine(args.statement_timeout_ms)
             models = _ontology_models()
         else:
             models = reader.ontology_models()
