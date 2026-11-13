@@ -10,6 +10,7 @@
   var PATH = /^\/p\/([A-Za-z0-9_-]{1,128})(?:\/pages\/([A-Za-z0-9_-]{1,128}))?(?:\/v\/([1-9][0-9]{0,5}))?\/?$/;
   var ANCHOR = /^(?:rv-thread-[A-Za-z0-9_-]{1,128}|present(?:=[1-9][0-9]{0,4})?|[A-Za-z][A-Za-z0-9_-]{0,127})$/;
   var REQUEST = /^[A-Za-z0-9_-]{1,64}$/;
+  var SECTION = /^[A-Za-z][A-Za-z0-9_-]{0,127}$/;
   var KEYS = ["ArrowRight", "ArrowLeft", " ", "PageDown", "PageUp", "Home", "End"];
   var HINT_MS = 1000;
   var REFRESH_MS = 5000;
@@ -68,6 +69,14 @@
     if (now - syncAt < SYNC_MS) { return; }
     syncAt = now;
     attempt(function () { document.dispatchEvent(new CustomEvent("agnes:data-sync")); });
+  }
+
+  function reveal(anchor) {
+    if (typeof anchor !== "string" || !SECTION.test(anchor)) { return; }
+    var target = document.getElementById(anchor) || document.getElementsByName(anchor)[0] || null;
+    if (target && typeof target.scrollIntoView === "function") {
+      attempt(function () { target.scrollIntoView({ block: "start" }); });
+    }
   }
 
   function presenting() {
@@ -170,6 +179,7 @@
     else if (message.type === "pub-present") { present(message); }
     else if (message.type === "pub-present-stop") { stop(); }
     else if (message.type === "pub-nav-ready") { navigationReady = true; }
+    else if (message.type === "pub-anchor") { reveal(message.anchor); }
     else if (message.type === "pub-present-key" && KEYS.indexOf(message.key) !== -1) { press(message.key); }
   });
 

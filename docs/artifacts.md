@@ -7829,8 +7829,11 @@ a browser session, the read, the named visit and live cursors.
 
 **The viewer's frame bridge.** `view-bridge.js` runs in the same realm as the
 author's code, so author code can send everything it sends; the viewer takes
-each message only from its own reading frame and treats it as a hint, never as
-a fact to show. The bridge posts only to the main origin and accepts messages
+each message only from its own reading frame (its window as the source, and
+the opaque origin `"null"` the sandbox gives it, never a named origin) and
+treats it as a hint, never as a fact to show. The viewer posts to that frame's
+window only, with no origin to target (the frame has none), and its messages
+are triggers that carry nothing secret. The bridge posts only to the main origin and accepts messages
 only from its parent window at the main origin. It sends payload-free hints
 when the document's live data changed, started fetching or disconnected
 (`pub-data`, `pub-data-progress`, `pub-data-disconnected`, at most one of each
@@ -7855,7 +7858,10 @@ token checks decide), asks the live-data helper to re-read `/data`
 slides), replays one of seven navigation keys (`pub-present-key`) to the
 focused element of the document, and leaves the presenter
 (`pub-present-stop`, always answered with the presenter's actual state, so a
-presenter that could not leave, its slide list open, says so). The presenter in a view frame never starts
+presenter that could not leave, its slide list open, says so), and scrolls to a
+section of the document already shown (`pub-anchor`, an id of the allowed
+section shape; a link to a section of another Page or version travels as the
+destination's own `#section`). The presenter in a view frame never starts
 on its own (`data-entry="parent"`: no `start`, no `#present`).
 In **ask
 mode** — `?ask=1` together with a code minted with `purpose: "ask"`; either
