@@ -588,6 +588,12 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("session_analysis",),
     ),
     "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
+    "session_projection_reattribution": SweptFlag(
+        ("features", "session_projection_reattribution"), inert_while_off=("session_projection_incremental",)
+    ),
+    "session_projection_merged_incremental": SweptFlag(
+        ("features", "session_projection_merged_incremental"), inert_while_off=("session_projection_incremental",)
+    ),
     "session_analysis_hierarchy": SweptFlag(
         ("session_analysis", "hierarchy", "enabled"),
         (

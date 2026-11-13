@@ -3955,6 +3955,24 @@ FIELDS: dict[str, _Field] = {
         "of the whole session on every batch, with the same result. Each projection job names the path it took.",
         "control": "toggle",
     },
+    "features.session_projection_reattribution": {
+        "label": "Re-attribute instead of re-projecting after marketplace changes",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "When a store or plugin change alters how skills are attributed, updates the attribution of each "
+        "live session's usage events in place instead of rebuilding the whole session. Needs incremental projection.",
+        "control": "toggle",
+    },
+    "features.session_projection_merged_incremental": {
+        "label": "Project sessions with an uploaded transcript incrementally",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Keeps projecting a live session incrementally after its uploaded transcript was merged in, instead "
+        "of rebuilding it on every batch. Needs incremental projection.",
+        "control": "toggle",
+    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",

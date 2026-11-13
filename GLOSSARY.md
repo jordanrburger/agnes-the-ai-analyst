@@ -1178,6 +1178,10 @@ _Avoid_: status code, result, response kind
 The worker job that rebuilds a telemetry session's usage rows (its turns, usage events and session summary) from the events received for it. With the `session_projection_incremental` switch on it re-reads only the events after the session's projection checkpoint, 15 minutes of event time behind the newest event it projected, and projects the whole session when it cannot prove the result equal; each job result names the path it took.
 _Avoid_: reprocess (the admin action that re-runs every projection), sync, rebuild
 
+**Usage Attribution**:
+Which marketplace item an invocation recorded in a session's usage events belongs to: a curated plugin, a Store Item, or built-in. It follows from the invoked name and what the marketplace holds when the Session Projection runs, so a marketplace change can move it; the marketplace usage reports derive it again from the invoked names every time they are rebuilt.
+_Avoid_: attribute (a value in the Knowledge Graph)
+
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
