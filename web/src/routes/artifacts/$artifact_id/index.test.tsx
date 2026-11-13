@@ -923,6 +923,36 @@ describe('artifact viewer parity with the reader', () => {
     expect(await screen.findByRole('heading', { name: 'EMEA detail' })).toBeInTheDocument()
   })
 
+  it('goes full screen only from the viewer’s own Present, never from the document', async () => {
+    const fullscreen = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: fullscreen,
+    })
+    try {
+      const user = userEvent.setup()
+      mount('read', { share_id: 'a1' })
+      const frame = await readingFrame()
+      await settled()
+      const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+      activation(true)
+      fromFrame(frame, { type: 'pub-navigate', share: 'a1', anchor: 'present' })
+      const asked = send.mock.calls
+        .map((call) => call[0] as { type?: string; req?: string })
+        .find((m) => m.type === 'pub-present')
+      fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req })
+      expect(await screen.findByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeVisible()
+      expect(fullscreen).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'Leave presentation' }))
+      await user.click(screen.getByRole('button', { name: /more actions$/i }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Present' }))
+      await waitFor(() => expect(fullscreen).toHaveBeenCalledTimes(1))
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+    }
+  })
+
   it('scrolls the document already shown to a section it links to', async () => {
     mount('read', { share_id: 'a1' })
     const frame = await readingFrame()
