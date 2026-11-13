@@ -937,6 +937,43 @@ def artifacts_handoff(
     return RedirectResponse(url=f"{artifacts_origin(host)}/_handoff?c={quote(code, safe='')}", status_code=302)
 
 
+@router.get("/artifacts/open")
+def artifacts_open(
+    request: Request,
+    share: str = "",
+    page: str = "",
+    page_version: str = "",
+    version: str = "",
+    comments: str = "",
+    user: dict | None = Depends(get_optional_user),
+):
+    from app.artifacts import viewer_links
+    from app.artifacts.access import effective_level
+    from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
+    from src.repositories import artifacts_repo
+
+    config = artifacts_config()
+    host = (config.get("host") or "").strip().lower().rstrip(".")
+    if not config.get("enabled") or not host or not viewer_links.valid_id(share):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    tags = viewer_links.tags_from(request.query_params)
+    place = viewer_links.place_from(page=page, page_version=page_version, version=version, comments=comments, tags=tags)
+    artifact = artifacts_repo().get_by_share_id(share) if user is not None else None
+    if (
+        artifact is not None
+        and artifact.get("status") != "trashed"
+        and get_artifact_viewer_enabled()
+        and effective_level(user, artifact) is not None
+    ):
+        target = viewer_links.viewer_url("", str(artifact["id"]), place)
+    else:
+        target = viewer_links.reader_url(artifacts_origin(host), share, place)
+    response = RedirectResponse(url=target, status_code=302)
+    response.headers["cache-control"] = "no-store"
+    response.headers["referrer-policy"] = "no-referrer"
+    return response
+
+
 @router.get("/artifacts-preview")
 @router.get("/artifacts-filters")
 async def artifacts_index_alias(request: Request):

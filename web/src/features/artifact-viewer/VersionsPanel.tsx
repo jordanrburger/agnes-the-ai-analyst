@@ -21,6 +21,7 @@ import { embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
+import { stayOnReader } from './arrival'
 
 type Diff = components['schemas']['ArtifactDiffJson']
 
@@ -427,7 +428,7 @@ export function CompareView({
                   bare
                   title={`Version ${n}`}
                   seed={`${ctx.id}-${n}`}
-                  openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
+                  openHref={ctx.url ? stayOnReader(`${ctx.url}/v/${n}`) : null}
                   loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(

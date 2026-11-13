@@ -47,6 +47,14 @@ import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
+import {
+  arrivalVersion,
+  hasArrival,
+  readArrival,
+  stayOnReader,
+  withVersion,
+  withoutArrival,
+} from './arrival'
 
 function storage(): Storage | null {
   try {
@@ -206,9 +214,20 @@ export function useArtifactViewer(
   })
 
   const head = data?.head_version ?? null
+  const arrival = useRef(readArrival(window.location))
+  const pendingPick = useRef<number | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
+  useEffect(() => {
+    if (head === null || arrival.current.version === null) return
+    const asked = arrivalVersion(arrival.current.version, head)
+    arrival.current.version = null
+    if (asked === null) return
+    pendingPick.current = asked
+    setPicked(asked)
+  }, [head])
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const pendingReveal = useRef<string | null>(null)
+  const revealOnAnchor = useRef<string | null>(null)
   const anchored = useRef<Set<string>>(new Set())
   const mayComment = useRef<boolean | undefined>(undefined)
   const postToFrame = (message: Record<string, unknown>) => {
@@ -216,7 +235,9 @@ export function useArtifactViewer(
     if (win) win.postMessage(message, '*')
   }
   const showing = picked ?? head
-  const [panel, setPanel] = useState<string | null>(() => panelFor(window.location.hash))
+  const [panel, setPanel] = useState<string | null>(
+    () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
+  )
   const [lastPanel, setLastPanel] = useState<string | null>(null)
   useEffect(() => {
     if (panel) setLastPanel(panel)
@@ -314,6 +335,20 @@ export function useArtifactViewer(
 
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const router = useRouter()
+  useEffect(() => {
+    if (hasArrival(arrival.current))
+      void router.navigate({ href: withoutArrival(window.location), replace: true })
+  }, [router])
+  useEffect(() => {
+    if (arrival.current.version !== null || head === null) return
+    if (pendingPick.current !== null) {
+      if (picked !== pendingPick.current) return
+      pendingPick.current = null
+    }
+    const current = new URLSearchParams(window.location.search).get('version')
+    if (current === (picked === null ? null : String(picked))) return
+    void router.navigate({ href: withVersion(window.location, picked), replace: true })
+  }, [picked, head, router])
   const openEditor = useMutation({
     mutationFn: client.openEditor,
     meta: { errorShownInline: true, success: { inPlace: true } },
@@ -418,6 +453,12 @@ export function useArtifactViewer(
   const showingRow = versions.data?.find((v) => v.number === showing)
   const manage = at(viewer?.level, 'manage')
   const hides = readerHides(data, viewer?.level)
+  const presentable = head !== null && data?.presentation !== 'off' && !hides.has('present')
+  useEffect(() => {
+    if (!arrival.current.present || !data) return
+    arrival.current.present = false
+    if (presentable && (!askedPage || askedPage === 'home')) setPresenting(true)
+  }, [data, presentable, askedPage])
   const pageList = useQuery({
     queryKey: ['artifact-viewer', id, 'comment-pages'],
     queryFn: () => artifactDetailApi(api).pages(id),
@@ -538,6 +579,19 @@ export function useArtifactViewer(
     postToFrame({ type: 'pub-anchors', anchors })
   }, [anchors])
   const { setPassage, setActive } = comments
+  const threadList = comments.query.data?.data
+  useEffect(() => {
+    const tid = arrival.current.thread
+    if (!tid || !threadList || head === null) return
+    arrival.current.thread = null
+    const thread = threadList.find((th) => th.id === tid)
+    if (!thread) return
+    setActive(thread.id)
+    if (thread.kind === 'document' || !thread.selector) return
+    const elsewhere = !!thread.version_number && thread.version_number !== showing
+    if (elsewhere || anchored.current.has(thread.id)) commentsCtx.onShowPassage(thread)
+    else revealOnAnchor.current = thread.id
+  }, [threadList, setActive, head])
   useEffect(() => {
     setPassage(null)
   }, [askedPage, setPassage])
@@ -572,6 +626,11 @@ export function useArtifactViewer(
         setPanel('comments')
       } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
         anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
+        const waiting = revealOnAnchor.current
+        if (waiting && anchored.current.has(waiting)) {
+          revealOnAnchor.current = null
+          postToFrame({ type: 'pub-reveal', tid: waiting })
+        }
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
         setActive(msg.tid)
         setPanel('comments')
@@ -837,7 +896,9 @@ export function useArtifactViewer(
             bare
             title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
             seed={`${a.id}:${viewedPage.id}`}
-            openHref={`${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`}
+            openHref={stayOnReader(
+              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
+            )}
             loadKey={`${viewedPage.id}:${pageVersion}`}
             load={() =>
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
@@ -914,7 +975,7 @@ export function useArtifactViewer(
           bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
-          openHref={a.url}
+          openHref={a.url ? stayOnReader(a.url) : a.url}
           loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}`}
           load={() =>
             embedSrc(

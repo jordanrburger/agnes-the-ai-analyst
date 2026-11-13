@@ -61,7 +61,7 @@ from fastapi.routing import APIRoute
 from starlette.datastructures import QueryParams
 from starlette.requests import HTTPConnection
 
-from app.artifacts import embed_support, pages
+from app.artifacts import embed_support, pages, viewer_links
 from app.artifacts.access import artifacts_enabled
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
@@ -232,7 +232,20 @@ def _wants_html(request: Request) -> bool:
 #: did not ask for JSON with Markdown instructions; a JSON route keeps its
 #: JSON error for any client that did not ask for HTML, so ``fetch`` callers
 #: (the reader menu, the review page) and API clients see no change.
-_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review", "reader_page", "reader_space_map"})
+_ACCESS_REQUEST_ENDPOINTS = frozenset(
+    {
+        "head_document",
+        "review",
+        "reader_page",
+        "reader_page_version",
+        "reader_pages",
+        "reader_page_versions",
+        "reader_space_map",
+        "one_version",
+        "versions",
+        "diff",
+    }
+)
 
 _DOCUMENT_ENDPOINTS = frozenset(
     {
@@ -1791,7 +1804,22 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     # share id the redeemed code names, never taken on trust).
     return_cookie = request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""
     target = decode_return_cookie(return_cookie, share_id) or f"/p/{share_id}"
+    anchor = viewer_links.anchor_for(
+        request.cookies.get(cookie_name(request, viewer_links.ANCHOR_COOKIE)) or "", share_id
+    )
+    if anchor:
+        target += f"#{anchor}"
     response = RedirectResponse(target, status_code=302)
+    delete_reader_cookie(response, request, viewer_links.ANCHOR_COOKIE)
+    set_reader_cookie(
+        response,
+        request,
+        viewer_links.MEMBER_COOKIE,
+        "1",
+        max_age=viewer_links.MEMBER_COOKIE_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+    )
     set_reader_cookie(
         response,
         request,
@@ -2573,6 +2601,9 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     pub = ctx.artifact
     if pub.get("head_version") is None:
         raise NotFound("this artifact has no live version")
+    forward = _viewer_forward(request, ctx, viewer_links.Place())
+    if forward is not None:
+        return forward
     index = _space_index_response(request, ctx)
     if index is not None:
         return index
@@ -2593,6 +2624,45 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         head=_preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
         embeds=_embed_plan(request, pub),
     )
+
+
+def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Place) -> Response | None:
+    if not viewer_links.opened_in_tab(request):
+        return None
+    if request.query_params.get(viewer_links.STAY) == "1":
+        stay = RedirectResponse(viewer_links.without_stay(request), status_code=302)
+        apply_chrome_headers(stay)
+        stay.headers["cache-control"] = "no-store"
+        set_reader_cookie(
+            stay, request, viewer_links.STAY_COOKIE, "1", max_age=viewer_links.STAY_COOKIE_MAX_AGE, httponly=True
+        )
+        return stay
+    if request.cookies.get(cookie_name(request, viewer_links.STAY_COOKIE)) or viewer_links.moving_inside_reader(
+        request
+    ):
+        return None
+    from app.instance_config import get_artifact_viewer_enabled
+    from src.artifacts.secrets import password_active
+
+    origin = main_origin()
+    if not origin or ctx.read_only or password_active(ctx.artifact) or not get_artifact_viewer_enabled():
+        return None
+    if ctx.user is not None:
+        from app.artifacts.access import effective_level
+
+        if (ctx.binding or {}).get("sb") != "cookie" or effective_level(ctx.user, ctx.artifact) is None:
+            return None
+        target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), place)
+    else:
+        member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
+        if not member or not viewer_links.opened_in_tab(request, strict=True):
+            return None
+        tags = viewer_links.tags_from(request.query_params)
+        target = viewer_links.probe_url(origin, ctx.share_id, replace(place, tags=tags))
+    response = RedirectResponse(target, status_code=302)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "no-store"
+    return response
 
 
 def _space_index_response(request: Request, ctx: ReaderContext) -> Response | None:
@@ -2874,6 +2944,9 @@ def reader_map_asset(asset: str) -> Response:
 
 @router.get("/p/{share_id}/pages", dependencies=[Depends(_require_host_scope)])
 def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
+    forward = _viewer_forward(request, ctx, viewer_links.Place())
+    if forward is not None:
+        return forward
     from src.artifacts import page_tree
     from src.artifacts.errors import InvalidContent
     from src.repositories import artifact_pages_repo
@@ -2987,6 +3060,10 @@ def _page_map(ctx: ReaderContext, rows: list, parent: dict | None) -> str:
 @router.get("/p/{share_id}/pages/{page_id}", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
+    if not raw and viewer_links.valid_id(page_id):
+        forward = _viewer_forward(request, ctx, viewer_links.Place(page_id=page_id))
+        if forward is not None:
+            return forward
     return _page_response(request, ctx, page_id, None, bool(raw))
 
 
@@ -2995,6 +3072,10 @@ def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext
 def reader_page_version(
     request: Request, page_id: str, number: int, raw: int = 0, ctx: ReaderContext = _READ
 ) -> Response:
+    if not raw and viewer_links.valid_id(page_id):
+        forward = _viewer_forward(request, ctx, viewer_links.Place(page_id=page_id, page_version=number))
+        if forward is not None:
+            return forward
     return _page_response(request, ctx, page_id, number, bool(raw))
 
 
@@ -3180,6 +3261,10 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     non-head version.
     """
     _require_version_visibility(ctx, number)
+    if not raw:
+        forward = _viewer_forward(request, ctx, viewer_links.Place(version=number))
+        if forward is not None:
+            return forward
     stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
@@ -3864,6 +3949,10 @@ def live(ctx: ReaderContext = _META) -> Response:
 @router.get("/p/{share_id}/versions", dependencies=[Depends(_require_host_scope)])
 def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ) -> Response:
     """The version list, as JSON or as the picker page (``?format=html``)."""
+    if format == "html":
+        forward = _viewer_forward(request, ctx, viewer_links.Place(section="pd-versions"))
+        if forward is not None:
+            return forward
     from app.artifacts.access import at_least
     from src.repositories import artifacts_repo
 
@@ -3980,6 +4069,9 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             redirect = RedirectResponse(f"/p/{ctx.share_id}/review", status_code=302)
             apply_chrome_headers(redirect)
             return redirect
+        forward = _viewer_forward(request, ctx, viewer_links.Place(version=v, comments=True))
+        if forward is not None:
+            return forward
         _record_read(ctx, int(number), source="review")
     from app.switches import switch_value
 

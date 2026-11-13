@@ -12,6 +12,7 @@ import {
   type SharingLevel,
 } from '../../patterns'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
+import { stayOnReader } from './arrival'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
   const order = ['read', 'contribute', 'manage', 'owner', 'admin']
@@ -311,11 +312,15 @@ export function viewerMenu(
   const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
   const links: OverflowMenuItem[] = []
   if (live) {
-    links.push({ label: 'Open in new tab', href: artifact.url!, external: true })
+    links.push({ label: 'Open in new tab', href: stayOnReader(artifact.url!), external: true })
     links.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
-      more.push({ label: 'Open review page', href: artifact.review_url, external: true })
+      more.push({
+        label: 'Open review page',
+        href: stayOnReader(artifact.review_url),
+        external: true,
+      })
       more.push({
         label: 'Copy review link',
         onSelect: () => on.copy(artifact.review_url!, 'Review link'),
