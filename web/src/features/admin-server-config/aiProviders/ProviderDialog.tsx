@@ -59,6 +59,7 @@ export function ProviderDialog({
   items,
   client,
   save,
+  chatFollowsMain = false,
   onClose,
 }: {
   target: DialogTarget
@@ -66,6 +67,7 @@ export function ProviderDialog({
   items: SettingItem[]
   client: ServerConfigApi
   save: Save
+  chatFollowsMain?: boolean
   onClose: () => void
 }) {
   const main = target.main
@@ -131,7 +133,12 @@ export function ProviderDialog({
       }
     }
     setBusy(false)
-    toast.success(adding ? `Added ${form.name}.` : `Saved ${name}.`)
+    const chatWaits = main && chatFollowsMain && !sameSettings(form, start)
+    toast.success(
+      adding
+        ? `Added ${form.name}.`
+        : `Saved ${name}.${chatWaits ? ' Chat keeps using the earlier one until Agnes restarts.' : ''}`,
+    )
     onClose()
   }
 

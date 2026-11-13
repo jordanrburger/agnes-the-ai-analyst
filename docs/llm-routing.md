@@ -298,7 +298,9 @@ involved because it needs free-form `messages.create()` rather than
 
 **Interactive chat and the agent-as-API runtime use a *separate* config
 surface** — `chat.llm.provider: vertex` / `chat.llm.vertex.*`, not `ai:` —
-documented in `docs/cloud-chat.md` under *LLM provider: Google Vertex AI*.
+documented in `docs/cloud-chat.md` under *LLM provider: Google Vertex AI*,
+unless `chat.llm.provider: main` makes chat follow the `ai:` provider (*LLM
+provider: the main provider*).
 That path already covers `app/chat/auto_title.py` (auto-title generation),
 `app/chat/readiness.py`'s admin diagnostics probe, and
 `POST /api/v1/agents/{slug}/responses` (the agent-as-API runtime spawns a
@@ -802,7 +804,11 @@ ai:
   engine, chat's model settings as pickers; `chat_models` in the same module
   lists the models chat can run, with the reason each other one cannot, and
   the overview returns it as `ai_chat`. See
-  [`cloud-chat.md`](cloud-chat.md#where-an-admin-sets-these).
+  [`cloud-chat.md`](cloud-chat.md#where-an-admin-sets-these). The list also
+  lets chat use the main provider (`chat.llm.provider: main`) and go back;
+  `chat_main` in the same module says whether chat can, and the overview
+  returns it as `ai_chat_main`
+  ([`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider)).
 
 ### Call sites with special rules
 
@@ -1123,7 +1129,10 @@ session analysis audit before routing.
 
 Chat does not use the `ai:` factory: the chat broker forwards the Anthropic
 Messages calls of the docker sandbox's CLI and of the kai-agent engine to one
-upstream, picked by `chat.llm.provider` (`anthropic`, `vertex` or `gateway`).
+upstream, picked by `chat.llm.provider` (`anthropic`, `vertex`, `gateway`, or
+`main`, which follows the main provider of the `ai:` section when it is
+Anthropic or Vertex; see
+[`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider)).
 `gateway` sends them to an Anthropic-compatible endpoint the instance's owner
 runs (a LiteLLM proxy, a corporate AI gateway), so chat needs no egress to the
 model provider. It is behind the `chat_llm_gateway` rollout switch (ruling 5 of

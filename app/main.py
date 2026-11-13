@@ -134,6 +134,38 @@ def _chat_jwt_secret_ok(chat_config) -> bool:
     return True
 
 
+def _chat_follows_main_ok(chat_config) -> bool:
+    from app.chat.llm_main import dispatcher_set, refusal, refusal_message, switch_on
+    from connectors.llm.vertex_provider import invalid_vertex_setting
+
+    log = logging.getLogger("app.main")
+    kind = getattr(chat_config, "main_kind", "")
+    code = refusal(
+        kind,
+        llm_auth=getattr(chat_config, "llm_auth", "api_key"),
+        dispatcher=dispatcher_set(),
+        switch=switch_on(),
+    )
+    if code:
+        log.error("chat.llm.provider=main: %s (%s). Refusing to spawn ChatManager", refusal_message(code, kind), code)
+        return False
+    if kind != "vertex":
+        return True
+    project_id = getattr(chat_config, "vertex_project_id", "")
+    region = getattr(chat_config, "vertex_region", "")
+    if not project_id or not region:
+        log.error(
+            "chat.llm.provider=main follows a Vertex main provider without ai.vertex.project_id; "
+            "refusing to spawn ChatManager"
+        )
+        return False
+    bad = invalid_vertex_setting(project_id, region)
+    if bad:
+        log.error("chat.llm.provider=main but ai.vertex.%s is malformed; refusing to spawn ChatManager", bad)
+        return False
+    return True
+
+
 def _chat_llm_provider_ok(chat_config) -> bool:
     """Validate ``chat.llm.provider`` — refuse unknown values and a
     misconfigured vertex mode at boot.
@@ -149,6 +181,8 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     if not chat_config.enabled:
         return True
     log = logging.getLogger("app.main")
+    if getattr(chat_config, "follows_main", False) and not _chat_follows_main_ok(chat_config):
+        return False
     provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
     if provider == "anthropic":
         return True
@@ -289,6 +323,16 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
+    if getattr(chat_config, "follows_main", False):
+        from app.chat.llm_main import main_anthropic_key
+
+        if main_anthropic_key():
+            return True
+        logging.getLogger("app.main").error(
+            "chat.llm.provider=main follows the main AI provider, which has no key (the AI key on "
+            "/admin/server-config, `agnes admin ai-key set`, or ai.api_key); refusing to spawn ChatManager",
+        )
+        return False
     # Keyless (workload_identity): there is NO static ANTHROPIC_API_KEY by
     # design — the broker mints a federated token from the workload's own
     # identity. Validate the federation env instead so a misconfigured WIF
@@ -2664,7 +2708,7 @@ async def lifespan(app):
             elif not _chat_anthropic_key_ok(app.state.chat_config):
                 # Fatal already logged inside the helper.  No key → no runner.
                 logger.error(
-                    "ANTHROPIC_API_KEY missing; disabling chat",
+                    "chat's LLM credential is missing; disabling chat",
                 )
                 app.state.chat_manager = None
             elif (

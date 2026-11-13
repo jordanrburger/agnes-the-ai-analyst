@@ -4529,7 +4529,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
             "browser (the reader page or the artifact page), visible only to that person through "
-            "`GET /api/me/recent-artifacts`, `agnes artifact recent` and the `artifact_recent` assistant tool. "
+            "`GET /api/me/recent-artifacts`, `agnes artifact recent`, the `artifact_recent` assistant tool and "
+            "the Recently opened tab of the Artifacts list. "
             "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
             "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
             "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
@@ -5649,6 +5650,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_document_status",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-12",
+        config_keys=("graph", "document_status"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark facts from a draft document as provisional. Every claim keeps its document's status, taken from "
+            "the status the source reports, the document's own node in the graph, or the document's opening lines "
+            "and file name. Graph reads show which "
+            "values are provisional and prefer a final value over a provisional one; exact answers leave provisional "
+            "values out and say how many, unless the caller asks to include them. Which statuses count as "
+            "provisional is `graph.provisional_document_statuses`. Off: reads ignore document status. Read on every "
+            "graph read."
+        ),
+    ),
+    Switch(
         name="graph_record_route",
         purpose="rollout",
         issue=6500,
@@ -6004,9 +6027,15 @@ SWITCHES: tuple[Switch, ...] = (
             "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
             "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
             "The area's summary names what Agnes's own work and chat run on. "
-            "`GET /api/admin/server-config/overview` adds `ai_providers` and `ai_chat`. The forms save through the "
-            "same `POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do "
-            "not change. Off: the AI and Server areas as before and both fields are null. Read on every request."
+            "The list also lets chat use the main provider: **Use the main provider** saves `chat.llm.provider: "
+            "main` (chat's Claude calls then go to an Anthropic or Vertex main provider with its key or its "
+            "`ai.vertex` project, after a restart) and **Give chat its own provider** unsets it; saving `main` is "
+            "refused while this switch is off (`chat_main_provider_switch_off`), turning this switch off while "
+            "`chat.llm.provider` is `main`, or while a change of it still waits for a restart, is refused with the "
+            "same code, and with the switch off chat does not start on `main`. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers`, `ai_chat` and `ai_chat_main`. The forms "
+            "save through the same `POST /api/admin/server-config` and key routes as before. Off: the AI and Server "
+            "areas as before and the three fields are null. Read on every request."
         ),
     ),
     Switch(

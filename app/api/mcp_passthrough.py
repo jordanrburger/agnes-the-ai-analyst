@@ -193,7 +193,10 @@ def docker_listing(authority: CallerAuthority) -> DockerListing:
 
 def _driver_may_see(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> bool:
     try:
-        user_id, _ = sign_in_plan(source, authority)
+        user_id, _ = memoized(
+            ("mcp_listing_sign_in", authority, str(tool.get("source_id") or source.get("id") or "")),
+            lambda: sign_in_plan(source, authority),
+        )
     except AgentCredentialUnavailable:
         return False
     return user_id is not None and driver_may_use_tool(tool, authority)
@@ -236,6 +239,9 @@ def _visible_passthrough_tools(
     authority = caller_authority(user)
     if not authority.user_id:
         return []
+    allowed_sources = connection_scope_ids(authority)
+    if allowed_sources == frozenset():
+        return []
     tools_repo = tool_registry_repo()
     if authority.is_admin and catalog_rows is not None:
         rows = list(catalog_rows)
@@ -256,12 +262,11 @@ def _visible_passthrough_tools(
         # anything until they deliberately narrow a specific source.
         visible_sources = visible_mcp_source_ids(authority.user_id, {t.get("source_id") for t in rows})
         rows = [t for t in rows if t.get("source_id") in visible_sources]
+    if allowed_sources is not None:
+        rows = [t for t in rows if t.get("source_id") in allowed_sources]
     if authority.driven_by_non_owner:
         by_id = sources if sources is not None else _all_sources_by_id()
         rows = [t for t in rows if _driver_may_see(t, by_id.get(t.get("source_id")) or {}, authority)]
-    allowed_sources = connection_scope_ids(authority)
-    if allowed_sources is not None:
-        rows = [t for t in rows if t.get("source_id") in allowed_sources]
     if authority.action_mode:
         by_id = sources if sources is not None else _all_sources_by_id()
         rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]

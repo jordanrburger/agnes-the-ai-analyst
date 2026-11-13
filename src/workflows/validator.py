@@ -811,6 +811,15 @@ class _Walk:
                 )
         self.check_sender_contract(contract, input_value, out["approval"], path)
         self.check_person_approval(contract, out["approval"], path)
+        if contract.name == contract_registry.APP_JOB_CONTRACT and not (self.definition.get("budget") or {}).get(
+            "minutes"
+        ):
+            self.error(
+                "time_limit_required",
+                "budget.minutes",
+                "a workflow that runs app.run_job needs a time limit in budget.minutes, so the job is stopped "
+                "when the run is out of time",
+            )
         if contract.name == PHONE_CONTRACT:
             self.check_phone_inputs(input_value, path)
             if self.rework_stack:

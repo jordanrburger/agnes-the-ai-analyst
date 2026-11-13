@@ -3306,3 +3306,39 @@ def test_opposite_edge_ingestions_share_missing_aliases_without_deadlock(pg_env,
                 "ORDER BY a.natural_key"
             )
         ).all() == [("client:alpha", "client:beta"), ("client:beta", "client:alpha")]
+
+
+def test_each_claim_keeps_its_documents_status_and_the_report_counts_the_route(pg_env, repo):
+    draft = _seed_ready_doc(pg_env, text="# Price list\nStatus: DRAFT, not approved.\nThe tent costs 400.")
+    final = _seed_second_doc(file_id="cf_a2", doc_id="doc2", text="# Price list\nThe stove costs 90.")
+    sourced = _seed_second_doc(file_id="cf_a3", doc_id="doc3", text="# Price list\nThe pack costs 120.")
+
+    report = repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A, "status": "proposed"}],
+        nodes=[
+            _node("product:tent", draft, "The tent costs 400.", {"price": 400}),
+            _node("product:stove", final, "The stove costs 90.", {"price": 90}),
+            _node("product:pack", sourced, "The pack costs 120.", {"price": 120}),
+        ],
+    )
+
+    with pg_env.connect() as conn:
+        stored = dict(conn.execute(sa.text("SELECT corpus_file_id, document_status FROM claims")).all())
+    assert stored == {"cf_a1": "DRAFT, not approved.", "cf_a2": None, "cf_a3": "proposed"}
+    assert report["document_status_routes"] == {"status_line": 1, "source": 1}
+
+    repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A, "status": "Final"}],
+        nodes=[_node("product:pack", sourced, "The pack costs 120.", {"price": 120})],
+    )
+    with pg_env.connect() as conn:
+        resent = conn.execute(sa.text("SELECT document_status FROM claims WHERE corpus_file_id = 'cf_a3'")).scalar()
+    assert resent == "Final"
+
+    repo.ingest_batch(
+        documents=[{"doc_id": sourced, "corpus_id": CORPUS_A}],
+        nodes=[_node("product:pack", sourced, "The pack costs 120.", {"price": 120})],
+    )
+    with pg_env.connect() as conn:
+        cleared = conn.execute(sa.text("SELECT document_status FROM claims WHERE corpus_file_id = 'cf_a3'")).scalar()
+    assert cleared is None
