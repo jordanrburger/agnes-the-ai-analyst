@@ -5241,6 +5241,79 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one service account's detail: its owner group, groups, rights and tokens.",
     ),
+    "computer.create": AuditEvent("computer.create", "mutation", "A computer was created for a person."),
+    "computer.start": AuditEvent("computer.start", "mutation", "A computer was started."),
+    "computer.hibernate": AuditEvent("computer.hibernate", "mutation", "A computer was hibernated."),
+    "computer.reset": AuditEvent(
+        "computer.reset", "mutation", "A computer was recreated from its current image, keeping its home."
+    ),
+    "computer.remove": AuditEvent("computer.remove", "mutation", "A computer and its home were removed."),
+    "computer.assign": AuditEvent(
+        "computer.assign", "mutation", "An agent was assigned to, or unassigned from, a computer."
+    ),
+    "computer.hold": AuditEvent(
+        "computer.hold", "mutation", "The owner of a computer took control of its screen; its agents' browser waits."
+    ),
+    "computer.hand_back": AuditEvent(
+        "computer.hand_back", "mutation", "The owner of a computer handed it back to its agents."
+    ),
+    "computer.hand_request": AuditEvent(
+        "computer.hand_request", "mutation", "An agent asked the owner of its computer to take over."
+    ),
+    "computer.sites_update": AuditEvent(
+        "computer.sites_update", "mutation", "The owner of a computer changed which sites its browser may open."
+    ),
+    "computer.login_add": AuditEvent(
+        "computer.login_add", "mutation", "The owner of a computer saved a login for a site on it."
+    ),
+    "computer.login_remove": AuditEvent(
+        "computer.login_remove", "mutation", "The owner of a computer removed a saved login from it."
+    ),
+    "computer.login_fill": AuditEvent(
+        "computer.login_fill", "mutation", "An agent asked for a saved login to be filled in a computer's browser."
+    ),
+    "computer.login_use": AuditEvent(
+        "computer.login_use",
+        "mutation",
+        "A computer's browser asked for a saved login to fill; recorded with the outcome, released or refused.",
+    ),
+    "computer.snapshot": AuditEvent("computer.snapshot", "mutation", "The owner of a computer took a snapshot of it."),
+    "computer.snapshot_restore": AuditEvent(
+        "computer.snapshot_restore", "mutation", "The owner of a computer restored a snapshot, leaving it asleep."
+    ),
+    "computer.teach_start": AuditEvent(
+        "computer.teach_start", "mutation", "The owner of a computer started recording a task in its browser."
+    ),
+    "computer.teach_stop": AuditEvent(
+        "computer.teach_stop", "mutation", "The owner of a computer saved a recorded task as a draft skill."
+    ),
+    "computer.teach_test": AuditEvent(
+        "computer.teach_test", "mutation", "The owner of a computer ran a recorded task in its browser as a test."
+    ),
+    "computer.login_store_capture": AuditEvent(
+        "computer.login_store_capture",
+        "mutation",
+        "The sites an owner signed in to on a computer were captured into its login store; counts only, no values.",
+    ),
+    "computer.login_store_clear": AuditEvent(
+        "computer.login_store_clear", "mutation", "The owner of a computer cleared its login store."
+    ),
+    "computer.login_store_inject": AuditEvent(
+        "computer.login_store_inject",
+        "mutation",
+        "An agent's browser profile in a computer was given the login store's cookies and local storage; counts only.",
+    ),
+    "computer.service_stop": AuditEvent(
+        "computer.service_stop", "mutation", "A container inside a computer was stopped by its owner."
+    ),
+    "computer.admin_read": AuditEvent(
+        "computer.admin_read", "read", "An admin read another person's computer or the list of every computer."
+    ),
+    "computer.fallback": AuditEvent(
+        "computer.fallback",
+        "mutation",
+        "A conversation fell back to a temporary sandbox because the owner's computer was unavailable.",
+    ),
     "user.lookup": AuditEvent(
         "user.lookup",
         "read",

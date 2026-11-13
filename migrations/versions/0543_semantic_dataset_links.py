@@ -1,7 +1,7 @@
 """semantic_dataset_links: admin-set links from semantic model datasets to registered tables
 
-Revision ID: 0539_semantic_dataset_links
-Revises: 0538_claims_document_status
+Revision ID: 0543_semantic_dataset_links
+Revises: 0542_computer_teach
 Create Date: 2026-11-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0539_semantic_dataset_links"
-down_revision: str | Sequence[str] | None = "0538_claims_document_status"
+revision: str = "0543_semantic_dataset_links"
+down_revision: str | Sequence[str] | None = "0542_computer_teach"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

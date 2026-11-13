@@ -398,6 +398,13 @@ class SyncStatePgRepository:
                 {"ids": list(table_ids), "patch": json.dumps(patch)},
             )
 
+    def set_scratch_peak(self, table_id: str, peak_bytes: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE sync_state SET scratch_peak_bytes = :peak WHERE table_id = :t"),
+                {"t": table_id, "peak": peak_bytes},
+            )
+
     def clear_error(self, table_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

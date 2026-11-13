@@ -760,6 +760,11 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin session-analysis findings list",
         "admin_session_taxonomy",
     ),
+    "/api/v1/agents/{slug}/computer": ("agent computer show", "agent_computer"),
+    "/api/v1/agents/{slug}/computer/start": ("agent computer start", "agent_computer_start"),
+    "/api/v1/agents/{slug}/computer/hibernate": ("agent computer hibernate", "agent_computer_hibernate"),
+    "/api/v1/computers/{computer_id}/logins/fill": ("computer login fill", "computer_fill_login"),
+    "/api/v1/computers/{computer_id}/hand-request": ("computer hand-request", "computer_request_person"),
 }
 
 
@@ -4112,6 +4117,13 @@ _EXEMPT: dict[str, str] = {
         "approval queues: every row is a count over a page an admin can already "
         "open, and exists to link there. `agnes admin` already reaches each queue."
     ),
+    "/api/admin/dashboard/resources": (
+        "Server resources (data disk, extracts size, memory, CPU) for the /admin dashboard card, "
+        "CLI-reachable via `agnes admin resources`, but deliberately never MCP-exposed per the "
+        "'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md: host and "
+        "container sizing is infrastructure reconnaissance in a prompt-injected agent session, not "
+        "an agent affordance"
+    ),
     "/api/admin/dashboard/signals": (
         "Render-path split for the /admin dashboard's 'Needs fixing' zone, not a "
         "capability: every signal it returns is a count over a page an admin can "
@@ -5511,6 +5523,139 @@ _EXEMPT: dict[str, str] = {
         "the MCP library/catalog search tool, so this one page's own "
         "hydrated projection (related tables resolved to id+name) needs no "
         "separate CLI/MCP path"
+    ),
+    "/api/admin/computers": (
+        "admin read of every person's computer record for the Admin page, behind the `computers` switch; "
+        "no CLI or MCP analogue: it is an admin oversight view, not something an agent or an analyst acts on"
+    ),
+    "/api/v1/computers": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer list`. No MCP tool by design: the a"
+        "gent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer show`. No MCP tool by design: the a"
+        "gent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/agents": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer assign`. No MCP tool by design: the"
+        " agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/take-control": (
+        "Take control behind the `computer_browser` switch, owner only and a person's own action; the CLI is `agnes "
+        "computer take-control`. No MCP tool by design: an agent never takes its owner's screen"
+    ),
+    "/api/v1/computers/{computer_id}/hold": (
+        "the hold state behind the `computer_browser` switch, read by the agent's runner before each browser tool and "
+        "shown by `agnes computer show` as part of the Computer; no MCP tool, the runner reads it itself"
+    ),
+    "/api/v1/computers/{computer_id}/hand-back": (
+        "Hand back behind the `computer_browser` switch, a person's own action; the CLI is `agnes computer hand-back`. "
+        "No MCP tool by design: an agent never hands its owner's screen back to itself"
+    ),
+    "/api/v1/computers/{computer_id}/sites": (
+        "owner setting behind the `computer_browser` switch; the CLI is `agnes computer sites`. No MCP tool by design: "
+        "an agent must never widen the sites its own browser may open, so the list stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/logins": (
+        "owner saved logins, behind the `computer_logins` switch; the CLI is `agnes computer logins`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
+    ),
+    "/api/v1/computers/{computer_id}/logins/check": (
+        "owner saved logins, behind the `computer_logins` switch; the CLI is `agnes computer logins --check`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
+    ),
+    "/api/v1/computers/{computer_id}/logins/{login_id}": (
+        "owner saved logins, behind the `computer_logins` switch; the CLI is `agnes computer login remove`. No MCP tool by design: a secret write is never MCP-exposed (`.claude/rules/api-auth-audit.md` rule 5), and an agent asks for a fill with `computer_fill_login` and never manages or reads the saved logins"
+    ),
+    "/api/v1/computers/{computer_id}/logins/extension/poll": (
+        "system-to-system: only the saved-logins filler inside a computer's browser calls it, with the computer's own "
+        "credential, to wait for a fill request; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/logins/extension/redeem": (
+        "system-to-system: only the saved-logins filler inside a computer's browser calls it, with the computer's own "
+        "credential and a signed single-use grant; it answers a saved login's values, so no CLI command or MCP tool "
+        "may reach it. Agents fill through `computer_fill_login`"
+    ),
+    "/api/v1/computers/{computer_id}/logins/extension/result": (
+        "system-to-system: only the saved-logins filler inside a computer's browser calls it, with the computer's own "
+        "credential, to say how a fill ended; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/snapshots": (
+        "snapshots of a computer behind the `computer_snapshots` switch, a person's own action on their own computer; the CLI is `agnes computer snapshot list|take`. No MCP tool by design: taking and restoring a snapshot are the owner's own actions, and an agent must not roll back the machine it runs on"
+    ),
+    "/api/v1/computers/{computer_id}/snapshots/{name}/restore": (
+        "snapshots of a computer behind the `computer_snapshots` switch, a person's own action on their own computer; the CLI is `agnes computer snapshot restore`. No MCP tool by design: taking and restoring a snapshot are the owner's own actions, and an agent must not roll back the machine it runs on"
+    ),
+    "/api/v1/computers/{computer_id}/teach": (
+        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach list`. "
+        "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
+    ),
+    "/api/v1/computers/{computer_id}/teach/start": (
+        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach start`. "
+        "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
+    ),
+    "/api/v1/computers/{computer_id}/teach/stop": (
+        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach stop`. "
+        "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
+    ),
+    "/api/v1/computers/{computer_id}/teach/{recording_id}": (
+        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach list <computer> <recording>`. "
+        "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
+    ),
+    "/api/v1/computers/{computer_id}/teach/{recording_id}/test": (
+        "teaching a task behind the `computer_teach` switch, a person's own action on their own screen; the CLI is `agnes computer teach test`. "
+        "No MCP tool by design: it records the owner's hands while they hold the screen, and an agent must not start, stop or publish a recording of them"
+    ),
+    "/api/v1/computers/{computer_id}/teach/extension/poll": (
+        "system-to-system: only the recorder inside a computer's browser calls it, with the computer's own "
+        "credential, to wait for a recording change or a test step; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/teach/extension/steps": (
+        "system-to-system: only the recorder inside a computer's browser calls it, with the computer's own "
+        "credential, to send recorded steps; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/teach/extension/result": (
+        "system-to-system: only the recorder inside a computer's browser calls it, with the computer's own "
+        "credential, to say how a test step ended; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/login-store": (
+        "the owner's login store behind the `computer_screens` switch, a person's own action on their own computer; "
+        "the CLI is `agnes computer login-store`. No MCP tool by design: an agent never receives the store, and "
+        "listing or clearing it stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/login-store/capture": (
+        "system-to-system: only the helper in the owner's browser inside a computer calls it, with the computer's "
+        "own credential, to send the sign-ins captured at a hand back; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/login-store/extension/poll": (
+        "system-to-system: only the helper in the owner's browser inside a computer calls it, with the computer's "
+        "own credential, to wait for a capture request; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/login-store/extension/values": (
+        "system-to-system: only the helper in an agent's browser profile inside a computer calls it, with the "
+        "computer's own credential, to receive the login store; no CLI command or MCP tool may reach it"
+    ),
+    "/api/v1/computers/{computer_id}/files": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer files`. No MCP tool by design: the "
+        "agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/hibernate": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer hibernate`. No MCP tool by design: "
+        "the agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/reset": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer reset`. No MCP tool by design: the "
+        "agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/services": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer services`. No MCP tool by design: t"
+        "he agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/services/{container}/stop": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer services`. No MCP tool by design: t"
+        "he agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
+    ),
+    "/api/v1/computers/{computer_id}/start": (
+        "owner computer lifecycle behind the `computers` switch; the CLI is `agnes computer start`. No MCP tool by design: the "
+        "agent already works inside its computer, and starting, resetting or removing the machine it runs on, or browsing it, stays the owner's action"
     ),
 }
 

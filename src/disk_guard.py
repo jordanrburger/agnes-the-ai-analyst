@@ -19,6 +19,7 @@ ALERTED_AT_KEY = "alerted_at"
 ALERT_LISTED_TABLES = 10
 
 KEBOOLA_MATERIALIZE_FACTOR = 3.5
+EXTENSION_FACTOR = 3
 OTHER_MATERIALIZE_FACTOR = DOWNLOAD_HEADROOM_FACTOR
 
 PATH_EXTENSION = "extension"
@@ -27,7 +28,7 @@ PATH_LEGACY_DOWNLOAD = "legacy_download"
 PATH_MATERIALIZE = "materialize"
 
 _LOCAL_PATH_FACTORS = {
-    PATH_EXTENSION: GUNZIP_HEADROOM_FACTOR,
+    PATH_EXTENSION: EXTENSION_FACTOR,
     PATH_STORAGE_EXPORT: DOWNLOAD_HEADROOM_FACTOR,
     PATH_LEGACY_DOWNLOAD: GUNZIP_HEADROOM_FACTOR,
 }
@@ -185,6 +186,7 @@ def estimate_need_bytes(
     *,
     storage_size_bytes: int | None = None,
     last_size_bytes: int | None = None,
+    last_scratch_peak_bytes: int | None = None,
 ) -> DiskNeed:
     if path == PATH_MATERIALIZE:
         factor = KEBOOLA_MATERIALIZE_FACTOR if (source_type or "keboola") == "keboola" else OTHER_MATERIALIZE_FACTOR
@@ -198,7 +200,7 @@ def estimate_need_bytes(
         return NO_NEED
     return DiskNeed(
         output_bytes=basis,
-        scratch_bytes=int(basis * (factor - 1)),
+        scratch_bytes=max(int(basis * (factor - 1)), last_scratch_peak_bytes or 0),
         concurrent=path in _CONCURRENT_PATHS,
     )
 

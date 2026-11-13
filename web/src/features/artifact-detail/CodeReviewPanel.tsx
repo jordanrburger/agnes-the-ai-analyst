@@ -62,6 +62,9 @@ export function CodeReviewPanel({ client, artifactId, review, pageAdmin }: CodeR
         {headline.failed && <StatusMark tone="needs-you" compact />}
         {headline.text}
       </span>
+      {review.readers_message && (
+        <span className="tw:text-muted-foreground">{review.readers_message}</span>
+      )}
       <span className="tw:text-muted-foreground">
         {review.author.approved
           ? `Author of ${version}: approved for per-reader data.`

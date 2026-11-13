@@ -64,6 +64,7 @@ export interface TranscriptProps {
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
+  waitingLabel?: string | null
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -130,6 +131,7 @@ export const Transcript = ({
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
+  waitingLabel = null,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -175,6 +177,7 @@ export const Transcript = ({
         return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
   const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
@@ -341,8 +344,8 @@ export const Transcript = ({
           {cardsAt(END)}
           {thinking && (
             <ChatThinking
-              label={activityLabel(state.activity)}
-              moment={activityMoment(state.activity)}
+              label={waiting ?? activityLabel(state.activity)}
+              moment={waiting ? 'connecting' : activityMoment(state.activity)}
             />
           )}
         </div>

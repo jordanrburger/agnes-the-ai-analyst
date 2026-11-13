@@ -149,7 +149,7 @@ The configuration panel's sections:
 | **Schedules** | Unattended runs on a cadence (see below). Available once the agent is saved |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. Where your admin has turned on GitHub App identities, the git credential can instead be a GitHub App the agent pushes as: install the App on the organization first, then store its private key with `agnes agent credential set <agent> --git-host github.com --allow-repo <owner/repo> --github-app-id <id> --github-app-installation-id <id> --private-key-file <key.pem>`; the builder shows it and replaces its key from a new `.pem` file. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
-| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
+| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's; a cap of 0 shows as 0 and blocks every run), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation. When the agent's data includes a table with an access policy or a SharePoint collection, a warning says that a schedule, **Run now** or an inbound trigger runs the agent with your access, and lists what that means for each: a table shows only the rows you can see; a SharePoint collection shows all documents in the collection, or, while SharePoint document-level access is on, only the documents you can open in SharePoint |
 
 The builder's **Name** field takes up to 40 characters. Through the API or
 `agnes agent create` / `agnes agent update`, a name is one line of at most
@@ -158,7 +158,9 @@ invalid Unicode, and a description is at most 500 characters; a request that bre
 refused and says which. A schedule's name follows the same rule for line
 breaks, control characters and invalid Unicode. Accents and emoji remain valid
 in these names. Agent template names also reject invalid Unicode.
-The monthly token cap cannot be negative.
+The monthly token cap cannot be negative. A cap of 0 is a real cap: every run
+of the agent is refused, and the Boundaries section shows it as 0 with runs
+blocked, not as no cap.
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent. Your changes are saved before each message, and the conversation
@@ -347,7 +349,8 @@ it is never filed as a generic engine error. Raising the budget is the fix.
 On the Kai engine, an agent that has used up its monthly token cap is
 refused the same way: a new run fails at once, before the AI is asked
 anything, and says the monthly token budget is used up; raising the cap or
-waiting for the next month is the fix. On the built-in Docker runner such a
+waiting for the next month is the fix. A cap of 0 is always used up, so every
+run is refused until the cap is raised or removed. On the built-in Docker runner such a
 run also fails quickly, but as a general error.
 
 A later successful run clears a schedule's earlier failures on its own, and

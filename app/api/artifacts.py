@@ -1419,8 +1419,15 @@ def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service
     from app.artifacts.access import at_least
 
     _user, pub, level = ctx
+    from src.artifacts.code_review import reader_version_if_behind
+
     versions = [_hide_properties_when_off(v) for v in svc.repo.list_versions(pub["id"])]
-    return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
+    return {
+        "data": versions,
+        "head_version": pub.get("head_version"),
+        "reader_version": reader_version_if_behind(pub),
+        "may_publish": at_least(level, "manage"),
+    }
 
 
 @router.get("/{artifact_id}/versions/{number}", response_model=ArtifactVersion, response_model_exclude_unset=True)
@@ -2188,9 +2195,11 @@ def get_data(
     data token enforces (``409 audience_exceeded`` otherwise)."""
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.live_data import live_data_service
 
     user, pub, level = ctx
+    pub = as_seen_at(pub, level)
     try:
         require_audience(pub)
     except ArtifactError as exc:
@@ -2457,9 +2466,11 @@ def create_filtered_run(
     the data identity's hourly filtered-run budgets and the daily refresh cap
     (`429`); a cache hit or a wait on an in-flight run costs nothing.
     """
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
-    user, pub, _level = ctx
+    user, pub, level = ctx
+    pub = as_seen_at(pub, level)
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
@@ -2511,9 +2522,11 @@ def get_filtered_run(
     principal that started the run can read it; an expired run is
     `404 run_not_found`. Every serve re-checks the artifact's access, the
     approval, the owner's live policy and the identity's table grants."""
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.filtered_runs import filtered_runs
 
-    user, pub, _level = ctx
+    user, pub, level = ctx
+    pub = as_seen_at(pub, level)
     try:
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)

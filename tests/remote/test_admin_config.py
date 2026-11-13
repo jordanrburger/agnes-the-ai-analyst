@@ -50,6 +50,12 @@ EXCLUDED_FROM_SWEEP = {
         "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
     ),
     "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
+    "computers": "starts machines on the host and needs the runner sidecar; covered by computers acceptance",
+    "computer_browser": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_logins": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_snapshots": "needs a computer with a machine on the runner sidecar; covered by computers acceptance",
+    "computer_teach": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_screens": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -273,6 +279,10 @@ SWEEP: dict[str, SweptFlag] = {
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
+    "admin_server_resources": SweptFlag(
+        ("features", "admin_server_resources"),
+        (StatusProbe("admin", "/api/admin/dashboard/resources", (404,), (200,)),),
+    ),
     "grok_bot_skills": SweptFlag(("features", "grok_bot_skills")),
     "telemetry_honours_content_export": SweptFlag(("features", "telemetry_honours_content_export")),
     "improvement_five_tabs": SweptFlag(("features", "improvement_five_tabs"), inert_while_off=("corporate_memory_v2",)),
@@ -402,6 +412,7 @@ SWEEP: dict[str, SweptFlag] = {
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
+    "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (

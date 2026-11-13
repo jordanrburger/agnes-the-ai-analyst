@@ -171,6 +171,22 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
   window. After a delete the main window goes to the marketplace.
 - **Reviewed:** 2026-10-07.
 
+### Computer screen (`computer-screen`)
+
+- **Route:** `/computers/{computer_id}/view/{path:path}`
+- **Who can open it:** the computer's owner with an interactive session. Anyone
+  else, an agent session or a computer that is not running gets a 404 or 409
+  before any byte is relayed. The relay adds the runner token and the
+  computer's access credentials upstream and never forwards the browser's own
+  `Authorization` or cookie.
+- **Actions:** the noVNC screen of the owner's own computer, relayed as is;
+  keyboard and pointer input travel over the relayed WebSocket, which checks
+  the session and that the `Origin` is this host. There are no form posts and
+  no `/api/**` calls from the page.
+- **Links out:** the page has none. The `/computers` page frames it, and the
+  entry is not offered to the Inbox (`inbox=False`).
+- **Reviewed:** 2026-11-05.
+
 ## Not framed
 
 - The reader host (`artifacts.host`) pages that mention and share notifications
