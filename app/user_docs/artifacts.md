@@ -894,6 +894,16 @@ export and import.
 Comments and replies are written in Markdown — headings, lists, bold,
 `code`, quotes and links show formatted on the review page.
 
+**Images in a comment.** Where your administrator has turned on Spaces, you can
+add a picture to a comment or a reply: paste a screenshot into the comment box,
+drop an image file onto it, or use **Add image** to pick one. PNG, JPEG, GIF and
+WebP images up to 10 MB work (your administrator can change the limit). While
+the image uploads, the box shows a placeholder; then it holds a line like
+`![chart](agnes-asset:…)`, which shows as the picture once you post. Everyone
+who can see your comment sees the image, and no one else can open it. Deleting
+the comment removes its images. You need to be signed in: an anonymous visitor
+of a public link cannot add images.
+
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
 reply or publish a version for you, it first asks for your approval;
 nothing lands until you allow it. When it uses its built-in artifact tools,

@@ -15699,6 +15699,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/comment-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Comment Image
+         * @description Upload one image to attach to a comment or reply on this artifact.
+         *
+         *     The body is the raw image sent as `application/octet-stream` (a type a cross-site form cannot send, which is
+         *     what stands in for a CSRF token). The type is decided from the bytes: PNG, JPEG, GIF or WebP, anything else
+         *     answers `415 not_an_image`; an image over `artifacts.limits.max_comment_image_bytes` (default 10 MiB) answers
+         *     `413 image_too_large` while it streams. Whoever may comment on the artifact may upload, never an anonymous
+         *     caller. Answers the `marker` to write into the comment as `![alt](agnes-asset:<sha256>)`; the image shows once
+         *     the comment or reply is posted by the same person within a day, and only to people who can see that comment.
+         *     `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+         */
+        post: operations["upload_comment_image_api_artifacts__artifact_id__comment_images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/comments": {
         parameters: {
             query?: never;
@@ -15765,6 +15793,29 @@ export interface paths {
          *     on their own OPEN comment — a withdrawal.
          */
         patch: operations["set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Comment Image
+         * @description Stream an image attached to a comment thread to someone who can see that thread.
+         *
+         *     Same visibility as `GET .../comments/{thread_id}`; the image must be linked to the thread or one of its
+         *     replies. Every refusal is the same empty `404`. Served inline with the locked-down asset headers.
+         */
+        get: operations["comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
@@ -53120,6 +53171,20 @@ export interface components {
             description?: string | null;
             /** Name */
             name: string;
+        };
+        /** CommentImage */
+        CommentImage: {
+            /**
+             * Marker
+             * @description `agnes-asset:<sha256>`: write it into the comment as `![alt](agnes-asset:<sha256>)`.
+             */
+            marker: string;
+            /** Media Type */
+            media_type: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
         };
         /** CommentStatusUpdate */
         CommentStatusUpdate: {
@@ -124627,6 +124692,62 @@ export interface operations {
             };
         };
     };
+    upload_comment_image_api_artifacts__artifact_id__comment_images_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description You already uploaded the same image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentImage"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentImage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_comments_api_artifacts__artifact_id__comments_get: {
         parameters: {
             query?: {
@@ -124914,6 +125035,77 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+                sha256: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/gif": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description The requested byte range. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/gif": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such image in this thread, or the caller cannot see the thread. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

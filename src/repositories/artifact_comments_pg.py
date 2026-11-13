@@ -105,6 +105,7 @@ class ArtifactCommentsPgRepository:
         events: list[dict[str, Any]] | None = None,
         before_insert: Callable[[Connection], None] | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
+        link_assets: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -140,6 +141,8 @@ class ArtifactCommentsPgRepository:
             self._write_events(conn, events, thread_id=thread_id, comment_id=thread_id, mentions=mentions)
             if in_transaction is not None:
                 in_transaction(conn)
+            if link_assets is not None:
+                link_assets(conn, thread_id)
         thread = _thread(row)
         thread["mentions"] = mentions
         return thread
@@ -358,8 +361,16 @@ class ArtifactCommentsPgRepository:
             return None
         return self.get_thread(thread_id)
 
-    def delete_thread(self, thread_id: str, *, events: list[dict[str, Any]] | None = None) -> bool:
+    def delete_thread(
+        self,
+        thread_id: str,
+        *,
+        events: list[dict[str, Any]] | None = None,
+        before_delete: Callable[[Connection], None] | None = None,
+    ) -> bool:
         with self._engine.begin() as conn:
+            if before_delete is not None:
+                before_delete(conn)
             deleted = conn.execute(
                 sa.text("DELETE FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id}
             ).rowcount
@@ -409,6 +420,7 @@ class ArtifactCommentsPgRepository:
         mention_user_ids: list[str] | tuple[str, ...] = (),
         events: list[dict[str, Any]] | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
+        link_assets: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         reply_id = f"pcr_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
@@ -441,6 +453,8 @@ class ArtifactCommentsPgRepository:
             self._write_events(conn, events, thread_id=thread_id, comment_id=reply_id, mentions=mentions)
             if in_transaction is not None:
                 in_transaction(conn)
+            if link_assets is not None:
+                link_assets(conn, reply_id)
         reply = dict(row)
         reply["mentions"] = mentions
         return reply

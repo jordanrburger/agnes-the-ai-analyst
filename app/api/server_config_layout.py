@@ -1538,6 +1538,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many assets one artifact may hold, 1 to 100,000.",
     },
+    "artifacts.limits.max_comment_image_bytes": {
+        "label": "Largest comment image",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most bytes one image attached to an artifact comment may hold, 64 KiB to 100 MiB.",
+    },
     "artifacts.limits.max_concurrent_asset_uploads": {
         "label": "Concurrent asset uploads",
         "area": "server",
