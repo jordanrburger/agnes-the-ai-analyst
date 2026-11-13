@@ -72,7 +72,7 @@ function rowOf(name: string) {
   return screen.getByText(name).closest('tr') as HTMLElement
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, vaultToken = false) {
   handlers.set('GET /api/admin/semantic-sources', () => json(SOURCES))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -83,6 +83,15 @@ function mount(overrides: Record<string, Handler> = {}) {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    ...(vaultToken
+      ? {
+          switches: {
+            plugins_destination: false,
+            agents_inbox_next: false,
+            semantic_source_vault_token: true,
+          },
+        }
+      : {}),
     route: PILOT,
     routes: [
       {
@@ -170,6 +179,77 @@ describe('SemanticSourcesPage', () => {
       config: { repo_url: 'https://example.com/repo.git', glob: 'semantic/**/*.yaml' },
       enabled: true,
     })
+  })
+
+  it('stores the access token typed in the add-source panel after the source is created', async () => {
+    mount(
+      {
+        'POST /api/admin/semantic-sources': () => json({ ...GIT_SOURCE, id: 's3' }),
+        'PUT /api/admin/semantic-sources/s3/secret': () => new Response(null, { status: 204 }),
+      },
+      true,
+    )
+    await screen.findByText('Finance models')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add semantic source' }))
+    const dialog = screen.getByRole('dialog', { name: 'Add semantic source' })
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Private')
+    await userEvent.type(
+      within(dialog).getByLabelText('Repository URL'),
+      'https://example.com/private.git',
+    )
+    await userEvent.type(within(dialog).getByLabelText('Glob'), 'semantic/**/*.yaml')
+    await userEvent.type(within(dialog).getByLabelText(/Access token/), 'tok-123')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add source' }))
+    await toastShown('Semantic source added')
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/s3/secret'))
+    expect(put?.body).toEqual({ value: 'tok-123' })
+    const post = calls.find((c) => c.method === 'POST' && c.path === '/api/admin/semantic-sources')
+    expect(JSON.stringify(post?.body)).not.toContain('tok-123')
+  })
+
+  it('asks before removing a stored token and removes it only on confirm', async () => {
+    mount(
+      {
+        'GET /api/admin/semantic-sources': () =>
+          json([{ ...GIT_SOURCE, secret_stored: true }, CONNECTION_SOURCE]),
+        'DELETE /api/admin/semantic-sources/s1/secret': () => new Response(null, { status: 204 }),
+      },
+      true,
+    )
+    await screen.findByText('Finance models')
+    await userEvent.click(
+      within(rowOf('Finance models')).getByRole('button', { name: 'Replace token' }),
+    )
+    const panel = await screen.findByRole('dialog', { name: 'Replace access token' })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Remove token' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Remove the access token?' })
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+    await userEvent.click(within(panel).getByRole('button', { name: 'Remove token' }))
+    const again = await screen.findByRole('dialog', { name: 'Remove the access token?' })
+    await userEvent.click(within(again).getByRole('button', { name: 'Remove token' }))
+    await toastShown('Access token removed')
+    expect(
+      calls.some(
+        (c) => c.method === 'DELETE' && c.path === '/api/admin/semantic-sources/s1/secret',
+      ),
+    ).toBe(true)
+  })
+
+  it('offers Set token on a git row only while the switch is on', async () => {
+    const { unmount } = mount({}, true)
+    await screen.findByText('Finance models')
+    expect(
+      within(rowOf('Finance models')).getByRole('button', { name: 'Set token' }),
+    ).toBeInTheDocument()
+    expect(
+      within(rowOf('Snowflake native')).queryByRole('button', { name: 'Set token' }),
+    ).toBeNull()
+    unmount()
+    mount()
+    await screen.findByText('Finance models')
+    expect(within(rowOf('Finance models')).queryByRole('button', { name: 'Set token' })).toBeNull()
   })
 
   it('opens a blank add-source panel after a successful create', async () => {

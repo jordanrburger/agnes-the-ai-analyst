@@ -274,7 +274,13 @@ compute anything, so this step pays off quickly.
   and `agnes admin semantic source sync` say "nothing pruned" with the
   reason, and every admin gets a Needs you item in the Inbox that resolves
   itself after the next sync without problems. A model you removed at the
-  source stays until then.
+  source stays until then. For a private git
+  repository, paste an access token in the **Access token** field of the
+  form, or use **Set token** on the source's row later. {{ brand }} keeps it
+  encrypted, never shows it again, and uses it for that source's clones;
+  **Remove token** deletes it. This needs the setting "Store semantic source
+  git tokens in the vault" to be on. Changing the repository's host or
+  deleting the source removes the token.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed. Tables
@@ -376,8 +382,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
-  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
-  register a client automatically, so when Google sign-in is configured
+  Google's own MCP servers (Gmail, Google Calendar, Google Chat, Google
+  Drive, Google Docs and Google Sheets) cannot register a client
+  automatically, so when Google sign-in is configured
   Agnes signs people in with the instance's Google sign-in app instead and
   requests the scopes the server publishes. Before anyone connects, add the
   redirect URL shown on **Sign-in ready** to that app's authorized redirect
