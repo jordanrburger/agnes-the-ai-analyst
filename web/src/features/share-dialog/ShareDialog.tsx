@@ -116,6 +116,7 @@ export interface ShareDialogProps {
   onMarkedReady?: () => void
   extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
+  lead?: ReactNode
 }
 
 export function ShareDialog({
@@ -127,6 +128,7 @@ export function ShareDialog({
   onMarkedReady,
   extra,
   extraDirty = false,
+  lead,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -469,6 +471,7 @@ export function ShareDialog({
               <StateView state="loading" message="Loading groups…" />
             ) : (
               <div className="tw:flex tw:flex-col">
+                {lead}
                 {lines.length > 0 && (
                   <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
                     {lines.map((l) => (

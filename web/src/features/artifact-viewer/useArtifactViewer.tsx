@@ -20,6 +20,7 @@ import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifa
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { ShareRequests } from '../artifact-detail/ShareRequests'
 import { OfferBanner } from '../ownership-transfer/OfferBanner'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
@@ -1075,6 +1076,11 @@ export function useArtifactViewer(
             editPeople: true,
           }}
           extraDirty={shareExtraDirty}
+          lead={
+            at(data.viewer?.level, 'manage') ? (
+              <ShareRequests client={detailClient} artifactId={id} />
+            ) : undefined
+          }
           onClose={() => {
             setShareExtraDirty(false)
             setSharing(false)
