@@ -599,11 +599,7 @@ function GuestAccessConnection({ api, allowed }: { api: ApiClient; allowed: bool
       id="card-artifact-guests"
       title="Artifact guests"
       about="People outside your organization invited to one artifact sign in with a code sent by email. Use these if a guest sign-in may have leaked or guests must leave at once."
-      status={
-        allowed
-          ? { tone: 'ok', text: 'On' }
-          : { tone: 'off', text: 'Off' }
-      }
+      status={allowed ? { tone: 'ok', text: 'On' } : { tone: 'off', text: 'Off' }}
       note={
         <WriteControls>
           <div className="tw:flex tw:flex-wrap tw:gap-2">
