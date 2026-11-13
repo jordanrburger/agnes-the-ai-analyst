@@ -2854,11 +2854,14 @@ def reader_space_map(request: Request, ctx: ReaderContext = _READ) -> Response:
 
 @router.get("/static/spa/{asset:path}", dependencies=[Depends(_require_host_scope)])
 def reader_map_asset(asset: str) -> Response:
-    from app.artifacts.space_map_reader import STATIC, bundle
-    from src.artifacts.space_map import require_map_enabled
+    from app.artifacts.space_map_reader import PAGE_MAP_ENTRY, STATIC, bundle
+    from src.artifacts.space_map import map_enabled
 
-    require_map_enabled()
-    _, allowed = bundle()
+    allowed: set[str] = set()
+    if map_enabled():
+        allowed |= bundle()[1]
+    if space_reader_enabled():
+        allowed |= bundle(PAGE_MAP_ENTRY)[1]
     if asset not in allowed:
         raise NotFound("Map asset not found")
     target = STATIC / "spa" / asset
@@ -2892,6 +2895,7 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
     if len(queries) > 1 or len(q) > 200:
         raise InvalidContent("Use one filter of at most 200 characters")
     filter_enabled = len(rows) > 6 or bool(q)
+    page_map = "" if q else _page_map(ctx, rows, parent)
     if q:
         import unicodedata
 
@@ -2936,11 +2940,48 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
             following=following,
             filter_url=filter_url if filter_enabled else None,
             q=q,
+            before=page_map,
         )
     )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
     return response
+
+
+def _page_map(ctx: ReaderContext, rows: list, parent: dict | None) -> str:
+    from app.artifacts.space_map_reader import page_map_html
+    from src.artifacts.revision_links import page_graph
+
+    live = [row for row in rows if row.get("trashed_at") is None and row.get("head_version") is not None]
+    graph = page_graph(ctx.artifact_id, live)
+    if graph is None:
+        return ""
+    unreachable = set(graph["unreachable"]) if graph["complete"] else set()
+    nodes = [
+        {
+            "id": graph["home"],
+            "title": str(ctx.artifact["title"]),
+            "url": _context_path("/p/" + quote(ctx.share_id, safe=""), parent),
+            "home": True,
+            "unreachable": False,
+        }
+    ] + [
+        {
+            "id": str(row["id"]),
+            "title": str(row["title"]),
+            "url": _context_path(_page_path(ctx, str(row["id"])), parent),
+            "home": False,
+            "unreachable": str(row["id"]) in unreachable,
+        }
+        for row in live
+    ]
+    return page_map_html(
+        {
+            "nodes": nodes,
+            "edges": [{"source": source, "target": target} for source, target in graph["edges"]],
+            "complete": graph["complete"],
+        }
+    )
 
 
 @router.get("/p/{share_id}/pages/{page_id}", dependencies=[Depends(_require_host_scope)])
@@ -3284,11 +3325,15 @@ def _readable_stream(artifact_id: str, number: int) -> Iterator[bytes] | None:
 
 @router.get("/p/{share_id}/pages/{page_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def page_version_embed(request: Request, share_id: str, page_id: str, number: int, c: str = "") -> Response:
+def page_version_embed(
+    request: Request, share_id: str, page_id: str, number: int, c: str = "", vs: str = "", inert: str = ""
+) -> Response:
     """One version of one Page as a preview the MAIN Agnes origin may frame.
 
-    The Page sibling of :func:`version_embed`, for the viewer's version
-    compare on a Page: same headers (``frame-ancestors`` naming the main
+    The Page sibling of :func:`version_embed`, for the viewer's reading and
+    version compare on a Page (``vs`` adds the changed blocks against another
+    live version of the same Page; marked media keep their framed player):
+    same headers (``frame-ancestors`` naming the main
     origin, no menu, no live-data token, ``connect-src 'none'``), not
     recorded as a read, and ``?c=<code>`` redeems a one-time code minted with
     ``page_id`` (``POST /api/artifacts/{id}/embed-codes``). A code is bound to
@@ -3310,17 +3355,34 @@ def page_version_embed(request: Request, share_id: str, page_id: str, number: in
         raise NotFound("Page not found")
     _, row = _reader_page(ctx, page_id, number)
     parent = main_origin()
-    stream = _delivered(
+    body = _delivered(
         _linked(_page_stream(ctx, row, record=False), ctx.artifact, row.get("source_type", "markdown")),
         ctx,
         int(row["number"]),
         page_id,
     )
-    response = StreamingResponse(_bounded(stream), media_type="text/html; charset=utf-8")
-    apply_content_headers(response, asset_origin=asset_origin_for(request), assets=assets_source_for(request))
+    diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
+    if diff_tail:
+        body = _chain(body, diff_tail)
+    plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
+    if plan.tail:
+        body = _chain(body, plan.tail)
+    response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
+    apply_content_headers(
+        response,
+        asset_origin=asset_origin_for(request),
+        assets=assets_source_for(request),
+        google_frames=plan.google_frames,
+    )
     apply_embed_headers(
         response,
-        csp=embed_csp(asset_origin_for(request), parent, ask=False, assets=assets_source_for(request)),
+        csp=embed_csp(
+            asset_origin_for(request),
+            parent,
+            ask=False,
+            assets=assets_source_for(request),
+            google_frames=plan.google_frames,
+        ),
         parent_origin=parent,
     )
     return response
@@ -3468,8 +3530,6 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     ``"new"`` for the later of the two versions, ``"old"`` for the earlier.
     The JSON escapes every ``<`` so author text can never close the island.
     """
-    from src.artifacts.visual_diff import changed_keys
-
     try:
         other = int(vs)
     except (TypeError, ValueError):
@@ -3480,17 +3540,48 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
         _require_version_visibility(ctx, other)
     except NotFound:
         return None
-    this_html = _read_for_diff(ctx, number)
-    other_html = _read_for_diff(ctx, other)
+    return _diff_island(_read_for_diff(ctx, number), _read_for_diff(ctx, other), number > other)
+
+
+def _diff_island(this_html: str | None, other_html: str | None, newer: bool) -> bytes:
+    from src.artifacts.visual_diff import changed_keys
+
     if this_html is None or other_html is None:
         return b'\n<script src="/_static/embed-diff.js"></script>'
-    payload = json.dumps({"side": "new" if number > other else "old", "keys": changed_keys(this_html, other_html)})
+    payload = json.dumps({"side": "new" if newer else "old", "keys": changed_keys(this_html, other_html)})
     payload = payload.replace("<", "\\u003c")
     return (
         '\n<script type="application/json" id="agnes-embed-diff">'
         + payload
         + '</script>\n<script src="/_static/embed-diff.js"></script>'
     ).encode("utf-8")
+
+
+def _read_page_for_diff(ctx: ReaderContext, row: dict) -> str | None:
+    buffered = b""
+    try:
+        for chunk in _page_stream(ctx, row, record=False):
+            buffered += chunk
+            if len(buffered) > _EMBED_DIFF_MAX_BYTES:
+                return None
+    except NotFound:
+        return None
+    return buffered.decode("utf-8", errors="replace")
+
+
+def _page_embed_diff_tail(ctx: ReaderContext, page_id: str, row: dict, vs: str) -> bytes | None:
+    try:
+        other = int(vs)
+    except (TypeError, ValueError):
+        return None
+    number = int(row["number"])
+    if other == number or other < 1:
+        return None
+    try:
+        _, other_row = _reader_page(ctx, page_id, other)
+    except NotFound:
+        return None
+    return _diff_island(_read_page_for_diff(ctx, row), _read_page_for_diff(ctx, other_row), number > other)
 
 
 def _embed_code_context(

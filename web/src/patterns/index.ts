@@ -51,6 +51,12 @@ export {
 } from './moment'
 export { isStoredFileName, readableFileName } from './fileName'
 export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
+export {
+  RecordTitle,
+  SectionTitle,
+  type RecordTitleProps,
+  type SectionTitleProps,
+} from './RecordTitle'
 export { AppLink, type AppLinkProps } from './AppLink'
 export {
   BuilderLink,

@@ -62,6 +62,8 @@ When there is nothing to pick, or the number you want doesn't exist yet, choose 
 - A pinned number that fails offers **Retry**. One that fails because your account, or the account that fetches its data, isn't connected to the source offers the same way out as the list above instead: **Connect your account**, **Change its technical account**, or its owner's name.
 - Drag tiles to reorder them, and remove one from its menu (with **Undo**).
 
+Home sections load independently. Your meetings, tasks and updates can appear while a slower number is still being worked out. Each number keeps its own loading or retry state; it does not hold back the rest of Home.
+
 ## Metrics
 
 When your admin has turned metrics on Home on, **Add a number** also has a **Metrics** group: the metrics your organization has defined, such as revenue or active customers, limited to those whose data you can read. Pick one and it shows on Home as a live number, computed from the metric's own definition with your access, so it never shows rows you couldn't query yourself.

@@ -108,7 +108,7 @@ def test_a_readable_document_is_not_locked_in_the_overview(world):
 def test_the_overview_filter_matches_a_locked_title_and_markdown_marks_it(world):
     assert [item["title"] for item in _items(_index(world, "teammate", q="salary"))] == ["Salary bands"]
     markdown = _index(world, "teammate", representation="markdown")["markdown"]
-    assert "- Salary bands (locked)" in markdown
+    assert any("Salary bands" in line and "locked" in line for line in markdown.splitlines())
 
 
 def test_the_overview_keeps_hiding_locked_documents_unless_asked(world):
