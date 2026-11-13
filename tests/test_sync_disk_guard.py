@@ -125,6 +125,17 @@ def test_need_is_keyed_by_the_path_a_table_takes_and_unknown_is_zero(
     assert need.concurrent is (concurrent and output > 0)
 
 
+@pytest.mark.parametrize(
+    ("last", "peak", "scratch"),
+    [(2 * GIB, 9 * GIB, 9 * GIB), (2 * GIB, GIB // 4, GIB // 2), (None, 9 * GIB, 0)],
+)
+def test_a_measured_scratch_peak_only_raises_the_estimate(last, peak, scratch):
+    need = disk_guard.estimate_need_bytes(
+        "keboola", disk_guard.PATH_STORAGE_EXPORT, last_size_bytes=last, last_scratch_peak_bytes=peak
+    )
+    assert need.scratch_bytes == scratch
+
+
 def _budget(free_gib, floor_gib=10):
     return disk_guard.DiskBudget(int(free_gib * GIB), floor_gib * GIB, (5,), 60)
 
@@ -168,7 +179,7 @@ def keboola_extract(monkeypatch, tmp_path):
     )
     calls: list[list[str]] = []
 
-    def extract(configs, env, errors, synced, merge=False, cancel_event=None):
+    def extract(configs, env, errors, synced, merge=False, cancel_event=None, scratch_peaks=None):
         calls.append([c["name"] for c in configs])
         data = tmp_path / "extracts" / "keboola" / "data"
         data.mkdir(parents=True, exist_ok=True)
