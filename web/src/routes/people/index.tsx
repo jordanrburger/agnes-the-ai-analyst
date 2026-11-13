@@ -8,8 +8,19 @@ import {
 } from '../../features/people/PeopleTabs'
 import { ReportingTree } from '../../features/people/ReportingTree'
 import { personHref } from '../../features/people/model'
+import { DEFAULT_LEVELS, clampLevels } from '../../features/people/orgChartLayout'
 
-type ReportingLinesSearch = { from?: string; focus?: string; show?: 'agents' }
+type ReportingLinesSearch = {
+  from?: string
+  focus?: string
+  show?: 'agents'
+  layout?: 'chart' | 'list'
+  levels?: number
+}
+
+function levelsOf(raw: unknown): number {
+  return clampLevels(typeof raw === 'number' ? raw : Number(raw ?? DEFAULT_LEVELS))
+}
 
 function validateSearch(raw: Record<string, unknown>): ReportingLinesSearch {
   const from = typeof raw.from === 'string' && raw.from.trim() !== '' ? raw.from : undefined
@@ -18,6 +29,8 @@ function validateSearch(raw: Record<string, unknown>): ReportingLinesSearch {
     ...(from && { from }),
     ...(focus && { focus }),
     ...(raw.show === 'agents' && { show: 'agents' as const }),
+    ...((raw.layout === 'chart' || raw.layout === 'list') && { layout: raw.layout }),
+    ...(levelsOf(raw.levels) !== DEFAULT_LEVELS && { levels: levelsOf(raw.levels) }),
   }
 }
 
@@ -85,10 +98,15 @@ function PeopleRoute() {
       sections={
         <ReportingTree
           show={search.show ?? 'people'}
+          layout={search.layout}
+          levels={search.levels ?? DEFAULT_LEVELS}
           from={search.from}
           focus={search.focus}
           viewer={bootstrap.user.email ?? undefined}
           isAdmin={Boolean(bootstrap.user.is_admin)}
+          onShow={(show) => set({ show: show === 'agents' ? 'agents' : undefined })}
+          onLayout={(layout) => set({ layout }, true)}
+          onLevels={(levels) => set({ levels: levels === DEFAULT_LEVELS ? undefined : levels })}
           onFrom={(from) => set({ from })}
           onFocus={(focus) => set({ focus })}
           onFind={(focus) => set({ from: undefined, focus }, true)}

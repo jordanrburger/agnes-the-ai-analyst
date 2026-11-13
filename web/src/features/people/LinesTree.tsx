@@ -42,12 +42,12 @@ export interface LinesTreeProps {
   onMoreRoots: () => void
 }
 
-function accountable(node: LinesNode): PersonRef | null {
+export function accountable(node: LinesNode): PersonRef | null {
   const ref = node.agent?.accountable
   return ref ? { email: ref.email, user_id: ref.user_id ?? null, name: ref.name ?? null } : null
 }
 
-function nodeHref(node: LinesNode): string {
+export function nodeHref(node: LinesNode): string {
   return node.kind === 'agent'
     ? agentHref(node.id.slice('agent:'.length))
     : personHref(node.email ?? node.id.slice('person:'.length))
@@ -59,7 +59,7 @@ function under(node: LinesNode): [string, string] {
     : ['direct report', 'direct reports']
 }
 
-function counts(node: LinesNode): string | null {
+export function counts(node: LinesNode): string | null {
   if (node.children_count === 0) return null
   const [one, other] = under(node)
   const direct = pluralize(node.children_count, one, other)
@@ -80,7 +80,7 @@ function subLine(node: LinesNode): string | undefined {
   return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
-function Mark({ node }: { node: LinesNode }) {
+export function Mark({ node }: { node: LinesNode }) {
   if (node.kind === 'agent')
     return (
       <AgentAvatar
@@ -92,7 +92,7 @@ function Mark({ node }: { node: LinesNode }) {
   return <PersonFace person={{ name: node.name ?? null, email: node.email ?? '' }} />
 }
 
-function Title({ node, you }: { node: LinesNode; you: boolean }) {
+export function Title({ node, you }: { node: LinesNode; you: boolean }) {
   const name = linesName(node)
   if (node.kind !== 'agent') return <>{you ? `${name} (you)` : name}</>
   const word = needsWord(node.agent?.needs ?? null, accountable(node))

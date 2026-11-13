@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -284,11 +285,13 @@ export function BranchItem({
   current = false,
   through = false,
   tree,
+  style,
   children,
 }: {
   current?: boolean
   through?: boolean
   tree?: BranchTreeItem
+  style?: CSSProperties
   children: ReactNode
 }) {
   const root = useContext(TreeRootContext)
@@ -322,6 +325,7 @@ export function BranchItem({
       data-through={through || undefined}
       data-tree-key={tree.key}
       data-tree-parent={parent?.key ?? ''}
+      style={style}
       role={own ? 'treeitem' : 'none'}
       tabIndex={own ? tabIndex : undefined}
       aria-label={own ? tree.label : undefined}
