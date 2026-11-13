@@ -82,9 +82,15 @@ admission check refuses every new chat sandbox and data app while any running
 container has no limit. The startup script writes them to
 `docker-compose.caddy-memory.yml` and `docker-compose.postgres-memory.yml`,
 and the shared compose-file resolver engages each one on every boot, upgrade
-tick and state-applier run; the Postgres overlay only while
-`database.backend` is `side_car`. An image whose resolver predates these
-overlays ignores both fields, and the startup script logs a warning. Keep the
+tick and state-applier run. The Postgres overlay goes with the Postgres
+side-car: it is engaged whenever the resolver engages
+`docker-compose.postgres.yml`, including while the state-applier brings the
+side-car up for a migration. On a fresh boot, an image whose resolver predates
+these overlays ignores both fields and the startup script logs a warning.
+Before rolling a VM that already runs with them back to such an image without
+replacing it, remove both overlays from `COMPOSE_FILE` in `/opt/agnes/.env`:
+the older resolver keeps them as unknown entries, and after a later move off
+`side_car` the Postgres one would leave a service with no image. Keep the
 Postgres limit above `shared_buffers` plus `shm_size` from the table above.
 
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
