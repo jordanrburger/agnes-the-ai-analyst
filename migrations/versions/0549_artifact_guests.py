@@ -57,11 +57,10 @@ def upgrade() -> None:
         "artifact_guest_epoch",
         sa.Column("id", sa.SmallInteger(), primary_key=True, autoincrement=False),
         sa.Column("epoch", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
-        sa.Column("observed_on", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.CheckConstraint("id = 1", name="ck_artifact_guest_epoch_single_row"),
         sa.CheckConstraint("epoch >= 0", name="ck_artifact_guest_epoch_epoch"),
     )
-    op.execute("INSERT INTO artifact_guest_epoch (id, epoch, observed_on) VALUES (1, 0, false)")
+    op.execute("INSERT INTO artifact_guest_epoch (id, epoch) VALUES (1, 0)")
     for table, name in (
         ("artifact_comment_threads", "ck_pub_comment_threads_one_author"),
         ("artifact_comment_replies", "ck_pub_comment_replies_one_author"),

@@ -301,5 +301,8 @@ def test_every_variant_of_a_sign_in_link_is_redacted_in_access_logs():
         "/p/s/guest%2Flink?t=SECRET",
         "/p/s/GUEST/link/extra?t=SECRET",
         "/p/s/guest//link?t=SECRET",
+        "/p/s/gu%65st/link?t=SECRET",
+        "/p/s/gu%2565st/LINK?t=SECRET",
+        "/p/s/guest/link%3Ft=SECRET",
     ):
         assert "SECRET" not in redact_secret_path(path), path

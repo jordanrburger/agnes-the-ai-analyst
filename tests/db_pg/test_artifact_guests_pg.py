@@ -345,3 +345,94 @@ def test_values_that_cannot_be_stored_are_refused_before_any_write(world):
     assert guests.canonical_email("  Ada@Example.ORG ") == EMAIL
     assert guests.clean_code("12 34 56") == "123456" and guests.clean_code("12345") is None
     assert world["repo"].list_for_artifact(ARTIFACT["id"]) == []
+
+
+def test_an_admission_that_read_on_before_the_shutdown_holds_nothing_after_re_enable(world, monkeypatch):
+    _invite()
+    earlier = _sign_in()
+    repo = world["repo"]
+    real_observe = repo.observe
+    raced = {"done": False}
+
+    def observe_racing_a_shutdown(enabled):
+        if enabled and not raced["done"]:
+            raced["done"] = True
+            world["on"] = False
+            guests.record_switch_save(ON, KILLED, actor_user_id="admin-1")
+        return real_observe(enabled)
+
+    monkeypatch.setattr(repo, "observe", observe_racing_a_shutdown)
+    assert guests.admit() is None
+    world["on"] = True
+    assert _principal(earlier) is None
+    assert _principal(_sign_in()) is not None
+
+
+def _save_features(seeded_app, features: dict):
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"features": features}},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+
+def _overlay_features() -> dict:
+    import os
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    return (yaml.safe_load(path.read_text()) or {}).get("features", {}) if path.exists() else {}
+
+
+def test_a_save_writes_off_before_ending_sessions_and_keeps_off_when_they_cannot_be_ended(
+    world, seeded_app, monkeypatch
+):
+    from app import instance_config
+
+    monkeypatch.setattr(instance_config, "_instance_config", None)
+    assert _save_features(seeded_app, {"artifact_guests": True, "artifact_guests_enabled": True}).status_code == 200
+    seen: list = []
+    real_bump = world["repo"].bump_epoch
+
+    def bump_after_the_write():
+        seen.append(_overlay_features().get("artifact_guests_enabled"))
+        return real_bump()
+
+    monkeypatch.setattr(world["repo"], "bump_epoch", bump_after_the_write)
+    before = world["repo"].current_epoch()
+    assert _save_features(seeded_app, {"artifact_guests_enabled": False}).status_code == 200
+    assert seen == [False] and world["repo"].current_epoch() == before + 1
+
+    assert _save_features(seeded_app, {"artifact_guests_enabled": True}).status_code == 200
+
+    def broken():
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(world["repo"], "bump_epoch", broken)
+    failed = _save_features(seeded_app, {"artifact_guests_enabled": False})
+    assert failed.status_code == 503 and failed.json()["detail"]["error"] == "artifact_guests_shutdown_failed"
+    assert _overlay_features().get("artifact_guests_enabled") is False
+
+
+def test_an_invitation_cannot_be_extended_once_the_artifact_has_live_data_or_is_in_the_bin(world):
+    guest = _invite()
+    _sql(world, "UPDATE artifact_guests SET expires_at = now() - interval '1 minute' WHERE id = :g", g=guest["id"])
+    later = datetime.now(UTC) + timedelta(days=10)
+    _sql(world, "UPDATE artifacts SET data_mode = 'viewer' WHERE id = :a", a=ARTIFACT["id"])
+    with pytest.raises(guests.GuestError) as refused:
+        guests.extend_guest(str(guest["id"]), later, actor_user_id="owner-g")
+    assert refused.value.code == "guests_not_allowed"
+    _sql(world, "UPDATE artifacts SET data_mode = 'none', status = 'trashed' WHERE id = :a", a=ARTIFACT["id"])
+    with pytest.raises(guests.GuestError):
+        guests.extend_guest(str(guest["id"]), later, actor_user_id="owner-g")
+    assert world["repo"].get(str(guest["id"]))["live"] is False
+
+
+def test_an_exhausted_code_is_not_sent(world):
+    _invite()
+    issued = _issue()
+    for _ in range(guests.MAX_ATTEMPTS):
+        assert _code(_wrong(issued.code)) is None
+    assert guests.challenge_still_live(issued.challenge_id) is False

@@ -22,6 +22,10 @@ class StaleGuestEpoch(Exception):
     pass
 
 
+class ArtifactRefusesGuests(Exception):
+    pass
+
+
 def _row(result: Any) -> dict | None:
     row = result.mappings().first()
     return dict(row) if row is not None else None
@@ -99,17 +103,7 @@ class ArtifactGuestsPgRepository:
         invited_by: str,
     ) -> dict | None:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"artifact-reach:{artifact_id}"}
-            )
-            eligible = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM artifacts WHERE id = :a AND status <> 'trashed' "
-                    "AND COALESCE(data_mode, 'none') = 'none' FOR SHARE"
-                ),
-                {"a": artifact_id},
-            ).first()
-            if eligible is None:
+            if not self._artifact_accepts_guests(conn, artifact_id):
                 return None
             row = _row(
                 conn.execute(
@@ -154,6 +148,13 @@ class ArtifactGuestsPgRepository:
 
     def extend(self, guest_id: str, expires_at: datetime) -> dict | None:
         with self._engine.begin() as conn:
+            artifact_id = conn.execute(
+                sa.text("SELECT artifact_id FROM artifact_guests WHERE id = :g"), {"g": guest_id}
+            ).scalar()
+            if artifact_id is None:
+                return None
+            if not self._artifact_accepts_guests(conn, str(artifact_id)):
+                raise ArtifactRefusesGuests()
             current = _row(
                 conn.execute(
                     sa.text(
@@ -251,17 +252,17 @@ class ArtifactGuestsPgRepository:
                 raise StaleGuestEpoch()
             return guest
 
-    def challenge_live(self, challenge_id: str) -> bool:
+    def challenge_live(self, challenge_id: str, max_attempts: int) -> bool:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
                     "SELECT 1 FROM artifact_guest_challenges c JOIN artifact_guests g ON g.id = c.guest_id "
                     "JOIN artifact_guest_epoch e ON e.id = 1 "
-                    "WHERE c.id = :c AND c.consumed_at IS NULL AND c.expires_at > now() "
+                    "WHERE c.id = :c AND c.consumed_at IS NULL AND c.expires_at > now() AND c.attempts < :max_attempts "
                     "AND g.revoked_at IS NULL AND g.expires_at > now() AND c.generation = g.generation "
                     "AND c.epoch = e.epoch AND e.observed_on"
                 ),
-                {"c": challenge_id},
+                {"c": challenge_id, "max_attempts": max_attempts},
             ).first()
         return row is not None
 
@@ -410,6 +411,18 @@ class ArtifactGuestsPgRepository:
         if signed_in is None:
             return None
         return {**signed_in, "epoch": epoch}
+
+    @staticmethod
+    def _artifact_accepts_guests(conn: Connection, artifact_id: str) -> bool:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"artifact-reach:{artifact_id}"})
+        eligible = conn.execute(
+            sa.text(
+                "SELECT 1 FROM artifacts WHERE id = :a AND status <> 'trashed' "
+                "AND COALESCE(data_mode, 'none') = 'none' FOR SHARE"
+            ),
+            {"a": artifact_id},
+        ).first()
+        return eligible is not None
 
     @staticmethod
     def _consume(conn: Connection, challenge_id: str) -> None:

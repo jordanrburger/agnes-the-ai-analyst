@@ -20,16 +20,36 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 _SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
 _ARTIFACT_ASSET_TOKEN = re.compile(r"(/p/[^/?#\s]+/assets/[0-9a-f]{64})\?[^\s#]*")
 _ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\s]*/)[^/?#\s]+")
-_ARTIFACT_GUEST_LINK = re.compile(r"((?:/|%2f)guest(?:/|%2f)+link[^?\s#]*)\?[^\s#]*", re.IGNORECASE)
+_TOKEN = re.compile(r"\S+")
+_QUERY_START = re.compile(r"\?|%(?:25)*3f", re.IGNORECASE)
+_GUEST_LINK_SEGMENT = re.compile(r"guest/+link")
+
+
+def _decoded(path: str) -> str:
+    for _ in range(3):
+        decoded = unquote(path)
+        if decoded == path:
+            break
+        path = decoded
+    return path.casefold()
+
+
+def _guest_link_query(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if not _GUEST_LINK_SEGMENT.search(_decoded(token)):
+        return token
+    start = _QUERY_START.search(token)
+    return token[: start.start()] + "?{secret}" if start else token
 
 
 def redact_secret_path(path: str) -> str:
     path = _ARTIFACT_ASSET_TOKEN.sub(r"\1?t={token}", path)
-    path = _ARTIFACT_GUEST_LINK.sub(r"\1?{secret}", path)
+    path = _TOKEN.sub(_guest_link_query, path)
     path = _ISSUE_LINK_SIGNATURE.sub(r"\1{signature}", path)
     return _SHARED_FILE_LINK_PATH.sub(r"\1{token}", path)
 

@@ -4589,10 +4589,17 @@ is first. Every resolution re-checks both switches, `external_access`
 the invitation (not removed, not ended) and both counters. Removing, re-inviting
 or changing a guest's role moves `generation`, and so does an end date
 change that shortens the invitation or revives an ended one; only a later
-end date on a live invitation keeps sessions. Turning either guest switch off
-in `/admin/server-config` moves the instance epoch (`artifact_guest_epoch`)
-inside the save, and the save fails if it cannot. Every guest admission
-(a guest page, a sign-in, a session check) also records whether guests are on;
+end date on a live invitation keeps sessions; an end date can change only
+while the artifact still accepts guests, under the same per-artifact lock as
+an invitation. Turning either guest switch off
+in `/admin/server-config` writes the setting first and then moves the instance
+epoch (`artifact_guest_epoch`, migrations `0549_artifact_guests` and
+`0550_artifact_guest_epoch_observed`) in the same save; if the epoch cannot
+move, the setting stays off and the save answers `503
+artifact_guests_shutdown_failed`, asking the admin to end all guest sessions.
+Every guest admission (a guest page, a sign-in, a session check) records that
+guests are on and then reads the switches again, so a request that read them
+on just before a shutdown is turned away; it also records when guests are off:
 the first request that sees them off, however they were turned off (a hand
 edit, a fleet push), moves the epoch. So old cookies and unused codes never
 come back when the switch is turned on again, with one gap: a hand edit that

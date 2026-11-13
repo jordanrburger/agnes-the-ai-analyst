@@ -14529,18 +14529,6 @@ def update_server_config(
         #      ${SMTP_PASSWORD}` into `smtp_password: hunter2` in the overlay.
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
-        from src.artifacts.guests import record_switch_save as _record_artifact_guest_switches
-
-        try:
-            _record_artifact_guest_switches(before, prospective, actor_user_id=str(user.get("id") or "") or None)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "error": "artifact_guests_shutdown_failed",
-                    "message": "guest sessions could not be ended, so artifact guests were not turned off; try again",
-                },
-            ) from exc
         reset_cache()
         _validate_group_sources_section(scrubbed_sections)
         _write_overlay_sections(
@@ -14555,6 +14543,14 @@ def update_server_config(
         reset_cache()
         after = _load_current_instance_yaml()
         overlay_after = _read_overlay_leniently(config_path)
+        from src.artifacts.guests import record_switch_save as _record_artifact_guest_switches
+
+        try:
+            _record_artifact_guest_switches(before, after, actor_user_id=str(user.get("id") or "") or None)
+            artifact_guest_shutdown_failed = False
+        except Exception:
+            logger.exception("server-config: artifact guests were turned off but their sessions could not be ended")
+            artifact_guest_shutdown_failed = True
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
@@ -14615,6 +14611,15 @@ def update_server_config(
         for section, patch in request.sections.items()
     }
     restart_required = any(effect != "live" for effect in sections_effect.values())
+    if artifact_guest_shutdown_failed:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "artifact_guests_shutdown_failed",
+                "message": "artifact guests are turned off and the setting is saved, but existing guest sessions "
+                "could not be ended; run End all guest sessions (POST /api/admin/artifact-guests/end-sessions)",
+            },
+        )
 
     return {
         "status": "ok",

@@ -97,6 +97,9 @@ def admit() -> int | None:
         observe_off()
         return None
     epoch, _changed = _repo().observe(True)
+    if not guests_enabled():
+        observe_off()
+        return None
     return int(epoch)
 
 
@@ -123,7 +126,7 @@ def challenge_still_live(challenge_id: str) -> bool:
     if not guests_enabled():
         return False
     try:
-        return bool(_repo().challenge_live(challenge_id))
+        return bool(_repo().challenge_live(challenge_id, MAX_ATTEMPTS))
     except Exception:
         logger.exception("artifact guests: could not re-check a sign-in code before sending it")
         return False
@@ -392,7 +395,14 @@ def set_guest_level(guest_id: str, level: Any, *, actor_user_id: str) -> dict | 
 
 def extend_guest(guest_id: str, expires_at: Any, *, actor_user_id: str) -> dict | None:
     moment = _validated_expiry(expires_at)
-    row = _repo().extend(guest_id, moment)
+    from src.repositories.artifact_guests_pg import ArtifactRefusesGuests
+
+    if external_access_denied():
+        raise GuestError("guests_not_allowed", "this artifact cannot have guests")
+    try:
+        row = _repo().extend(guest_id, moment)
+    except ArtifactRefusesGuests:
+        raise GuestError("guests_not_allowed", "this artifact cannot have guests") from None
     if row is not None:
         _audit(
             "artifact.guest.update",
