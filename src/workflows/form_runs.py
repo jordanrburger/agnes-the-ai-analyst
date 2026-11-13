@@ -4,6 +4,7 @@ import logging
 from decimal import Decimal
 from typing import Any
 
+from src.job_priority import PERSON_STARTED
 from src.workflows import form as form_rules
 from src.workflows.engine.jobs import kick_run
 from src.workflows.engine.runs import RunRefused
@@ -120,7 +121,7 @@ def submit_form(
     run = workflow_runs_repo().get(run_id) or {}
     if run.get("state") == "queued":
         try:
-            kick_run(run_id)
+            kick_run(run_id, priority=PERSON_STARTED)
         except Exception:
             logger.warning("workflow form: could not start run %s; the sweep will pick it up", run_id, exc_info=True)
     return {"run_id": run_id, "created": created, **_receipt(run)}

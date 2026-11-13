@@ -263,7 +263,7 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
     from src.workflows.engine import jobs
 
     woken: list[str] = []
-    monkeypatch.setattr(jobs, "kick_run", lambda root: woken.append(root))
+    monkeypatch.setattr(jobs, "kick_run", lambda root, **_: woken.append(root))
     from src.workflows.errors import NotEligible
 
     payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}

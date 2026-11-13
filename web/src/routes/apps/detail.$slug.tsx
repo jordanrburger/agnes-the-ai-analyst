@@ -121,9 +121,9 @@ function DataAppDetailRoute() {
       notes={(app) =>
         app.trashed_at ? (
           <Note tone="warn" heading="This app is in trash">
-            Nobody can open or change it, and it is not running. Its code, files, secrets and the
-            data it collected are kept. Restore it to bring it back as it was, or delete it
-            permanently.
+            {app.kind === 'linked'
+              ? 'Nobody can open or change it here. Its listing and who it was shared with are kept. Restore it to bring it back as it was, or delete it permanently.'
+              : 'Nobody can open or change it, and it is not running. Its code, files, secrets and the data it collected are kept. Restore it to bring it back as it was, or delete it permanently.'}
           </Note>
         ) : app.state_detail ? (
           <Note tone="warn">{app.state_detail}</Note>
