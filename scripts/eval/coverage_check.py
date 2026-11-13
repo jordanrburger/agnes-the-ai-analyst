@@ -1159,6 +1159,17 @@ def _document_view(stored: StoredDocument, reader: Any, setup: ReplaySetup) -> t
     return text, truncated, nodes, edges, coverage.coverage_manifest(text, nodes, edges)
 
 
+def proportional_quota(total: int, pool: Mapping[str, int]) -> dict[str, int]:
+    size = sum(pool.values())
+    if not size:
+        return {kind: 0 for kind in pool}
+    exact = {kind: total * n / size for kind, n in pool.items()}
+    quota = {kind: int(share) for kind, share in exact.items()}
+    for kind in sorted(exact, key=lambda k: exact[k] - quota[k], reverse=True)[: total - sum(quota.values())]:
+        quota[kind] += 1
+    return quota
+
+
 def flags_draw(args: argparse.Namespace) -> int:
     import random
 
@@ -1173,10 +1184,12 @@ def flags_draw(args: argparse.Namespace) -> int:
         ]
     ledger = reader.ledger()
     excludes = reader.exclude_paths()
+    excluded_files = {f for f in args.exclude_files.split(",") if f}
     eligible = [
         d
         for d in documents
-        if ledger.get(str(d["file_id"]), {}).get("status", "done" if not ledger else "") == "done"
+        if str(d["file_id"]) not in excluded_files
+        and ledger.get(str(d["file_id"]), {}).get("status", "done" if not ledger else "") == "done"
         and not path_is_excluded(
             d.get("path"), excludes.get(ledger.get(str(d["file_id"]), {}).get("connection_id", ""), [])
         )
@@ -1203,6 +1216,8 @@ def flags_draw(args: argparse.Namespace) -> int:
             for flag in manifest["flags"]:
                 if flag["kind"] in pool:
                     pool[flag["kind"]].append(f"{stored.file_id}:{flag['start']}:{flag['end']}:{flag['kind']}")
+    if args.total:
+        quota = proportional_quota(args.total, {kind: len(found) for kind, found in pool.items()})
     chooser = random.Random(args.seed)
     drawn = []
     for kind, wanted in quota.items():
@@ -1217,6 +1232,8 @@ def flags_draw(args: argparse.Namespace) -> int:
                 "documents_used": documents_used,
                 "documents_skipped_truncated": skipped_truncated,
                 "pool": {kind: len(found) for kind, found in pool.items()},
+                "quota": quota,
+                "files_excluded": len(excluded_files),
                 "flags": drawn,
             },
             indent=2,
@@ -1412,6 +1429,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         sub.add_argument("--table-relationships", action="store_true")
         sub.add_argument("--ids", default="")
         sub.add_argument("--quota", default="")
+        sub.add_argument("--total", type=int, default=0)
+        sub.add_argument("--exclude-files", default="")
         sub.add_argument("--ontology", action="store_true")
         sub.add_argument("--facts", type=int, default=8)
         sub.add_argument("--unit-chars", type=int, default=500)
