@@ -393,6 +393,12 @@ def _safe_email_dir(email: str) -> str:
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
 
 
+def user_root_dir(user_email: str) -> Path:
+    from app.utils import get_data_dir
+
+    return get_data_dir().resolve() / "users" / _safe_email_dir(user_email)
+
+
 def user_uploads_dir(user_email: str) -> Path:
     """Where ``POST /api/chat/uploads`` writes for ``user_email``.
 

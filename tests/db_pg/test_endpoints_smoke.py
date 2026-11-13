@@ -773,6 +773,125 @@ class TestDirectorySyncSmoke:
         assert c.get("/api/admin/directory/sync", headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestAgentComputerSmoke:
+    def test_closed_while_switched_off_and_read_behind_the_switch(self, seeded_app_both, monkeypatch):
+        import uuid
+
+        from src.repositories import agents_repo
+
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        agents_repo().create(
+            id=str(uuid.uuid4()), owner_user_id="analyst1", name="Smoke Watch", slug="smoke-watch", status="ready"
+        )
+        base = "/api/v1/agents/smoke-watch/computer"
+        off = c.get(base, headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
+        read = c.get(base, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert read.status_code == 501
+            return
+        assert read.json() == {"computer": None, "source": "owner_default", "view_path": None}
+        assert c.get("/api/v1/agents/nope/computer", headers=h).status_code == 404
+        hibernate = c.post(f"{base}/hibernate", headers=h)
+        assert (hibernate.status_code, hibernate.json()["detail"]) == (404, "computer_not_found")
+
+
+class TestComputerLoginsSmoke:
+    def test_closed_while_switched_off_and_round_trips_behind_the_switches(self, seeded_app_both, monkeypatch):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        off = c.get("/api/v1/computers/x/logins", headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr(
+            "src.computers.config.switch_value",
+            lambda name: name in ("computers", "computer_browser", "computer_logins"),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert c.get("/api/v1/computers/x/logins", headers=h).status_code == 501
+            return
+        from cryptography.fernet import Fernet
+
+        from src.repositories import computers_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        row = computers_repo().create("analyst1", "smoke box", "vm", "agnes-computer/1", 2, 4096, 20, False)
+        base = f"/api/v1/computers/{row['id']}/logins"
+        assert c.get(base, headers=h).json() == []
+        added = c.post(base, json={"origin": "Example.com", "username": "me", "password": "s3cret-pass"}, headers=h)
+        assert added.status_code == 201
+        assert added.json()["origin"] == "https://example.com"
+        assert "s3cret-pass" not in added.text
+        listed = c.get(base, headers=h)
+        assert [r["username"] for r in listed.json()] == ["me"] and "s3cret-pass" not in listed.text
+        assert c.get(f"{base}/check", headers=h).json()["connected"] is False
+        assert c.post(f"{base}/fill", json={"site": "example.com"}, headers=h).status_code == 403
+        assert c.delete(f"{base}/{added.json()['id']}", headers=h).status_code == 204
+        assert c.delete(f"{base}/{added.json()['id']}", headers=h).status_code == 404
+
+
+class TestComputerTeachSmoke:
+    def test_closed_while_switched_off_and_records_behind_the_switches(self, seeded_app_both, monkeypatch):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        off = c.post("/api/v1/computers/x/teach/start", headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr(
+            "src.computers.config.switch_value",
+            lambda name: name in ("computers", "computer_browser", "computer_teach"),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert c.get("/api/v1/computers/x/teach", headers=h).status_code == 501
+            return
+        from cryptography.fernet import Fernet
+
+        from src.repositories import computers_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        row = computers_repo().create("analyst1", "teach box", "vm", "agnes-computer/1", 2, 4096, 20, False)
+        computers_repo().update(row["id"], status="running")
+        base = f"/api/v1/computers/{row['id']}"
+        refused = c.post(f"{base}/teach/start", headers=h)
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "screen_not_held")
+        assert c.post(f"{base}/take-control", headers=h).status_code == 200
+        started = c.post(f"{base}/teach/start", headers=h)
+        assert started.status_code == 201 and started.json()["status"] == "recording"
+        assert c.post(f"{base}/teach/start", headers=h).json()["detail"]["code"] == "recording_in_progress"
+        empty = c.post(f"{base}/teach/stop", json={"name": "empty-task"}, headers=h)
+        assert (empty.status_code, empty.json()["detail"]["code"]) == (409, "nothing_recorded")
+        assert c.post(f"{base}/hand-back", headers=h).status_code == 200
+        listed = c.get(f"{base}/teach", headers=h).json()
+        assert [(r["id"], r["status"], r["stop_reason"]) for r in listed] == [
+            (started.json()["id"], "stopped", "hand_back")
+        ]
+        assert c.get(f"{base}/teach/extension/poll", headers=h).status_code == 403
+
+
+class TestComputerScreensSmoke:
+    def test_closed_while_switched_off_and_the_store_lists_sites_only_behind_the_switch(
+        self, seeded_app_both, monkeypatch
+    ):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        off = c.get("/api/v1/computers/x/login-store", headers=h)
+        assert (off.status_code, off.json()["detail"]) == (404, "computers_disabled")
+        monkeypatch.setattr(
+            "src.computers.config.switch_value",
+            lambda name: name in ("computers", "computer_browser", "computer_screens"),
+        )
+        if seeded_app_both["backend"] == "duckdb":
+            assert c.get("/api/v1/computers/x/login-store", headers=h).status_code == 501
+            return
+        from cryptography.fernet import Fernet
+
+        from src.repositories import computers_repo
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        row = computers_repo().create("analyst1", "screens box", "vm", "agnes-computer/1", 2, 4096, 20, False)
+        base = f"/api/v1/computers/{row['id']}/login-store"
+        assert c.get(base, headers=h).json() == {"sites": [], "captured_at": None}
+        assert c.delete(base, headers=h).status_code == 204
+        assert c.get(f"{base}/extension/poll", headers=h).status_code == 403
+        assert c.post(f"{base}/capture", json={"sites": []}, headers=h).status_code == 403
+
+
 class TestPhonePinSmoke:
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)

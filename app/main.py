@@ -857,6 +857,7 @@ from app.api.admin_wallet_secrets import router as admin_wallet_secrets_router
 from app.api.admin_workflow_reply_mailbox import router as admin_workflow_reply_mailbox_router
 from app.api.agent_builder import router as agent_builder_router
 from app.api.agent_builder_page import router as agent_builder_page_router
+from app.api.agent_computer import router as agent_computer_router
 from app.api.agent_conversations import router as agent_conversations_router
 from app.api.agent_credentials import router as agent_credentials_router
 from app.api.agent_delegation import router as agent_delegation_router
@@ -946,6 +947,11 @@ from app.api.collaborative_sessions import router as collaborative_sessions_rout
 from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 from app.api.collections import router as collections_router
 from app.api.company_decisions import router as company_decisions_router
+from app.api.computer_logins import router as computer_logins_router
+from app.api.computer_screens import router as computer_screens_router
+from app.api.computer_teach import router as computer_teach_router
+from app.api.computers import router as computers_router
+from app.api.computers_view import router as computers_view_router
 from app.api.config_surface import router as config_surface_router
 from app.api.connectors import router as connectors_router
 from app.api.content_system_examples import router as content_system_examples_router
@@ -2893,11 +2899,15 @@ async def lifespan(app):
                         egress_proxy_url=app.state.chat_config.docker_egress_proxy_url,
                         max_total_sandboxes=app.state.chat_config.docker_max_total_sandboxes,
                     )
+                    from app.chat.computer_provider import ComputerSandboxProvider
+
+                    computer_provider = ComputerSandboxProvider(data_dir=_chat_data_dir)
                     # (The "which knob is wrong" mismatch warnings are
                     # emitted by _chat_docker_egress_proxy_ok, one gate up:
                     # they are needed MOST on the path where that gate
                     # refuses, which never reaches this branch.)
                 else:  # kai-agent — the allowlist above guarantees membership
+                    computer_provider = None
                     from app.chat.kai_engine_provider import KaiEngineProvider
 
                     # Sessions run on the embedded kai-agent turn engine: the
@@ -2932,6 +2942,7 @@ async def lifespan(app):
                     workdir_mgr=workdir_mgr,
                     repo=app.state.chat_repo,
                     config=app.state.chat_config,
+                    computer_provider=computer_provider,
                 )
                 mgr.start_idle_reaper()
                 app.state.chat_manager = mgr
@@ -4398,6 +4409,12 @@ def create_app() -> FastAPI:
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
     app.include_router(notifications_inbox_router)
+    app.include_router(computers_router)
+    app.include_router(computer_logins_router)
+    app.include_router(computer_teach_router)
+    app.include_router(computer_screens_router)
+    app.include_router(agent_computer_router)
+    app.include_router(computers_view_router)
     app.include_router(home_pins_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)

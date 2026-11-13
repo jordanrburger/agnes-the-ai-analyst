@@ -2574,6 +2574,12 @@ def _run_capability_evidence(payload: dict) -> dict:
     return run_capability_evidence(payload)
 
 
+def _run_computers_idle_sweep(payload: dict) -> dict:
+    from app.worker.kinds_computers_sweep import run_computers_idle_sweep
+
+    return run_computers_idle_sweep(payload)
+
+
 def _run_sharepoint_origin_classify(payload: dict):
     from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
 
@@ -3334,6 +3340,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="capability-evidence",
             handler=_run_capability_evidence,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="computers-idle-sweep",
+            handler=_run_computers_idle_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

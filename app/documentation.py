@@ -119,6 +119,12 @@ def _gate_agent_profiles() -> bool:
     return bool(get_agent_profiles_enabled())
 
 
+def _gate_computers() -> bool:
+    from src.computers.config import enabled
+
+    return enabled()
+
+
 def _gate_mcp_connector_ui() -> bool:
     from app.instance_config import get_mcp_connector_ui_enabled
 
@@ -522,6 +528,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
+    "computers": _gate_computers,
     "chief_of_staff": _gate_chief_of_staff,
     "standing_instructions": _gate_standing_instructions,
     "agent_instruction_history": _gate_agent_instruction_history,

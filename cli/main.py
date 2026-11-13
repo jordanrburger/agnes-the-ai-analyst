@@ -118,6 +118,7 @@ from cli.commands.chief_of_staff import cos_app
 from cli.commands.channel import channel_app
 from cli.commands.collab import collab_app
 from cli.commands.collections import collections_app
+from cli.commands.computer import computer_app
 from cli.commands.config import config_app
 from cli.commands.connectors import connectors_app
 from cli.commands.data_apps import data_apps_app
@@ -651,6 +652,7 @@ app.add_typer(channel_app, name="channel", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(collab_app, name="collab", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(agent_app, name="agent", rich_help_panel=_PANEL_AGENTS_TOOLS)
 app.add_typer(wallet_app, name="wallet", rich_help_panel=_PANEL_AGENTS_TOOLS)
+app.add_typer(computer_app, name="computer", rich_help_panel=_PANEL_AGENTS_TOOLS)
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
 # (docs/api-reference.md), and the server itself prints `agnes mcp my-secret
 # set <source-id>` as the remedy for a missing credential — hiding the group

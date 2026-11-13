@@ -1184,6 +1184,8 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
         typer.echo(
             f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<36} {v.get('note') or ''}"
         )
+    if body.get("reader_version") is not None:
+        typer.echo(f"Readers see version {body['reader_version']} until the current version passes its security check.")
 
 
 @artifact_app.command("diff", rich_help_panel=_SECTION_VERSIONS)
@@ -2985,6 +2987,8 @@ def _print_code_review(row: dict) -> None:
     )
     if not row.get("automatic"):
         typer.echo("  no automatic check on this instance: an Admin approves each version")
+    if row.get("readers_message"):
+        typer.echo(f"  {row['readers_message']}")
     if row.get("note"):
         typer.echo(f"  note: {row['note']}")
     for finding in row.get("findings") or []:

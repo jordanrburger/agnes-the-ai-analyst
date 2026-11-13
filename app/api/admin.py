@@ -4848,6 +4848,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "service_accounts",
     "capabilities",
     "people",
+    "computers",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -5175,6 +5176,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "chat_channels": "live",
     "agent_exchanges": "live",
     "agent_handoffs": "live",
+    "computers": "live",
     "standing_instructions": "live",
     "search": "live",
     "service_accounts": "live",
@@ -6796,6 +6798,73 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Groups, by name or id, whose members the People section leaves out: they are not listed, not "
                 "counted in the units and not found by anyone else; their own card tells them. Read on every call."
             ),
+        },
+    },
+    "computers": {
+        "backend": {
+            "kind": "select",
+            "options": ["incus"],
+            "default": "incus",
+            "hint": "Machine backend. Incus is the only one. Read on every call.",
+        },
+        "kind": {
+            "kind": "select",
+            "options": ["auto", "vm", "container"],
+            "default": "auto",
+            "hint": (
+                "Kind of a new computer: vm (a virtual machine), container (a system container) or auto "
+                "(a virtual machine where the host has KVM, else a container). Read on every call."
+            ),
+        },
+        "image": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Image alias new computers launch from. Blank: agnes-computer/<app version>, or the newest alias "
+                "of the same release on the host. Read on every call."
+            ),
+        },
+        "cpus": {"kind": "int", "default": 2, "hint": "CPUs per computer. Read on every call."},
+        "memory_mb": {"kind": "int", "default": 4096, "hint": "Memory per computer, in MiB. Read on every call."},
+        "disk_gb": {"kind": "int", "default": 20, "hint": "Disk per computer, in GiB. Read on every call."},
+        "max_running": {
+            "kind": "int",
+            "default": 5,
+            "hint": "Computers running at once on the instance; a start beyond it is refused. Read on every call.",
+        },
+        "max_per_owner": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "Computers one person may have, their agents' computers included; an agent whose owner is at the "
+                "limit works on the owner's My computer. Read on every call."
+            ),
+        },
+        "pool_min_free_gb": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Free space, in GiB, the host's storage pool keeps; below it no new agent computer is created and "
+                "the agent works on its owner's My computer. Read on every call."
+            ),
+        },
+        "idle_stop_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Minutes without activity before a running computer goes to sleep. Read on every call.",
+        },
+        "terminate_idle_days": {
+            "kind": "int",
+            "default": 0,
+            "hint": (
+                "Days asleep before a computer's machine is deleted (its home folder is kept); 0 never deletes. "
+                "Read on every call."
+            ),
+        },
+        "runner_url": {
+            "kind": "string",
+            "default": "http://computers-runner:8791",
+            "hint": "Address of the computers runner sidecar. Read on every call.",
         },
     },
     "agent_handoffs": {

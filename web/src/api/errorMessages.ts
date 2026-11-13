@@ -41,6 +41,42 @@ export function filesUnavailableMessage(reason: unknown): string {
 }
 
 const MESSAGES: Record<string, Message> = {
+  computers_disabled: 'Computers are not turned on for this instance. Ask an admin to enable them.',
+  computers_runner_unavailable:
+    'The host that runs computers is not reachable right now. Try again in a moment.',
+  computer_not_ready: 'The computer is still starting. Try again in a moment.',
+  computer_capacity:
+    'The host has no room to run another computer: every slot is in use. Hibernate a computer you do not need, or try again later.',
+  computer_limit_per_owner: 'You already have as many computers as allowed. Remove one first.',
+  not_a_directory: 'That is not a folder on this computer. Pick a folder from the list.',
+  computers_runner_error:
+    'The host that runs computers refused that. Try again, and ask an admin if it keeps failing.',
+  computer_not_found: 'This computer no longer exists. Pick another one from the list.',
+  computer_kind_unavailable:
+    'This instance cannot run that kind of computer. Pick another kind or leave it on automatic.',
+  computer_busy:
+    'An agent is working on this computer. Wait for its turn to finish, or stop it in the conversation, then try again.',
+  restore_incomplete:
+    'The restore did not finish and the computer is asleep. Restore the snapshot again before using it.',
+  snapshot_not_found: 'That snapshot no longer exists. Reload the list and pick another.',
+  computer_no_room:
+    'The host has no room for another computer. Remove one you do not use, or ask an admin to make room.',
+  nothing_recorded: 'Nothing was recorded. Do the task on the screen, then stop and save again.',
+  screen_not_held: 'Take control of the screen first, then try again.',
+  recording_in_progress: 'This computer is already recording. Stop and save it first.',
+  recording_not_found: 'That recording no longer exists on this computer.',
+  already_saved: 'That recording is already saved as a draft skill in your Library.',
+  test_in_progress: 'A test run is already going on this computer. Wait for it to finish.',
+  computer_browser_disabled: 'Computer browsers are not turned on for this instance.',
+  computer_teach_disabled: 'Teaching a task is not turned on for this instance.',
+  computer_logins_disabled: 'Saved logins are not turned on for this instance.',
+  login_exists: 'That username is already saved for that site.',
+  login_not_found: 'That saved login no longer exists.',
+  too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
+  invalid_site: 'Enter a site such as example.com or https://app.example.com.',
+  computer_not_running: 'The computer is asleep. Start it first.',
+  agent_not_owned: 'You can only give a computer to agents you own.',
+  bad_container_name: 'That service name is not valid.',
   slug_exists: 'An app with this slug already exists. Pick another slug.',
   invalid_slug:
     'Use 2 to 40 lowercase letters, digits and hyphens for the slug, not starting or ending with a hyphen.',
@@ -284,8 +320,9 @@ export function humanError(error: unknown): string {
     return CODE_SHAPE.test(error.message) ? `Something went wrong. ${RELOAD}` : error.message
   }
   const { code, info, text } = inspect(error)
-  if (code) {
-    const known = MESSAGES[code]
+  const named = code ?? (typeof info.code === 'string' ? info.code : undefined)
+  if (named) {
+    const known = MESSAGES[named]
     if (known) return typeof known === 'function' ? known(info) : known
   }
   if (text.startsWith('idle_timeout_s must be between'))

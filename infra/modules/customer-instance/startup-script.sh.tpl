@@ -1264,24 +1264,28 @@ fi
 # Only when a base is configured: `*.` with an empty value is a site address
 # Caddy refuses to parse, taking the PRIMARY site down with it — the same way
 # an empty DOMAIN_ALIAS once did.
-#
-# The global options block must be FIRST in a Caddyfile, so it is prepended,
-# not appended. Guarded on its own marker because this script runs on EVERY
-# boot and a second copy is a file Caddy cannot parse. (The boot-time image
-# extract normally restores a pristine Caddyfile first; the guard covers the
-# paths that do not.)
-if [ -n "$APPS_SUBDOMAIN_BASE" ] && [ -f "$APP_DIR/Caddyfile" ]; then
-    if [ ! -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
-        echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
-    elif grep -q on_demand_tls "$APP_DIR/Caddyfile"; then
-        :  # already wired this boot — idempotent
-    else
-        {
-            printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n'
-            cat "$APP_DIR/Caddyfile"
+if [ -f "$APP_DIR/Caddyfile" ] && [ "$(head -n 1 "$APP_DIR/Caddyfile")" != "{" ]; then
+    APPS_WIRED=""
+    if [ -n "$APPS_SUBDOMAIN_BASE" ]; then
+        if [ -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
+            APPS_WIRED=1
+        else
+            echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
+        fi
+    fi
+    {
+        printf '{\n\tlog default {\n\t\toutput stderr\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>headers>Cf-Access-Jwt-Assertion replace REDACTED\n\t\t}\n\t}\n'
+        if [ -n "$APPS_WIRED" ]; then
+            printf '\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n'
+        fi
+        printf '}\n\n'
+        cat "$APP_DIR/Caddyfile"
+        if [ -n "$APPS_WIRED" ]; then
             printf '\n'
             cat "$APP_DIR/Caddyfile.apps-subdomain"
-        } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+        fi
+    } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+    if [ -n "$APPS_WIRED" ]; then
         echo "INFO: data-app subdomains wired for *.$APPS_SUBDOMAIN_BASE (per-app certs via on-demand TLS)"
     fi
 fi

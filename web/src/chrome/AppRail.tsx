@@ -345,6 +345,16 @@ export function AppRail({ nav }: { nav: Nav }) {
       extra={tucked ? { role: 'menuitem' } : undefined}
     />
   ) : null
+  const computersRow = can.can_computers ? (
+    <Row
+      id="nav-computers"
+      href="/computers"
+      on={is('computers')}
+      icon={<Glyphs.computers />}
+      label="Computers"
+      extra={tucked ? { role: 'menuitem' } : undefined}
+    />
+  ) : null
   const agentsRow = (
     <Row
       id="nav-agents"
@@ -597,6 +607,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
               {!tucked && named && !sectioned ? peopleRow : null}
+              {!tucked && named && !sectioned ? computersRow : null}
             </div>
             <div
               className={
@@ -609,6 +620,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 ? agentsRow
                 : null}
               {!tucked && (sectioned || (lookNext && !named)) ? peopleRow : null}
+              {!tucked && (sectioned || (lookNext && !named)) ? computersRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -659,6 +671,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 ? agentsRow
                 : null}
               {!tucked && !lookNext && !named && !sectioned ? peopleRow : null}
+              {!tucked && !lookNext && !named && !sectioned ? computersRow : null}
               {named ? (
                 <>
                   <Row
@@ -848,6 +861,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 {chatsRow}
                 {can.can_agent_profiles ? agentsRow : null}
                 {peopleRow}
+                {computersRow}
               </>
             ) : null}
           </div>

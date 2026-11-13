@@ -44,6 +44,7 @@ NOT_ON_MCP = {
         field: "an agent's place is set from chat with agent_settings_update, a Settings Change with Undo"
         for field in PLACE_FIELDS
     },
+    "computer": "from chat the computer is chosen with agent_settings_update, a Settings Change with Undo",
 }
 
 NOT_ON_CLI = {
@@ -54,6 +55,7 @@ NOT_ON_CLI = {
         field: "set from the agent page or from chat as a Settings Change; agnes directory reads where an agent sits"
         for field in PLACE_FIELDS
     },
+    "computer": "agnes agent computer assign",
 }
 
 NOT_SETTABLE = {"update": {"slug"}, "create": set()}

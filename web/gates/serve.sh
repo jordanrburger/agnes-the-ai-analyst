@@ -350,6 +350,7 @@ features:
   people: true
   capabilities: true
   directory_sync: true
+  computers_enabled: true
 wallet:
   enabled: true
 corporate_memory_v2:

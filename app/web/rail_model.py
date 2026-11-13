@@ -35,6 +35,7 @@ CAPABILITIES: tuple[str, ...] = (
     "can_notifications",
     "can_agent_profiles",
     "can_people",
+    "can_computers",
     "can_artifacts",
     "can_company_decisions",
     "can_wallet",
