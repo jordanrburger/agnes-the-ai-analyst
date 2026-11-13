@@ -10,6 +10,13 @@ import { flattenUnits, isAgentLed, type UnitNode } from '../people/model'
 
 const PRIVACY_HREF = '/admin/server-config/privacy'
 
+export function settingHref(key: string): string {
+  return `${PRIVACY_HREF}#setting-${key.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+}
+
+export const SETTINGS_PATH =
+  'Admin → Instance settings → Privacy & data kept → Advanced → Optional pages'
+
 export const DIRECTORY_SETTINGS_KEY = ['admin-directory', 'settings'] as const
 
 interface SettingRow {
@@ -84,11 +91,30 @@ const SWITCHES: readonly { key: string; title: string; about: string }[] = [
   },
 ]
 
+export function missingPrerequisite(
+  key: string,
+  values: ReadonlyMap<string, unknown>,
+): string | null {
+  const directory = values.get('features.directory') === true
+  const people = values.get('features.people') === true
+  if (key === 'features.people' || key === 'features.directory_sync')
+    return directory ? null : 'Directory'
+  if (key === 'features.capabilities') {
+    if (!people) return 'People'
+    return directory ? null : 'Directory'
+  }
+  return null
+}
+
 function switchRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
-  return SWITCHES.filter((item) => values.has(item.key)).map((item) => ({
-    ...item,
-    value: onOff(values.get(item.key), false),
-  }))
+  return SWITCHES.filter((item) => values.has(item.key)).map((item) => {
+    const missing = missingPrerequisite(item.key, values)
+    const state = onOff(values.get(item.key), false)
+    return {
+      ...item,
+      value: missing ? `${state} · needs ${missing}, which is off` : state,
+    }
+  })
 }
 
 function agentRows(units: readonly UnitNode[]): SettingRow[] {
@@ -137,7 +163,7 @@ function SettingsSection({
 }: {
   id: string
   title: string
-  meta: string
+  meta: ReactNode
   query: QueryLike<SettingRow[]>
   change: boolean
 }) {
@@ -160,9 +186,9 @@ function SettingsSection({
         ...(change
           ? {
               rowActions: {
-                quick: () => (
+                quick: (row: SettingRow) => (
                   <Button asChild variant="secondary" size="small">
-                    <AppLink href={PRIVACY_HREF}>Change</AppLink>
+                    <AppLink href={settingHref(row.key)}>Change</AppLink>
                   </Button>
                 ),
                 label: (row: SettingRow) => `Change ${row.title}`,
@@ -199,7 +225,11 @@ export function DirectorySettings({ api }: { api: ApiClient }) {
         <SettingsSection
           id="directory-settings"
           title="Settings"
-          meta="Changed in Admin → Settings → Privacy."
+          meta={
+            <>
+              Changed in <AppLink href={PRIVACY_HREF}>{SETTINGS_PATH}</AppLink>.
+            </>
+          }
           query={derived(settingRows)}
           change
         />

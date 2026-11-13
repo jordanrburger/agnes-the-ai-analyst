@@ -123,8 +123,17 @@ what the sources list later shows as the export's date. A `.csv` file works
 the same way.
 
 Without the CLI, **Import a file** on [Admin → Directory](/admin/directory)
-takes the same CSV or JSON file and a source name, and replaces that source the
-same way.
+takes the same CSV or JSON file and a source name. It first asks the server what
+the file would change and shows how many people would be added, removed and
+kept, with the emails of the added and removed ones ("and N more" past 200).
+Nothing is written until you confirm **Replace**; **Cancel** writes nothing.
+After the import the notice says how many were added, removed (with the first
+emails) and kept. A file that names nobody is refused with the server's own
+message, the same as the CLI. A row of an imported source has **Remove source**
+in its menu: it says how many people leave, and afterwards names who left. The
+Admin edits and directory sync rows cannot be removed. A source the update
+renamed because its name became reserved (`import-admin`, `import-sync:okta`)
+says which name it had before.
 
 The Sources table lists every source in its precedence even before the first
 import: Admin edits, then the HR export ("Not imported yet" until the first
@@ -132,8 +141,12 @@ file), then the directory sync of each identity provider. Under it,
 **Settings** (who is left out of People, help counts), **Agents in the
 directory** (how many agents sit in units, the agent-led units, what happens
 to the agents of a person who leaves) and **Switches** (Directory, People,
-Directory sync, Capabilities) show what is on, with **Change** to Admin →
-Settings → Privacy.
+Directory sync, Capabilities) show what is on, with **Change** to the setting
+under Admin → Instance settings → Privacy & data kept → Advanced → Optional
+pages. A switch whose prerequisite is off says so beside its state ("On · needs
+People, which is off"), and the server's refusals name the missing switch.
+While **Directory** is off, opening Admin → Directory shows that it is not
+turned on here and links to the switch.
 
 The command reports what it stored:
 

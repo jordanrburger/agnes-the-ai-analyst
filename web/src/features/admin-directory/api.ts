@@ -8,6 +8,8 @@ import type { CorrectionList, CorrectionOut, OrphanList } from '../people/model'
 
 export type DirectorySource = components['schemas']['DirectorySource']
 export type DirectoryImportResult = components['schemas']['DirectoryImportResult']
+export type DirectoryImportDryRun = components['schemas']['DirectoryImportDryRun']
+export type DirectorySourceRemoved = components['schemas']['DirectorySourceRemoved']
 export type AgentTransferred = components['schemas']['AdminAgentTransferred']
 
 export const ADMIN_DIRECTORY_KEY = ['admin-directory'] as const
@@ -20,7 +22,11 @@ export function nextCorrectionsCursor(page: CorrectionList): string | undefined 
   return page.has_more ? (page.next_cursor ?? undefined) : undefined
 }
 
-async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await sessionFetch(path, {
     method,
     credentials: 'include',
@@ -45,8 +51,18 @@ async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unkn
   return (await res.json()) as T
 }
 
+const sourcePath = (source: string) => `/api/admin/directory/sources/${encodeURIComponent(source)}`
+
+export function previewImport(source: string, body: ImportBody): Promise<DirectoryImportDryRun> {
+  return call('PUT', sourcePath(source), { ...body, dry_run: true })
+}
+
 export function importSource(source: string, body: ImportBody): Promise<DirectoryImportResult> {
-  return call('PUT', `/api/admin/directory/sources/${encodeURIComponent(source)}`, body)
+  return call('PUT', sourcePath(source), { ...body, dry_run: false })
+}
+
+export function removeSource(source: string): Promise<DirectorySourceRemoved> {
+  return call('DELETE', sourcePath(source))
 }
 
 export function adminDirectoryApi(api: ApiClient) {
@@ -89,12 +105,24 @@ function failureCode(error: unknown): string | undefined {
   return error.code
 }
 
+export function serverMessage(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined
+  const detail = error.detail
+  if (!detail || typeof detail !== 'object') return undefined
+  const { message } = detail as { message?: unknown }
+  return typeof message === 'string' && message.trim() !== '' ? message.trim() : undefined
+}
+
+export function directoryFailure(error: unknown): string {
+  const message = serverMessage(error)
+  if (!message) return humanError(error)
+  const sentence = message.charAt(0).toUpperCase() + message.slice(1)
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`
+}
+
 const DECIDE_FAILURES: Record<string, string> = {
   directory_correction_decided: 'Another admin already decided this report. It leaves the list.',
   directory_correction_not_found: 'This report no longer exists. It leaves the list.',
-  correction_not_applicable:
-    'This report cannot be applied here: change the value in its source, then decline the report.',
-  people_disabled: 'The People section was switched off on this instance.',
 }
 
 const TRANSFER_FAILURES: Record<string, string> = {
@@ -111,7 +139,7 @@ const TRANSFER_FAILURES: Record<string, string> = {
 
 export function decideFailure(error: unknown): string {
   const code = failureCode(error)
-  return (code && DECIDE_FAILURES[code]) || humanError(error)
+  return (code && DECIDE_FAILURES[code]) || directoryFailure(error)
 }
 
 export function decideSettled(error: unknown): boolean {

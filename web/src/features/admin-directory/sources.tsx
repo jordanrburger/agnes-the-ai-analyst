@@ -14,6 +14,9 @@ export interface SourceRow {
   problem?: { tone: 'needs-you' | 'failed'; reason: string; href: string; cta: string }
   connect?: string
   unmatched?: number
+  removable?: boolean
+  people?: number
+  renamedFrom?: string
 }
 
 function adminRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
@@ -34,6 +37,9 @@ function importRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
     knows: pluralize(source.row_count, 'person', 'people'),
     updated: source.imported_at,
     unmatched: source.unmatched_count,
+    removable: true,
+    people: source.row_count,
+    renamedFrom: source.renamed_from ?? undefined,
   }
 }
 
@@ -161,7 +167,21 @@ export function sourceColumns(unmatchedHref?: string): Column<SourceRow>[] {
     {
       id: 'source',
       header: 'Source',
-      cell: (row) => <ResourceName title={row.name} meta={row.what} />,
+      cell: (row) => (
+        <ResourceName
+          title={row.name}
+          meta={
+            row.renamedFrom ? (
+              <>
+                {row.what}. Renamed from <code>{row.renamedFrom}</code> when{' '}
+                <code>{row.renamedFrom}</code> became reserved.
+              </>
+            ) : (
+              row.what
+            )
+          }
+        />
+      ),
     },
     {
       id: 'knows',

@@ -28,17 +28,24 @@ import {
   useSettingValues,
 } from '../../features/admin-directory/DirectorySettings'
 import { ImportDialog } from '../../features/admin-directory/ImportDialog'
-import { directorySourceRows, sourceColumns } from '../../features/admin-directory/sources'
+import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceDialog'
+import {
+  directorySourceRows,
+  sourceColumns,
+  type SourceRow,
+} from '../../features/admin-directory/sources'
 import { directorySyncNoticeItems, useSyncNow } from '../../features/admin-directory/SyncStatus'
 import { useDirectorySync } from '../../features/admin-directory/syncApi'
 import { TransferDialog } from '../../features/admin-directory/TransferDialog'
 import { personName, type CorrectionOut, type OrphanAgent } from '../../features/people/model'
 
 const SUBTITLE =
-  'Where Agnes learns who sits where: the identity provider first, an HR export for the rest, admin edits for the exceptions. Nothing here grants access.'
+  'Where Agnes learns who sits where. Admin edits always win, an import supplies a person, and directory sync fills only what imports and admin edits leave empty. Nothing here grants access.'
 
-const SOURCES_META =
-  'A higher source wins where both know a field; a Job Description is always the person’s own.'
+const SOURCES_META = 'A higher source wins where both know a field'
+
+const sourcesMeta = (peopleOn: boolean) =>
+  peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`
 
 const DOCS_HREF = '/documentation/admin-directory'
 
@@ -84,6 +91,7 @@ function AdminDirectoryRoute() {
   const [reviewing, setReviewing] = useState(false)
   const [transferring, setTransferring] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [removing, setRemoving] = useState<SourceRow | null>(null)
 
   const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const peopleOn = bootstrap.flags?.guards.people === true
@@ -185,7 +193,7 @@ function AdminDirectoryRoute() {
           <IndexSection
             anchorId="sources"
             title="Sources"
-            meta={SOURCES_META}
+            meta={sourcesMeta(peopleOn)}
             query={sourceRows}
             toolbarLabel="Search sources"
             search={{
@@ -214,6 +222,19 @@ function AdminDirectoryRoute() {
             body={{
               columns: sourceColumns(),
               rowKey: (row) => row.key,
+              rowActions: {
+                label: (row: SourceRow) => `Actions for ${row.name}`,
+                menu: (row: SourceRow) =>
+                  row.removable
+                    ? [
+                        {
+                          label: 'Remove source',
+                          danger: true,
+                          onSelect: () => setRemoving(row),
+                        },
+                      ]
+                    : [],
+              },
               messages: {
                 loading: 'Loading sources…',
                 empty: '',
@@ -226,6 +247,13 @@ function AdminDirectoryRoute() {
       }
     >
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
+      {removing && (
+        <RemoveSourceDialog
+          source={removing.key}
+          people={removing.people ?? 0}
+          onClose={() => setRemoving(null)}
+        />
+      )}
       {transferring && (
         <TransferDialog
           client={client}

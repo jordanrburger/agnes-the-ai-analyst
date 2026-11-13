@@ -83,7 +83,7 @@ function row(raw: Record<string, unknown>): ImportRow | null {
 
 function fromCsv(text: string): ImportRow[] {
   const [head, ...body] = csvRecords(text)
-  if (!head) throw new ImportFileError('The file is empty.')
+  if (!head) return []
   const names = head.map((cell) =>
     cell
       .replace(/^\uFEFF/, '')
@@ -140,6 +140,5 @@ export function importBody(name: string, text: string, now: Date): ImportBody {
   const { rows, generatedAt } = json
     ? fromJson(text)
     : { rows: fromCsv(text), generatedAt: undefined }
-  if (rows.length === 0) throw new ImportFileError('The file names nobody with an email.')
   return { generated_at: generatedAt ?? now.toISOString(), rows }
 }
