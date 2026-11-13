@@ -4562,7 +4562,7 @@ identity and the sign-in; reading as a guest, guest comments and the
 invitation dialog follow behind the same switch.
 
 **Identity.** One `artifact_guests` row per canonical email per artifact
-(migration `0549_artifact_guests`): display name, role (`read` or
+(migration `0551_artifact_guests`): display name, role (`read` or
 `contribute`), end date, removal time, inviter and a `generation`. A guest is
 never a `users` row and never reaches `ArtifactsService._user_id()` or
 `human_actor()`: code holds a typed `GuestPrincipal`
@@ -4610,8 +4610,8 @@ end date on a live invitation keeps sessions; an end date can change only
 while the artifact still accepts guests, under the same per-artifact lock as
 an invitation. Turning either guest switch off
 in `/admin/server-config` writes the setting first and then moves the instance
-epoch (`artifact_guest_epoch`, migrations `0549_artifact_guests` and
-`0550_artifact_guest_observed`) in the same save; if the epoch cannot
+epoch (`artifact_guest_epoch`, migrations `0551_artifact_guests` and
+`0552_artifact_guest_observed`) in the same save; if the epoch cannot
 move, the setting stays off and the save answers `503
 artifact_guests_shutdown_failed`, asking the admin to end all guest sessions.
 Every guest admission (a guest page, a sign-in, a session check) records that
