@@ -10,7 +10,7 @@ interface PageLoader {
   load: (api: ApiClient) => Promise<Record<string, unknown>>
 }
 
-const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor'])
+const ARTIFACT_GUARDS = new Set(['artifacts', 'artifact_web_editor', 'artifact_sheets'])
 const CHAT_SESSION = /^[A-Za-z0-9_-]{1,128}$/
 
 async function data<T>(answer: Promise<{ data?: T; response: Response }>): Promise<T | undefined> {

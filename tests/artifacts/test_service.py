@@ -3623,3 +3623,171 @@ def test_a_page_over_the_html_limit_is_refused_by_preview_and_by_publish(make_sv
             title=None,
             design_system_ref=None,
         )
+
+
+_WORKBOOK = b"PK\x03\x04 not a real workbook, the engine is not involved here"
+_SHEET_HTML = "<!DOCTYPE html><html><head><title>Budget</title></head><body><table><tr><td>Revenue 42</td></tr></table></body></html>"
+
+
+def _sheet_content(workbook: bytes = _WORKBOOK, html: str = _SHEET_HTML) -> dict:
+    return {"sheet": {"workbook": workbook, "html": html}}
+
+
+def _create_sheet(svc, **over):
+    return _create(svc, title="Budget", content=_sheet_content(), content_kind="sheet", **over)
+
+
+def test_a_sheet_is_created_with_its_workbook_next_to_its_page(svc, store):
+    from src.artifacts.agent_access import agent_text
+
+    before = svc.repo.usage()["instance"]["bytes"]
+    calls: list[int] = []
+    pub = _create_sheet(svc, in_version_txn=lambda conn, artifact_id, number: calls.append(number))
+    assert pub["content_kind"] == "sheet" and calls == [1]
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["source_type"] == "sheet" and version["source_key"] is None
+    assert version["workbook_key"] == f"artifacts/{pub['id']}/v1/workbook.xlsx"
+    assert version["workbook_bytes"] == len(_WORKBOOK)
+    assert store.objects[version["workbook_key"]] == _WORKBOOK
+    assert store.objects[version["html_key"]] == _SHEET_HTML.encode()
+    assert svc.read_workbook(pub["id"]) == _WORKBOOK
+    assert svc.latest_live_version_number(pub["id"]) == 1
+    assert svc.repo.usage()["instance"]["bytes"] - before == len(_SHEET_HTML.encode()) + len(_WORKBOOK)
+    assert "Revenue 42" in agent_text(svc, pub["id"], 1)[0]
+    with pytest.raises(ArtifactError) as exc:
+        svc.read_source(pub["id"], 1)
+    assert (exc.value.code, exc.value.status) == ("no_source", 404)
+    document = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.read_workbook(document["id"])
+    assert exc.value.code == "no_workbook"
+
+
+def test_no_writer_can_change_the_kind_of_an_artifact(svc, store, monkeypatch):
+    from src.artifacts.builder import BuiltDocument
+    from src.artifacts.pages import ArtifactPagesService
+
+    sheet = _create_sheet(svc)
+    document = _create(svc)
+    keys = set(store.objects)
+    for target, content in ((sheet, {"html": "<p>b</p>"}), (sheet, {"markdown": "# b"}), (document, _sheet_content())):
+        with pytest.raises(ArtifactError) as exc:
+            _submit(svc, target, content=content)
+        assert (exc.value.code, exc.value.status) == ("kind_mismatch", 409)
+        assert svc.repo.get_version(target["id"], 2) is None
+    built = (BuiltDocument(html="<p>x</p>", title="x", source_type="markdown"), b"# x", "source.md")
+    with pytest.raises(ArtifactError) as exc:
+        svc._write_version(
+            artifact_id=sheet["id"],
+            actor=U1,
+            built=built,
+            note=None,
+            base_version=0,
+            design_system_ref=None,
+            state="live",
+            page_id="ap_" + "0" * 32,
+            create_page=True,
+        )
+    assert exc.value.code == "kind_mismatch"
+    sheet_built = (BuiltDocument(html=_SHEET_HTML, title="x", source_type="sheet", workbook=_WORKBOOK), None, None)
+    with pytest.raises(ArtifactError) as exc:
+        svc._write_version(
+            artifact_id=document["id"],
+            actor=U1,
+            built=sheet_built,
+            note=None,
+            base_version=None,
+            design_system_ref=None,
+            state="live",
+            import_ctx=object(),
+            imported=object(),
+        )
+    assert exc.value.code == "kind_mismatch"
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
+    with pytest.raises(ArtifactError) as exc:
+        ArtifactPagesService(svc, repo=SimpleNamespace()).create(
+            actor=U1, artifact_id=sheet["id"], title="Child", markdown="# Child"
+        )
+    assert exc.value.code == "kind_mismatch"
+    count = len(svc.repo.list_all())
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, content=_sheet_content())
+    assert exc.value.code == "kind_mismatch"
+    assert len(svc.repo.list_all()) == count
+    with pytest.raises(ArtifactError) as exc:
+        svc.export_archive(sheet["id"], client_key="k", base_url="https://x", agnes_version="0", readable=None)
+    assert (exc.value.code, exc.value.status) == ("unsupported_kind", 409)
+    assert set(store.objects) == keys
+
+
+def test_a_sheet_versions_workbook_is_queued_on_version_delete_and_on_purge_and_kept_by_reconcile(
+    svc, store, monkeypatch
+):
+    from src.artifacts.gc import reconcile
+    from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+    pub = _create_sheet(svc)
+    second = _submit(svc, pub, content=_sheet_content(b"PK second workbook"))
+    first_key = svc.repo.get_version(pub["id"], 1)["workbook_key"]
+    second_key = second["workbook_key"]
+    assert svc.read_workbook(pub["id"]) == b"PK second workbook"
+    assert svc.read_workbook(pub["id"], 1) == _WORKBOOK
+    assert {first_key, second_key} <= svc.repo.all_referenced_keys()
+
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
+    orphan = f"artifacts/{pub['id']}/v99/workbook.xlsx"
+    store.objects[orphan] = b"orphan"
+    out = reconcile(
+        repo=svc.repo, store=store, grace_seconds=900, design_systems_repo=DesignSystemsPgRepository(svc.repo.engine)
+    )
+    assert first_key in store.objects and second_key in store.objects and orphan not in store.objects
+    assert out["missing"] == []
+    del store.objects[first_key]
+    out = reconcile(
+        repo=svc.repo, store=store, grace_seconds=900, design_systems_repo=DesignSystemsPgRepository(svc.repo.engine)
+    )
+    assert first_key in out["missing"]
+
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert first_key in {row["object_key"] for row in svc.repo.pending_blob_deletions()}
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    svc.purge(actor=U1, artifact_id=pub["id"])
+    assert second_key in {row["object_key"] for row in svc.repo.pending_blob_deletions()}
+
+
+def test_a_failed_workbook_upload_removes_every_object_of_the_version(svc, store, monkeypatch):
+    real_put = store.put_bytes
+
+    def put(key, data, md5):
+        if key.endswith("/workbook.xlsx"):
+            raise RuntimeError("boom")
+        real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", put)
+    with pytest.raises(ArtifactError) as exc:
+        _create_sheet(svc)
+    assert exc.value.code == "storage_failed"
+    [created] = [a for a in svc.repo.list_all() if a["content_kind"] == "sheet"]
+    prefix = f"artifacts/{created['id']}/v1/"
+    assert {prefix + "index.html", prefix + "workbook.xlsx"} <= set(store.deleted)
+    assert not [k for k in store.objects if k.startswith(prefix)]
+    assert svc.repo.get_version(created["id"], 1) is None
+
+
+def test_an_abandoned_sheet_reservation_expires_with_its_workbook(svc, store, monkeypatch):
+    from src.artifacts.gc import expire_reserved
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("finalise failed")
+
+    real_finalize = svc.repo.finalize_version
+    monkeypatch.setattr(svc.repo, "finalize_version", _boom)
+    with pytest.raises(RuntimeError):
+        _create_sheet(svc)
+    monkeypatch.setattr(svc.repo, "finalize_version", real_finalize)
+    [created] = [a for a in svc.repo.list_all() if a["content_kind"] == "sheet"]
+    workbook_key = f"artifacts/{created['id']}/v1/workbook.xlsx"
+    assert store.objects[workbook_key] == _WORKBOOK
+    assert expire_reserved(repo=svc.repo, store=store, grace_seconds=0) == {"expired": 1}
+    assert workbook_key not in store.objects
+    assert workbook_key in {row["object_key"] for row in svc.repo.pending_blob_deletions()}

@@ -13,6 +13,7 @@ import {
 } from '../../patterns'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
 import { stayOnReader } from './arrival'
+import { sheetEditorPath } from '../artifact-sheet/api'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
   const order = ['read', 'contribute', 'manage', 'owner', 'admin']
@@ -270,6 +271,7 @@ export function versionWhen(v: VersionRow): string {
 export function editLabel(edit: NonNullable<ViewerContext['edit']>, brand: string): string {
   if (edit.state === 'final') return 'Reopen as draft to edit'
   if (edit.route === 'agnes') return `Edit with ${brand}`
+  if (edit.route === 'sheet') return 'Edit sheet'
   return edit.draft_saved_at ? 'Continue editing' : 'Edit'
 }
 
@@ -278,19 +280,32 @@ export function editHint(edit: NonNullable<ViewerContext['edit']>, brand: string
     return 'It’s Final. Settings opens where you can reopen it as a draft.'
   if (edit.route === 'agnes')
     return `This page is edited with ${brand}${edit.reason ? ` because ${edit.reason}` : ''}.`
+  if (edit.route === 'sheet') return 'Open the Sheet editor.'
   if (edit.draft_saved_at)
     return `Pick up where you left off. Last saved ${relativeAgo(edit.draft_saved_at)}; only you see it until you publish.`
   return 'Open it in the editor. Your changes stay private until you publish.'
 }
 
+export function editHref(
+  edit: NonNullable<ViewerContext['edit']>,
+  artifactId: string,
+): string | null {
+  if (edit.state !== 'edit') return null
+  if (edit.route === 'agnes') return edit.agnes_url ?? null
+  if (edit.route === 'sheet') return sheetEditorPath(artifactId)
+  return null
+}
+
 export function EditTool({
   edit,
+  artifactId,
   brand,
   busy,
   onEdit,
   onReopen,
 }: {
   edit: ViewerContext['edit'] | undefined
+  artifactId: string
   brand: string
   busy: boolean
   onEdit: () => void
@@ -304,13 +319,13 @@ export function EditTool({
       {busy ? 'Opening…' : label}
     </>
   )
-  const agnes = edit.state === 'edit' && edit.route === 'agnes' && edit.agnes_url
+  const href = editHref(edit, artifactId)
   return (
     <TooltipProvider>
       <Tooltip tooltip={editHint(edit, brand)} placement="bottom" triggerAsChild>
-        {agnes ? (
+        {href ? (
           <Button variant="invisible" size="small" asChild>
-            <AppLink href={edit.agnes_url!}>{content}</AppLink>
+            <AppLink href={href}>{content}</AppLink>
           </Button>
         ) : (
           <Button
@@ -347,6 +362,7 @@ export interface MenuHandlers {
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
   versions?: () => void
+  xlsxVersion?: number | null
   rotate: () => void
   setPassword: () => void
   clearPassword: () => void
@@ -412,6 +428,12 @@ export function viewerMenu(
     take.push({
       label: 'Download Markdown',
       href: `${artifact.url}/export/markdown`,
+      external: true,
+    })
+  if (live && artifact.content_kind === 'sheet' && !hides.has('xlsx'))
+    take.push({
+      label: 'Download xlsx',
+      href: `${artifact.url}/sheet.xlsx${on.xlsxVersion ? `?v=${on.xlsxVersion}` : ''}`,
       external: true,
     })
   if (live && viewer?.numbers)

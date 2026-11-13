@@ -29,6 +29,7 @@ import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import {
   EditTool,
+  editHref,
   Lead,
   editLabel,
   Marks,
@@ -380,8 +381,8 @@ export function useArtifactViewer(
     editHandled.current = true
     router.history.replace(withoutEdit())
     const entry = data.viewer?.edit
-    if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
-      window.location.assign(entry.agnes_url)
+    const href = entry ? editHref(entry, id) : null
+    if (href) window.location.assign(href)
     else if (entry?.state === 'edit')
       mutateEditor(search.page && search.page !== 'home' ? search.page : undefined)
     else if (entry?.state === 'final') {
@@ -391,7 +392,7 @@ export function useArtifactViewer(
       toast.error(
         'This page can’t be edited from here right now. It may be final, or editing may not be available to you.',
       )
-  }, [editAsked, data, mutateEditor, router, search.page])
+  }, [editAsked, data, id, mutateEditor, router, search.page])
 
   const act = useMutation({
     mutationFn: async (run: { kind: string; call: () => Promise<unknown>; done: string }) => {
@@ -805,6 +806,7 @@ export function useArtifactViewer(
         trashed || !a.viewer?.edit ? undefined : (
           <EditTool
             edit={a.viewer?.edit}
+            artifactId={id}
             brand={brand}
             busy={openEditor.isPending}
             onEdit={startEdit}
@@ -835,6 +837,7 @@ export function useArtifactViewer(
       menu: viewerMenu(a, a.viewer, {
         brand,
         narrow,
+        xlsxVersion: showing,
         present:
           !comparing &&
           !onPage &&
@@ -844,10 +847,8 @@ export function useArtifactViewer(
             ? () => setPresenting(true)
             : undefined,
         edit: a.viewer?.edit
-          ? a.viewer.edit.state === 'edit' &&
-            a.viewer.edit.route === 'agnes' &&
-            a.viewer.edit.agnes_url
-            ? { label: editLabel(a.viewer.edit, brand), href: a.viewer.edit.agnes_url }
+          ? editHref(a.viewer.edit, id)
+            ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
             : {
                 label: editLabel(a.viewer.edit, brand),
                 onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,

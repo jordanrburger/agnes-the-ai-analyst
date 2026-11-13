@@ -39,6 +39,19 @@ def _is_working_copy_publish(path: str) -> bool:
     return path.startswith(_WORKING_COPY_PREFIX + "/") and path.endswith(_PUBLISH_SUFFIX)
 
 
+_SHEET_APPLY_OVERHEAD = 1024 * 1024
+_SHEET_UPLOAD_OVERHEAD = 64 * 1024
+
+
+def _sheet_route(path: str) -> str | None:
+    if path == "/api/artifacts/sheets":
+        return "upload"
+    parts = path.split("/")
+    if len(parts) == 6 and parts[:3] == ["", "api", "artifacts"] and parts[4] == "sheet":
+        return {"apply": "apply", "import": "upload"}.get(parts[5])
+    return None
+
+
 def _is_asset_upload(path: str) -> bool:
     parts = path.split("/")
     return len(parts) == 5 and parts[:3] == ["", "api", "artifacts"] and parts[4] == "assets"
@@ -48,6 +61,11 @@ def _body_cap(path: str = "") -> int:
     from app.instance_config import artifacts_limits
 
     limits = artifacts_limits()
+    sheet = _sheet_route(path)
+    if sheet == "apply":
+        return _ESCAPE_FACTOR * int(limits["max_sheet_diff_bytes"]) + _SHEET_APPLY_OVERHEAD
+    if sheet == "upload":
+        return int(limits["max_sheet_import_bytes"]) + _SHEET_UPLOAD_OVERHEAD
     if _is_asset_upload(path):
         return int(limits["max_asset_bytes"])
     if _is_working_copy_publish(path):
@@ -126,6 +144,10 @@ class ArtifactsBodyLimitMiddleware:
             hint = "raise artifacts.limits.max_asset_bytes in /admin/server-config"
         elif _is_working_copy_publish(path):
             hint = "use a smaller cover image"
+        elif _sheet_route(path) == "apply":
+            hint = "send a smaller change, or ask an admin to raise artifacts.limits.max_sheet_diff_bytes"
+        elif _sheet_route(path) == "upload":
+            hint = "upload a smaller xlsx file, or ask an admin to raise artifacts.limits.max_sheet_import_bytes"
         else:
             hint = (
                 "split the document, or ask an admin to raise "

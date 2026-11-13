@@ -59,6 +59,7 @@ from src.db_pg import Base
 
 ARTIFACT_VISIBILITIES: tuple[str, ...] = ("instance", "public")
 ARTIFACT_AUDIENCES: tuple[str, ...] = ("everyone", "shared")
+ARTIFACT_CONTENT_KINDS: tuple[str, ...] = ("document", "sheet")
 ARTIFACT_STATUSES: tuple[str, ...] = ("draft", "final", "trashed")
 HEAD_MODES: tuple[str, ...] = ("latest", "pinned")
 VERSION_STATES: tuple[str, ...] = ("reserved", "live")
@@ -185,6 +186,7 @@ class Artifact(Base):
     cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     cover_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    content_kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'document'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -235,6 +237,7 @@ class Artifact(Base):
             postgresql_where=text("import_digest IS NOT NULL AND (import_state IS NULL OR import_state = 'importing')"),
         ),
         CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
+        CheckConstraint("content_kind IN ('document', 'sheet')", name="ck_artifacts_content_kind"),
         CheckConstraint(
             "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",
             name="ck_artifacts_expiry_reminder_days",
@@ -258,6 +261,8 @@ class ArtifactVersion(Base):
     source_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     html_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    workbook_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    workbook_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
     html_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     design_system_ref_state: Mapped[str | None] = mapped_column(String, nullable=True)

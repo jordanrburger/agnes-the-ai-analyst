@@ -81,6 +81,8 @@ import { WatchSection } from './WatchSection'
 import { WebhooksSection } from './WebhooksSection'
 import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
+import { sheetEditorPath } from '../artifact-sheet/api'
+import { isSheetArtifact, sheetEditState } from '../artifact-sheet/sheetArtifact'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -210,6 +212,7 @@ export function useArtifactDetailPage(
   brand: string,
   instanceName: string,
   agentProfiles: boolean,
+  sheetsEnabled: boolean,
   enabled = true,
 ): DetailPageProps<ArtifactPage> {
   const client = useMemo(() => artifactDetailApi(api), [api])
@@ -490,7 +493,9 @@ export function useArtifactDetailPage(
     editRequestHandled.current = true
     void navigate({ to: '.', search: (prev) => ({ ...prev, edit: undefined }), replace: true })
     const entry = editedPage ? pageEntry.data?.page_edit : context.edit
-    if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
+    if (entry?.state === 'edit' && entry.route === 'sheet')
+      window.location.assign(sheetEditorPath(artifactId))
+    else if (entry?.state === 'edit' && entry.route === 'agnes' && entry.agnes_url)
       window.location.assign(entry.agnes_url)
     else if (entry?.state === 'edit') openEditor(editedPage)
     else
@@ -500,7 +505,16 @@ export function useArtifactDetailPage(
           : 'This page cannot be edited from here right now. It may be final, or editing may not be available to you.',
         'warning',
       )
-  }, [search.edit, context, navigate, openEditor, editedPage, pageEntry.isPending, pageEntry.data])
+  }, [
+    search.edit,
+    context,
+    navigate,
+    openEditor,
+    editedPage,
+    pageEntry.isPending,
+    pageEntry.data,
+    artifactId,
+  ])
 
   const openConfirm = (kind: ConfirmKind) => {
     setProblem(undefined)
@@ -625,7 +639,7 @@ export function useArtifactDetailPage(
       const links = shareLinks(artifact)
         .filter((link) => !contextPending || link.label !== 'reader')
         .map((link) => (link.label === 'reader' ? { ...link, url: openUrl ?? link.url } : link))
-      const editAction =
+      const documentEditAction =
         entry?.state === 'edit' && can.manage && !can.trashed ? (
           entry.route === 'agnes' && entry.agnes_url ? (
             <Button asChild variant="secondary">
@@ -653,6 +667,22 @@ export function useArtifactDetailPage(
             Reopen as draft to edit
           </Button>
         ) : undefined
+      const sheetAccess = sheetEditState({
+        entry,
+        trashed: can.trashed,
+        switchedOff: !sheetsEnabled,
+      })
+      const sheetEditAction = !can.manage ? undefined : sheetAccess.readOnly ? (
+        <Button variant="secondary" disabledReason={sheetAccess.reason ?? undefined}>
+          Edit sheet
+        </Button>
+      ) : (
+        <Button asChild variant="secondary">
+          <AppLink href={sheetEditorPath(artifact.id)}>Edit sheet</AppLink>
+        </Button>
+      )
+      const editAction =
+        isSheetArtifact(artifact) || entry?.route === 'sheet' ? sheetEditAction : documentEditAction
       const headerShare = !editAction && context.quick_share_enabled && can.owner && !can.trashed
       const menu: OverflowMenuItem[] = [
         ...links.map((link) => ({
@@ -1080,6 +1110,7 @@ export function useArtifactDetailPage(
                     client={client}
                     artifactId={artifactId}
                     canEdit={
+                      !isSheetArtifact(artifact) &&
                       can.manage &&
                       (context.settings_redesign_enabled || artifact.status !== 'final')
                     }
