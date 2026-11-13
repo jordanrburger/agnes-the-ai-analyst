@@ -1,13 +1,7 @@
 import type { AskSuggestion } from '../../patterns/AskBar'
 import type { ChatAbout } from '../../patterns/askHandoff'
 import type { AgentResult, HomePin, Suggestion } from './api'
-import {
-  dayOrder,
-  isResumableChat,
-  personalSuggestions,
-  type DaySignals,
-  type LastChat,
-} from './model'
+import { dayOrder, personalSuggestions, type DaySignals, type LastChat } from './model'
 
 declare global {
   interface Window {
