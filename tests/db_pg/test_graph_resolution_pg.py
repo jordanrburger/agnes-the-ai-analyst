@@ -444,7 +444,9 @@ def test_reconcile_works_without_write_time_attach(pg_env, graph):
         graph.ingest_batch(nodes=[_node("product:omtp-6952106", doc, "OMTP-6952106 | USD 640 |")])
         assert len(set(_owners(pg_env).values())) == 2
         report = graph.ingest_batch(
-            nodes=[_node("product:orchard-pack", doc, "The Orchard Pack (SKU OMTP-6952106) is new.", sku="OMTP-6952106")]
+            nodes=[
+                _node("product:orchard-pack", doc, "The Orchard Pack (SKU OMTP-6952106) is new.", sku="OMTP-6952106")
+            ]
         )
     assert len(set(_owners(pg_env).values())) == 1
     assert report["resolution"]["attached"] == {}
@@ -747,10 +749,23 @@ def test_a_rejected_row_for_a_known_name_adds_no_identifier_key(pg_env, graph, r
         nodes=[_node("product:orchard-pack", doc, "Orchard Pack OMTP-1 is not here.", sku="OMTP-1")]
     )
     assert rejected["claims_written"] == 0
-    other = _doc("d2", "OMTP-1 | USD 9 |")
-    graph.ingest_batch(nodes=[_node("product:omtp-1", other, "OMTP-1 | USD 9 |", sku="OMTP-1")])
+    same_batch = graph.ingest_batch(
+        nodes=[
+            _node("product:orchard-pack", doc, "The Orchard Pack ships in spring.", sku="VALID-1"),
+            _node("product:orchard-pack", doc, "Orchard Pack BAD-123 is not here.", sku="BAD-123"),
+        ]
+    )
+    assert [r["reason"] for r in same_batch["claims_rejected"]] == ["verbatim_gate_failed"]
+    other = _doc("d2", "OMTP-1 | USD 9 | BAD-123 | USD 4 |")
+    graph.ingest_batch(
+        nodes=[
+            _node("product:omtp-1", other, "OMTP-1 | USD 9 |", sku="OMTP-1"),
+            _node("product:bad-123", other, "BAD-123 | USD 4 |", sku="BAD-123"),
+        ]
+    )
     owners = _owners(pg_env)
     assert owners["product:omtp-1"] != owners["product:orchard-pack"]
+    assert owners["product:bad-123"] != owners["product:orchard-pack"]
 
 
 def test_a_keep_apart_recorded_after_planning_stops_the_planned_merge(pg_env, graph):

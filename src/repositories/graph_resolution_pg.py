@@ -531,8 +531,9 @@ class ResolutionBatch:
 
     def flush(self, conn: Connection) -> None:
         pending, self.pending = self.pending, []
+        row_accepted, self.accepted = self.accepted, set()
         for type_, natural_key, keys, file_ids in pending:
-            accepted = sorted({f for f in file_ids if (type_, natural_key, f) in self.accepted})
+            accepted = sorted({f for f in file_ids if (type_, natural_key, f) in row_accepted})
             if not accepted:
                 continue
             self.touched[type_].update(keys)
