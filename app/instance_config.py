@@ -87,6 +87,8 @@ _last_built_instance_config_id: int | None = None
 # — not wired up there yet.
 _static_config_error: str | None = None
 
+_instance_config_lock = threading.RLock()
+
 # Keys already warned about once this process — see `_warn_once`. Process
 # lifetime, like `_loaded_once` above: a retired config value should log a
 # single line at boot, not spam every request that calls the resolver.
@@ -185,7 +187,8 @@ def reset_cache() -> None:
     Also clears every derived cache ``_clear_derived_config_caches`` knows
     about (currently ``get_bq_access``) — see its docstring."""
     global _instance_config
-    _instance_config = None
+    with _instance_config_lock:
+        _instance_config = None
     from src.request_memo import clear as clear_request_memo
 
     clear_request_memo()
@@ -286,6 +289,11 @@ def normalize_renamed_feature_keys(layer: Any) -> Any:
 
 
 def _load_instance_config(*, strict: bool = False) -> dict:
+    with _instance_config_lock:
+        return _load_instance_config_locked(strict=strict)
+
+
+def _load_instance_config_locked(*, strict: bool = False) -> dict:
     global _instance_config, _loaded_once, _last_good_config, _static_config_error
     global _overlay_cache_fingerprint, _last_built_instance_config_id
 

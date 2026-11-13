@@ -251,3 +251,43 @@ class TestExtractionWorkerReadsAnAdminSavedCrawlerConcurrency:
                 "the extraction worker must resolve the admin-saved crawler concurrency "
                 "on its next run without being recreated"
             )
+
+
+class TestConcurrentReloads:
+    def test_a_reload_that_read_the_old_overlay_never_leaves_it_cached_under_the_new_fingerprint(
+        self, tmp_path, monkeypatch
+    ):
+        import threading
+        from unittest.mock import patch
+
+        from app import instance_config as ic
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        overlay_path = _write_overlay(tmp_path, {"features": {"artifact_guests_enabled": True}})
+        entered, release = threading.Event(), threading.Event()
+        real_apply = ic._apply_config_endpoint_locks
+
+        def slow_first_publish(config):
+            if threading.current_thread().name == "loader-a":
+                entered.set()
+                release.wait(10)
+            return real_apply(config)
+
+        monkeypatch.setattr(ic, "_apply_config_endpoint_locks", slow_first_publish)
+        with patch("config.loader.load_instance_config", return_value={}):
+            first = threading.Thread(target=ic._load_instance_config, name="loader-a")
+            first.start()
+            assert entered.wait(10)
+            overlay_path.write_text(yaml.dump({"features": {"artifact_guests_enabled": False}}))
+            _bump_mtime(overlay_path)
+            second = threading.Thread(target=ic._load_instance_config, name="loader-b")
+            second.start()
+            second.join(0.5)
+            assert second.is_alive(), "a second reload must wait while another one is publishing"
+            release.set()
+            first.join(10)
+            second.join(10)
+            assert ic._overlay_cache_fingerprint == ic._overlay_fingerprint(overlay_path)
+            assert ic._last_built_instance_config_id == id(ic._instance_config)
+            assert ic._instance_config["features"]["artifact_guests_enabled"] is False
+            assert ic._load_instance_config()["features"]["artifact_guests_enabled"] is False
