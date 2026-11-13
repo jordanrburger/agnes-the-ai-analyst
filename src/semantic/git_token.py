@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import threading
+
 from src.repositories import system_secrets_repo
 
 _PREFIX = "semantic_source/"
+_WRITE_LOCKS: dict[str, threading.Lock] = {}
+_GUARD = threading.Lock()
 
 
 def secret_name(source_id: str) -> str:
@@ -34,3 +38,11 @@ def store_token(source_id: str, value: str) -> None:
 
 def clear_token(source_id: str) -> None:
     system_secrets_repo().delete(secret_name(source_id))
+
+
+def write_lock(source_id: str) -> threading.Lock:
+    with _GUARD:
+        lock = _WRITE_LOCKS.get(source_id)
+        if lock is None:
+            lock = _WRITE_LOCKS[source_id] = threading.Lock()
+        return lock

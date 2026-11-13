@@ -1503,9 +1503,7 @@ def _git_source_or_error(source_id: str) -> dict:
 
 
 @router.put("/api/admin/semantic-sources/{source_id}/secret", status_code=204)
-def set_semantic_source_secret(
-    source_id: str, body: SemanticSourceSecretBody, user: dict = Depends(require_admin)
-):
+def set_semantic_source_secret(source_id: str, body: SemanticSourceSecretBody, user: dict = Depends(require_admin)):
     """Store (or rotate) the vault-held git token of one ``git`` source.
 
     Write-only: the value is encrypted at rest and never returned; the source
@@ -1515,36 +1513,35 @@ def set_semantic_source_secret(
     when the server has no vault key.
     """
     _require_vault_token_switch()
-    row = _git_source_or_error(source_id)
-    value = (body.value or "").strip()
-    if not value or any(ch.isspace() for ch in value):
-        raise HTTPException(status_code=400, detail="secret value must be a single non-empty token")
-    from src.semantic.git_token import store_token
-    from src.semantic.transports import validate_git_config
-
     from urllib.parse import urlparse
 
-    from src.semantic.git_token import clear_token
+    from src.semantic.git_token import clear_token, store_token, write_lock
+    from src.semantic.transports import validate_git_config
 
-    if urlparse(str((row.get("config") or {}).get("repo_url") or "").strip()).scheme not in ("http", "https"):
-        raise HTTPException(status_code=400, detail="a stored token is used only for http(s) repository URLs")
-    try:
-        validate_git_config(row.get("config") or {}, vault_token=True)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from None
-    try:
-        store_token(source_id, value)
-    except VaultKeyNotConfiguredError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
-        ) from exc
-    current = semantic_source_repo().get(source_id)
-    if current is None or _repo_host(current.get("config")) != _repo_host(row.get("config")):
-        clear_token(source_id)
-        raise HTTPException(
-            status_code=409, detail="the repository changed while the token was being stored; set it again"
-        )
+    with write_lock(source_id):
+        row = _git_source_or_error(source_id)
+        value = (body.value or "").strip()
+        if not value or any(ch.isspace() for ch in value):
+            raise HTTPException(status_code=400, detail="secret value must be a single non-empty token")
+        if urlparse(str((row.get("config") or {}).get("repo_url") or "").strip()).scheme not in ("http", "https"):
+            raise HTTPException(status_code=400, detail="a stored token is used only for http(s) repository URLs")
+        try:
+            validate_git_config(row.get("config") or {}, vault_token=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        try:
+            store_token(source_id, value)
+        except VaultKeyNotConfiguredError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
+            ) from exc
+        current = semantic_source_repo().get(source_id)
+        if current is None or _repo_host(current.get("config")) != _repo_host(row.get("config")):
+            clear_token(source_id)
+            raise HTTPException(
+                status_code=409, detail="the repository changed while the token was being stored; set it again"
+            )
     return Response(status_code=204)
 
 
@@ -1553,10 +1550,11 @@ def delete_semantic_source_secret(source_id: str, user: dict = Depends(require_a
     """Drop the vault-held git token of one source; the clone then falls back to
     ``config.token_env``, or to no credential."""
     _require_vault_token_switch()
-    _git_source_or_error(source_id)
-    from src.semantic.git_token import clear_token
+    from src.semantic.git_token import clear_token, write_lock
 
-    clear_token(source_id)
+    with write_lock(source_id):
+        _git_source_or_error(source_id)
+        clear_token(source_id)
     return Response(status_code=204)
 
 
