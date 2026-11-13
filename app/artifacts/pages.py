@@ -2381,6 +2381,8 @@ __all__ = [
 
 GUEST_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"
 
+_GUEST_EMBED_PLAYER = '\n<script src="/_static/review-embed.js" data-frame="gr-frame"></script>'
+
 _GUEST_STATUS = {"final": ("Final", "final"), "draft": ("Draft", "draft"), "review": ("In review", "draft")}
 
 
@@ -2459,6 +2461,7 @@ def guest_reader_page(
     look_next: bool = False,
     theme_head: str = "",
     head_prefix: str = "",
+    embeds: bool = False,
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2561,7 +2564,7 @@ def guest_reader_page(
 <p class="gr-toast" id="gr-toast" role="status" hidden></p>
 </div>
 <script src="/_static/when.js"></script>
-<script src="/_static/guest-reader.js"></script>"""
+<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}"""
     look_attrs = ' data-look="next" data-palette="next"' if look_next else ""
     look_sheet = '<link rel="stylesheet" href="/_static/look-next.css">\n' if look_next else ""
     return (
