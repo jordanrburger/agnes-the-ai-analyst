@@ -1,0 +1,952 @@
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from html import unescape
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from src.artifacts import guests
+from src.artifacts.guests import challenge_key as REAL_CHALLENGE_KEY
+
+pytestmark = pytest.mark.pg_only
+
+HOST = "hub.agnes.example.com"
+BASE_URL = f"https://{HOST}"
+ORIGIN = {"origin": BASE_URL}
+SHARE = "shareGuestR1"
+ARTIFACT_ID = "pub_guest_r1"
+KEY = b"r" * 48
+GUEST_COOKIE = "__Host-pub_guest"
+
+
+@pytest.fixture
+def world(pg_engine_at_head, monkeypatch):
+    from app import switches
+    from src.repositories.artifact_guests_pg import ArtifactGuestsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO users (id, email, name, created_at) VALUES ('owner-r', 'owner-r@example.com', 'Owner', now())"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES (:a, :s, 'owner-r', 'Report', now(), now())"
+            ),
+            {"a": ARTIFACT_ID, "s": SHARE},
+        )
+    state = {"on": True, "smtp": True, "mail": [], "audit": []}
+    artifacts = ArtifactsPgRepository(pg_engine_at_head)
+    guest_repo = ArtifactGuestsPgRepository(pg_engine_at_head)
+    config = {"enabled": True, "host": HOST, "external_access": "allow", "default_visibility": "instance"}
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: state["on"] if name in (guests.ROLLOUT_SWITCH, guests.KILL_SWITCH) else real(name),
+    )
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: config)
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: artifacts)
+    monkeypatch.setattr("src.repositories.artifact_guests_repo", lambda: guest_repo)
+    monkeypatch.setattr("src.artifacts.guests.challenge_key", lambda: KEY)
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: state["smtp"])
+    monkeypatch.setattr(
+        "app.auth._common.send_smtp_email", lambda to, subject, body, html=None: state["mail"].append((to, body))
+    )
+    monkeypatch.setattr("app.api.artifacts_guest.log_safe", lambda **row: state["audit"].append(row))
+    monkeypatch.setattr("src.audit_helpers.log_safe", lambda **row: state["audit"].append(row))
+    monkeypatch.setattr("app.api.artifacts_guest.UNIFORM_RESPONSE_SECONDS", 0)
+    monkeypatch.setattr("app.api.artifacts_guest._under_limits", lambda *args: True)
+    state["artifact"] = artifacts.get(ARTIFACT_ID)
+    state["engine"] = pg_engine_at_head
+    state["guest_repo"] = guest_repo
+    state["artifacts_repo"] = artifacts
+    return state
+
+
+@pytest.fixture
+def client(shared_app, world, tmp_path, monkeypatch) -> TestClient:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    return TestClient(shared_app, base_url=BASE_URL)
+
+
+def _invite(email: str, *, artifact_id: str = ARTIFACT_ID, level: str = "read", name: str = "Ada") -> dict:
+    return guests.invite_guest(
+        {"id": artifact_id, "status": "draft", "data_mode": "none"},
+        email=email,
+        display_name=name,
+        level=level,
+        expires_at=datetime.now(UTC) + timedelta(days=30),
+        actor_user_id="owner-r",
+    )
+
+
+def _csrf(page) -> str:
+    found = re.search(r'name="csrf_token" value="([^"]+)"', page.text)
+    assert found, page.status_code
+    return unescape(found.group(1))
+
+
+def _state(page) -> str | None:
+    found = re.search(r'data-guest-state="([^"]+)"', page.text)
+    return found.group(1) if found else None
+
+
+def _field(page, name: str) -> str | None:
+    found = re.search(rf'name="{name}" value="([^"]*)"', page.text)
+    return unescape(found.group(1)) if found else None
+
+
+def _request_code(client, email: str, share: str = SHARE):
+    csrf = _csrf(client.get(f"/p/{share}/guest"))
+    return client.post(f"/p/{share}/guest/code", data={"email": email, "csrf_token": csrf}, headers=ORIGIN)
+
+
+def _sent(world, email: str) -> tuple[str, str, str]:
+    to, body = world["mail"][-1]
+    assert to == email
+    code = re.search(r"is (\d{6})", body).group(1)
+    link = re.search(r"https://\S+/guest/link\?c=(agc_[0-9a-f]+)&t=([A-Za-z0-9_-]+)", body)
+    return code, link.group(1), link.group(2)
+
+
+def _sign_in(client, world, email: str = "ada@example.org") -> str:
+    _request_code(client, email)
+    code, _cid, _token = _sent(world, email)
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
+    signed = client.post(
+        f"/p/{SHARE}/guest/verify",
+        data={"email": email, "code": code, "csrf_token": csrf},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
+    assert signed.status_code == 303
+    return csrf
+
+
+def _without_csrf(text: str) -> str:
+    return re.sub(r'name="csrf_token" value="[^"]+"', "", text)
+
+
+def _admin(seeded_app) -> dict:
+    return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+
+def test_every_guest_route_answers_404_while_the_switch_is_off(client, world):
+    world["on"] = False
+    assert client.get(f"/p/{SHARE}/guest").status_code == 404
+    assert client.get(f"/p/{SHARE}/guest/link", params={"c": "x", "t": "y"}).status_code == 404
+    for tail in ("code", "verify", "link", "signout"):
+        assert client.post(f"/p/{SHARE}/guest/{tail}", data={}, headers=ORIGIN).status_code == 404
+    assert world["mail"] == []
+
+
+def test_the_answer_is_the_same_for_an_invited_an_unknown_and_a_removed_address(client, world):
+    _invite("invited@example.org")
+    removed = _invite("removed@example.org")
+    guests.revoke_guest(str(removed["id"]), actor_user_id="owner-r")
+    answers = {email: _request_code(client, email) for email in ("invited@example.org", "unknown@example.org")}
+    answers["removed@example.org"] = _request_code(client, "removed@example.org")
+    shapes = {
+        (r.status_code, _without_csrf(r.text).replace(email, "EMAIL"), r.headers.get("cache-control"))
+        for email, r in answers.items()
+    }
+    assert len(shapes) == 1 and next(iter(shapes))[0] == 200
+    assert all(_state(r) == "code" for r in answers.values())
+    assert [to for to, _ in world["mail"]] == ["invited@example.org"]
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
+    world["smtp"] = False
+    refused = {
+        client.post(f"/p/{SHARE}/guest/code", data={"email": email, "csrf_token": csrf}, headers=ORIGIN).status_code
+        for email in ("invited@example.org", "unknown@example.org")
+    }
+    assert refused == {503}
+    assert len(world["mail"]) == 1
+    code, _challenge_id, token = _sent(world, "invited@example.org")
+    assert all(code not in repr(row) and token not in repr(row) for row in world["audit"])
+
+
+def test_opening_the_link_does_not_sign_in_and_the_confirm_button_does(client, world):
+    _invite("ada@example.org")
+    _request_code(client, "ada@example.org")
+    _code, challenge_id, token = _sent(world, "ada@example.org")
+    for _ in range(2):
+        page = client.get(f"/p/{SHARE}/guest/link", params={"c": challenge_id, "t": token})
+        assert page.status_code == 200 and _state(page) == "confirm-link"
+        assert _field(page, "c") == challenge_id and _field(page, "t") == token
+        assert GUEST_COOKIE not in page.headers.get("set-cookie", "")
+        assert page.headers["cache-control"] == "no-store"
+        assert page.headers["referrer-policy"] == "no-referrer"
+    assert client.head(f"/p/{SHARE}/guest/link", params={"c": challenge_id, "t": token}).status_code in (200, 405)
+    assert client.cookies.get(GUEST_COOKIE) is None
+    forged = client.post(
+        f"/p/{SHARE}/guest/link", data={"c": challenge_id, "t": token, "csrf_token": "x"}, headers=ORIGIN
+    )
+    assert forged.status_code == 403
+    unbound = client.post(
+        f"/p/{SHARE}/guest/link",
+        data={"c": challenge_id, "t": token, "csrf_token": client.cookies.get("__Host-pub_csrf")},
+        headers={"origin": "null"},
+    )
+    assert unbound.status_code == 403
+    elsewhere = client.post(
+        f"/p/{SHARE}/guest/link",
+        data={"c": challenge_id, "t": token, "csrf_token": _csrf(page)},
+        headers={"origin": "https://evil.example.com"},
+    )
+    assert elsewhere.status_code == 403
+    signed = client.post(
+        f"/p/{SHARE}/guest/link",
+        data={"c": challenge_id, "t": token, "csrf_token": _csrf(page)},
+        headers={"origin": "null"},
+        follow_redirects=False,
+    )
+    assert signed.status_code == 303 and signed.headers["location"] == f"/p/{SHARE}"
+    assert client.cookies.get(GUEST_COOKIE)
+    status = client.get(f"/p/{SHARE}/guest")
+    assert _state(status) == "guest" and f'action="/p/{SHARE}/guest/signout"' in status.text
+    again = client.get(f"/p/{SHARE}/guest/link", params={"c": challenge_id, "t": token})
+    assert _state(again) == "dead-link" and _field(again, "c") is None
+
+
+def test_a_guest_cookie_never_reads_as_a_member_and_sign_out_clears_only_it(client, world):
+    from app.auth.pat_resolver import GENERAL_AUTH_TOKEN_TYPES
+    from src.artifacts.secrets import GUEST_TOKEN_TYPE, read_viewer_claims
+
+    _invite("ada@example.org")
+    _request_code(client, "ada@example.org")
+    code, _cid, _token = _sent(world, "ada@example.org")
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
+    wrong = client.post(
+        f"/p/{SHARE}/guest/verify",
+        data={"email": "ada@example.org", "code": f"{(int(code) + 1) % 1_000_000:06d}", "csrf_token": csrf},
+        headers=ORIGIN,
+    )
+    assert wrong.status_code == 400 and client.cookies.get(GUEST_COOKIE) is None
+    ok = client.post(
+        f"/p/{SHARE}/guest/verify",
+        data={"email": "ada@example.org", "code": code, "csrf_token": csrf},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
+    assert ok.status_code == 303
+    token = client.cookies.get(GUEST_COOKIE)
+    assert GUEST_TOKEN_TYPE not in GENERAL_AUTH_TOKEN_TYPES
+    assert read_viewer_claims(token, HOST) is None
+    meta = client.get(f"/p/{SHARE}/meta", headers={"accept": "application/json"})
+    assert meta.status_code == 200 and meta.json()["your_level"] == "read"
+
+    client.cookies.set("__Host-pub_session", "member-session", domain=HOST)
+    out = client.post(f"/p/{SHARE}/guest/signout", data={"csrf_token": csrf}, headers=ORIGIN)
+    assert out.status_code == 200 and _state(out) == "signed-out"
+    assert client.cookies.get(GUEST_COOKIE) is None
+    assert client.cookies.get("__Host-pub_session") == "member-session"
+    client.cookies.delete("__Host-pub_session", domain=HOST)
+    client.cookies.set(GUEST_COOKIE, token, domain=HOST)
+    assert _state(client.get(f"/p/{SHARE}/guest")) == "email"
+
+
+def test_a_member_session_wins_over_a_guest_cookie(client, world, monkeypatch):
+    from app.artifacts import guest_auth
+
+    _invite("ada@example.org")
+    _sign_in(client, world)
+    assert _state(client.get(f"/p/{SHARE}/guest")) == "guest"
+    monkeypatch.setattr(
+        guest_auth,
+        "_viewer_user",
+        lambda request, host: {"id": "member-1"} if request.cookies.get("__Host-pub_session") else None,
+    )
+    client.cookies.set("__Host-pub_session", "member-session", domain=HOST)
+    assert _state(client.get(f"/p/{SHARE}/guest")) == "member"
+
+
+def test_an_accepted_request_is_padded_to_the_floor_and_a_refused_one_is_not(client, world, monkeypatch):
+    from app.api import artifacts_guest
+
+    pads: list[float] = []
+
+    async def record_pad(seconds: float) -> None:
+        pads.append(seconds)
+
+    _invite("ada@example.org")
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
+    monkeypatch.setattr(artifacts_guest, "_pad", record_pad)
+    monkeypatch.setattr(artifacts_guest, "_held_until", lambda started: 0.75)
+    held = client.post(f"/p/{SHARE}/guest/code", data={"email": "ada@example.org", "csrf_token": csrf}, headers=ORIGIN)
+    assert held.status_code == 200 and pads == [0.75]
+    forged = client.post(f"/p/{SHARE}/guest/code", data={"email": "ada@example.org", "csrf_token": "x"}, headers=ORIGIN)
+    assert forged.status_code == 403 and pads == [0.75]
+    monkeypatch.setattr(artifacts_guest, "_under_limits", lambda *args: False)
+    limited = client.post(
+        f"/p/{SHARE}/guest/code", data={"email": "ada@example.org", "csrf_token": csrf}, headers=ORIGIN
+    )
+    assert limited.status_code == 429 and pads == [0.75]
+
+
+def test_the_floor_pads_to_the_next_whole_step(monkeypatch):
+    import types
+
+    from app.api import artifacts_guest
+
+    monkeypatch.setattr(artifacts_guest, "UNIFORM_RESPONSE_SECONDS", 1.0)
+    monkeypatch.setattr(artifacts_guest, "time", types.SimpleNamespace(monotonic=lambda: 101.25))
+    assert artifacts_guest._held_until(101.25) == pytest.approx(1.0)
+    assert artifacts_guest._held_until(101.0) == pytest.approx(0.75)
+    assert artifacts_guest._held_until(100.0) == pytest.approx(0.75)
+
+
+def test_a_queued_sign_in_email_is_not_sent_after_the_guest_was_removed(client, world):
+    from app.api import artifacts_guest
+
+    guest = _invite("ada@example.org")
+    _request_code(client, "ada@example.org")
+    code, challenge_id, _token = _sent(world, "ada@example.org")
+    guests.revoke_guest(str(guest["id"]), actor_user_id="owner-r")
+    artifacts_guest._send_code("ada@example.org", "Report", code, "https://link", challenge_id)
+    assert len(world["mail"]) == 1
+
+
+def test_an_admin_ends_every_guest_session_from_the_main_origin(client, world, seeded_app):
+    _invite("ada@example.org")
+    _sign_in(client, world)
+    assert _state(client.get(f"/p/{SHARE}/guest")) == "guest"
+    main = seeded_app["client"]
+    path = "/api/admin/artifact-guests/end-sessions"
+    assert main.post(path, headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}).status_code == 403
+    ended = main.post(path, headers=_admin(seeded_app))
+    assert ended.status_code == 200, ended.text
+    assert _state(client.get(f"/p/{SHARE}/guest")) == "email"
+    assert any(row["action"] == "artifact.guest.sessions_invalidated" for row in world["audit"])
+
+
+def test_an_admin_can_end_every_guest_session_while_guests_are_switched_off(client, world, seeded_app):
+    _invite("ada@example.org")
+    _sign_in(client, world)
+    world["on"] = False
+    before = world["guest_repo"].current_epoch()
+    ended = seeded_app["client"].post("/api/admin/artifact-guests/end-sessions", headers=_admin(seeded_app))
+    assert ended.status_code == 200, ended.text
+    assert ended.json()["epoch"] == world["guest_repo"].current_epoch() > before
+    world["on"] = True
+    assert _state(client.get(f"/p/{SHARE}/guest")) == "email"
+
+
+def test_a_sign_out_that_cannot_be_recorded_keeps_the_cookie_and_does_not_claim_success(client, world, monkeypatch):
+    _invite("ada@example.org")
+    csrf = _sign_in(client, world)
+    token = client.cookies.get(GUEST_COOKIE)
+
+    def broken(guest_id, generation):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(world["guest_repo"], "end_session", broken)
+    failed = client.post(f"/p/{SHARE}/guest/signout", data={"csrf_token": csrf}, headers=ORIGIN)
+    assert failed.status_code == 503 and _state(failed) != "signed-out"
+    assert client.cookies.get(GUEST_COOKIE) == token
+    assert not any(row["action"] == "artifact.guest.sign_out" for row in world["audit"])
+
+
+def test_a_sign_out_form_of_another_document_leaves_the_current_guest_session_alone(client, world):
+    other_share, other_id = "shareGuestR2", "pub_guest_r2"
+    with world["engine"].begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, created_at, updated_at) "
+                "VALUES (:a, :s, 'owner-r', 'Other', now(), now())"
+            ),
+            {"a": other_id, "s": other_share},
+        )
+    _invite("ada@example.org")
+    guests.invite_guest(
+        {"id": other_id, "share_id": other_share, "status": "draft", "data_mode": "none"},
+        email="ada@example.org",
+        display_name="Ada",
+        level="read",
+        expires_at=datetime.now(UTC) + timedelta(days=30),
+        actor_user_id="owner-r",
+    )
+    csrf = _sign_in(client, world)
+    page = client.get(f"/p/{other_share}/guest")
+    client.post(
+        f"/p/{other_share}/guest/code", data={"email": "ada@example.org", "csrf_token": _csrf(page)}, headers=ORIGIN
+    )
+    code, _cid, _token = _sent(world, "ada@example.org")
+    signed = client.post(
+        f"/p/{other_share}/guest/verify",
+        data={"email": "ada@example.org", "code": code, "csrf_token": _csrf(page)},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
+    assert signed.status_code == 303
+    other_token = client.cookies.get(GUEST_COOKIE)
+
+    stale = client.post(f"/p/{SHARE}/guest/signout", data={"csrf_token": csrf}, headers=ORIGIN)
+    assert stale.status_code == 200 and _state(stale) == "signed-out"
+    assert client.cookies.get(GUEST_COOKIE) == other_token
+    assert _state(client.get(f"/p/{other_share}/guest")) == "guest"
+    assert not any(row["action"] == "artifact.guest.sign_out" for row in world["audit"])
+
+
+def test_signing_out_ends_the_session_for_a_copied_cookie_too(client, world):
+    _invite("ada@example.org")
+    csrf = _sign_in(client, world)
+    token = client.cookies.get(GUEST_COOKIE)
+    out = client.post(f"/p/{SHARE}/guest/signout", data={"csrf_token": csrf}, headers=ORIGIN)
+    assert out.status_code == 200 and _state(out) == "signed-out"
+    client.cookies.set(GUEST_COOKIE, token, domain=HOST)
+    assert _state(client.get(f"/p/{SHARE}/guest")) == "email"
+
+
+class _Vault:
+    def __init__(self) -> None:
+        self.rows: dict[str, str] = {}
+
+    def get(self, name: str) -> str | None:
+        return self.rows.get(name)
+
+    def insert_if_absent(self, name: str, value: str) -> bool:
+        if name in self.rows:
+            return False
+        self.rows[name] = value
+        return True
+
+    def upsert(self, name: str, value: str, conn=None) -> None:
+        self.rows[name] = value
+
+
+def test_rotating_the_sign_in_key_ends_unused_codes_and_never_returns_the_key(client, world, seeded_app, monkeypatch):
+    vault = _Vault()
+    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: vault)
+    monkeypatch.setattr("src.artifacts.guests.challenge_key", REAL_CHALLENGE_KEY)
+    _invite("ada@example.org")
+    _request_code(client, "ada@example.org")
+    old_code, _cid, _token = _sent(world, "ada@example.org")
+    old_key = vault.rows[guests.VAULT_KEY_NAME]
+
+    rotated = seeded_app["client"].post("/api/admin/artifact-guests/challenge-key/rotate", headers=_admin(seeded_app))
+    assert rotated.status_code == 200 and rotated.json() == {"rotated": True}
+    new_key = vault.rows[guests.VAULT_KEY_NAME]
+    assert new_key != old_key and new_key not in rotated.text and old_key not in rotated.text
+    assert all(new_key not in repr(row) and old_key not in repr(row) for row in world["audit"])
+    assert any(row["action"] == "artifact.guest.challenge_key_rotate" for row in world["audit"])
+
+    csrf = _csrf(client.get(f"/p/{SHARE}/guest"))
+    stale = client.post(
+        f"/p/{SHARE}/guest/verify",
+        data={"email": "ada@example.org", "code": old_code, "csrf_token": csrf},
+        headers=ORIGIN,
+    )
+    assert stale.status_code == 400 and client.cookies.get(GUEST_COOKIE) is None
+    _sign_in(client, world)
+    assert client.cookies.get(GUEST_COOKIE)
+
+
+def test_every_variant_of_a_sign_in_link_is_redacted_in_access_logs():
+    from app.logging_config import redact_secret_path
+
+    for path in (
+        "/p/s/guest/link?c=agc_1&t=SECRET",
+        "/p/s/guest/link/?c=agc_1&t=SECRET",
+        "/p/s/guest%2Flink?t=SECRET",
+        "/p/s/GUEST/link/extra?t=SECRET",
+        "/p/s/guest//link?t=SECRET",
+        "/p/s/gu%65st/link?t=SECRET",
+        "/p/s/gu%2565st/LINK?t=SECRET",
+        "/p/s/guest/link%3Ft=SECRET",
+    ):
+        assert "SECRET" not in redact_secret_path(path), path
+
+
+@pytest.fixture
+def doc(world, pg_engine_at_head, monkeypatch):
+    from app.instance_config import artifacts_limits
+    from src.artifacts.service import ArtifactsService
+    from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from tests.artifacts.fakes import FakeObjectStore
+
+    comments = ArtifactCommentsPgRepository(pg_engine_at_head)
+    svc = ArtifactsService(
+        repo=world["artifacts_repo"],
+        comments_repo=comments,
+        store=FakeObjectStore(),
+        limits=artifacts_limits(),
+        config={"enabled": True, "host": HOST, "external_access": "allow"},
+    )
+    created = svc.create(
+        actor={"id": "owner-r"},
+        title=None,
+        content={"markdown": "# Plan\n\nThe plan for next year.\n"},
+        visibility="instance",
+        instance_audience="shared",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    owner = {"id": "owner-r", "level": "owner"}
+    svc.update_settings(actor=owner, artifact_id=created["id"], comments_open=True, form_responses=True)
+    monkeypatch.setattr("src.repositories.artifact_comments_repo", lambda: comments)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("app.api.artifacts_reader.log_safe", lambda **row: world["audit"].append(row))
+    world.update(svc=svc, doc=svc.repo.get(created["id"]), owner=owner)
+    return world
+
+
+def _signed_in_guest(client, world, email: str, *, level: str, name: str = "Ada") -> dict:
+    artifact = world["doc"]
+    guest = _invite(email, artifact_id=str(artifact["id"]), level=level, name=name)
+    share = str(artifact["share_id"])
+    _request_code(client, email, share)
+    code, _cid, _token = _sent(world, email)
+    csrf = _csrf(client.get(f"/p/{share}/guest"))
+    signed = client.post(
+        f"/p/{share}/guest/verify",
+        data={"email": email, "code": code, "csrf_token": csrf},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
+    assert signed.status_code == 303, signed.text
+    return guest
+
+
+def _comment(client, world, body: str, **extra):
+    share = world["doc"]["share_id"]
+    return client.post(f"/p/{share}/comments", json={"body": body, **extra}, headers=ORIGIN)
+
+
+def _principal(guest: dict):
+    epoch = guests.admit()
+    row = guests._repo().get(str(guest["id"]))
+    return guests.principal_for(row, session_id="s-test", epoch=int(epoch or 0))
+
+
+def test_a_guest_reader_cannot_comment_or_answer_a_form_even_with_comments_open(client, doc):
+    from src.artifacts.errors import ArtifactError
+
+    guest = _signed_in_guest(client, doc, "reader@example.org", level="read")
+    share = doc["doc"]["share_id"]
+    assert doc["doc"]["comments_open"] is True
+    refused = _comment(client, doc, "hello")
+    assert refused.status_code == 403, refused.text
+    answer = client.post(f"/p/{share}/responses", json={"body": "my answer"}, headers=ORIGIN)
+    assert answer.status_code == 403, answer.text
+    listed = client.get(f"/p/{share}/comments").json()
+    assert listed["may_comment"] is False and listed["threads"] == []
+    with pytest.raises(ArtifactError) as service_refusal:
+        doc["svc"].create_comment(
+            actor=guests.guest_actor(_principal(guest)), artifact_id=doc["doc"]["id"], body="direct"
+        )
+    assert service_refusal.value.status == 403
+
+
+def test_a_guest_commenter_comment_is_named_as_a_guest_and_never_anyone_elses_own(client, doc):
+    from src.artifacts.errors import ArtifactError
+
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    share = doc["doc"]["share_id"]
+    created = _comment(client, doc, "a guest note")
+    assert created.status_code == 201, created.text
+    member_thread = doc["svc"].create_comment(actor=doc["owner"], artifact_id=doc["doc"]["id"], body="owner note")
+    answer = client.post(f"/p/{share}/responses", json={"body": "my answer"}, headers=ORIGIN)
+    assert answer.status_code == 201, answer.text
+    threads = {t["id"]: t for t in client.get(f"/p/{share}/comments").json()["threads"]}
+    mine = threads[created.json()["id"]]
+    assert mine["author_name"] == "Ada (guest)" and mine["mine"] is True
+    assert threads[member_thread["id"]]["mine"] is False
+    stored = doc["svc"].comments.get_thread(created.json()["id"])
+    assert stored["author_user_id"] is None and stored["author_guest_id"]
+    member = {"id": "member-x", "level": "contribute"}
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=doc["doc"]["id"], comments_visible=False)
+    seen_by_member = doc["svc"].list_comments(actor=member, artifact_id=doc["doc"]["id"])
+    assert seen_by_member["scope"] == "own" and seen_by_member["data"] == []
+    with pytest.raises(ArtifactError):
+        doc["svc"].delete_thread(actor=member, artifact_id=doc["doc"]["id"], thread_id=created.json()["id"])
+    audited = [row for row in doc["audit"] if row.get("action") == "artifact.comment.create"]
+    assert audited and all(row["user_id"] is None and row["params"]["guest_id"] for row in audited)
+    assert any(row["params"].get("origin") == "form" for row in audited)
+
+
+def test_with_comments_hidden_a_guest_sees_only_their_own_threads(client, doc):
+    other = _invite("bo@example.org", artifact_id=doc["doc"]["id"], level="contribute", name="Bo")
+    doc["svc"].create_comment(actor=guests.guest_actor(_principal(other)), artifact_id=doc["doc"]["id"], body="bo")
+    doc["svc"].create_comment(actor=doc["owner"], artifact_id=doc["doc"]["id"], body="owner")
+    doc["svc"].update_settings(actor=doc["owner"], artifact_id=doc["doc"]["id"], comments_visible=False)
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    own = _comment(client, doc, "mine")
+    listed = client.get(f"/p/{doc['doc']['share_id']}/comments").json()
+    assert listed["scope"] == "own"
+    assert [t["id"] for t in listed["threads"]] == [own.json()["id"]]
+    assert listed["counts"]["open"] == 1
+
+
+def test_a_guest_cannot_mention_people_or_search_for_them(client, doc):
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    share = doc["doc"]["share_id"]
+    assert _comment(client, doc, "hi @Owner", mentions=["owner-r"]).status_code == 403
+    assert client.get(f"/p/{share}/comments/mentionable", params={"q": "own"}).status_code == 403
+    assert _comment(client, doc, "plain", mentions=[]).status_code == 201
+
+
+def test_guest_comments_create_no_follow_and_send_no_email_to_the_guest(client, doc, monkeypatch):
+    from app.worker import kinds_artifact_replies
+    from src.artifacts import service as service_module
+
+    follows: list[dict] = []
+    jobs: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(service_module, "follow_participants", lambda conn, **kw: follows.append(kw))
+    monkeypatch.setattr(kinds_artifact_replies, "emails_enabled", lambda: True)
+    monkeypatch.setattr(
+        kinds_artifact_replies, "enqueue_reply_jobs", lambda reply_id, ids: jobs.append((reply_id, ids))
+    )
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    share = doc["doc"]["share_id"]
+    guest_thread = _comment(client, doc, "guest thread").json()["id"]
+    member_thread = doc["svc"].create_comment(actor=doc["owner"], artifact_id=doc["doc"]["id"], body="owner")
+    assert follows, "a member comment follows its author"
+    follows.clear()
+    reply = client.post(f"/p/{share}/comments/{member_thread['id']}/replies", json={"body": "re"}, headers=ORIGIN)
+    assert reply.status_code == 201, reply.text
+    assert follows == []
+    assert jobs[-1][1] == ["owner-r"]
+    doc["svc"].reply(actor=doc["owner"], artifact_id=doc["doc"]["id"], thread_id=guest_thread, body="thanks")
+    assert jobs[-1][1] == []
+    assert kinds_artifact_replies._sender_name(doc["svc"].comments.get_reply(reply.json()["id"])) == "Ada (guest)"
+
+
+def test_a_guest_removed_after_authorisation_cannot_commit_a_comment_or_reply(doc):
+    from src.artifacts.errors import ArtifactError
+
+    guest = _invite("ada@example.org", artifact_id=doc["doc"]["id"], level="contribute")
+    actor = guests.guest_actor(_principal(guest))
+    thread = doc["svc"].create_comment(actor=actor, artifact_id=doc["doc"]["id"], body="before")
+    guests.revoke_guest(str(guest["id"]), actor_user_id="owner-r")
+    with pytest.raises(ArtifactError) as created:
+        doc["svc"].create_comment(actor=actor, artifact_id=doc["doc"]["id"], body="after")
+    with pytest.raises(ArtifactError) as replied:
+        doc["svc"].reply(actor=actor, artifact_id=doc["doc"]["id"], thread_id=thread["id"], body="after")
+    assert created.value.status == replied.value.status == 403
+    rows = doc["svc"].comments.list_threads(doc["doc"]["id"])
+    assert [t["body"] for t in rows] == ["before"] and rows[0]["replies"] == []
+
+
+def test_a_guest_page_carries_no_live_data_token_presence_engagement_or_chat(client, doc, monkeypatch):
+    from app.api import artifacts_reader
+
+    def _no_token(*args, **kwargs):
+        raise AssertionError("a guest must not get a data token")
+
+    monkeypatch.setattr(artifacts_reader, "mint_data_token", _no_token)
+    monkeypatch.setattr(artifacts_reader, "_agent_may_read", lambda ctx: True)
+    monkeypatch.setattr(artifacts_reader, "_reader_may_chat", lambda ctx, request: True)
+    monkeypatch.setattr("app.artifacts.presence.script_tag", lambda *a, **k: '<script src="/_static/presence.js">')
+    monkeypatch.setattr(artifacts_reader.engagement, "link_open", lambda artifact: True)
+    monkeypatch.setattr(
+        artifacts_reader.engagement,
+        "mint_visit",
+        lambda *a, **k: ("tok", {"report_seconds": 5, "idle_seconds": 5}),
+    )
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    share = doc["doc"]["share_id"]
+    for path in (f"/p/{share}", f"/p/{share}/guest/frame"):
+        page = client.get(path)
+        assert page.status_code == 200, (path, page.text[:300])
+        for marker in ("presence.js", "engagement.js", "/chat?artifact"):
+            assert marker not in page.text, (path, marker)
+    chrome = client.get(f"/p/{share}", headers={"accept": "text/html", "sec-fetch-dest": "document"})
+    assert _state(chrome) == "guest"
+
+
+def test_a_member_session_wins_over_a_guest_cookie_when_commenting(client, doc, monkeypatch):
+    from app.artifacts import guest_auth, reader_auth
+
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+
+    def _member(request, host):
+        return {"id": "owner-r", "name": "Owner"} if request.headers.get("x-member") else None
+
+    monkeypatch.setattr(reader_auth, "_viewer_user", _member)
+    monkeypatch.setattr(guest_auth, "_viewer_user", _member)
+    monkeypatch.setattr(reader_auth, "reader_level", lambda user, artifact: "owner")
+    share = doc["doc"]["share_id"]
+    created = client.post(f"/p/{share}/comments", json={"body": "as member"}, headers={**ORIGIN, "x-member": "1"})
+    assert created.status_code == 201, created.text
+    stored = doc["svc"].comments.get_thread(created.json()["id"])
+    assert stored["author_user_id"] == "owner-r" and stored["author_guest_id"] is None
+
+
+def test_a_guest_downgraded_to_reader_cannot_withdraw_or_delete_their_own_thread(client, doc):
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    share = doc["doc"]["share_id"]
+    thread_id = _comment(client, doc, "mine").json()["id"]
+    _signed_in_guest(client, doc, "ada@example.org", level="read")
+    withdrawn = client.post(f"/p/{share}/comments/{thread_id}/status", json={"status": "dismissed"}, headers=ORIGIN)
+    assert withdrawn.status_code == 403, withdrawn.text
+    assert client.delete(f"/p/{share}/comments/{thread_id}", headers=ORIGIN).status_code == 403
+    stored = doc["svc"].comments.get_thread(thread_id)
+    assert stored is not None and stored["status"] == "open"
+
+
+def test_a_guest_write_rechecks_external_access_and_waits_for_a_kill_switch(doc, monkeypatch):
+    import threading
+    import time
+
+    from app.instance_config import artifacts_config
+    from src.artifacts.errors import ArtifactError
+
+    guest = _invite("ada@example.org", artifact_id=doc["doc"]["id"], level="contribute")
+    actor = guests.guest_actor(_principal(guest))
+    artifacts_config()["external_access"] = "deny"
+    with pytest.raises(ArtifactError) as denied:
+        doc["svc"].create_comment(actor=actor, artifact_id=doc["doc"]["id"], body="after deny")
+    assert denied.value.status == 403
+    artifacts_config()["external_access"] = "allow"
+
+    principal = _principal(guest)
+    bumped = threading.Event()
+
+    def _bump() -> None:
+        guests.invalidate_all_guest_sessions(actor_user_id=None, reason="test")
+        bumped.set()
+
+    with doc["engine"].begin() as conn:
+        guests.require_live_in(conn, principal, need_comment=True)
+        holder = conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one()
+        worker = threading.Thread(target=_bump)
+        worker.start()
+        deadline = time.monotonic() + 15
+        blocked = 0
+        while not blocked and time.monotonic() < deadline and not bumped.is_set():
+            with doc["engine"].connect() as watcher:
+                blocked = watcher.execute(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type = 'Lock' AND :holder = ANY(pg_blocking_pids(pid))"
+                    ),
+                    {"holder": holder},
+                ).scalar_one()
+        assert blocked, "the epoch bump must wait on the lock held by the in-flight guest write"
+        assert not bumped.is_set()
+    worker.join(10)
+    assert bumped.is_set()
+    with pytest.raises(ArtifactError) as stale:
+        doc["svc"].create_comment(actor=guests.guest_actor(principal), artifact_id=doc["doc"]["id"], body="late")
+    assert stale.value.status == 403
+    assert doc["svc"].comments.list_threads(doc["doc"]["id"]) == []
+
+
+def test_guest_reads_count_as_readers_and_never_as_anonymous(doc):
+    from src.repositories.artifact_reads_pg import ArtifactReadsPgRepository
+
+    reads = ArtifactReadsPgRepository(doc["engine"])
+    artifact_id = doc["doc"]["id"]
+    ada = _invite("ada@example.org", artifact_id=artifact_id)
+    bo = _invite("bo@example.org", artifact_id=artifact_id, name="Bo")
+    for guest in (ada, bo, ada):
+        reads.record(artifact_id=artifact_id, version_number=1, guest_id=str(guest["id"]))
+    reads.record(artifact_id=artifact_id, version_number=1, user_id="owner-r")
+    summary = reads.summary(artifact_id)
+    assert (summary["readers"], summary["anonymous"], summary["total"]) == (3, 0, 3)
+    assert {row["guest_id"] for row in reads.list(artifact_id)} == {str(ada["id"]), str(bo["id"]), None}
+
+
+def test_guest_activity_is_its_own_product_event_kind_live_and_in_backfill(client, doc, monkeypatch):
+    from datetime import datetime as _dt
+
+    from src.product_events import backfill, emit
+    from src.product_events.schema import ACTOR_KINDS
+    from src.repositories.artifact_reads_pg import ArtifactReadsPgRepository
+
+    recorded: list[dict] = []
+    monkeypatch.setattr(emit, "record", lambda event, **kw: recorded.append({"event": event, **kw}))
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    assert "guest" in ACTOR_KINDS
+    assert _comment(client, doc, "hello").status_code == 201
+    assert client.get(f"/p/{doc['doc']['share_id']}").status_code == 200
+    by_event = {row["event"]: row for row in recorded}
+    for name in ("artifact.commented", "artifact.opened"):
+        assert by_event[name]["actor"] is None and by_event[name]["actor_kind"] == "guest", name
+    live_key = by_event["artifact.opened"]["source_ref"][1]
+    assert f":guest-{guest['id']}:" in live_key
+
+    ArtifactReadsPgRepository(doc["engine"]).record(
+        artifact_id=doc["doc"]["id"], version_number=1, guest_id=str(guest["id"])
+    )
+    start, end = _dt(2000, 1, 1, tzinfo=UTC), datetime.now(UTC) + timedelta(minutes=1)
+    with doc["engine"].connect() as conn:
+        opened = list(backfill.artifact_reads_builder(conn, start, end))
+        commented = list(backfill.artifact_comments_builder(conn, start, end))
+    assert [e["actor_kind"] for e in opened] == ["guest"]
+    assert opened[0]["source_ref"][1].split(":")[1] == f"guest-{guest['id']}"
+    assert [e["actor_kind"] for e in commented] == ["guest"]
+
+
+def test_a_guest_never_gets_the_space_map(client, doc, monkeypatch):
+    from app.artifacts import space_map_reader
+    from app.artifacts.reader_auth import ReaderContext
+
+    guest = _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    monkeypatch.setattr("src.artifacts.space_map.map_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.space_map.require_map_enabled", lambda: None)
+    assert client.get(f"/p/{doc['doc']['share_id']}/map").status_code == 404
+
+    def _untouched():
+        raise AssertionError("a guest's map must not read any artifact")
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", _untouched)
+    ctx = ReaderContext(artifact=doc["doc"], level="contribute", guest=_principal(guest))
+    assert space_map_reader.project(None, ctx, native=True) is None
+    assert space_map_reader.script(None, ctx) == b""
+
+
+def test_a_feed_event_of_a_guest_comment_names_the_guest(doc):
+    from src.artifacts import feed
+
+    guest = _invite("ada@example.org", artifact_id=doc["doc"]["id"], level="contribute")
+    event = {
+        "event_id": "e1",
+        "position": 1,
+        "kind": "comment",
+        "audience": "followers",
+        "actor_user_id": None,
+        "actor_agent_id": None,
+        "thread_id": "t1",
+        "comment_id": "t1",
+        "detail": {"comment_action": "created", "author_guest_id": str(guest["id"])},
+        "created_at": datetime.now(UTC),
+    }
+    shaped = feed._shape(event, doc["doc"])
+    assert shaped["actor_user_id"] is None
+    assert shaped["detail"]["author_guest_name"] == "Ada (guest)"
+
+
+def test_the_guest_sign_out_buttons_sign_out_directly(client, doc):
+    share = doc["doc"]["share_id"]
+    for path in (f"/p/{share}", f"/p/{share}/review"):
+        _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+        page = client.get(path, headers={"accept": "text/html", "sec-fetch-dest": "document"})
+        assert page.status_code == 200, (path, page.text[:300])
+        assert page.headers["referrer-policy"] == "same-origin"
+        action = _marked(page, "data-guest-signout", "action")
+        out = client.post(action, data={"csrf_token": _csrf(page)}, headers=ORIGIN)
+        assert out.status_code == 200 and _state(out) == "signed-out", (path, out.text[:300])
+        assert client.cookies.get(GUEST_COOKIE) is None
+
+
+def _data_answer(client, share: str, page) -> int:
+    found = re.search(r'data-token="([^"]+)"', page.text)
+    bearer = found.group(1) if found else "no-token"
+    return client.get(f"/p/{share}/data", headers={"authorization": f"Bearer {bearer}"}).status_code
+
+
+def test_only_a_guest_commenter_frame_carries_the_form_helper_and_never_a_data_token(client, doc):
+    share = doc["doc"]["share_id"]
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    frame = client.get(f"/p/{share}/guest/frame")
+    assert frame.status_code == 200, frame.text[:300]
+    assert 'data-form-responses="1"' in frame.text
+    assert _data_answer(client, share, frame) == 403
+    _signed_in_guest(client, doc, "ada@example.org", level="read")
+    frame = client.get(f"/p/{share}/guest/frame")
+    assert frame.status_code == 200, frame.text[:300]
+    assert 'data-form-responses="1"' not in frame.text
+    assert _data_answer(client, share, frame) == 403
+
+
+def test_an_export_names_guest_authors_without_their_address_or_id(doc):
+    import os
+    import zipfile
+
+    from src.artifacts import transfer_export
+
+    guest = _invite("ada@example.org", artifact_id=doc["doc"]["id"], level="contribute")
+    actor = guests.guest_actor(_principal(guest))
+    thread = doc["svc"].create_comment(actor=actor, artifact_id=doc["doc"]["id"], body="guest thread")
+    doc["svc"].reply(actor=actor, artifact_id=doc["doc"]["id"], thread_id=thread["id"], body="guest reply")
+    result = transfer_export.build_export(
+        repo=doc["svc"].repo,
+        store=doc["svc"].store,
+        artifact_id=doc["doc"]["id"],
+        base_url="https://agnes.example.com",
+        agnes_version="test",
+        readable=lambda _row: True,
+    )
+    try:
+        with zipfile.ZipFile(result.path) as archive:
+            text = "\n".join(
+                archive.read(name).decode("utf-8", "replace")
+                for name in archive.namelist()
+                if name.endswith((".json", ".md"))
+            )
+    finally:
+        transfer_export.remove_export(result.path, result.lock)
+        assert not os.path.exists(result.path)
+    assert text.count("Ada (guest)") >= 2
+    assert "ada@example.org" not in text and str(guest["id"]) not in text
+
+
+NAVIGATE = {"accept": "text/html", "sec-fetch-dest": "document"}
+
+
+def _marked(page, marker: str, attribute: str) -> str:
+    found = re.search(rf"<[^>]*{re.escape(marker)}[^>]*>", page.text)
+    assert found, (marker, page.text[:400])
+    value = re.search(rf'{attribute}="([^"]+)"', found.group(0))
+    assert value, found.group(0)
+    return unescape(value.group(1))
+
+
+def _followed_review(client, page):
+    review = client.get(_marked(page, "data-guest-comments", "href"))
+    assert review.status_code == 200, review.text[:300]
+    frame = client.get(_marked(review, 'id="rv-frame"', "src"))
+    assert frame.status_code == 200, frame.text[:300]
+    return review, frame
+
+
+def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(state_backend, client, doc, monkeypatch):
+    from app import switches
+    from src.artifacts.pages import ArtifactPagesService
+
+    if state_backend != "pg":
+        pytest.skip("Artifact pages are Postgres-only (A3 ratchet)")
+
+    current = switches.switch_value
+    spaces = {"artifact_knowledge_spaces", "artifact_space_reader"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in spaces else current(name))
+    svc, owner, artifact_id = doc["svc"], doc["owner"], doc["doc"]["id"]
+    svc.submit_version(
+        actor=owner,
+        artifact_id=artifact_id,
+        content={"markdown": "# Plan\n\nThe second home version.\n"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    pages_svc = ArtifactPagesService(svc)
+    page_id = pages_svc.create(actor=owner, artifact_id=artifact_id, title="Notes", markdown="Notes first revision")[
+        "id"
+    ]
+    pages_svc.publish(
+        actor=owner, artifact_id=artifact_id, page_id=page_id, markdown="Notes second revision", base_version=1
+    )
+    _signed_in_guest(client, doc, "ada@example.org", level="contribute")
+    share = doc["doc"]["share_id"]
+
+    review, frame = _followed_review(client, client.get(f"/p/{share}/pages/{page_id}/v/1", headers=NAVIGATE))
+    assert (_marked(review, "data-page", "data-page"), _marked(review, "data-page", "data-revision")) == (page_id, "1")
+    assert "Notes first revision" in frame.text
+
+    review, frame = _followed_review(client, client.get(f"/p/{share}/pages/{page_id}", headers=NAVIGATE))
+    assert (_marked(review, "data-page", "data-page"), _marked(review, "data-page", "data-revision")) == (page_id, "2")
+    assert "Notes second revision" in frame.text
+
+    _review, frame = _followed_review(client, client.get(f"/p/{share}/v/1", headers=NAVIGATE))
+    assert "The plan for next year." in frame.text and "second home version" not in frame.text

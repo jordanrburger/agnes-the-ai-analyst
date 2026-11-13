@@ -29,7 +29,7 @@ import hmac
 import secrets as _secrets
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from argon2 import PasswordHasher
@@ -455,6 +455,50 @@ def mint_presence_ticket(claims: dict[str, Any]) -> str:
 
 def read_presence_ticket(value: str) -> dict[str, Any] | None:
     return _payload(value, PRESENCE_TICKET_TYPE)
+
+
+GUEST_TOKEN_TYPE = "artguest"
+
+
+@dataclass(frozen=True)
+class GuestSession:
+    guest_id: str
+    artifact_id: str
+    generation: int
+    epoch: int
+    session_id: str
+    expires_s: int
+
+
+def mint_guest_cookie(
+    *, guest_id: str, artifact_id: str, generation: int, epoch: int, host: str, expires_at: datetime
+) -> str:
+    claims: dict[str, Any] = {
+        HOST_CLAIM: host,
+        "gid": str(guest_id),
+        "art": str(artifact_id),
+        "gen": int(generation),
+        "gep": int(epoch),
+        "gsid": _secrets.token_urlsafe(16),
+        ISSUED_MS_CLAIM: int(time.time() * 1000),
+    }
+    return create_access_token("", "", typ=GUEST_TOKEN_TYPE, extra_claims=claims, expires_at=expires_at)
+
+
+def read_guest_claims(value: str, host: str) -> GuestSession | None:
+    payload = _payload(value, GUEST_TOKEN_TYPE)
+    if payload is None or not host or payload.get(HOST_CLAIM) != host or payload.get("sub"):
+        return None
+    guest_id, artifact_id, session_id = payload.get("gid"), payload.get("art"), payload.get("gsid")
+    if not (isinstance(guest_id, str) and guest_id and isinstance(artifact_id, str) and artifact_id):
+        return None
+    if not (isinstance(session_id, str) and session_id):
+        return None
+    try:
+        generation, epoch, expires_s = int(payload["gen"]), int(payload["gep"]), int(payload.get("exp") or 0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return GuestSession(guest_id, artifact_id, generation, epoch, session_id, expires_s)
 
 
 def read_asset_token(value: str, host: str) -> dict[str, Any] | None:

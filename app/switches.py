@@ -988,6 +988,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_responder_reply_items",
+        purpose="rollout",
+        issue=7447,
+        introduced="2026-11-13",
+        config_keys=("features", "issue_responder_reply_items"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "With issue responders on, a reply by the reporter or a participant on a report assigned to a responder "
+            "group gives the group's members a Needs you item, one per report and person, unless the report is "
+            "resolved. A reply from the group or an admin, marking it waiting on the reporter, a resolve or a "
+            "reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
+            "notifies nobody on the responding side, as before. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_duplicates",
         purpose="rollout",
         issue=6172,
@@ -4832,6 +4852,43 @@ SWITCHES: tuple[Switch, ...] = (
             "they are shown; an artifact's Editors can turn it off per artifact. Off: no cursor script, the "
             "presence endpoints answer 404 and open sockets close at the next re-check, at most 75 seconds later. "
             "Live, read per page load and per re-check."
+        ),
+    ),
+    Switch(
+        name="artifact_guests",
+        purpose="rollout",
+        issue=7431,
+        introduced="2026-11-13",
+        config_keys=("features", "artifact_guests"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact guests: a person outside the organization, invited by email to one artifact, signs in on "
+            "the reader host with a one-time code or link sent to that email and gets a guest session for that "
+            "artifact only, never an Agnes account. Off: every guest sign-in page and form on the reader host "
+            "answers 404, no code is sent and no guest session is accepted. Also needs "
+            "`artifact_guests_enabled` and email delivery (SMTP). Postgres only. Live, read per request."
+        ),
+    ),
+    Switch(
+        name="artifact_guests_enabled",
+        purpose="kill",
+        config_keys=("features", "artifact_guests_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Emergency off for artifact guests. Off: every guest session and every unused sign-in code ends at "
+            "once and stays ended when this is turned on again, guest sign-in pages answer 404 and no invitation "
+            "is accepted; members are not affected. Only has an effect while `artifact_guests` is on. Live, read "
+            "per request."
         ),
     ),
     Switch(

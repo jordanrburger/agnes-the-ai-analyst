@@ -30,6 +30,7 @@ def _ctx(actor):
         actor=actor,
         user=None,
         read_only=False,
+        guest=None,
     )
 
 

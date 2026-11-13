@@ -3602,6 +3602,15 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.issue_responder_reply_items": {
+        "label": "Tell responder groups when a reporter replies",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, a reply by the reporter or a participant gives the responder group a "
+        "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. Off by default.",
+        "control": "toggle",
+    },
     "features.issue_duplicates": {
         "label": "Mark issue reports as duplicates",
         "area": "integrations",
@@ -5937,6 +5946,24 @@ FIELDS: dict[str, _Field] = {
         "help": "Signed-in readers of the same document see each other's cursor and name, and the reader menu "
         "shows who is reading now. Each reader chooses whether they are shown, and an artifact's Editors can "
         "turn it off for that artifact.",
+        "control": "toggle",
+    },
+    "features.artifact_guests": {
+        "label": "Artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A person outside the organization who was invited to one artifact signs in to it with a code "
+        "sent to their email, and gets access to that artifact only. Needs email delivery.",
+        "control": "toggle",
+    },
+    "features.artifact_guests_enabled": {
+        "label": "Allow artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Turn off to end every guest session and unused sign-in code at once. They stay ended when you "
+        "turn it on again. Members are not affected.",
         "control": "toggle",
     },
     "features.artifact_embeds": {

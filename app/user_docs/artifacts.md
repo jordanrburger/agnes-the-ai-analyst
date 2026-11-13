@@ -723,6 +723,8 @@ everything in it: people, groups, who can open the link, and comment rules. If a
 setting is invalid, such as a link password that is too short, nothing is saved
 and the dialog shows what to fix:
 
+These roles are for people and groups in {{ brand }}:
+
 | Role | Can |
 |---|---|
 | **Reader** | Read it, and comment while commenting is open to everyone who can open it |
@@ -779,7 +781,10 @@ which says how long the document's content stays valid and does not remove anyon
 An artifact shared with everyone does not reach service accounts: share it
 with the service account's own group or with the account directly.
 
-People outside {{ brand }} can read a public link but cannot comment.
+People outside {{ brand }} who open a public link can read it but cannot comment. Where your admins
+have turned on artifact guests, an Editor can also invite a person outside {{ brand }} by email as a
+guest of one artifact; guests have their own rules, described in
+[Guests on an artifact](/documentation/artifact-guests).
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
 add directly can be notified — by email, or in their linked Slack or

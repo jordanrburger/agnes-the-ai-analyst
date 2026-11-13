@@ -40,6 +40,7 @@ import json
 import mimetypes
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
@@ -1456,6 +1457,159 @@ def presence_choice_page(share_id: str, *, csrf_token: str, current: str, done: 
     )
 
 
+_GUEST_CSS = """
+input[type=email], input[type=text] { width: 100%; padding: .6rem .7rem;
+  font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
+.code-input { letter-spacing: .3em; text-align: center; font-size: 1.1rem; }
+.who { font-family: var(--font-mono); font-size: .9rem; color: var(--ink);
+  overflow-wrap: anywhere; margin: 0 0 1rem; }
+"""
+
+
+def _guest_path(share_id: str, tail: str = "") -> str:
+    return "/p/" + quote(share_id, safe="") + "/guest" + tail
+
+
+def _guest_gate(title: str, rule: str, body: str, *, state: str) -> str:
+    return _page(
+        title,
+        _CONTROLS_CSS + _UNLOCK_CSS + _GUEST_CSS,
+        f"""<div class="gate">
+<div class="rule">{html.escape(rule)}</div>
+<div class="card" data-guest-state="{html.escape(state, quote=True)}">
+<h1>{html.escape(title)}</h1>
+{body}
+</div>
+</div>""",
+    )
+
+
+def _csrf_field(csrf_token: str) -> str:
+    return f'<input type="hidden" name="csrf_token" value="{html.escape(csrf_token, quote=True)}">'
+
+
+def guest_email_page(
+    share_id: str,
+    *,
+    csrf_token: str,
+    error: str | None = None,
+    signed_in_as: str | None = None,
+    member: bool = False,
+    unavailable: bool = False,
+    status_text: str | None = None,
+) -> str:
+    document = html.escape("/p/" + quote(share_id, safe=""), quote=True)
+    back = f'<a class="btn btn-wide" href="{document}">Open the document</a>'
+    if member:
+        return _guest_gate(
+            "You are signed in",
+            "guest sign-in",
+            f"<p>This browser is signed in with an Agnes account, which is used instead of a guest sign-in.</p>{back}",
+            state="member",
+        )
+    if signed_in_as is not None:
+        action = html.escape(_guest_path(share_id, "/signout"), quote=True)
+        return _guest_gate(
+            "You are signed in as a guest",
+            "guest sign-in",
+            f"""<p class="who">{html.escape(signed_in_as)}</p>
+{back}
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<button type="submit" class="btn btn-wide">Sign out</button>
+</form>""",
+            state="guest",
+        )
+    if unavailable:
+        return _guest_gate(
+            "Guest sign-in is not available",
+            "guest sign-in",
+            "<p>This site cannot send sign-in codes by email right now. Ask the person who invited you "
+            "to share the document another way.</p>",
+            state="unavailable",
+        )
+    action = html.escape(_guest_path(share_id, "/code"), quote=True)
+    error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    status_html = f'<p class="err wait">{html.escape(status_text)}</p>' if status_text else ""
+    return _guest_gate(
+        "Sign in as a guest",
+        "guest sign-in",
+        f"""<p>If you were invited to this document by email, enter that address. We send a sign-in
+code to it.</p>
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<label for="email">Email</label>
+<input type="email" id="email" name="email" autocomplete="email" maxlength="254" autofocus required>
+<button type="submit" class="btn btn-primary btn-wide">Send me a code</button>
+{error_html}{status_html}
+</form>""",
+        state="email",
+    )
+
+
+def guest_code_page(share_id: str, *, csrf_token: str, email: str, error: str | None = None) -> str:
+    action = html.escape(_guest_path(share_id, "/verify"), quote=True)
+    again = html.escape(_guest_path(share_id), quote=True)
+    error_html = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    return _guest_gate(
+        "Enter your sign-in code",
+        "guest sign-in",
+        f"""<p>If {html.escape(email)} was invited to this document, we sent a six-digit code to it. The
+code works once and for 15 minutes. You can also open the link in that email.</p>
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<input type="hidden" name="email" value="{html.escape(email, quote=True)}">
+<label for="code">Code</label>
+<input type="text" id="code" name="code" class="code-input" inputmode="numeric"
+  autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" autofocus required>
+<button type="submit" class="btn btn-primary btn-wide">Sign in</button>
+{error_html}
+</form>
+<p class="hint">No email? <a href="{again}">Send a new code</a>.</p>""",
+        state="code",
+    )
+
+
+def guest_link_page(share_id: str, *, csrf_token: str, email: str | None, challenge_id: str, token: str) -> str:
+    if email is None:
+        again = html.escape(_guest_path(share_id), quote=True)
+        return _guest_gate(
+            "This sign-in link no longer works",
+            "guest sign-in",
+            f"""<p>A sign-in link works once and for 15 minutes, and only the newest one you asked for.</p>
+<a class="btn btn-primary btn-wide" href="{again}">Send a new code</a>""",
+            state="dead-link",
+        )
+    action = html.escape(_guest_path(share_id, "/link"), quote=True)
+    return _guest_gate(
+        "Sign in as a guest?",
+        "guest sign-in",
+        f"""<p>You are about to sign in to this document as</p>
+<p class="who">{html.escape(email)}</p>
+<form method="post" action="{action}">
+{_csrf_field(csrf_token)}
+<input type="hidden" name="c" value="{html.escape(challenge_id, quote=True)}">
+<input type="hidden" name="t" value="{html.escape(token, quote=True)}">
+<button type="submit" class="btn btn-primary btn-wide">Sign in as {html.escape(email)}</button>
+</form>
+<p class="hint">Did not ask to sign in? Close this page; nothing happens.</p>""",
+        state="confirm-link",
+    )
+
+
+def guest_signed_out_page(share_id: str) -> str:
+    document = html.escape("/p/" + quote(share_id, safe=""), quote=True)
+    return _guest_gate(
+        "You are signed out as a guest",
+        "guest sign-in",
+        f"""<p>This browser no longer holds a guest session for this document. Any Agnes sign-in on
+this browser is not affected.</p>
+<a class="btn btn-wide" href="{document}">Back to the document</a>""",
+        state="signed-out",
+    )
+
+
 def presence_script_tag(share_id: str, *, token: str) -> str:
     return (
         '<script src="/_static/presence.js"'
@@ -1924,6 +2078,8 @@ def review_page(
     page_id: str | None = None,
     revision: int | None = None,
     head_revision: int | None = None,
+    identity: str | None = None,
+    sign_out_csrf: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -1958,7 +2114,14 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
-    who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
+    who = html.escape(
+        identity
+        if identity
+        else "You are signed in on this host."
+        if signed_in
+        else "Sign in to this Agnes instance to comment."
+    )
+    sign_out = guest_sign_out_form(share_id, sign_out_csrf, "btn btn-sm") if identity and sign_out_csrf else ""
     copy_button = (
         '<button type="button" class="btn btn-sm rv-iconbtn" id="rv-copy-quote" '
         'aria-label="Copy the passage" title="Copy the passage"><svg viewBox="0 0 16 16" width="14" '
@@ -1995,7 +2158,7 @@ def review_page(
 </div>
 <div class="rv-info">
 <h2>who you are</h2>
-<p class="rv-hint" id="rv-identity">{who}</p>
+<p class="rv-hint" id="rv-identity">{who}</p>{sign_out}
 <h2>comment</h2>
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
@@ -2437,6 +2600,21 @@ def _guest_date(value: str | None) -> str:
     return f"{moment.strftime('%b')} {moment.day}, {moment.year}"
 
 
+@dataclass(frozen=True)
+class GuestIdentity:
+    label: str
+    csrf_token: str
+    comments_url: str
+
+
+def guest_sign_out_form(share_id: str, csrf_token: str, button_class: str) -> str:
+    action = html.escape(_guest_path(share_id, "/signout"), quote=True)
+    return (
+        f'<form method="post" action="{action}" data-guest-signout>{_csrf_field(csrf_token)}'
+        f'<button type="submit" class="{html.escape(button_class, quote=True)}">Sign out</button></form>'
+    )
+
+
 def guest_reader_page(
     *,
     share_id: str,
@@ -2462,6 +2640,7 @@ def guest_reader_page(
     theme_head: str = "",
     head_prefix: str = "",
     embeds: bool = False,
+    guest: GuestIdentity | None = None,
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2532,14 +2711,30 @@ def guest_reader_page(
     )
     contents_html = _guest_contents(contents)
     sign_in = html.escape(sign_in_url, quote=True)
+    panel_body = (
+        '<p class="gr-panel-title">Comments open on their own page</p>'
+        "<p>Read the discussion there, and comment if your invitation allows it.</p>"
+        f'<a class="gr-btn gr-primary" href="{html.escape(guest.comments_url, quote=True)}" data-guest-comments>'
+        "Open comments</a>"
+        if guest is not None
+        else '<p class="gr-panel-title">Sign in to see comments</p>'
+        f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
+        f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
+    )
     panel = (
         '<aside class="gr-panel" id="gr-panel" aria-label="Comments" hidden>'
         '<div class="gr-panel-head"><strong>Comments</strong>'
         '<button type="button" class="gr-icon" data-gr="comments" aria-label="Close comments">&times;</button></div>'
-        '<div class="gr-panel-body"><p class="gr-panel-title">Sign in to see comments</p>'
-        f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
-        f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a></div></aside>'
+        f'<div class="gr-panel-body">{panel_body}</div></aside>'
     )
+    sign_in_button = f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
+    if guest is not None:
+        disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."
+        sign_in_button = (
+            f'<span class="gr-chip" data-guest-state="guest" title="{html.escape(disclosure, quote=True)}">'
+            f"{html.escape(guest.label)}</span>" + guest_sign_out_form(share_id, guest.csrf_token, "gr-btn")
+        )
+        byline = byline.replace("</span>", " · reads are recorded</span>", 1)
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
  data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
@@ -2550,7 +2745,7 @@ def guest_reader_page(
 </div>
 <div class="gr-right">
 {present}{comments}
-<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>
+{sign_in_button}
 {menu}
 </div>
 </header>
