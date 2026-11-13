@@ -823,7 +823,7 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
     return _credential_refusal("sandbox_credential_not_allowed", _SANDBOX_CREDENTIAL_MESSAGE)
 
 
-def require_session_or_user_pat(*, allow_stack_surface: bool = False):
+def require_session_or_user_pat(*, allow_stack_surface: bool = False, stack_surface_pat_only: bool = False):
     """Factory for a dependency like ``require_session_token``, but ALSO
     accepting a user PAT (``typ="pat"``).
 
@@ -851,6 +851,12 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
       free-text content the owner wrote or an agent inferred, the most
       sensitive of the four read surfaces — kept on the conservative
       full-surface-PAT-or-session default; reviewers may widen this later.
+
+    ``stack_surface_pat_only`` (default ``False``, only meaningful with
+    ``allow_stack_surface=True``) narrows the stack surface to a real user PAT
+    (``typ="pat"``): the chat-sandbox session JWT and the MCP-OAuth connector
+    token, both stamped ``surface='stack'``, are refused as with
+    ``allow_stack_surface=False``.
 
     Still rejects, fail-closed, regardless of ``allow_stack_surface``:
 
@@ -939,6 +945,8 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
             surface = user.get("credential_surface")
             if surface is not None and surface != "all":
                 qualifies = allow_stack_surface and surface == "stack"
+                if qualifies and stack_surface_pat_only and payload.get("typ") != "pat":
+                    qualifies = False
                 if not qualifies:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,

@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["computers"])
 
 _caller = require_session_or_user_pat()
-_reader = require_session_or_user_pat(allow_stack_surface=True)
+_reader = require_session_or_user_pat(allow_stack_surface=True, stack_surface_pat_only=True)
 
 ACTIVE_STATUSES = ("starting", "running")
 DEFAULT_FILES_PATH = "/home/agent"

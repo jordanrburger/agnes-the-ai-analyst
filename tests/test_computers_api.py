@@ -520,3 +520,41 @@ def test_login_token_reads_but_cannot_change_a_computer(world):
     refused = world.http.post(f"/api/v1/computers/{row['id']}/start", headers=headers)
     assert refused.status_code == 403
     assert refused.json()["detail"]["code"] == "stack_surface_credential"
+
+
+@pytest.mark.parametrize("kind", ["chat-sandbox", "mcp-oauth"])
+def test_stack_surface_non_pat_credentials_cannot_read_a_computer(world, kind):
+    import time
+
+    import jwt
+
+    from app.auth.jwt import ALGORITHM, create_access_token, get_signing_secret
+    from src.repositories import oauth_clients_repo
+
+    row = make(world)
+    email = f"{OWNER}@test.com"
+    if kind == "chat-sandbox":
+        now = int(time.time())
+        payload = {
+            "sub": OWNER,
+            "iat": now,
+            "exp": now + 3600,
+            "scope": "chat",
+            "chat_session_id": "c1",
+            "email": email,
+        }
+        token = jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
+    else:
+        token = create_access_token(OWNER, email, extra_claims={"scope": "mcp-oauth"})
+        oauth_clients_repo().save_access_token(
+            token=token,
+            client_id="test-connector",
+            scopes=[],
+            expires_at=int(time.time()) + 3600,
+            subject=OWNER,
+        )
+    headers = {"Authorization": f"Bearer {token}"}
+    for path in ("/api/v1/computers", f"/api/v1/computers/{row['id']}/files"):
+        refused = world.http.get(path, headers=headers)
+        assert refused.status_code == 403, (path, refused.text)
+        assert refused.json()["detail"]["code"] == "sandbox_credential_not_allowed"
