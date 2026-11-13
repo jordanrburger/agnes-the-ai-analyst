@@ -780,6 +780,43 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="support_pull_inbound",
+        purpose="rollout",
+        issue=7392,
+        introduced="2026-11-13",
+        config_keys=("features", "support_pull_inbound"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Lets support.inbound be set to pull: an instance the support tracker cannot reach asks it for "
+            "changes every support.pull_interval seconds (op changes) and applies them the way POST "
+            "/api/support/changes does, so the mirror works both ways with no inbound route. Needs a support "
+            "intake that answers op changes. Off: support.inbound is read as push, as before."
+        ),
+    ),
+    Switch(
+        name="support_inbound",
+        purpose="config",
+        config_keys=("support", "inbound"),
+        env_var="",
+        kind="select",
+        options=("push", "pull"),
+        default="push",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How support tracker changes reach this instance. push: the tracker calls POST "
+            "/api/support/changes, authenticated with the push secret. pull: this instance asks the tracker "
+            "for them every support.pull_interval seconds with the intake secret, and needs no push secret "
+            "or inbound route. pull takes effect only while the support_pull_inbound switch is on."
+        ),
+    ),
+    Switch(
         name="store_review_gates",
         purpose="rollout",
         issue=5854,

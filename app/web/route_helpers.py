@@ -58,7 +58,7 @@ def support_tracker_categorizes() -> bool:
     try:
         from app import support_config
 
-        if support_config.configured():
+        if support_config.configured() or support_config.pull_can_run():
             return True
     except Exception:
         pass

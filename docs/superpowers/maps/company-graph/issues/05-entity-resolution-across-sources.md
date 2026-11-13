@@ -93,6 +93,11 @@ on the list. Automatic merging would need a new ruling from Jordan.
 common-word gate was measured instead. It matches the curated list's precision with lower recall, and keeps vendor links (ticket 02).
 This isn't a new ruling. The curated definition above stands until Jordan rules on the gate, and the gate's word list needs a legal check.
 
+**Ruling (Jordan, 13 Nov): the gate replaces the curated list.** The entity list is the whole CRM account table, named by the existing
+`graph.organisation_list_table`, with the common-word gate on one-word names (ticket 02). The curated definition in the 9 Nov ruling no
+longer applies: no filtered table is needed, and customers that are also vendors stay on. The rest of the 4 Nov ruling holds, so a
+name two rows match still links to neither and goes to review. The 9 Nov limit on list row ids still stands.
+
 **Registry-first on Test B (12 Nov, TEAG-1871).** A list of suppliers and stores, keyed by row id, was tested against #7212 at
 `eda0b1eecb`, on synthetic data with no LLM. With #7212's identifying attributes and any_evidence, 1 supplier split is left, and the list
 removes it only when the row's node is also keyed by its name. Without that, opaque row ids add 38 store splits. Under all_evidence, the

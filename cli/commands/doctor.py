@@ -534,10 +534,18 @@ def _render_markdown(bundle: dict) -> str:
         if mirror_status == "warning":
             lines += [f"  - {item.get('variable')}: {item.get('why')}" for item in mirror.get("outbound_gap") or []]
         inbound = mirror.get("inbound_configured")
-        lines.append(
-            f"- [{_status_mark('ok' if inbound else 'info')}] inbound: "
-            f"changes are {'accepted' if inbound else 'not accepted'}"
-        )
+        if mirror.get("inbound_mode") == "pull":
+            error = mirror.get("pull_last_error")
+            lines.append(
+                f"- [{_status_mark('warning' if error else 'ok')}] inbound: pulled from the tracker, "
+                f"last answer {mirror.get('pull_last_success_at') or 'never'}"
+                + (f", last error: {error}" if error else "")
+            )
+        else:
+            lines.append(
+                f"- [{_status_mark('ok' if inbound else 'info')}] inbound: "
+                f"changes are {'accepted' if inbound else 'not accepted'}"
+            )
         # Where each shared secret resolves from (env wins over the vault).
         # Absent on a server older than the vault fallback.
         sources = mirror.get("secret_sources")
