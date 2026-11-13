@@ -64288,6 +64288,13 @@ export interface components {
             /** Invitee Email */
             invitee_email: string;
         };
+        /** InvokeImage */
+        InvokeImage: {
+            /** Data */
+            data: string;
+            /** Mime Type */
+            mime_type: string;
+        };
         /** InvokeRequest */
         InvokeRequest: {
             /**
@@ -64302,13 +64309,6 @@ export interface components {
              * @default false
              */
             for_model: boolean;
-        };
-        /** InvokeImage */
-        InvokeImage: {
-            /** Data */
-            data: string;
-            /** Mime Type */
-            mime_type: string;
         };
         /** InvokeResponse */
         InvokeResponse: {
