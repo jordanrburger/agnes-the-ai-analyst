@@ -1,23 +1,6 @@
 import { DisplayMenu } from '../../patterns/DisplayMenu'
-import {
-  OrgChartChip,
-  OrgChartControls,
-  OrgChartLegend,
-  type OrgChartSwatch,
-} from '../../patterns/OrgChart'
+import { OrgChartChip, OrgChartControls } from '../../patterns/OrgChart'
 import { DEFAULT_LEVELS, MAX_LEVELS, MIN_LEVELS } from './chartLevels'
-
-const LEGEND: readonly { swatch: OrgChartSwatch; label: string }[] = [
-  { swatch: 'card', label: 'Person' },
-  { swatch: 'accent', label: 'Agent' },
-  { swatch: 'group', label: 'Agent-led unit' },
-  { swatch: 'highlight', label: 'Start of this line' },
-  { swatch: 'path', label: 'Your line' },
-]
-
-export function ReportingChartLegend() {
-  return <OrgChartLegend items={LEGEND} />
-}
 
 export function StartChip({
   startLabel,

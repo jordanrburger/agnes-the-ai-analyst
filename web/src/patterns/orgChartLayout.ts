@@ -55,7 +55,7 @@ export const FRAME_HEAD = 60
 export const FRAME_HEAD_LINES = 2
 export const FRAME_MIN_W = 264
 export const MARGIN = 24
-export const EXPAND_LOAD_MAX = 25
+export const EXPAND_CARD_LIMIT = 150
 export type ChartBoxKind = 'card' | 'more'
 
 export interface ChartBox {
@@ -310,17 +310,70 @@ export function collapseAllState(
 export interface ExpandAllState {
   open: Record<string, boolean>
   load: string[]
+  shown: number
+  stopped: boolean
 }
 
-export function expandAllState(tree: LayoutTree, limit = EXPAND_LOAD_MAX): ExpandAllState {
+export function expandAllState(tree: LayoutTree, limit = EXPAND_CARD_LIMIT): ExpandAllState {
   const open: Record<string, boolean> = {}
   const load: string[] = []
-  for (const [id, node] of tree.nodes) {
+  let shown = tree.nodes.size
+  let stopped = false
+  const queue = [...tree.roots]
+  for (let index = 0; index < queue.length; index += 1) {
+    const id = queue[index] as string
+    const node = tree.nodes.get(id)
+    if (!node) continue
+    const kids = tree.children.get(id) ?? []
+    queue.push(...kids)
     if (node.childCount === 0) continue
-    open[id] = true
-    if (node.missing > 0 && load.length < limit) load.push(id)
+    if (node.missing === 0) {
+      open[id] = true
+    } else if (!stopped && shown + node.missing <= limit) {
+      open[id] = true
+      load.push(id)
+      shown += node.missing
+    } else {
+      stopped = true
+      if (kids.length > 0) open[id] = true
+    }
   }
-  return { open, load }
+  return { open, load, shown, stopped }
+}
+
+export function pickAnchor(
+  layout: OrgChartLayout,
+  scroll: { left: number; top: number },
+  view: { width: number; height: number },
+  focusId?: string,
+): string | undefined {
+  if (focusId !== undefined && layout.byId.get(focusId)?.kind === 'card') return focusId
+  const middleX = scroll.left + view.width / 2
+  const middleY = scroll.top + view.height / 2
+  let best: { id: string; distance: number } | undefined
+  for (const box of layout.boxes) {
+    if (box.kind !== 'card') continue
+    const seen =
+      box.x < scroll.left + view.width &&
+      box.x + box.w > scroll.left &&
+      box.y < scroll.top + view.height &&
+      box.y + box.h > scroll.top
+    if (!seen) continue
+    const distance = Math.hypot(box.x + box.w / 2 - middleX, box.y + box.h / 2 - middleY)
+    if (!best || distance < best.distance) best = { id: box.id, distance }
+  }
+  return best?.id
+}
+
+export function anchoredScroll(
+  before: ScrollTarget,
+  after: ScrollTarget,
+  scroll: { left: number; top: number },
+): { left: number; top: number } {
+  return {
+    left: Math.max(0, after.x - (before.x - scroll.left)),
+    top: Math.max(0, after.y - (before.y - scroll.top)),
+  }
 }
 
 export interface ScrollTarget {

@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { useEffect, useId, useRef } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
-import { AppLink, ListRow, StateView } from '../../patterns'
+import { AppLink, ListRow, Note, StateView } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
@@ -12,9 +12,15 @@ import { peopleApi } from './api'
 import { LinesTree } from './LinesTree'
 import { linesMissing, linesName, personHref, type LinesNode } from './model'
 import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
-import { collapseAllState, expandAllState, stubPlan } from '../../patterns/orgChartLayout'
+import {
+  EXPAND_CARD_LIMIT,
+  collapseAllState,
+  expandAllState,
+  stubPlan,
+} from '../../patterns/orgChartLayout'
 import { toChartTree } from './orgChartNodes'
-import { ReportingChartControls, ReportingChartLegend, StartChip } from './ReportingChartControls'
+import { expandNotice } from './expandNotice'
+import { ReportingChartControls, StartChip } from './ReportingChartControls'
 import { personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
 import { NOT_IN_DIRECTORY_PARAM } from './UnitTreePane'
@@ -98,6 +104,8 @@ export function ReportingTree({
     setSiblings,
     full,
     setFull,
+    expandLimit,
+    setExpandLimit,
     focusId,
     you,
     path,
@@ -128,6 +136,19 @@ export function ReportingTree({
     if (box.bottom > window.innerHeight) row.scrollIntoView({ block: 'center' })
   }, [chart, focus, focusId, you, resetKey])
 
+  const chartTree = toChartTree(tree, you, isOpen, includeAgents)
+  const expansion = expandLimit > 0 ? expandAllState(chartTree, expandLimit) : undefined
+  const advance = useRef<() => void>(() => undefined)
+  advance.current = () => {
+    if (!expansion) return
+    setToggled((prev) => ({ ...prev, ...expansion.open }))
+    expansion.load
+      .filter((id) => !loading.has(id) && !failed.has(id))
+      .forEach((id) => request({ id }))
+  }
+  useEffect(() => {
+    if (expandLimit > 0) advance.current()
+  }, [expandLimit, tree])
   if (first.isPending) return <StateView state="loading" message="Loading reporting lines" />
   if (first.isError) {
     const missing = missingParam(first.error)
@@ -189,22 +210,27 @@ export function ReportingTree({
     anchor?.kind === 'person' && anchor.email ? personHref(anchor.email) : undefined
   const rootsTotal = from ? tree.roots.length : first.data.roots_total
   const rootsMissing = from ? 0 : Math.max(0, rootsTotal - tree.roots.length)
-  const chartTree = toChartTree(tree, you, isOpen)
   const goTop = () => {
     onFocus(undefined)
     onFrom(undefined)
   }
   const collapseAll = () => {
     setFull(false)
+    setExpandLimit(0)
     setSiblings([])
     setToggled(collapseAllState(chartTree, path))
   }
   const expandAll = () => {
     setFull(true)
-    const next = expandAllState(chartTree)
-    setToggled(next.open)
-    next.load.forEach((id) => request({ id }))
+    setExpandLimit(EXPAND_CARD_LIMIT)
   }
+  const expandMore = () => setExpandLimit((limit) => limit + EXPAND_CARD_LIMIT)
+  const notice =
+    expansion?.stopped && loading.size === 0 ? (
+      <Note tone="neutral" role="status" actions={[{ label: 'Expand more', onClick: expandMore }]}>
+        {expandNotice(expansion.shown, first.data?.total ?? expansion.shown, includeAgents)}
+      </Note>
+    ) : null
   const stubs =
     chart && !full && path.size > 1 ? stubPlan(chartTree, [...path], new Set(siblings)) : undefined
   const openStub = (node: LinesNode) => {
@@ -306,7 +332,7 @@ export function ReportingTree({
             onShow={onShow}
             onLevels={onLevels}
           />
-          <ReportingChartLegend />
+          {notice}
           <OrgChart
             label="Reporting lines"
             tree={chartTree}
@@ -336,6 +362,7 @@ export function ReportingTree({
           <div className="org-chart__start">
             <StartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
           </div>
+          {notice}
           <LinesTree {...rest} />
         </>
       )}

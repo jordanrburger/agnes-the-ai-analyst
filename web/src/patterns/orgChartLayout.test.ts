@@ -9,9 +9,11 @@ import {
   MARGIN,
   TOP_MORE_ID,
   collapseAllState,
+  anchoredScroll,
   expandAllState,
   initialScroll,
   pathExtent,
+  pickAnchor,
   layoutOrgChart,
   moreId,
   stubCount,
@@ -201,12 +203,68 @@ describe('expand and collapse state', () => {
     expect(collapseAllState(tree, new Set(['person:a']))).toEqual({ 'person:b': false })
   })
 
-  it('opens every branch and asks for the ones it holds in part, at most the limit', () => {
+  it('opens every branch it holds and asks for the partial ones while they fit the limit', () => {
     expect(expandAllState(tree)).toEqual({
       open: { 'person:a': true, 'person:b': true },
       load: ['person:b'],
+      shown: 7,
+      stopped: false,
     })
-    expect(expandAllState(tree, 0).load).toEqual([])
+  })
+
+  it('stops at the limit, keeps what is loaded open and says it stopped', () => {
+    expect(expandAllState(tree, 5)).toEqual({
+      open: { 'person:a': true },
+      load: [],
+      shown: 3,
+      stopped: true,
+    })
+  })
+
+  it('takes the shallowest branches first', () => {
+    const deep = treeOf([
+      node('person:r', null, 2),
+      node('person:x', 'person:r', 3, false),
+      node('person:y', 'person:r', 1),
+      node('person:z', 'person:y', 40, false),
+    ])
+    const plan = expandAllState(deep, 10)
+    expect(plan.load).toEqual(['person:x'])
+    expect(plan.stopped).toBe(true)
+  })
+})
+
+describe('anchoring the view', () => {
+  const tree = treeOf([
+    node('person:a', null, 2),
+    node('person:b', 'person:a', 0),
+    node('person:c', 'person:a', 0),
+  ])
+  const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
+  const view = { width: 400, height: 300 }
+
+  it('picks the focused card, else the card nearest the middle of the view', () => {
+    expect(pickAnchor(layout, { left: 0, top: 0 }, view, 'person:c')).toBe('person:c')
+    const c = layout.byId.get('person:c') as ChartBox
+    expect(pickAnchor(layout, { left: c.x - 100, top: 0 }, view)).toBe('person:c')
+    expect(pickAnchor(layout, { left: 5000, top: 5000 }, view)).toBeUndefined()
+  })
+
+  it('keeps the anchor card at the same place on screen after the layout shifts', () => {
+    const before = { x: 500, y: 100, w: CARD_W, h: CARD_H }
+    const after = { x: 1700, y: 100, w: CARD_W, h: CARD_H }
+    const next = anchoredScroll(before, after, { left: 300, top: 0 })
+    expect(after.x - next.left).toBe(before.x - 300)
+    expect(after.y - next.top).toBe(before.y - 0)
+  })
+
+  it('never scrolls before the start', () => {
+    const next = anchoredScroll(
+      { x: 100, y: 100, w: CARD_W, h: CARD_H },
+      { x: 10, y: 10, w: CARD_W, h: CARD_H },
+      { left: 0, top: 0 },
+    )
+    expect(next).toEqual({ left: 0, top: 0 })
   })
 })
 

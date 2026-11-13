@@ -3,7 +3,6 @@ import {
   OrgChart,
   OrgChartChip,
   OrgChartControls,
-  OrgChartLegend,
   type OrgChartNode,
   type OrgChartTree,
 } from './OrgChart'
@@ -38,15 +37,15 @@ const NODES = [
   card('eva', 'Eva Horák', 0),
   card('desk', 'Release Desk', 2, {
     kind: 'accent',
-    subtitle: 'Agent-led · answers: Ava Novak',
+    subtitle: 'Agent-led · Accountable: Ava Novak',
     group: {
       title: 'Release Desk',
       caption: 'agent-led unit',
       detail: 'led by Release Desk · accountable Ava Novak',
     },
   }),
-  card('fix', 'Fixer', 0, { kind: 'accent', subtitle: 'answers: Ava Novak' }),
-  card('check', 'Checker', 0, { kind: 'accent', subtitle: 'answers: Ava Novak' }),
+  card('fix', 'Fixer', 0, { kind: 'accent', subtitle: 'Accountable: Ava Novak' }),
+  card('check', 'Checker', 0, { kind: 'accent', subtitle: 'Accountable: Ava Novak' }),
 ]
 
 const TREE: OrgChartTree = {
@@ -105,15 +104,6 @@ export const WithControls: Story = {
         }
         onExpandAll={() => undefined}
         onCollapseAll={() => undefined}
-      />
-      <OrgChartLegend
-        items={[
-          { swatch: 'card', label: 'Person' },
-          { swatch: 'accent', label: 'Agent' },
-          { swatch: 'group', label: 'Agent-led unit' },
-          { swatch: 'highlight', label: 'Start of this line' },
-          { swatch: 'path', label: 'Your line' },
-        ]}
       />
       <OrgChart {...args} />
     </div>

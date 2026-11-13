@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { ChevronDown, ChevronRight, X } from '@keboola/design/icons'
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { BranchItem, BranchList } from './BranchList'
 import { IconButton } from './IconButton'
 import { ListRow } from './ListRow'
@@ -10,10 +10,12 @@ import {
   CARD_W,
   FRAME_HEAD_LINES,
   TOP_MORE_ID,
+  anchoredScroll,
   initialScroll,
   layoutOrgChart,
   moreId,
   pathExtent,
+  pickAnchor,
   stubCount,
   stubId,
   stubReach,
@@ -350,6 +352,7 @@ export function OrgChart(props: OrgChartProps) {
   const size = tree.roots.length + (top ? 1 : 0)
   const scroller = useRef<HTMLDivElement>(null)
   const centred = useRef<string | undefined>(undefined)
+  const last = useRef<{ layout: OrgChartLayout; left: number; top: number } | undefined>(undefined)
   const goal = props.start && layout.byId.has(props.start) ? props.start : active
   const centre = goal !== undefined && goal === props.start
   const target = goal ? layout.byId.get(goal) : undefined
@@ -388,10 +391,37 @@ export function OrgChart(props: OrgChartProps) {
       ),
     )
   }, [resetKey, targetX, targetY, parentX, parentY, pathMin, pathMax, reachMax, centre])
+  useLayoutEffect(() => {
+    const box = scroller.current
+    const before = last.current
+    last.current = { layout, left: box?.scrollLeft ?? 0, top: box?.scrollTop ?? 0 }
+    if (!box || !before || before.layout === layout || centred.current !== resetKey) return
+    if (box.clientWidth === 0) return
+    const view = { width: box.clientWidth, height: box.clientHeight }
+    const focused = document.activeElement?.closest<HTMLElement>('[data-chart-id]')
+    const id = pickAnchor(before.layout, before, view, focused?.dataset.chartId)
+    const from = id ? before.layout.byId.get(id) : undefined
+    const to = id ? layout.byId.get(id) : undefined
+    if (!from || !to || (from.x === to.x && from.y === to.y)) return
+    last.current = { layout, ...anchoredScroll(from, to, before) }
+    box.scrollTo(last.current)
+  })
   const topBox = layout.byId.get(TOP_MORE_ID)
   return (
     <div className="org-chart">
-      <div ref={scroller} className="org-chart__scroll" tabIndex={-1}>
+      <div
+        ref={scroller}
+        className="org-chart__scroll"
+        tabIndex={-1}
+        onScroll={(event) => {
+          if (last.current)
+            last.current = {
+              ...last.current,
+              left: event.currentTarget.scrollLeft,
+              top: event.currentTarget.scrollTop,
+            }
+        }}
+      >
         <div className="org-chart__canvas" style={{ width: layout.width, height: layout.height }}>
           <svg
             className="org-chart__links"
@@ -504,24 +534,5 @@ export function OrgChartControls({
       </Button>
       {display}
     </div>
-  )
-}
-
-export type OrgChartSwatch = 'card' | 'accent' | 'group' | 'highlight' | 'path'
-
-export function OrgChartLegend({
-  items,
-}: {
-  items: readonly { swatch: OrgChartSwatch; label: string }[]
-}) {
-  return (
-    <ul className="org-chart__legend" aria-label="Legend">
-      {items.map((item) => (
-        <li key={item.swatch}>
-          <span className="org-chart__swatch" data-kind={item.swatch} aria-hidden />
-          {item.label}
-        </li>
-      ))}
-    </ul>
   )
 }

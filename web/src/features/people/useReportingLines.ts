@@ -34,6 +34,7 @@ export function useReportingLines({
   const [rootPages, setRootPages] = useState(0)
   const [siblings, setSiblings] = useState<readonly string[]>([])
   const [full, setFull] = useState(false)
+  const [expandLimit, setExpandLimit] = useState(0)
   const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({})
   const resetKey = JSON.stringify(base)
   const [seenKey, setSeenKey] = useState(resetKey)
@@ -44,6 +45,7 @@ export function useReportingLines({
     setToggled({})
     setSiblings([])
     setFull(false)
+    setExpandLimit(0)
   }
   const branches = useQueries({
     queries: loadAll.map((root) => {
@@ -112,6 +114,8 @@ export function useReportingLines({
     setSiblings,
     full,
     setFull,
+    expandLimit,
+    setExpandLimit,
     focusId,
     you,
     path,

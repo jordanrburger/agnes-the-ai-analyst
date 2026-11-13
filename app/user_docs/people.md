@@ -34,15 +34,16 @@ are not in the directory yet, it opens from the top and says so. The chart opens
 column from the top, with a card such as **+ 7 more here** beside each of them
 in place of their peers, so the top and your card fit on screen together; click
 the card to show those peers. Your own direct reports stay visible. **Expand
-all** shows everything and **Collapse all** returns to your line. The chart
-scrolls sideways inside its frame when the company is wide. Above it, **From:** names where the
-chart starts (× goes back to the top), **Expand all** opens every branch it holds
-and loads up to 25 more at a time, **Collapse all** closes them, **Display**
-shows or hides agents and sets how many levels open (2 to 5, 3 by default), and
-a legend names the cards: a person, an agent, a dashed frame for an agent-led
-unit with who leads it and who answers for it, the start of the line and your
-line. A closed card
-says how many report to it directly and how many sit under it in all; opening it
+all** and **Collapse all** (which returns to your line) sit above the chart
+with **From:**, which names where the chart starts (× goes back to the top), and
+**Display**, which shows or hides agents and sets how many levels open (2 to 5, 3
+by default). **Expand all** opens branches level by level up to about 150 cards,
+keeps the card you were looking at where it was on screen, and then says
+"Showing N of M people" with **Expand more** to continue. The chart scrolls
+sideways inside its frame when the company is wide. An agent's card says
+"Accountable:" and the person who answers for it, like the list. A closed card
+says how many people report to it and, with agents shown, how many agents sit under it
+(agents never count as reports), or how many sit under it in all; opening it
 loads them, and **Show N more direct reports** under a card loads the rest of a
 branch you only see part of, so a company of any size opens at once. A large
 top of the company comes fifty cards at a time, the biggest branches first, with
