@@ -1262,7 +1262,7 @@ def update_table(
         "--connection-id",
         help=(
             "Pin this table to a named source connection (source_connections.id). "
-            "NULL uses the default connection for the row's source_type."
+            "`--connection-id=` (empty value) returns it to the default connection for the row's source_type."
         ),
     ),
     enforcement_mode: str = typer.Option(
@@ -1365,7 +1365,7 @@ def update_table(
     if policy_mapping is not None:
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
-        payload["connection_id"] = connection_id
+        payload["connection_id"] = connection_id or None
     if enforcement_mode is not None:
         payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
     if retire is not None:

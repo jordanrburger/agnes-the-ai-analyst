@@ -2,7 +2,8 @@
   "apply": [
     "0543_ops_turn_outcome_usage",
     "0544_semantic_dataset_links",
-    "0545_jobs_finished_idx"
+    "0545_jobs_finished_idx",
+    "0546_support_pull_state"
   ],
-  "stamp": "0546_account_merges"
+  "stamp": "0547_account_merges"
 }
