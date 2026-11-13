@@ -8,7 +8,7 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post
 
 guests_app = typer.Typer(
-    help="Invite people outside your organization to one artifact as guests, and manage them.",
+    help="Invite and manage guests from outside your organization.",
     no_args_is_help=True,
 )
 
@@ -104,7 +104,7 @@ def _show(row: dict, as_json: bool, verb: str) -> None:
 
 @guests_app.command("list")
 def guests_list(artifact_id: str = _ARTIFACT, as_json: bool = typer.Option(False, "--json")):
-    """List the guests invited to an artifact, with role, status and expiry. Editor or above."""
+    """List an artifact's guests with role, status and end date. Editor or above."""
     body = _list(artifact_id)
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -129,7 +129,7 @@ def guests_invite(
     until: str | None = typer.Option(None, "--until", help="Access lasts until this date or time (UTC if no zone)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Invite a person outside your organization to this artifact by email. Editor or above.
+    """Invite a person outside your organization by email. Editor or above.
 
     They get an email saying who invited them, which artifact and until when, with a link to the sign-in page,
     where they ask for a one-time code. Their reads are recorded. Inviting an address again renews it."""
@@ -150,7 +150,7 @@ def guests_role(
     role: str = typer.Argument(..., help="reader | commenter"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change a guest's role. Their open sessions end; they sign in again. Editor or above."""
+    """Change a guest's role; they sign in again. Editor or above."""
     guest_id = _guest_id(artifact_id, guest)
     resp = api_patch(f"{_base(artifact_id)}/{guest_id}", json={"role": _role(role)})
     if resp.status_code != 200:
@@ -184,7 +184,7 @@ def guests_remove(
     guest: str = _GUEST,
     yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask first"),
 ):
-    """Remove a guest. Their sessions end at once; their comments stay. Editor or above."""
+    """Remove a guest at once; their comments stay. Editor or above."""
     guest_id = _guest_id(artifact_id, guest)
     if not yes:
         typer.confirm(f"Remove guest {guest}? Their access ends at once.", abort=True)
