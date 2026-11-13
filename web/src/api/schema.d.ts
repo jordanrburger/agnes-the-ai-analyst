@@ -15029,6 +15029,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Sheet
+         * @description Create a private Sheet, empty or from an uploaded xlsx file, with its first version and its draft.
+         */
+        post: operations["create_sheet_api_artifacts_sheets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/tags": {
         parameters: {
             query?: never;
@@ -16643,6 +16663,186 @@ export interface paths {
         put?: never;
         /** Rotate Link */
         post: operations["rotate_link_api_artifacts__artifact_id__rotate_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Draft
+         * @description The shared Sheet draft: revision, generation, base version, engine version and tabs. Editors only.
+         */
+        get: operations["get_sheet_draft_api_artifacts__artifact_id__sheet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Sheet Change
+         * @description Write cells or an editor diff to the draft, only against its exact current revision and generation.
+         */
+        post: operations["apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Changes
+         * @description The draft changes after revision `since`, read in one snapshot; `reload` tells the editor to reload instead.
+         */
+        get: operations["get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Sheet Workbook
+         * @description Replace the draft workbook with an uploaded xlsx file; starts a new generation.
+         */
+        post: operations["import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Sheet Draft
+         * @description Publish the draft at exactly this revision and generation as a version; a retry returns the same version.
+         */
+        post: operations["publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/range": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Range
+         * @description Values, formatted text and formulas of up to 10,000 cells of the draft. Editors only.
+         */
+        get: operations["get_sheet_range_api_artifacts__artifact_id__sheet_range_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/rebase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebase Sheet Draft
+         * @description Keep the draft workbook and base it on the latest live version, so it can be published on top.
+         */
+        post: operations["rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Sheet Draft
+         * @description Replace the draft with a live version's workbook, based on the latest live version. People with manage access only.
+         */
+        post: operations["reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/workbook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Workbook
+         * @description The draft workbook as engine bytes (native) or xlsx, with X-Sheet-Revision, X-Sheet-Generation and X-Sheet-Engine-Version from the same row.
+         */
+        get: operations["get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -45529,6 +45729,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /** Created At */
@@ -45868,6 +46074,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /**
@@ -46077,11 +46289,11 @@ export interface components {
             reason?: string | null;
             /**
              * Route
-             * @description editor: open the web editor (POST /api/artifacts/working-copies); agnes: open agnes_url instead.
+             * @description editor: open the web editor (POST /api/artifacts/working-copies); sheet: open the Sheet editor; agnes: open agnes_url instead.
              * @default editor
              * @enum {string}
              */
-            route: "editor" | "agnes";
+            route: "editor" | "sheet" | "agnes";
             /**
              * State
              * @description edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first.
@@ -46537,7 +46749,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -46730,6 +46942,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /**
@@ -47032,6 +47250,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /** Created At */
@@ -48448,6 +48672,16 @@ export interface components {
             /** Public Links */
             public_links: boolean;
             /**
+             * Sheet Engine Version
+             * @default
+             */
+            sheet_engine_version: string;
+            /**
+             * Sheets
+             * @default false
+             */
+            sheets: boolean;
+            /**
              * Space Reader Enabled
              * @default false
              */
@@ -49176,6 +49410,19 @@ export interface components {
             /** Video Url */
             video_url?: string | null;
         };
+        /** Body_create_sheet_api_artifacts_sheets_post */
+        Body_create_sheet_api_artifacts_sheets_post: {
+            /** File */
+            file?: string | null;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Password */
+            password?: string | null;
+            /** Title */
+            title: string;
+            /** Visibility */
+            visibility?: string | null;
+        };
         /** Body_dryrun_entity_api_store_entities_dryrun_post */
         Body_dryrun_entity_api_store_entities_dryrun_post: {
             /** Description */
@@ -49224,6 +49471,15 @@ export interface components {
             prune: boolean;
             /** Source Ref */
             source_ref?: string | null;
+        };
+        /** Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post */
+        Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** File */
+            file: string;
+            /** Generation */
+            generation: number;
         };
         /** Body_logout_submit_auth_logout_post */
         Body_logout_submit_auth_logout_post: {
@@ -73300,7 +73556,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Title */
             title: string;
             /** Total Chars */
@@ -73405,7 +73661,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -73580,7 +73836,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -73621,7 +73877,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -83060,6 +83316,180 @@ export interface components {
             /** Sharing */
             sharing: string[];
         };
+        /** SheetApplied */
+        SheetApplied: {
+            /** Changed */
+            changed: components["schemas"]["SheetChangedCell"][];
+            /** Changed Truncated */
+            changed_truncated: boolean;
+            /** Generation */
+            generation: number;
+            /**
+             * Replayed
+             * @description True when this mutation_id was already stored and nothing was applied again.
+             */
+            replayed: boolean;
+            /** Revision */
+            revision: number;
+        };
+        /** SheetApplyIn */
+        SheetApplyIn: {
+            /** Base Revision */
+            base_revision: number;
+            /** Cells */
+            cells?: components["schemas"]["SheetCellIn"][] | null;
+            /**
+             * Diffs
+             * @description Base64 of the editor's engine diff bytes.
+             */
+            diffs?: string | null;
+            /**
+             * Engine Version
+             * @description The engine version the diffs were made with.
+             */
+            engine_version?: string | null;
+            /** Generation */
+            generation: number;
+            /**
+             * Mutation Id
+             * @description Chosen by the client and kept across retries of the same change.
+             */
+            mutation_id: string;
+        };
+        /** SheetCellIn */
+        SheetCellIn: {
+            /**
+             * Cell
+             * @description A cell address such as B7.
+             */
+            cell: string;
+            /**
+             * Input
+             * @description A value, or a formula starting with "="; an empty string clears the cell.
+             */
+            input: string;
+            /**
+             * Sheet
+             * @description The tab name, or its position from 0.
+             */
+            sheet: string | number;
+        };
+        /** SheetChangedCell */
+        SheetChangedCell: {
+            /** Cell */
+            cell: string;
+            /** Formula */
+            formula?: string | null;
+            /** Sheet */
+            sheet: string;
+            /** Value */
+            value?: unknown;
+        };
+        /** SheetChanges */
+        SheetChanges: {
+            /**
+             * Diffs
+             * @description Base64 engine diffs in revision order, from_revision + 1 to to_revision.
+             */
+            diffs: string[];
+            /** Engine Version */
+            engine_version: string;
+            /** From Revision */
+            from_revision: number;
+            /** Generation */
+            generation: number;
+            /**
+             * Reload
+             * @description True when the caller must reload the workbook instead of applying the diffs.
+             */
+            reload: boolean;
+            /** To Revision */
+            to_revision: number;
+        };
+        /** SheetCreated */
+        SheetCreated: {
+            artifact: components["schemas"]["ArtifactOut"];
+            /** @description What the uploaded xlsx lost on import; null when the Sheet started empty. */
+            import_report?: components["schemas"]["SheetImportReport"] | null;
+        };
+        /** SheetDraftMoved */
+        SheetDraftMoved: {
+            /** Base Version */
+            base_version: number;
+            /** Generation */
+            generation: number;
+            /** Revision */
+            revision: number;
+        };
+        /** SheetDraftOut */
+        SheetDraftOut: {
+            /**
+             * Base Version
+             * @description The latest live version the draft derives from.
+             */
+            base_version: number;
+            /** Cell Count */
+            cell_count: number;
+            /** Engine Version */
+            engine_version: string;
+            /**
+             * Generation
+             * @description Bumped by reset, replacement import, rebase and engine migration.
+             */
+            generation: number;
+            /**
+             * Latest Version
+             * @description The latest live version of the artifact.
+             */
+            latest_version?: number | null;
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Revision */
+            revision: number;
+            /** Tabs */
+            tabs: components["schemas"]["SheetTab"][];
+        };
+        /** SheetErrorCell */
+        SheetErrorCell: {
+            /** Cell */
+            cell: string;
+            /** Error */
+            error: string;
+            /** Sheet */
+            sheet: string;
+        };
+        /** SheetExpected */
+        SheetExpected: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Generation */
+            generation: number;
+        };
+        /** SheetImportReport */
+        SheetImportReport: {
+            /**
+             * Dropped
+             * @description Workbook features the import dropped, such as charts or macros.
+             */
+            dropped: string[];
+            /** Error Cell Count */
+            error_cell_count: number;
+            /**
+             * Error Cells
+             * @description Up to 200 cells whose formula evaluates to an error.
+             */
+            error_cells: components["schemas"]["SheetErrorCell"][];
+        };
+        /** SheetImported */
+        SheetImported: {
+            /** Base Version */
+            base_version: number;
+            /** Generation */
+            generation: number;
+            import_report: components["schemas"]["SheetImportReport"];
+            /** Revision */
+            revision: number;
+        };
         /**
          * SheetPreview
          * @description One worksheet of an ``.xlsx`` preview — see ``src/office_preview.Sheet``.
@@ -83083,6 +83513,58 @@ export interface components {
              * @default false
              */
             truncated: boolean;
+        };
+        /** SheetPublished */
+        SheetPublished: {
+            /**
+             * Reader Visible
+             * @description False when another version is pinned for readers.
+             */
+            reader_visible: boolean;
+            /** Url */
+            url?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** SheetRange */
+        SheetRange: {
+            /** Generation */
+            generation: number;
+            /** Range */
+            range: string;
+            /** Revision */
+            revision: number;
+            /** Rows */
+            rows: components["schemas"]["SheetRangeCell"][][];
+            /** Sheet */
+            sheet: string;
+        };
+        /** SheetRangeCell */
+        SheetRangeCell: {
+            /** Formatted */
+            formatted: string;
+            /** Formula */
+            formula?: string | null;
+            /** Value */
+            value?: unknown;
+        };
+        /** SheetResetIn */
+        SheetResetIn: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Generation */
+            generation: number;
+            /** To Version */
+            to_version: number;
+        };
+        /** SheetTab */
+        SheetTab: {
+            /** Cols */
+            cols: number;
+            /** Name */
+            name: string;
+            /** Rows */
+            rows: number;
         };
         /** SignalCount */
         SignalCount: {
@@ -122490,6 +122972,55 @@ export interface operations {
             };
         };
     };
+    create_sheet_api_artifacts_sheets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_sheet_api_artifacts_sheets_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_my_tags_api_artifacts_tags_get: {
         parameters: {
             query?: never;
@@ -127131,6 +127662,460 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_draft_api_artifacts__artifact_id__sheet_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetApplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetApplied"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get: {
+        parameters: {
+            query: {
+                since: number;
+                generation: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetChanges"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetImported"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetExpected"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetPublished"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_range_api_artifacts__artifact_id__sheet_range_get: {
+        parameters: {
+            query: {
+                /** @description An A1 range such as B2:D7. */
+                range: string;
+                /** @description The tab name; the first tab when omitted. */
+                sheet?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetRange"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetExpected"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftMoved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetResetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftMoved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get: {
+        parameters: {
+            query?: {
+                format?: "native" | "xlsx";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                 };
             };
             /** @description Not authenticated */
