@@ -27,8 +27,8 @@ BEGIN
             new_name := 'import-' || old_name || '-' || n;
         END LOOP;
         INSERT INTO org_sources
-            (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
-        SELECT new_name, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count
+            (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, renamed_from)
+        SELECT new_name, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, old_name
         FROM org_sources WHERE source = old_name;
         UPDATE user_org_attributes SET source = new_name WHERE source = old_name;
         DELETE FROM org_sources WHERE source = old_name;
@@ -43,10 +43,9 @@ DECLARE
     renamed varchar;
     original varchar;
 BEGIN
-    FOR renamed IN
-        SELECT source FROM org_sources WHERE source = 'import-admin' OR source LIKE 'import-sync:%' ORDER BY source
+    FOR renamed, original IN
+        SELECT source, renamed_from FROM org_sources WHERE renamed_from IS NOT NULL ORDER BY source
     LOOP
-        original := substr(renamed, 8);
         CONTINUE WHEN EXISTS (SELECT 1 FROM org_sources WHERE source = original);
         INSERT INTO org_sources
             (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
@@ -60,13 +59,14 @@ END $$
 
 
 def upgrade() -> None:
-    op.execute(RENAME_RESERVED_IMPORTS)
     op.execute(
         "ALTER TABLE org_sources ADD COLUMN kind varchar NOT NULL DEFAULT 'import', "
         "ADD COLUMN last_error varchar, "
         "ADD COLUMN last_error_at timestamptz, "
-        "ADD COLUMN missing_scope varchar"
+        "ADD COLUMN missing_scope varchar, "
+        "ADD COLUMN renamed_from varchar"
     )
+    op.execute(RENAME_RESERVED_IMPORTS)
     op.execute("UPDATE org_sources SET kind = 'admin' WHERE source = 'admin'")
     op.execute("ALTER TABLE org_sources ADD CONSTRAINT ck_org_sources_kind CHECK (kind IN ('import','admin','sync'))")
     op.execute("ALTER TABLE user_org_attributes ADD COLUMN filled_from jsonb")
@@ -99,10 +99,11 @@ def downgrade() -> None:
     op.execute("DELETE FROM user_org_attributes WHERE source LIKE 'sync:%'")
     op.execute("DELETE FROM org_sources WHERE kind = 'sync'")
     op.execute("ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_kind")
+    op.execute(RESTORE_RESERVED_IMPORTS)
     op.execute(
-        "ALTER TABLE org_sources DROP COLUMN IF EXISTS missing_scope, "
+        "ALTER TABLE org_sources DROP COLUMN IF EXISTS renamed_from, "
+        "DROP COLUMN IF EXISTS missing_scope, "
         "DROP COLUMN IF EXISTS last_error_at, "
         "DROP COLUMN IF EXISTS last_error, "
         "DROP COLUMN IF EXISTS kind"
     )
-    op.execute(RESTORE_RESERVED_IMPORTS)

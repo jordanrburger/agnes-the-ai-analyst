@@ -24,6 +24,7 @@ class OrgSource(Base):
     last_error: Mapped[str | None] = mapped_column(String, nullable=True)
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     missing_scope: Mapped[str | None] = mapped_column(String, nullable=True)
+    renamed_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class UserOrgAttributes(Base):
