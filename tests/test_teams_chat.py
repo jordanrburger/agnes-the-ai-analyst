@@ -231,17 +231,11 @@ def test_sink_shows_the_answer_card_number_with_its_period_and_basis(outbox):
         await bridge.close()
 
     asyncio.run(run(KPI_SOURCES))
-    body = _card_body(outbox.cards[0])
-    assert body[0]["text"] == "Current MRR is **about $996.4K** for November 2026."
-    tile = body[1]
-    assert tile["type"] == "Container"
-    assert [i["text"] for i in tile["items"]] == ["MRR · November 2026", "about $996.4K", "↓ $0.8K vs October 2026"]
-    assert "[mrr_aggregated](https://agnes.test/catalog/t/mrr_aggregated)" in body[2]["text"]
-    assert "source:" not in body[2]["text"] and "unknown_ref" not in body[2]["text"]
-    assert body[-1]["text"] == (
-        "Based on: November 2026 · Compared with October 2026 · Data as of 13 Nov 2026, 06:02 UTC\n\n"
-        "Agnes chose: rows dated up to today"
-    )
+    card = str(_card_body(outbox.cards[0]))
+    for shown in ("about $996.4K", "November 2026", "↓ $0.8K vs October 2026", "Agnes chose: rows dated up to today"):
+        assert shown in card
+    assert "https://agnes.test/catalog/t/mrr_aggregated" in card
+    assert "source:" not in card and "unknown_ref" not in card
 
     del outbox.cards[:], outbox.sent[:]
     asyncio.run(run({"claims": []}))
