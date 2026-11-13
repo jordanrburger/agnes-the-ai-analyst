@@ -19,6 +19,7 @@ from scripts.eval.coverage.label import (
     label_parts,
     merge_parts,
     read_labels,
+    row_census,
     submit_batch,
     write_requests,
 )
@@ -91,10 +92,20 @@ def test_label_requests_split_long_tables_and_never_submit_over_the_cap(tmp_path
         created.append(requests)
         return SimpleNamespace(id="b1")
 
-    client = SimpleNamespace(messages=SimpleNamespace(batches=SimpleNamespace(create=create)))
+    counted = {"tokens": 10}
+    client = SimpleNamespace(
+        messages=SimpleNamespace(
+            batches=SimpleNamespace(create=create),
+            count_tokens=lambda **_: SimpleNamespace(input_tokens=counted["tokens"]),
+        )
+    )
     with pytest.raises(LabelRefused, match="over the cap"):
         submit_batch(client, tmp_path, cost, max_usd=cost.worst_usd / 2)
+    counted["tokens"] = 10_000_000
+    with pytest.raises(LabelRefused, match="counted input tokens"):
+        submit_batch(client, tmp_path, cost, max_usd=math.ceil(cost.worst_usd))
     assert created == []
+    counted["tokens"] = 10
     assert submit_batch(client, tmp_path, cost, max_usd=math.ceil(cost.worst_usd)) == "b1"
     assert [r["custom_id"] for r in created[0]] == ["part-00000", "part-00001", "part-00002"]
 
@@ -103,6 +114,7 @@ def test_collect_merges_parts_and_drops_documents_cut_off_or_with_an_unlabelled_
     docs = [
         *label_parts(LabelDoc("long", "long.md", _table(300), 300, 300)),
         *label_parts(LabelDoc("gap", "gap.md", _table(300), 300, 300)),
+        *label_parts(LabelDoc("lost", "lost.md", _table(300), 300, 300)),
         LabelDoc("short", "short.md", "Short note.", 1, 1),
     ]
     requests = build_requests(docs, "{}", "claude-opus-5-5", 0)
@@ -130,12 +142,14 @@ def test_collect_merges_parts_and_drops_documents_cut_off_or_with_an_unlabelled_
             row, "max_tokens" if row["doc_id"] == "short" else "end_turn", row["doc_id"] == "gap" and row["part"] == 1
         )
         for row in requests
+        if (row["doc_id"], row["part"]) != ("lost", 2)
     ]
     batches = SimpleNamespace(
         retrieve=lambda _: SimpleNamespace(processing_status="ended"), results=lambda _: iter(results)
     )
     summary = collect_batch(SimpleNamespace(messages=SimpleNamespace(batches=batches)), tmp_path, "claude-opus-5-5")
-    assert summary["unusable_documents"] == ["gap", "short"]
+    assert summary["unusable_documents"] == ["gap", "lost", "short"]
+    assert row_census(_table(19), {"facts": [{"quote": "| Item 1 | 1.00 |"}]}) == (1, 19)
     labels = read_labels(tmp_path)
     assert list(labels) == ["long"]
     assert len(labels["long"]["facts"]) == 300

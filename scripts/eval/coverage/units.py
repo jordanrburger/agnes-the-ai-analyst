@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from scripts.eval.extraction_score import VALUE_PREFIX, _documents, _forms, _index, _matches, emitted_facts
+from scripts.eval.coverage.label import MENTION_ONLY
 
 RECALL_METRICS = ("fact", "attr", "edge", "entity", "entity_exists")
 SPLIT_METRIC = "split"
@@ -142,12 +143,13 @@ def build_units(
         docs = sorted(doc for doc in _documents(fact) if readable(doc))
         if not docs:
             continue
-        hits = {items[i].doc for i in index.candidates(fact) if _matches(fact, items[i])}
-        kind = "attr" if str(fact["object"]).startswith(VALUE_PREFIX) else "edge"
-        for doc in docs:
-            for metric in (kind, "fact"):
-                counts[doc][metric][0] += 1
-                counts[doc][metric][1] += doc in hits
+        if not fact.get(MENTION_ONLY):
+            hits = {items[i].doc for i in index.candidates(fact) if _matches(fact, items[i])}
+            kind = "attr" if str(fact["object"]).startswith(VALUE_PREFIX) else "edge"
+            for doc in docs:
+                for metric in (kind, "fact"):
+                    counts[doc][metric][0] += 1
+                    counts[doc][metric][1] += doc in hits
         for side in ("subject", "object"):
             entity = str(fact[side])
             if entity.startswith(VALUE_PREFIX):

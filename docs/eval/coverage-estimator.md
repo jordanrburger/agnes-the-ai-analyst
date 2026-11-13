@@ -243,6 +243,10 @@ The label column is `fact_coverage`. For every reader it agrees with truth to wi
   category edges for price-list products, and a material's variant only inside its name. `fact_coverage` there is
   depressed further by the first prompt's filler entries on 300 documents. On a real corpus every document needs the
   current prompt before that number means anything.
+- Entities the labeller names without stating a fact about them count for entity recall too. Over every label
+  statement that adds 1,198 mentions for the admin, 1,160 of them teams named in the generator's filler sentences, of
+  which the graph holds 5%; entity mention recall reads 0.63 with them and 0.94 without. Within truth's scope it is
+  0.994 either way.
 - `--truth-scope` judges each statement on its own. It first kept a whole label fact when any part matched truth, which
   carried a matched cost's `supplies` edge and `fiscal_year` into scope.
 

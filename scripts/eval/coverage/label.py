@@ -19,6 +19,9 @@ from src.llm_pricing import call_cost_usd
 REQUESTS_FILE = "requests.jsonl"
 PLAN_FILE = "label_plan.json"
 BATCH_FILE = "batch.json"
+COUNTED_KEYS = ("model", "system", "messages")
+MENTION_ONLY = "mention_only"
+MENTION_RELATION = "mentioned"
 LABELS_FILE = "labels.jsonl"
 CHARS_PER_TOKEN = 3.5
 OUTPUT_TOKENS_PER_FACT = 80
@@ -223,6 +226,8 @@ def label_cost(
 
 
 def write_requests(out: Path, requests: Sequence[Mapping[str, Any]], plan: Mapping[str, Any]) -> None:
+    if (out / BATCH_FILE).exists():
+        raise LabelRefused(f"{out / BATCH_FILE} already names a batch; its requests stay as sent, so use a new --out")
     out.mkdir(parents=True, exist_ok=True)
     lines = "".join(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n" for row in requests)
     (out / REQUESTS_FILE).write_text(lines, encoding="utf-8")
@@ -236,6 +241,20 @@ def read_requests(out: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def counted_worst_usd(client: Any, rows: Sequence[Mapping[str, Any]]) -> float:
+    total = 0.0
+    for row in rows:
+        params = row["request"]["params"]
+        counted = client.messages.count_tokens(**{key: params[key] for key in COUNTED_KEYS if key in params})
+        total += call_cost_usd(
+            model=str(params["model"]),
+            input_tokens=int(counted.input_tokens),
+            output_tokens=int(params["max_tokens"]),
+            batch=True,
+        )
+    return total
+
+
 def submit_batch(client: Any, out: Path, cost: LabelCost, max_usd: float) -> str:
     if (out / BATCH_FILE).exists():
         raise LabelRefused(f"{out / BATCH_FILE} already names a batch; collect it, or use a new --out")
@@ -244,8 +263,14 @@ def submit_batch(client: Any, out: Path, cost: LabelCost, max_usd: float) -> str
             f"the worst case ${cost.worst_usd:.2f} (every request at max_tokens) is over the cap ${max_usd:.2f}"
         )
     rows = read_requests(out)
+    worst = counted_worst_usd(client, rows)
+    if worst > max_usd:
+        raise LabelRefused(
+            f"the worst case on counted input tokens, ${worst:.2f} (every request at max_tokens), is over the cap "
+            f"${max_usd:.2f}"
+        )
     batch = client.messages.batches.create(requests=[row["request"] for row in rows])
-    record = {"batch_id": batch.id, "documents": len(rows), "cap_usd": max_usd, "worst_usd": round(cost.worst_usd, 2)}
+    record = {"batch_id": batch.id, "documents": len(rows), "cap_usd": max_usd, "worst_usd": round(worst, 2)}
     (out / BATCH_FILE).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return str(batch.id)
 
@@ -269,13 +294,17 @@ def _usage(usage: Any, key: str) -> int:
 def row_census(message: str, labels: Mapping[str, Any]) -> tuple[int, int]:
     lines = [line for line in message.splitlines() if line.startswith("|") and not set(line) <= set("|-: ")]
     cells = [line.split("|")[1].strip().casefold() for line in lines[1:]]
-    said = " ".join(
+    said = " | ".join(
         str(fact.get(key) or "").casefold()
         for fact in [*(labels.get("facts") or []), *(labels.get("skipped") or [])]
         if isinstance(fact, Mapping)
         for key in ("quote", "subject", "object")
     )
-    return sum(1 for cell in cells if cell and cell in said), len(cells)
+    return sum(1 for cell in cells if cell and _whole(cell).search(said)), len(cells)
+
+
+def _whole(cell: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![0-9a-z])" + re.escape(cell) + r"(?![0-9a-z])")
 
 
 def _fact_key(fact: Mapping[str, Any]) -> str:
@@ -343,6 +372,12 @@ def collect_batch(client: Any, out: Path, model: str) -> dict[str, Any]:
         else:
             part["error"] = str(getattr(entry.result, "error", "") or entry.result.type)[:500]
         parts.setdefault(str(request["doc_id"]), []).append(part)
+    returned = {(doc_id, p["part"]) for doc_id, got in parts.items() for p in got}
+    for request in requests.values():
+        key = (str(request["doc_id"]), request["part"])
+        if key not in returned:
+            statuses["missing"] += 1
+            parts.setdefault(key[0], []).append({"part": key[1], "status": "missing", "labels": None})
     rows = []
     for doc_id in sorted(parts):
         got = sorted(parts[doc_id], key=lambda p: p["part"])
@@ -520,6 +555,30 @@ def stated_facts(doc_id: str, labels: Mapping[str, Any]) -> list[dict[str, Any]]
                 add(_value_fact(base | {"id": f"{base['id']}|{offset}"}, name, value), target)
         elif fact.get("value") not in (None, "") and str(fact["relation"]) not in IDENTITY_ATTRS:
             add(_value_fact(base, str(fact["relation"]), str(fact["value"])), "")
+    named = {str(row[side]) for row in out for side in ("subject", "object")}
+    for position, entity in enumerate(labels.get("entities") or []):
+        if not isinstance(entity, Mapping) or not entity.get("name"):
+            continue
+        entity_id = _entity_id(entity.get("type"), entity["name"])
+        if entity_id in named:
+            continue
+        named.add(entity_id)
+        out.append(
+            {
+                "id": f"label|{doc_id}|entity-{position}",
+                "doc": doc_id,
+                "docs": [doc_id],
+                "relation": MENTION_RELATION,
+                "label_relation": MENTION_RELATION,
+                "subject": entity_id,
+                "subject_name": str(entity["name"]),
+                "subject_aliases": aliases.get(entity_id) or [str(entity["name"])],
+                "object": VALUE_PREFIX,
+                "object_name": "",
+                "value_forms": [],
+                MENTION_ONLY: True,
+            }
+        )
     return out
 
 

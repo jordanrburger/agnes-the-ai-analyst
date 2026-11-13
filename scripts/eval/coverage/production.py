@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from scripts.eval.coverage.estimators import PhaseTwoDoc
-from scripts.eval.coverage.label import STATED_RELATION_PREFIX, extraction_rows, stated_facts
+from scripts.eval.coverage.label import MENTION_ONLY, STATED_RELATION_PREFIX, extraction_rows, stated_facts
 from scripts.eval.coverage.units import graph_ids
 from scripts.eval.extraction_score import (
     VALUE_PREFIX,
@@ -25,6 +25,10 @@ def _located(fact: Mapping[str, Any], items: Sequence[Emitted]) -> bool:
     return any(items[i].doc in docs for i in index.candidates(fact) if _matches(fact, items[i]))
 
 
+def _facts(doc: str, labels: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [fact for fact in stated_facts(doc, labels) if not fact.get(MENTION_ONLY)]
+
+
 def phase_two_doc(
     stratum: str,
     doc: str,
@@ -33,7 +37,7 @@ def phase_two_doc(
     graph_rows: Sequence[Mapping[str, Any]],
 ) -> PhaseTwoDoc:
     graph = emitted_facts(graph_rows)
-    first_facts = stated_facts(doc, first)
+    first_facts = _facts(doc, first)
     first_found = [_located(fact, graph) for fact in first_facts]
     a_found = float(sum(first_found))
     a_missed = float(len(first_facts) - sum(first_found))
@@ -42,7 +46,7 @@ def phase_two_doc(
     first_items = emitted_facts([extraction_rows(doc, first)])
     second_items = emitted_facts([extraction_rows(doc, second)])
     cells = {"found": [0.0, 0.0, 0.0], "missed": [0.0, 0.0, 0.0]}
-    for fact in stated_facts(doc, second):
+    for fact in _facts(doc, second):
         cell = "found" if _located(fact, graph) else "missed"
         cells[cell][0 if _located(fact, first_items) else 2] += 1
     for fact, found in zip(first_facts, first_found, strict=True):
