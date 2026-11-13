@@ -499,9 +499,31 @@ def replay_text(
     return text, len(text) < full
 
 
+def quoted_headers(text: str, facts: Sequence[Mapping[str, Any]]) -> dict[int, bool]:
+    from connectors.sharepoint.facts_coverage import _quote_spans, segment
+
+    headers = [(int(unit.table or 0), unit.start, unit.end) for unit in segment(text) if unit.kind == "header"]
+    if not headers:
+        return {}
+    spans = [
+        span
+        for fact in facts
+        for evidence in fact.get("evidence") or []
+        for span in _quote_spans(text, str(evidence.get("quote") or ""))
+    ]
+    return {table: any(a < end and start < b for a, b in spans) for table, start, end in headers}
+
+
 def document_record(
-    stored: StoredDocument, manifest: Mapping[str, Any], *, truncated: bool, aliases_missing: int, offsets: bool
+    stored: StoredDocument,
+    manifest: Mapping[str, Any],
+    *,
+    truncated: bool,
+    aliases_missing: int,
+    offsets: bool,
+    headers: Mapping[int, bool] | None = None,
 ) -> dict[str, Any]:
+    headers = headers or {}
     record: dict[str, Any] = {
         "file_id": stored.file_id,
         "doc_id": stored.doc_id,
@@ -528,7 +550,10 @@ def document_record(
             )
         },
         "tables": [
-            {key: table.get(key) for key in ("layout", "columns", "rows", "rows_quoted", "rows_tied")}
+            {
+                **{key: table.get(key) for key in ("layout", "columns", "rows", "rows_quoted", "rows_tied")},
+                "header_quoted": headers.get(int(table["table"]), False),
+            }
             for table in manifest["tables"]
         ],
     }
@@ -599,6 +624,23 @@ def summarize(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "top_rows_share": round(sum(n for _, n in top) / rows, 4) if rows else None,
             "top": [{"layout": layout, "tables": tables_by_layout[layout], "rows": n} for layout, n in top],
         },
+        "tables_by_header": {
+            name: {
+                "tables": len(group),
+                "rows": sum(int(t["rows"]) for t in group),
+                "rows_untied_share": round(sum(int(t["rows"]) - int(t["rows_tied"]) for t in group) / grouped, 4)
+                if (grouped := sum(int(t["rows"]) for t in group))
+                else None,
+                "tables_kept_nothing": sum(1 for t in group if not t["rows_quoted"]),
+                "tables_untied": sum(1 for t in group if not t["rows_tied"]),
+            }
+            for name, group in (
+                ("header_quoted", [t for t in tables if t.get("header_quoted")]),
+                ("header_not_quoted", [t for t in tables if not t.get("header_quoted")]),
+                ("quoted_anywhere", [t for t in tables if t.get("header_quoted") or t["rows_quoted"]]),
+                ("quoted_nowhere", [t for t in tables if not (t.get("header_quoted") or t["rows_quoted"])]),
+            )
+        },
         "tables_kept_nothing": {
             "tables": len(empty),
             "tables_share": round(len(empty) / len(tables), 4) if tables else None,
@@ -660,7 +702,8 @@ class StoredReader:
     def documents(self, collections: Sequence[str]) -> list[dict[str, Any]]:
         where = "WHERE cf.corpus_id = ANY(:collections)" if collections else ""
         return self.rows(
-            "SELECT cf.id AS file_id, cf.corpus_id AS collection_id, cfs.source_doc_id AS doc_id "
+            "SELECT cf.id AS file_id, cf.corpus_id AS collection_id, cfs.source_doc_id AS doc_id, "
+            "cf.path, cf.sha256 "
             "FROM corpus_files cf LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
             f"{where} ORDER BY cf.id",
             {"collections": list(collections)},
@@ -726,13 +769,35 @@ class StoredReader:
                 chosen[fact] = key
         return {fact: key[1] for fact, key in chosen.items()}
 
-    def ledger(self) -> dict[str, str]:
+    def ledger(self) -> dict[str, dict[str, str]]:
         rows = self.rows(
-            "SELECT e.key AS file_id, e.value ->> 'status' AS status FROM sharepoint_connection_state s, "
-            "jsonb_each(s.payload -> 'docs') e WHERE s.kind LIKE 'facts%' AND jsonb_typeof(s.payload -> 'docs') = 'object'",
+            "SELECT e.key AS file_id, s.connection_id, e.value ->> 'status' AS status, "
+            "e.value ->> 'extracted_sha' AS extracted_sha, e.value ->> 'at' AS at "
+            "FROM sharepoint_connection_state s, jsonb_each(s.payload -> 'docs') e "
+            "WHERE s.kind LIKE 'facts%' AND jsonb_typeof(s.payload -> 'docs') = 'object'",
             {},
         )
-        return {str(row["file_id"]): str(row["status"] or "") for row in rows}
+        return {
+            str(row["file_id"]): {
+                key: str(row[key] or "") for key in ("connection_id", "status", "extracted_sha", "at")
+            }
+            for row in rows
+        }
+
+    def exclude_paths(self) -> dict[str, list[str]]:
+        rows = self.rows(
+            "SELECT id, CAST(config AS jsonb) -> 'extraction' -> 'facts' -> 'exclude_paths' AS patterns "
+            "FROM source_connections WHERE config IS NOT NULL AND config <> ''",
+            {},
+        )
+        out: dict[str, list[str]] = {}
+        for row in rows:
+            patterns = row["patterns"]
+            if isinstance(patterns, str):
+                patterns = json.loads(patterns)
+            if isinstance(patterns, list):
+                out[str(row["id"])] = [p.strip() for p in patterns if isinstance(p, str) and p.strip()]
+        return out
 
     def ontology_models(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -804,7 +869,14 @@ def replay_document(
         max_prompt_tokens=setup.max_prompt_tokens,
     )
     manifest = coverage.coverage_manifest(text, nodes, edges)
-    record = document_record(stored, manifest, truncated=truncated, aliases_missing=missing, offsets=offsets)
+    record = document_record(
+        stored,
+        manifest,
+        truncated=truncated,
+        aliases_missing=missing,
+        offsets=offsets,
+        headers=quoted_headers(text, [*nodes, *edges]),
+    )
     if second is None or not manifest["flags"]:
         return record, None
     work = _Work(
@@ -907,6 +979,7 @@ def compare_replay(records: Sequence[Mapping[str, Any]], reference: Mapping[str,
 
 
 def replay_command(args: argparse.Namespace) -> int:
+    from connectors.sharepoint.facts_exclusions import path_is_excluded
     from connectors.sharepoint.facts_second_pass import SecondPass, SpendCap, attribute_holders
 
     reader = StoredReader(args.dsn, timeout_ms=args.statement_timeout_ms, max_scan_rows=args.max_scan_rows)
@@ -929,6 +1002,9 @@ def replay_command(args: argparse.Namespace) -> int:
     if args.limit:
         documents = documents[: args.limit]
     ledger = reader.ledger()
+    excludes = reader.exclude_paths()
+    rows_by_id = {str(d["file_id"]): d for d in documents}
+    done_without_claims: Counter[str] = Counter()
     to_stdout = str(args.out) == "-"
     if not to_stdout:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -948,7 +1024,18 @@ def replay_command(args: argparse.Namespace) -> int:
                 print(f"replay: {start}/{len(documents)} files, {len(records)} replayed", file=sys.stderr, flush=True)
             for stored in reader.batch(documents[start : start + args.batch]):
                 if not stored.claims:
-                    without_claims[ledger.get(stored.file_id, "not_in_ledger")] += 1
+                    entry = ledger.get(stored.file_id, {})
+                    status = entry.get("status") or "not_in_ledger"
+                    without_claims[status] += 1
+                    if status == "done":
+                        row = rows_by_id[stored.file_id]
+                        patterns = excludes.get(entry.get("connection_id", ""), [])
+                        if path_is_excluded(row.get("path"), patterns):
+                            done_without_claims["excluded_path"] += 1
+                        elif entry.get("extracted_sha") and entry["extracted_sha"] != str(row.get("sha256") or ""):
+                            done_without_claims["changed_since_extraction"] += 1
+                        else:
+                            done_without_claims["kept_nothing"] += 1
                     continue
                 if not stored.chunks:
                     without_text += 1
@@ -970,7 +1057,12 @@ def replay_command(args: argparse.Namespace) -> int:
         "files_without_text": without_text,
         "ledger_by_status": dict(sorted(Counter(ledger.values()).items())),
         "replayed_by_ledger_status": dict(
-            sorted(Counter(ledger.get(file_id, "not_in_ledger") for file_id in replayed).items())
+            sorted(Counter(ledger.get(file_id, {}).get("status") or "not_in_ledger" for file_id in replayed).items())
+        ),
+        "done_without_claims": dict(sorted(done_without_claims.items())),
+        "connections_with_exclude_paths": sum(1 for patterns in excludes.values() if patterns),
+        "replayed_extracted_on": dict(
+            sorted(Counter((ledger.get(file_id, {}).get("at") or "unknown")[:10] for file_id in replayed).items())
         ),
         "limits": {"max_doc_chars": setup.max_doc_chars, "max_prompt_tokens": setup.max_prompt_tokens},
         "system_prompt_fingerprint": hashlib.sha256(setup.system_prompt.encode()).hexdigest()[:16],
