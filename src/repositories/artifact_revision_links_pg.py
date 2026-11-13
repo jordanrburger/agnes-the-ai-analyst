@@ -217,6 +217,26 @@ class ArtifactRevisionLinksPgRepository:
             ).mappings()
             return {str(row["target"]): int(row["sources"]) for row in rows}
 
+    def page_edges(self, artifact_id: str) -> builtins.list[tuple[str, str]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT l.page_id AS source, t.target AS target, min(l.ordinal) AS ordinal "
+                    "FROM artifact_revision_links l "
+                    "JOIN artifact_pages p ON p.artifact_id = l.artifact_id AND p.id = l.page_id "
+                    "JOIN artifacts a ON a.id = l.artifact_id "
+                    "LEFT JOIN artifact_page_aliases al ON al.artifact_id = l.artifact_id AND al.alias = l.target_ref "
+                    "CROSS JOIN LATERAL (SELECT CASE WHEN l.target_ref = 'home' THEN a.home_page_id "
+                    "ELSE coalesce(al.page_id, l.target_ref) END AS target) t "
+                    "WHERE l.artifact_id = :artifact AND l.page_id <> t.target AND "
+                    f"{_DISPLAYED} "
+                    "GROUP BY l.page_id, t.target "
+                    "ORDER BY l.page_id, ordinal"
+                ),
+                {"artifact": artifact_id},
+            ).mappings()
+            return [(str(row["source"]), str(row["target"])) for row in rows]
+
     def resolve(self, artifact_id: str, refs: builtins.list[str]) -> dict[str, dict[str, Any]]:
         if not refs:
             return {}

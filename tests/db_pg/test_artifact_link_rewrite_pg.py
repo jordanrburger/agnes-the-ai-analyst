@@ -184,6 +184,25 @@ def test_the_link_list_is_absent_with_the_switch_off(state_backend, seeded_app_b
     assert body["content"] == made["home"] and "links" not in body
 
 
+def test_the_page_map_drops_trashed_pages_and_marks_a_page_no_link_reaches(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = _linked_artifact(c, tok)
+    body = f"# Lone\n\n[one](agnes-page:{made['one']})"
+    lone = c.post(f"/api/artifacts/{made['id']}/pages", json={"title": "Lone", "markdown": body}, headers=tok)
+    assert lone.status_code == 201, lone.text
+    from src.artifacts.pages import home_page_id
+    from src.artifacts.revision_links import page_graph
+    from src.repositories import artifact_pages_repo
+
+    graph = page_graph(made["id"], artifact_pages_repo().list(made["id"]))
+    home, alone = home_page_id(made["id"]), lone.json()["id"]
+    assert graph["home"] == home
+    assert set(graph["edges"]) == {(home, made["one"]), (home, made["two"]), (made["one"], home), (alone, made["one"])}
+    assert graph["unreachable"] == [alone]
+
+
 def test_a_reader_cannot_tell_a_trashed_page_from_an_unknown_one(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)

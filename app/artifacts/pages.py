@@ -851,6 +851,7 @@ def reader_document_list(
     following: str | None = None,
     filter_url: str | None = None,
     q: str = "",
+    before: str = "",
 ) -> str:
     rows = "".join(
         "<li"
@@ -893,7 +894,7 @@ def reader_document_list(
     return _page(
         title,
         "".join(f"li.d{n}{{margin-left:{n * 1.25}rem}}" for n in range(1, 12)),
-        "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
+        "<main><h1>" + html.escape(title) + "</h1>" + before + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
     )
 
 
