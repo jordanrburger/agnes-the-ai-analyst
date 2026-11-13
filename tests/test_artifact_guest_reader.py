@@ -186,3 +186,82 @@ def test_sign_in_starts_the_handoff_for_a_stranger(guest):
     response = guest.get(f"/p/{SHARE}/signin", headers=TAB, follow_redirects=False)
     assert response.status_code == 401
     assert "/artifacts/handoff?share=" in response.text
+
+
+@pytest.fixture
+def embeds(monkeypatch):
+    import app.switches
+
+    state = {"on": False}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_embeds" else real(name)
+    )
+    return state
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_guest_page_takes_media_play_from_its_frame_only_with_embeds_on(guest, embeds, on):
+    embeds["on"] = on
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert ('<script src="/_static/review-embed.js" data-frame="gr-frame"></script>' in body) is on
+
+
+NAMELESS = "nameless-author"
+NAMELESS_EMAIL = "nameless@example.com"
+
+
+@pytest.fixture
+def nameless_author(reader_state, monkeypatch):
+    from src.repositories import users_repo
+
+    real = users_repo()
+
+    class _Users:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def get_by_id(self, user_id):
+            if user_id == NAMELESS:
+                return {"id": NAMELESS, "email": NAMELESS_EMAIL, "name": None, "active": True}
+            return real.get_by_id(user_id)
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    reader_state["repo"].versions[0]["author_user_id"] = NAMELESS
+    reader_state["service"].threads = [
+        {
+            "id": "pct_1",
+            "version_number": 1,
+            "author_user_id": NAMELESS,
+            "body": "Looks good",
+            "mentions": [{"user_id": NAMELESS, "name": NAMELESS_EMAIL}],
+            "replies": [{"id": "pcr_1", "author_user_id": NAMELESS, "body": "Thanks"}],
+        }
+    ]
+
+
+def test_an_anonymous_reader_never_sees_an_email(guest, nameless_author, reader_state):
+    reader_state["artifact"]["owner_user_id"] = NAMELESS
+    responses = [
+        guest.get(f"/p/{SHARE}/versions"),
+        guest.get(f"/p/{SHARE}/comments"),
+        guest.get(f"/p/{SHARE}", headers=TAB),
+        guest.get(f"/p/{SHARE}", headers={"Accept": "text/html"}),
+    ]
+    for response in responses:
+        assert response.status_code == 200, response.text
+        assert NAMELESS_EMAIL not in response.text
+    assert guest.get(f"/p/{SHARE}/versions").json()["versions"][0]["author"]
+
+
+def test_a_signed_in_reader_still_sees_an_authors_email(hosts, viewer_switch, nameless_author):
+    from tests.test_artifact_access_request_redirects import _reader_session
+
+    viewer_switch["on"] = False
+    reader = _reader_session(hosts)
+    viewer_switch["on"] = True
+    versions = reader.get(f"/p/{SHARE}/versions", headers={"Accept": "application/json"}).json()
+    assert versions["versions"][0]["author"] == NAMELESS_EMAIL
+    thread = reader.get(f"/p/{SHARE}/comments").json()["threads"][0]
+    assert thread["author_name"] == NAMELESS_EMAIL
+    assert thread["mentions"] == [{"name": NAMELESS_EMAIL}]
