@@ -1446,6 +1446,8 @@ def _reply_items(user_id: str) -> list[tuple[str, str | None]]:
 
 
 def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_answers(env):
+    from app.services.issue_responders import close_reply_items
+
     env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     reporter, member = env["analyst_token"], env["member"]
@@ -1458,6 +1460,8 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     add_comment(env["client"], row["id"], member, "thanks")
     assert _reply_items("member1") == [(row["id"], "Answered")]
     add_comment(env["client"], row["id"], reporter, "still broken")
+    assert _reply_items("member1") == [(row["id"], None)]
+    close_reply_items(row["id"], "member1", after_reply=True)
     assert _reply_items("member1") == [(row["id"], None)]
     version = _version(env, row["id"], member)
     done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(member))

@@ -326,23 +326,34 @@ def close_items(issue_id: str, resolution: str) -> None:
     resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, resolution)
 
 
-def close_reply_items(issue_id: str, by_user_id: str | None) -> None:
+def _reporter_spoke_last(issue_id: str) -> bool:
+    from src.repositories import issue_reports_repo
+
+    return issue_reports_repo().last_word(issue_id) in ("reporter", "participant")
+
+
+def close_reply_items(issue_id: str, by_user_id: str | None, *, after_reply: bool = False) -> None:
     from app.notifications import resolve_target_notifications
 
+    if after_reply and _reporter_spoke_last(issue_id):
+        return
     resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, ANSWERED, by_user_id=by_user_id)
 
 
 def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
     try:
-        if row.get("status") == "resolved" or not reply_items_on():
+        if not reply_items_on():
             return
         rubric = active_rubric()
         if rubric is None:
             return
         from app.notifications import inbox_envelope, publish_notification
-        from src.repositories import issue_triage_repo, notifications_inbox_repo
+        from src.repositories import issue_reports_repo, issue_triage_repo, notifications_inbox_repo
 
         issue_id = str(row["id"])
+        current = issue_reports_repo().get(issue_id)
+        if current is None or current.get("status") == "resolved" or not _reporter_spoke_last(issue_id):
+            return
         triage = issue_triage_repo().get(issue_id)
         if triage is None or triage.get("responder_kind") != "group":
             return
