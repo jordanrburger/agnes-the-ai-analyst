@@ -161,3 +161,6 @@
   In the settings sheet, fields, selects and buttons inside the grey groups sit on white so they stand out
   from the group, and the active section in any side navigation uses the brand colour, like the main
   sidebar's active page.
+  The Share dialog is quieter: Remove is an × that shows when you point at a row (always on touch screens),
+  end dates start as an "Add end date" link that opens the date field, a newly added group says "New",
+  and an empty group list is one muted line.

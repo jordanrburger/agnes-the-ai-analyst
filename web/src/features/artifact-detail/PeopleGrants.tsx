@@ -1,8 +1,15 @@
-import { Button, Combobox, Label, Select } from '@keboola/design'
-import { Search } from '@keboola/design/icons'
+import { Combobox, Label, Select } from '@keboola/design'
+import { Search, XIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
-import { LongList, Note, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } from '../../patterns'
+import {
+  IconButton,
+  LongList,
+  Note,
+  QUICK_FILTER_THRESHOLD,
+  StateView,
+  matchesAllTerms,
+} from '../../patterns'
 import type { PeopleEditor } from '../share-dialog/ShareDialog'
 import type { ArtifactDetailApi, PersonMatch } from './api'
 import { ROLE_ITEMS, addPersonProblem } from './access'
@@ -97,7 +104,7 @@ export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
               <StateView state="nothing_found" message="No person with access matches." />
             ) : (
               visible.map((person) => (
-                <div key={person.id} className="tw:flex tw:flex-col tw:gap-1">
+                <div key={person.id} className="share-row tw:flex tw:flex-col tw:gap-1">
                   <div className="tw:flex tw:items-center tw:gap-2">
                     <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
                       <span className="tw:truncate" title={person.name}>
@@ -119,14 +126,16 @@ export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
                         value={person.level}
                         onValueChange={(level) => level && editor.setLevel(person.id, level)}
                       />
-                      <Button
-                        variant="danger"
-                        size="small"
-                        aria-label={`Remove ${person.name}`}
-                        onClick={() => editor.remove(person.id)}
-                      >
-                        Remove
-                      </Button>
+                      <span className="share-row__remove">
+                        <IconButton
+                          label={`Remove ${person.name}`}
+                          variant="invisible"
+                          size="icon-sm"
+                          onClick={() => editor.remove(person.id)}
+                        >
+                          <XIcon aria-hidden size={16} />
+                        </IconButton>
+                      </span>
                     </span>
                   </div>
                   <AccessEndField

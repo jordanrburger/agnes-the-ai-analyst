@@ -224,7 +224,7 @@ export function buildRows(m: Model, describeTime: (iso: string) => string = (iso
         id,
         kind: 'added',
         name: groupName(m, id) || again?.group_name || 'A group',
-        status: again ? 'Will ask again' : m.approval ? 'Will ask' : 'Will get access',
+        status: again ? 'Will ask again' : m.approval ? 'Will ask' : 'New',
         tone: 'info',
         meta: m.approval
           ? everyone
@@ -232,7 +232,7 @@ export function buildRows(m: Model, describeTime: (iso: string) => string = (iso
             : 'An admin reviews it after you save'
           : everyone
             ? 'Every account, including people who join later'
-            : 'Gets access when you save',
+            : '',
         level: m.levelOptions.length > 0 && !everyone ? m.levels[id] || 'read' : null,
         quote: again?.note ? again.note.trim() : '',
         actions: [{ act: 'undo-add', label: again ? 'Undo' : 'Remove' }],

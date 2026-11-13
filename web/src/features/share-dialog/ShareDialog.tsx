@@ -1,5 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
-import { Lock, Search, Users } from '@keboola/design/icons'
+import { Lock, Search, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
@@ -14,6 +14,7 @@ import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
 import { dialogOpener } from '../../patterns/DialogShell'
+import { IconButton } from '../../patterns'
 import {
   addGroup,
   addPerson,
@@ -556,8 +557,14 @@ export function ShareDialog({
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
+                  {rows.length === 0 && hasExtra && (
+                    <li className="tw:py-1 tw:text-sm" style={{ color: C.textMuted }}>
+                      Not shared with any group yet.
+                    </li>
+                  )}
                   {rows.length === 0 &&
-                    (hasExtra || !(model.editPeople && model.people.length > 0)) && (
+                    !hasExtra &&
+                    !(model.editPeople && model.people.length > 0) && (
                       <li
                         className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
                         style={{ background: C.sunken }}
@@ -726,7 +733,7 @@ function ShareRow({
   return (
     <li
       data-group-id={r.id}
-      className="tw:grid tw:items-start tw:gap-x-3 tw:py-2.5"
+      className="share-row tw:grid tw:items-start tw:gap-x-3 tw:py-2.5"
       style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto', rowGap: 6 }}
     >
       <span
@@ -781,20 +788,33 @@ function ShareRow({
             onValueChange={(v) => v && onLevel(v)}
           />
         )}
-        {r.actions.map((a) => (
-          <Button
-            key={a.act}
-            type="button"
-            size="small"
-            variant={a.quiet ? 'invisible' : 'secondary'}
-            aria-label={
-              a.act === 'dismiss' ? `Got it, keep ${r.name} declined` : `${a.label} ${r.name}`
-            }
-            onClick={() => onAct(a.act)}
-          >
-            {a.label}
-          </Button>
-        ))}
+        {r.actions.map((a) =>
+          a.label === 'Remove' ? (
+            <span key={a.act} className="share-row__remove">
+              <IconButton
+                label={`Remove ${r.name}`}
+                variant="invisible"
+                size="icon-sm"
+                onClick={() => onAct(a.act)}
+              >
+                <XIcon aria-hidden size={16} />
+              </IconButton>
+            </span>
+          ) : (
+            <Button
+              key={a.act}
+              type="button"
+              size="small"
+              variant={a.quiet ? 'invisible' : 'secondary'}
+              aria-label={
+                a.act === 'dismiss' ? `Got it, keep ${r.name} declined` : `${a.label} ${r.name}`
+              }
+              onClick={() => onAct(a.act)}
+            >
+              {a.label}
+            </Button>
+          ),
+        )}
       </span>
       {r.quote && (
         <blockquote
