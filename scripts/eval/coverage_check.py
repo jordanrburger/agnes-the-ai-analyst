@@ -1222,6 +1222,33 @@ def flags_draw(args: argparse.Namespace) -> int:
     return 0
 
 
+def flags_recheck(args: argparse.Namespace) -> int:
+    reader = StoredReader(args.dsn, timeout_ms=args.statement_timeout_ms, max_scan_rows=args.max_scan_rows)
+    setup = replay_setup(reader, args)
+    wanted = [flag.split(":") for flag in args.ids.split(",") if flag]
+    rows = {str(r["file_id"]): r for r in reader.documents_by_id(sorted({w[0] for w in wanted}))}
+    stored_of = {s.file_id: s for s in reader.batch([rows[w[0]] for w in wanted if w[0] in rows])}
+    out: list[dict[str, Any]] = []
+    for file_id, start, end, kind in wanted:
+        stored = stored_of.get(file_id)
+        if stored is None:
+            out.append({"flag": f"{file_id}:{start}:{end}:{kind}", "survives": None})
+            continue
+        _, _, _, _, manifest = _document_view(stored, reader, setup)
+        survives = any(
+            f["kind"] == kind and int(f["start"]) < int(end) and int(start) < int(f["end"]) for f in manifest["flags"]
+        )
+        out.append(
+            {
+                "flag": f"{file_id}:{start}:{end}:{kind}",
+                "survives": survives,
+                "tabular_export": bool(manifest.get("tabular_export")),
+            }
+        )
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def _clip(text: str, limit: int) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -1308,9 +1335,12 @@ raise SystemExit(sys.modules["scripts.eval.coverage_check"].main(sys.argv[1:]))
 """
 
 
-def runner_command() -> int:
+def runner_command(coverage_from: Path | None = None) -> int:
     root = Path(__file__).resolve().parents[2]
-    sources = [(path[: -len(".py")].replace("/", "."), (root / path).read_text(encoding="utf-8")) for path in BUNDLED]
+    files = {path: root / path for path in BUNDLED}
+    if coverage_from is not None:
+        files["connectors/sharepoint/facts_coverage.py"] = coverage_from
+    sources = [(path[: -len(".py")].replace("/", "."), files[path].read_text(encoding="utf-8")) for path in BUNDLED]
     sys.stdout.write(RUNNER.format(sources=sources))
     return 0
 
@@ -1355,10 +1385,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     replay.add_argument("--table-relationships", action="store_true")
     replay.add_argument("--no-second-pass", action="store_true")
     replay.add_argument("--offsets", action="store_true")
-    commands.add_parser("runner", help="print a self-contained replay script to pipe into an app container")
+    runner = commands.add_parser("runner", help="print a self-contained replay script to pipe into an app container")
+    runner.add_argument("--coverage-from", type=Path)
     for name, help_text in (
         ("flags-draw", "draw a fixed-seed sample of flags, ids and offsets only"),
         ("flags-show", "print the context of chosen flags to stdout, writing nothing"),
+        ("flags-recheck", "say for each chosen flag whether the bundled checker still raises it"),
     ):
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("--dsn", required=True)
@@ -1381,7 +1413,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         sub.add_argument("--unit-chars", type=int, default=500)
     args = parser.parse_args(argv)
     if args.command == "runner":
-        return runner_command()
+        return runner_command(args.coverage_from)
+    if args.command == "flags-recheck":
+        return flags_recheck(args)
     if args.command == "flags-draw":
         return flags_draw(args)
     if args.command == "flags-show":
