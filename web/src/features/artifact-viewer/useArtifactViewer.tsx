@@ -509,6 +509,7 @@ export function useArtifactViewer(
   const commentsCtx = {
     api,
     id: enabled ? id : '',
+    imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
     pages: pageTitles,
     onOpenPage: data?.url
       ? (pageId: string) =>
@@ -681,6 +682,8 @@ export function useArtifactViewer(
             showing={showing}
             trashed={trashed}
             page={viewedPage ? { id: viewedPage.id, title: viewedPage.title } : null}
+            artifactId={id}
+            imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
           />
         ),
     },

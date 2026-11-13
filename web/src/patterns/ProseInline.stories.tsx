@@ -31,6 +31,14 @@ export const UntrustedQuote: Story = {
   },
 }
 
+export const SameOriginImages: Story = {
+  args: {
+    sameOriginImages: true,
+    source:
+      '# Heading\n\nA same-origin image is drawn:\n\n![orb](/static/img/agnes-orb.png)\n\nAn off-origin image becomes a link:\n\n![tracker](https://example.invalid/pixel.png)',
+  },
+}
+
 export const ClampedInReadMore: Story = {
   args: {
     source: Array.from(

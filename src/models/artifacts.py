@@ -1516,7 +1516,10 @@ class ArtifactAssetRef(Base):
             name="fk_artifact_asset_refs_asset",
             ondelete="CASCADE",
         ),
-        CheckConstraint("holder_kind IN ('revision', 'working_copy')", name="ck_artifact_asset_refs_holder"),
+        CheckConstraint(
+            "holder_kind IN ('revision', 'working_copy', 'comment_thread', 'comment_reply')",
+            name="ck_artifact_asset_refs_holder",
+        ),
     )
     artifact_id: Mapped[str] = mapped_column(Text, primary_key=True)
     sha256: Mapped[str] = mapped_column(Text, primary_key=True)
