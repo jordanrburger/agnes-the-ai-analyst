@@ -1085,6 +1085,162 @@ def replay_command(args: argparse.Namespace) -> int:
     return 0
 
 
+FLAG_QUOTA = {"amount": 35, "table_row": 35, "person": 20, "id": 10}
+
+
+def _document_view(stored: StoredDocument, reader: Any, setup: ReplaySetup) -> tuple[str, bool, list, list, dict]:
+    from connectors.sharepoint import facts_coverage as coverage
+    from connectors.sharepoint.facts_extraction import _approx_tokens
+
+    nodes, edges, _ = rebuild_facts(stored.claims, reader.aliases_for(stored.file_id))
+    text, truncated = replay_text(
+        stored.chunks,
+        max_doc_chars=setup.max_doc_chars,
+        system_prompt_tokens=_approx_tokens(setup.system_prompt),
+        max_prompt_tokens=setup.max_prompt_tokens,
+    )
+    return text, truncated, nodes, edges, coverage.coverage_manifest(text, nodes, edges)
+
+
+def flags_draw(args: argparse.Namespace) -> int:
+    import random
+
+    from connectors.sharepoint.facts_exclusions import path_is_excluded
+
+    reader = StoredReader(args.dsn, timeout_ms=args.statement_timeout_ms, max_scan_rows=args.max_scan_rows)
+    setup = replay_setup(reader, args)
+    documents = reader.documents(args.collection)
+    if args.sample > 1:
+        documents = [
+            d for d in documents if int(hashlib.sha256(str(d["file_id"]).encode()).hexdigest(), 16) % args.sample == 0
+        ]
+    ledger = reader.ledger()
+    excludes = reader.exclude_paths()
+    eligible = [
+        d
+        for d in documents
+        if ledger.get(str(d["file_id"]), {}).get("status", "done" if not ledger else "") == "done"
+        and not path_is_excluded(
+            d.get("path"), excludes.get(ledger.get(str(d["file_id"]), {}).get("connection_id", ""), [])
+        )
+    ]
+    pool: dict[str, list[str]] = {kind: [] for kind in FLAG_QUOTA}
+    documents_used = 0
+    skipped_truncated = 0
+    for number, start in enumerate(range(0, len(eligible), args.batch)):
+        if start and args.pause_ms:
+            time.sleep(args.pause_ms / 1000)
+        if args.progress and number % args.progress == 0:
+            print(f"flags: {start}/{len(eligible)} files", file=sys.stderr, flush=True)
+        for stored in reader.batch(eligible[start : start + args.batch]):
+            if not stored.claims or not stored.chunks:
+                continue
+            _, truncated, _, _, manifest = _document_view(stored, reader, setup)
+            if truncated:
+                skipped_truncated += 1
+                continue
+            documents_used += 1
+            for flag in manifest["flags"]:
+                if flag["kind"] in pool:
+                    pool[flag["kind"]].append(f"{stored.file_id}:{flag['start']}:{flag['end']}:{flag['kind']}")
+    chooser = random.Random(args.seed)
+    drawn = []
+    for kind, quota in FLAG_QUOTA.items():
+        candidates = sorted(pool[kind])
+        drawn += chooser.sample(candidates, min(quota, len(candidates)))
+    print(
+        json.dumps(
+            {
+                "seed": args.seed,
+                "sample_one_in": max(1, args.sample),
+                "files_eligible": len(eligible),
+                "documents_used": documents_used,
+                "documents_skipped_truncated": skipped_truncated,
+                "pool": {kind: len(found) for kind, found in pool.items()},
+                "flags": drawn,
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _fact_line(fact: Mapping[str, Any]) -> str:
+    name = fact.get("id") or f"{fact.get('src')} -{fact.get('type')}-> {fact.get('dst')}"
+    attrs = json.dumps(fact.get("attrs") or {}, ensure_ascii=False, default=str)
+    quotes = " | ".join(_clip(e.get("quote") or "", 120) for e in fact.get("evidence") or [])
+    return f"    {name} {_clip(attrs, 200)} q: {quotes}"
+
+
+def flags_show(args: argparse.Namespace) -> int:
+    from connectors.sharepoint import facts_coverage as coverage
+    from connectors.sharepoint.facts_ontology import render_ontology
+
+    reader = StoredReader(args.dsn, timeout_ms=args.statement_timeout_ms, max_scan_rows=args.max_scan_rows)
+    setup = replay_setup(reader, args)
+    wanted = [flag.split(":") for flag in args.ids.split(",") if flag]
+    if args.ontology:
+        print(render_ontology(setup.models))
+    rows = {
+        str(r["file_id"]): r
+        for r in reader.rows(
+            "SELECT cf.id AS file_id, cf.corpus_id AS collection_id, cfs.source_doc_id AS doc_id FROM corpus_files cf "
+            "LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id WHERE cf.id = ANY(:ids)",
+            {"ids": sorted({w[0] for w in wanted})},
+        )
+    }
+    stored_of = {s.file_id: s for s in reader.batch([rows[w[0]] for w in wanted if w[0] in rows])}
+    for file_id, start, end, kind in wanted:
+        stored = stored_of.get(file_id)
+        print(f"=== {file_id}:{start}:{end}:{kind}")
+        if stored is None:
+            print("  (document not found)")
+            continue
+        text, _, nodes, edges, manifest = _document_view(stored, reader, setup)
+        units = coverage.segment(text)
+        unit = next((u for u in units if u.start <= int(start) and int(end) <= u.end), None)
+        print(f"  token: {_clip(text[int(start) : int(end)], 200)}")
+        if unit is not None:
+            print(f"  unit ({unit.kind}): {_clip(text[unit.start : unit.end], args.unit_chars)}")
+            if unit.table is not None:
+                header = next((u for u in units if u.kind == "header" and u.table == unit.table), None)
+                if header is not None:
+                    quoted = quoted_headers(text, [*nodes, *edges]).get(int(unit.table), False)
+                    print(f"  header (quoted={quoted}): {_clip(text[header.start : header.end], 300)}")
+        window = text[unit.start : unit.end] if unit is not None else text[int(start) : int(end)]
+        words = {coverage.slugify(w) for w in window.split() if len(w) > 2}
+        numbers = set(coverage.numbers_in(coverage.normalise_text(window)))
+        related = []
+        for fact in [*nodes, *edges]:
+            spans = [
+                sp for e in fact.get("evidence") or [] for sp in coverage._quote_spans(text, str(e.get("quote") or ""))
+            ]
+            overlaps = unit is not None and any(a < unit.end and unit.start < b for a, b in spans)
+            blob = (
+                json.dumps(fact.get("attrs") or {}, default=str)
+                + " "
+                + str(fact.get("id") or fact.get("src") or "")
+                + " "
+                + str(fact.get("dst") or "")
+            )
+            shares = bool(numbers & set(coverage.numbers_in(coverage.normalise_text(blob)))) or any(
+                w and w != "x" and len(w) > 3 and w in coverage.slugify(blob) for w in words
+            )
+            if overlaps or shares:
+                related.append((not overlaps, fact))
+        print(
+            f"  document facts: {len(nodes)} nodes, {len(edges)} edges; related shown: {min(len(related), args.facts)}"
+        )
+        for _, fact in sorted(related, key=lambda r: r[0])[: args.facts]:
+            print(_fact_line(fact))
+    return 0
+
+
 BUNDLED = (
     "connectors/sharepoint/facts_coverage.py",
     "connectors/sharepoint/facts_second_pass.py",
@@ -1148,9 +1304,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     replay.add_argument("--no-second-pass", action="store_true")
     replay.add_argument("--offsets", action="store_true")
     commands.add_parser("runner", help="print a self-contained replay script to pipe into an app container")
+    for name, help_text in (
+        ("flags-draw", "draw a fixed-seed sample of flags, ids and offsets only"),
+        ("flags-show", "print the context of chosen flags to stdout, writing nothing"),
+    ):
+        sub = commands.add_parser(name, help=help_text)
+        sub.add_argument("--dsn", required=True)
+        sub.add_argument("--collection", action="append", default=[])
+        sub.add_argument("--sample", type=int, default=0)
+        sub.add_argument("--seed", type=int, default=1929)
+        sub.add_argument("--batch", type=int, default=100)
+        sub.add_argument("--pause-ms", type=int, default=0)
+        sub.add_argument("--progress", type=int, default=0)
+        sub.add_argument("--statement-timeout-ms", type=int, default=5000)
+        sub.add_argument("--max-scan-rows", type=int, default=100_000)
+        sub.add_argument("--max-doc-chars", type=int, default=0)
+        sub.add_argument("--max-prompt-tokens", type=int, default=0)
+        sub.add_argument("--model", default=REPLAY_MODEL)
+        sub.add_argument("--lock", type=Path)
+        sub.add_argument("--table-relationships", action="store_true")
+        sub.add_argument("--ids", default="")
+        sub.add_argument("--ontology", action="store_true")
+        sub.add_argument("--facts", type=int, default=8)
+        sub.add_argument("--unit-chars", type=int, default=500)
     args = parser.parse_args(argv)
     if args.command == "runner":
         return runner_command()
+    if args.command == "flags-draw":
+        return flags_draw(args)
+    if args.command == "flags-show":
+        return flags_show(args)
     if args.command == "replay":
         return replay_command(args)
     if not args.dry_run and args.provider != PROVIDER_SCRIPTED and args.max_usd <= 0:
