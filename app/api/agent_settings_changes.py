@@ -367,10 +367,19 @@ def _routine(item: dict[str, Any], zone: tuple[str, Any, datetime] | None = None
     from src.scheduler import describe_schedule
 
     name, tz, now = zone
+    raw = " ".join(str(item["schedule"]).split())
     try:
-        when = describe_schedule(schedule_to_local_exact(item["schedule"], tz, now), name)
+        local = schedule_to_local_exact(raw, tz, now)
     except ScheduleNotConvertible:
-        when = describe_schedule(item["schedule"], "UTC")
+        local = raw
+    if local == raw:
+        offset = now.astimezone(tz).utcoffset()
+        when = describe_schedule(raw, "UTC") if not offset or offset.total_seconds() % 3600 == 0 else f"{raw} UTC"
+    elif tz.utcoffset(datetime(now.year, 1, 15)) == tz.utcoffset(datetime(now.year, 7, 15)):
+        when = describe_schedule(local, name)
+    else:
+        here = describe_schedule(local, name)
+        when = f"{describe_schedule(raw, 'UTC')}, which is {here[:1].lower()}{here[1:]} until the clocks change"
     return f"{item['name']} ({when}{state}): {item['prompt']}"
 
 
