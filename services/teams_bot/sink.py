@@ -17,11 +17,14 @@ from app.chat.reply_cards import (
     Element,
     Fields,
     Heading,
+    Metric,
+    Note,
     ReplyCard,
     Table,
     Text,
     build_reply_card,
     visible_reply,
+    with_answer_card,
 )
 from app.chat.reply_text import chart_text, table_text
 from services.teams_bot import cards, sender
@@ -130,6 +133,12 @@ def render_elements(elements: tuple[Element, ...]) -> str:
             parts.append(_code_block(element.text, element.language))
         elif isinstance(element, Divider):
             parts.append("---")
+        elif isinstance(element, Metric):
+            caption = " · ".join(p for p in (element.label, element.period) if p)
+            change = f" ({' · '.join(element.changes)})" if element.changes else ""
+            parts.append(f"**{caption}: {element.value}**{change}")
+        elif isinstance(element, Note):
+            parts.append(element.text)
     return "\n\n".join(part for part in parts if part.strip())
 
 
@@ -429,7 +438,9 @@ class TeamsSinkBridge:
             if self._answer_start:
                 raw = after_narration(raw, self._turn_text[: self._answer_start])
             self._turn_text, self._answer_start = "", 0
-            card = build_reply_card(raw)
+            card = with_answer_card(
+                build_reply_card(raw), data.get("sources"), chooser=self._brand, web_base=self._web_base
+            )
             if cards.wants_card(card) and await self._send_cards(card, raw):
                 return
             text = render_elements(card.elements)

@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.worker.registry import Deferred, job_max_attempts
+from src.job_priority import BACKFILL, BACKGROUND
 from src.repositories import RequiresPostgresBackend, jobs_repo
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ _NOT_QUEUED_SOONER = (
     "AND payload_json = :projection_payload AND run_after <= :projection_due)"
 )
 REPROJECTION_KIND = "client-session-reprojection"
-REPROJECTION_PRIORITY = -1
+REPROJECTION_PRIORITY = BACKFILL
 REPROJECTION_STEP = timedelta(seconds=30)
 REPROJECTION_BATCH = 200
 _REPROJECTION_START = {"after": "", "total": 0, "projected": 0, "skipped": 0, "failed": 0}
@@ -51,6 +52,7 @@ def enqueue_projection(session_id: str, *, paced: bool = False) -> bool:
     row = jobs_repo().enqueue(
         KIND,
         payload,
+        priority=BACKGROUND,
         run_after=run_after,
         max_attempts=job_max_attempts(KIND),
         require_sql=_NOT_QUEUED if paced else _NOT_QUEUED_SOONER,

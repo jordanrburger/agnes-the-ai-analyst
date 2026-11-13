@@ -19,8 +19,13 @@ person.
   {{ brand }} account with the same email address. {{ brand }} never creates an
   account this way, and never matches a service account.
 - That connection gets only the tools on your allowlist that are also read-only.
-  Admin tools stay closed, even for an admin, and tools from connected outside
-  services are not offered.
+  Admin tools stay closed, even for an admin.
+- A tool from a connected MCP source is offered when it is on the allowlist
+  under the name the agent sees, is recorded as read-only on its source's page
+  in [MCP sources](/admin/mcp-sources), and is granted to one of the person's
+  groups. Being an admin does not stand in for that grant here. For a source
+  where each person signs in with their own account, the person also has to
+  connect it in [Settings › Connections](/settings/connections) first.
 - A call to any other tool is refused before it runs, as if the tool did not
   exist.
 - Every call is written to the audit log as `mcp.tool_call`, with the edge

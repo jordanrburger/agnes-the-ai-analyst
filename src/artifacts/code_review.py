@@ -56,6 +56,7 @@ from uuid import uuid4
 from src.artifacts.code_review_scan import ScanResult, raw_script_tag_count, scan_html
 from src.artifacts.code_review_trusted import only_trusted_scripts, system_section, verified_scripts
 from src.artifacts.errors import ArtifactError
+from src.job_priority import SECURITY_CHECK
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,7 @@ log = logging.getLogger(__name__)
 POLICY_VERSION = "2026-09-24.2"
 
 JOB_KIND = "artifacts-code-review"
-JOB_PRIORITY = 20
+JOB_PRIORITY = SECURITY_CHECK
 STATES: tuple[str, ...] = ("pending", "approved", "flagged", "needs_admin", "error")
 
 #: What a held version answers on the data routes, and what the reader sees.

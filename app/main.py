@@ -323,6 +323,14 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import claude_credential
+
+    if not claude_credential(chat_config) and not chat_needs_claude(chat_config):
+        logging.getLogger("app.main").info(
+            "chat has no Claude credential and runs every model it picks by itself on a named provider; starting chat"
+        )
+        return True
     if getattr(chat_config, "follows_main", False):
         from app.chat.llm_main import main_anthropic_key
 
@@ -339,20 +347,9 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # deployment fails loudly at startup rather than with a runtime 502 on the
     # first completion.
     if getattr(chat_config, "llm_auth", "api_key") == "workload_identity":
-        missing = [
-            var
-            for var in (
-                "ANTHROPIC_FEDERATION_RULE_ID",
-                "ANTHROPIC_ORGANIZATION_ID",
-                "ANTHROPIC_SERVICE_ACCOUNT_ID",
-            )
-            if not os.environ.get(var, "").strip()
-        ]
-        if not (
-            os.environ.get("ANTHROPIC_IDENTITY_TOKEN", "").strip()
-            or os.environ.get("ANTHROPIC_IDENTITY_TOKEN_FILE", "").strip()
-        ):
-            missing.append("ANTHROPIC_IDENTITY_TOKEN|ANTHROPIC_IDENTITY_TOKEN_FILE")
+        from app.chat.llm_main import federation_env_missing
+
+        missing = federation_env_missing()
         if missing:
             logging.getLogger("app.main").error(
                 "chat.llm.auth=workload_identity requires the federation env to be set "
@@ -2719,6 +2716,9 @@ async def lifespan(app):
                 logger.error(
                     "chat's LLM credential is missing; disabling chat",
                 )
+                from app.chat.llm_main import record_start_refused_without_claude
+
+                record_start_refused_without_claude()
                 app.state.chat_manager = None
             elif (
                 not _chat_kai_agent_ok(app.state.chat_config)

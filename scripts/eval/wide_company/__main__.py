@@ -19,8 +19,21 @@ def _parser() -> argparse.ArgumentParser:
     generate.add_argument(
         "--seed", type=int, default=None, help="Another company from the same generator; the lock version names it"
     )
+    generate.add_argument(
+        "--adversarial",
+        action="store_true",
+        help="Also plant pairs of different entities whose names collide under a resolution rule",
+    )
     check = sub.add_parser("check", help="Check every case against the truth tables and every fact against the text.")
     check.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    false_merges = sub.add_parser(
+        "false-merges",
+        help="Count the different entities each resolution rule would merge, from the truth tables and a saved build.",
+    )
+    false_merges.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    false_merges.add_argument(
+        "--build", type=Path, default=None, help="A build folder holding extracted.jsonl to replay"
+    )
     prove = sub.add_parser("prove", help="Upload and index every document on a stack, then time search.")
     prove.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     prove.add_argument("--base-url", default="http://127.0.0.1:8775")
@@ -80,11 +93,21 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "generate":
             from scripts.eval.wide_company.generate import write_fixture
 
-            lock = write_fixture(args.out) if args.seed is None else write_fixture(args.out, args.seed)
+            seed = {} if args.seed is None else {"seed": args.seed}
+            lock = write_fixture(args.out, adversarial=args.adversarial, **seed)
             print(f"wrote {lock.path} sha256={lock.sha256}", file=sys.stderr)
             report = check_lock(lock.path)
         elif args.command == "check":
             report = check_lock(args.lock)
+        elif args.command == "false-merges":
+            from scripts.eval.lock import LockMismatch
+            from scripts.eval.wide_company.false_merges import score_lock
+
+            try:
+                report = score_lock(args.lock, args.build)
+            except LockMismatch as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         elif args.command == "answer":
             from scripts.bench_memory.budget import BudgetExceeded
             from scripts.eval.checks import CheckRefused

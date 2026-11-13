@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
+from src.job_priority import PERSON_STARTED
 from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows import form as form_rules
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
@@ -115,7 +116,7 @@ def start_run(
         raise RunRefused("activation_inactive", exc.message) from exc
     except OpenRunExists as exc:
         raise RunRefused(OpenRunExists.code, exc.message) from exc
-    kick_run(run["id"])
+    kick_run(run["id"], priority=PERSON_STARTED)
     return {**run, "created": created}
 
 
@@ -201,7 +202,7 @@ def start_test_run(
         if expected_activation_id is not None and _current_activation_id(artifact_id) != expected_activation_id:
             raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409) from exc
         raise RunRefused("activation_inactive", exc.message) from exc
-    kick_run(run["id"])
+    kick_run(run["id"], priority=PERSON_STARTED)
     return {**run, "created": created}
 
 
@@ -278,7 +279,7 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
     if root["state"] in TERMINAL_STATES:
         return {"run_id": root_id, "state": root["state"], "already_finished": True}
     workflow_runs_repo().request_cancel(root_id)
-    kick_run(root_id)
+    kick_run(root_id, priority=PERSON_STARTED)
     return {"run_id": root_id, "state": "cancelling", "already_finished": False}
 
 

@@ -167,6 +167,14 @@ _Avoid_: Chunk, slice, page, batch
 What one Claim Extraction of a Document left unkept: the table rows no kept Claim ties, and the amounts, ids and person names no kept Claim holds, recorded as character offsets and counts, never as text.
 _Avoid_: Coverage report, gap list, miss list
 
+**Coverage Second Pass**:
+One more Claim Extraction call for a Document, over only the table rows and amounts its Coverage Manifest flagged, carrying the Document's opening and the Claims already kept for those lines.
+_Avoid_: Re-extraction, retry, gap fill
+
+**Ontology-Gap Candidate**:
+An amount a Document states on a unit whose entity types, those of the Nodes that quote the unit or that it names, have no attribute or attribute-carrying relationship that could hold it, recorded for ontology review instead of being sent to a Coverage Second Pass.
+_Avoid_: Missing field, schema gap
+
 **Claim Producer**:
 Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
 _Avoid_: Producer (unqualified), caller, crawler
@@ -1170,6 +1178,10 @@ _Avoid_: status code, result, response kind
 The worker job that rebuilds a telemetry session's usage rows (its turns, usage events and session summary) from the events received for it. With the `session_projection_incremental` switch on it re-reads only the events after the session's projection checkpoint, 15 minutes of event time behind the newest event it projected, and projects the whole session when it cannot prove the result equal; each job result names the path it took.
 _Avoid_: reprocess (the admin action that re-runs every projection), sync, rebuild
 
+**Usage Attribution**:
+Which marketplace item an invocation recorded in a session's usage events belongs to: a curated plugin, a Store Item, or built-in. It follows from the invoked name and what the marketplace holds when the Session Projection runs, so a marketplace change can move it; the marketplace usage reports derive it again from the invoked names every time they are rebuilt.
+_Avoid_: attribute (a value in the Knowledge Graph)
+
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
@@ -2071,6 +2083,10 @@ _Avoid_: cost forecast, cost simulation, projection
 **Main Provider**:
 The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat uses it only when an admin chooses **Use the main provider** (`chat.llm.provider: main`, an Anthropic or Vertex main provider only): chat's Claude calls then go here with the same key or Google Cloud project. Otherwise they go to chat's own provider, with the chat key.
 _Avoid_: default provider, primary provider
+
+**Chat's Claude Provider**:
+Where chat sends its Claude calls: chat's own Anthropic key, the server's workload identity, Google Cloud (Vertex AI), an LLM gateway, or the Main Provider when it is Anthropic or Vertex. On the Copilot chat engine chat can run without one when every model it picks by itself comes from a Named Provider; Claude models are then unavailable to chat.
+_Avoid_: Claude credential, Anthropic provider
 
 **Named Provider**:
 An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.

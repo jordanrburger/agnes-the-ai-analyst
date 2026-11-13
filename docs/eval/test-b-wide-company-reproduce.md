@@ -211,6 +211,42 @@ scores only the new answers:
   missing fact; 16 have none missing. The archive's `scripts/case_coverage.py` gives the same counts next to each arm's
   result, with a scored `graded.jsonl` as its argument.
 
+## 6. False merges: the adversarial variant
+
+The default company holds no two different entities whose names collide under any resolution rule, so "0 false
+merges" on it proves nothing. The adversarial variant adds 24 pairs of different entities, three of each kind, with
+their documents. The kinds are:
+
+- two people with one initial and surname, both written in full;
+- the same, but one of the two is only ever written by initial;
+- two materials whose names are permutations of each other;
+- two products whose SKUs share their digits under different prefixes;
+- a supplier and a store with one core name;
+- a supplier's former name reused by a different supplier;
+- two suppliers whose names differ only by legal form;
+- two products that share an acronym, each in its own spec sheet.
+
+The truth tables keep each pair as two entities and list the pairs in `generated/truth/collisions.jsonl`. The default
+seed's files stay byte-identical. Generating the variant is free, and `outfitters_wide_adversarial/protocol.lock` pins
+it:
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company generate --adversarial --out tests/fixtures/eval/outfitters_wide_adversarial
+```
+
+Building it is paid, so to measure a rule set for free, `false-merges` lays each rule's keys over every written form in
+the truth tables. With `--build`, it also replays the nodes and attributes of a saved build. It reports each rule's
+false merges, split into the planted pairs by kind and the other, unplanted pairs. A written form that two entities
+share, such as the acronyms, is left out and counted, since the node id itself merges those and no rule can split them.
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company false-merges --lock tests/fixtures/eval/outfitters_wide_adversarial/protocol.lock --build tests/fixtures/eval/outfitters_wide/builds/stage1r
+```
+
+The strict-name, qualifier-order, initials and Identifying Attribute keys follow the definitions of entity resolution
+in [pull request 7212](https://github.com/keboola/agnes-the-ai-analyst/pull/7212). `initials` is the guarded rule, which joins an initial to a full name only when one full name holds it, and
+runs with the name-order keys it ships with. `initials_unguarded` joins every pair that shares an initial and surname.
+
 ## When things go wrong
 
 - **Docker Desktop stops.** Both stacks fail with 500s. Relaunch Docker, start the `-pg`, `-gateway` and `-engine`

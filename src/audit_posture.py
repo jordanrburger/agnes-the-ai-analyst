@@ -3243,6 +3243,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
+    "jobs-prune": "job.run",
     "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
@@ -3490,6 +3491,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # GET /api/admin/access-overview + /api/admin/data-packages + /api/admin/registry
     "admin_access_picture": "exempt:ui_support",
     "admin_register_table": "register_table",  # dry_run branch -> table_registry.register_precheck, also real
+    "admin_update_table": "update_table",
     "admin_semantic_layer_coverage": "exempt:ui_support",
     "admin_knowledge_digests_list": "exempt:ui_support",
     "admin_knowledge_digest_get": "exempt:ui_support",

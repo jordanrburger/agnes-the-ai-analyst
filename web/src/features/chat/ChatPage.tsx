@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
+import { PageTitledContext } from '../../patterns/PaneHost'
+import { RecordTitle } from '../../patterns/RecordTitle'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
@@ -1756,44 +1758,50 @@ export const ChatPage = ({
             />
           </div>
         ) : showLanding ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-            <ChatLanding
-              view={landing.view}
-              bare={discussing}
-              brand={brand}
-              branded={branded}
-              brandMark={brandMark}
-              agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
-              picker={
-                chatId ? (
-                  <h1 className="tw:m-0 tw:text-2xl tw:font-semibold">{agent.label}</h1>
-                ) : (
-                  <AgentPicker
-                    agents={agents.data ?? []}
-                    sessions={sessions.data ?? []}
-                    brand={brand}
-                    selectedId={agentPick.id}
-                    refused={agentPick.refused}
-                    onPick={(choice) => pickAgent(choice.id, choice.key)}
-                  />
-                )
-              }
-              composer={composer}
-              starters={
-                subjectStarters ??
-                (discussing ? null : (
-                  <StarterList
-                    row={landing.view.starters}
-                    loading={landing.view.loading}
-                    failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
-                    disabled={readOnly || paused}
-                    onPick={pickStarter}
-                    onRetry={landing.retry}
-                  />
-                ))
-              }
-            />
-          </div>
+          <PageTitledContext.Provider value={Boolean(chatId || embeddedIdentity)}>
+            <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
+              <ChatLanding
+                view={landing.view}
+                bare={discussing}
+                brand={brand}
+                branded={branded}
+                brandMark={brandMark}
+                agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
+                picker={
+                  chatId ? (
+                    <RecordTitle className="chat-landing__agent tw:m-0 tw:text-2xl tw:font-semibold">
+                      {agent.label}
+                    </RecordTitle>
+                  ) : (
+                    <AgentPicker
+                      agents={agents.data ?? []}
+                      sessions={sessions.data ?? []}
+                      brand={brand}
+                      selectedId={agentPick.id}
+                      refused={agentPick.refused}
+                      onPick={(choice) => pickAgent(choice.id, choice.key)}
+                    />
+                  )
+                }
+                composer={composer}
+                starters={
+                  subjectStarters ??
+                  (discussing ? null : (
+                    <StarterList
+                      row={landing.view.starters}
+                      loading={landing.view.loading}
+                      failure={
+                        landing.view.failed ? "Couldn't load the suggested questions." : null
+                      }
+                      disabled={readOnly || paused}
+                      onPick={pickStarter}
+                      onRetry={landing.retry}
+                    />
+                  ))
+                }
+              />
+            </div>
+          </PageTitledContext.Provider>
         ) : firstPromptsAgent ? (
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <AgentFirstPrompts
