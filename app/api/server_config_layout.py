@@ -4688,6 +4688,17 @@ FIELDS: dict[str, _Field] = {
         "Turning it off hides them without deleting them.",
         "control": "toggle",
     },
+    "semantic_layer.dataset_links_enabled": {
+        "label": "Turn on dataset links",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Lets admins link a semantic model's dataset to a registered table "
+        "when the automatic match finds none, and shows datasets that stay "
+        "unlinked. Needs the Postgres backend. Turning it off stops showing the "
+        "links without deleting them.",
+        "control": "toggle",
+    },
     "materialize.lock_ttl_seconds": {
         "label": "Reclaim stale lock after",
         "area": "server",

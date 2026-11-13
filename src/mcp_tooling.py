@@ -1313,6 +1313,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "semantic_model_coverage_tag": "Add Resource Source Tag",
     "semantic_model_coverage_untag": "Remove Resource Source Tag",
     "semantic_mutes_list": "List Silenced Semantic Layer Checks",
+    "semantic_dataset_links_unmapped": "List Unmapped Semantic Datasets",
     "mute_semantic_check": "Silence Semantic Layer Check",
     "unmute_semantic_check": "Restore Semantic Layer Check",
     "semantic_layer_health": "Get Semantic Layer Health",
