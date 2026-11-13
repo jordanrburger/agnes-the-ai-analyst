@@ -584,6 +584,8 @@ export function useArtifactViewer(
   useEffect(() => {
     postToFrame({ type: 'pub-anchors', anchors })
   }, [anchors])
+  const commentsCtxRef = useRef(commentsCtx)
+  commentsCtxRef.current = commentsCtx
   const { setPassage, setActive } = comments
   const threadList = comments.query.data?.data
   useEffect(() => {
@@ -595,9 +597,9 @@ export function useArtifactViewer(
     setActive(thread.id)
     if (thread.kind === 'document' || !thread.selector) return
     const elsewhere = !!thread.version_number && thread.version_number !== showing
-    if (elsewhere || anchored.current.has(thread.id)) commentsCtx.onShowPassage(thread)
+    if (elsewhere || anchored.current.has(thread.id)) commentsCtxRef.current.onShowPassage(thread)
     else revealOnAnchor.current = thread.id
-  }, [threadList, setActive, head])
+  }, [threadList, setActive, head, showing])
   useEffect(() => {
     setPassage(null)
   }, [askedPage, setPassage])
@@ -773,9 +775,7 @@ export function useArtifactViewer(
                 ? {
                     setStatus: (next) =>
                       void saveStatus({ status: next }).catch((e: unknown) =>
-                        toast.error(
-                          e instanceof Error ? e.message : 'The status couldn’t be saved.',
-                        ),
+                        toast.error(humanError(e)),
                       ),
                     openReviewDate: () => setSettings('lifecycle'),
                     validUntil: a.expires_at ? validUntilDate(a.expires_at) : null,

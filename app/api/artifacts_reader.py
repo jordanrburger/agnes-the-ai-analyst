@@ -4197,12 +4197,14 @@ def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ)
     from app.artifacts.access import effective_level
     from app.instance_config import get_artifact_viewer_enabled
 
+    if not get_artifact_viewer_enabled():
+        raise NotFound("not found")
     if ctx.actor is None:
         raise sign_in_challenge(ctx.share_id)
     page_id = page if page and viewer_links.valid_id(page) else None
     target = _page_path(ctx, page_id) if page_id else "/p/" + quote(ctx.share_id, safe="")
     origin = main_origin()
-    if origin and ctx.user is not None and get_artifact_viewer_enabled() and effective_level(ctx.user, ctx.artifact):
+    if origin and ctx.user is not None and effective_level(ctx.user, ctx.artifact):
         target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), viewer_links.Place(page_id=page_id))
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
@@ -4219,6 +4221,10 @@ def guest_frame(
     page_version: int | None = None,
     ctx: ReaderContext = _READ,
 ) -> Response:
+    from app.instance_config import get_artifact_viewer_enabled
+
+    if not get_artifact_viewer_enabled():
+        raise NotFound("not found")
     pub = ctx.artifact
     notice = pages.read_notice_script_tag(named=_measured_by_name(ctx)) if pub.get("readership_enabled") else ""
     helper = ("\n" + pages.guest_frame_script_tag() + ("\n" + notice if notice else "")).encode("utf-8")

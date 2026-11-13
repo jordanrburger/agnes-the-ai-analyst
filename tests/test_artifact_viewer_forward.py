@@ -182,6 +182,12 @@ def test_open_sends_anyone_else_back_to_the_reader(hosts, reader_state):
     assert "reader=1" not in str(back.url)
 
 
+def test_open_sends_a_versioned_review_back_to_the_review_page(hosts, reader_state):
+    reader_state["artifact"]["visibility"] = "public"
+    response = hosts["main"].get(f"/artifacts/open?share={SHARE}&version=1&comments=1", follow_redirects=False)
+    assert response.headers["location"] == f"{_fx.BASE_URL}/p/{SHARE}/review?reader=1&v=1"
+
+
 def test_open_without_a_grant_on_a_public_link_goes_back_to_the_reader(hosts, reader_state):
     reader_state["artifact"]["visibility"] = "public"
     _revoke()

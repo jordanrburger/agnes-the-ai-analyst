@@ -88,6 +88,12 @@ def test_switch_off_keeps_todays_reader(guest, viewer_switch):
     assert 'class="gr-bar"' not in guest.get(f"/p/{SHARE}", headers=TAB).text
 
 
+@pytest.mark.parametrize("path", ["guest/frame", "signin"])
+def test_switch_off_hides_the_guest_routes(guest, viewer_switch, path):
+    viewer_switch["on"] = False
+    assert guest.get(f"/p/{SHARE}/{path}", headers=TAB, follow_redirects=False).status_code == 404
+
+
 def test_guest_frame_is_the_document_framed_by_the_reader_host_only(guest):
     response = guest.get(f"/p/{SHARE}/guest/frame", headers={**TAB, "Sec-Fetch-Dest": "iframe"})
     assert response.status_code == 200

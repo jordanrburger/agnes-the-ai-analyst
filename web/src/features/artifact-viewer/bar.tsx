@@ -97,7 +97,6 @@ export function Marks({
   sharing: boolean
   publicLinks: boolean
   instanceName: string
-  /** Someone who can't change the artifact: they see only the marks that tell them something. */
   reader?: boolean
   status?: StatusActions
 }) {

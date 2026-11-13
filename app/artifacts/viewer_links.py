@@ -108,12 +108,15 @@ def probe_url(main_origin: str, share_id: str, place: Place) -> str:
 
 def reader_url(reader_origin: str, share_id: str, place: Place) -> str:
     base = f"{reader_origin}/p/{quote(share_id, safe='')}"
+    query: dict[str, str] = {STAY: "1"}
     if place.page_id:
         base += f"/pages/{quote(place.page_id, safe='')}"
         if place.page_version:
             base += f"/v/{place.page_version}"
+    elif place.comments:
+        base += "/review"
+        if place.version:
+            query["v"] = str(place.version)
     elif place.version:
         base += f"/v/{place.version}"
-    if place.comments and not place.page_id:
-        base += "/review"
-    return f"{base}?{urlencode({STAY: '1', **dict(place.tags)})}"
+    return f"{base}?{urlencode({**query, **dict(place.tags)})}"

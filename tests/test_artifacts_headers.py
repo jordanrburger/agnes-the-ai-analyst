@@ -67,7 +67,9 @@ SHARE = "sharE1"
 
 
 @pytest.mark.parametrize("path", CONTENT_ROUTES)
-def test_content_routes_carry_sandbox_csp(reader_client, path):
+def test_content_routes_carry_sandbox_csp(reader_client, path, monkeypatch):
+    if "/guest/" in path:
+        monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: True)
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
