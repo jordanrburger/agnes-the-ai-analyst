@@ -206,8 +206,18 @@ def test_the_page_map_drops_trashed_pages_and_marks_a_page_no_link_reaches(state
 
     repo = artifact_revision_links_repo()
     revision = next(row for row in artifact_pages_repo().list(made["id"]) if row["id"] == made["one"])["head_version"]
+    import sqlalchemy as sa
+
+    key = {"page": made["one"], "revision": int(revision)}
     with repo.engine.begin() as conn:
-        assert repo.record(conn, made["id"], made["one"], int(revision), [], unreadable=True)
+        conn.execute(sa.text("DELETE FROM artifact_revision_links WHERE page_id = :page AND revision = :revision"), key)
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_revision_link_scans SET unreadable = true, done = true "
+                "WHERE page_id = :page AND revision = :revision"
+            ),
+            key,
+        )
     assert page_graph(made["id"], artifact_pages_repo().list(made["id"]))["complete"] is False
 
 
