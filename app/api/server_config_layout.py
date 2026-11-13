@@ -3182,6 +3182,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
         "opening a chat seeded with that app. Off by default.",
     },
+    "features.semantic_source_vault_token_enabled": {
+        "label": "Store semantic source git tokens in the vault",
+        "area": "knowledge",
+        "group": "Semantic layer",
+        "tier": "advanced",
+        "help": "Lets admins paste the access token of a private-repository semantic source on the source "
+        "instead of naming a server environment variable. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_autoscaling_enabled": {
         "label": "Autoscale hosted app backends",
         "area": "integrations",

@@ -132,8 +132,31 @@ credential, and an operator's ATTACH host pin is about DuckDB endpoints, not
 git remotes. Names belonging to another boundary are subtracted out even if an
 override lists them.
 
-A public repository with no `token_env` needs no configuration — the common
+A public repository with no credential needs no configuration — the common
 case still works out of the box.
+
+A private repository takes its credential from the vault. With the
+`semantic_source_vault_token` switch on (`features.semantic_source_vault_token_enabled`),
+an admin stores the access token on the source (the **Set token** action on
+`/admin/semantic-sources`, the token field of **Add semantic source**, or
+`agnes admin semantic source set-secret <id> --token-stdin`) and no operator
+has to name a server environment variable or recreate the VM. The token is a
+`system_secrets` row named `semantic_source/<id>/git_token`, encrypted at
+rest, write-only and never shown again; the source summary reports only
+`secret_stored`. A sync resolves the credential in this order: the vault token
+of that source, then the variable named by `token_env`, then none. The vault
+token goes through the same two host checks as `token_env`:
+
+| Check | Applies to a vault token |
+|---|---|
+| URL scheme | yes, before any egress |
+| Repository host is pinned | yes — `PUT …/secret` is refused `400` when `AGNES_SEMANTIC_GIT_HOST_ALLOWLIST` is set and the host is not on it, and the transport re-checks on every sync; with no pin the same "credential with no host pin" warning is logged (naming "vault token", never the value) |
+| `token_env` allowlist | not applicable — no environment variable is read |
+
+Because the value cannot be read back, changing the host of `config.repo_url`
+removes the stored token (re-enter it for the new host), and so does deleting
+the source. `token_env` stays as the advanced fallback; with the switch off it
+is the only way to give a source a credential.
 
 ### Scheduled refresh
 
