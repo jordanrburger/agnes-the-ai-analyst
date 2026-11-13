@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0551_artifact_guests",
+    "0552_artifact_guest_observed"
+  ],
+  "stamp": "0554_graph_match_key_sources"
+}

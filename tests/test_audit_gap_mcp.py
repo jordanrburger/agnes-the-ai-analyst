@@ -500,3 +500,38 @@ def test_hash_args_reexported_from_chat_audit():
     assert chat_hash_args is hash_args
     assert hash_args({"a": 1}) == hash_args({"a": 1})
     assert hash_args({"a": 1}) != hash_args({"a": 2})
+
+
+def test_tool_call_row_counts_the_images_a_passthrough_call_delivered(seeded_app, monkeypatch):
+    from mcp.server.mcpserver import MCPServer
+
+    from app.api.mcp import tools_generator as tg
+    from app.api.mcp.tools_generator import install_tool_call_audit
+    from connectors.mcp.client import RawImage, ToolCallResult
+    from src.repositories import audit_repo
+    from tests.test_mcp_images import _encoded
+
+    image = RawImage("image/png", _encoded(size=(8, 8)))
+
+    async def _upstream(*_args, **_kwargs):
+        return ToolCallResult(text="", data=None, is_error=False, images=(image,))
+
+    monkeypatch.setattr(tg, "call_tool_async", _upstream)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "mcp_passthrough_images")
+    mcp = MCPServer("test-dispatch-images", instructions="t")
+
+    async def _call_tool(name, arguments, context=None):
+        return await tg._forward_with_gates(
+            source={"id": "src1", "name": "fake"}, original_name=name, arguments={}, caller="u1", tool_id=None
+        )
+
+    mcp.call_tool = _call_tool  # type: ignore[method-assign]
+    wrapped = install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-images")
+    result = asyncio.run(wrapped("view", {}))
+    assert result.content[1].data == image.data
+
+    rows, _ = audit_repo().query(action="mcp.tool_call", user_id="audit-gap-images", limit=5)
+    params = _as_dict(rows[0]["params"])
+    assert params["images_delivered"] == 1
+    assert params["image_withheld_reasons"] == []
+    assert image.data not in json.dumps(params)

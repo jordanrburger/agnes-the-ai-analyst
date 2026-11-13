@@ -1440,6 +1440,8 @@ POSTURE: dict[str, str] = {
     "POST /api/collections/{collection_id}/files/{file_id}/publish": "artifact.create",
     # -- app.api.artifacts_gc -------------------------------------------
     "POST /api/admin/artifacts/gc": "artifact.gc",
+    "POST /api/admin/artifact-guests/end-sessions": "artifact.guest.sessions_invalidated",
+    "POST /api/admin/artifact-guests/challenge-key/rotate": "artifact.guest.challenge_key_rotate",
     # -- app.api.artifacts_reader (host) --------------------------------
     # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
     # `/_pub` prefix the host middleware rewrites onto; they are unreachable
@@ -1471,6 +1473,10 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
+    "POST /_pub/p/{share_id}/guest/code": "artifact.guest.sign_in_requested",
+    "POST /_pub/p/{share_id}/guest/verify": "artifact.guest.sign_in",
+    "POST /_pub/p/{share_id}/guest/link": "artifact.guest.sign_in",
+    "POST /_pub/p/{share_id}/guest/signout": "artifact.guest.sign_out",
     # Renewing a live-data token re-issues, every ~10 minutes per open page,
     # the same authority the page render already granted (and the render's
     # own mint is not audited either); it changes no state, and the reads
@@ -2813,6 +2819,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/guest/frame": "exempt:noise",
+    "GET /_pub/p/{share_id}/guest": "exempt:ui_support",
+    "GET /_pub/p/{share_id}/guest/link": "exempt:ui_support",
     "GET /_pub/p/{share_id}/signin": "exempt:noise",
     # Two exceptions to that blanket, and they are the repo-wide read
     # policy's, not this spec's: a DOWNLOAD and a BUNDLE always get a real
