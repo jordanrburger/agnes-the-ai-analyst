@@ -300,12 +300,14 @@ def test_the_tool_runtime_hands_images_to_the_model_and_keeps_their_bytes_out_of
     assert transcript.frames[-1]["result"] == "chart"
 
     raw = base64.b64decode(data)
-    work = digest(
+    found = digest(
         [
             ModelRequest(parts=[UserPromptPart(content="show the sales view")]),
             ModelRequest(parts=[UserPromptPart(content=["chart", BinaryContent(data=raw, media_type="image/png")])]),
         ]
-    ).work
+    )
+    assert found.images == (BinaryContent(data=raw, media_type="image/png"),)
+    work = found.work
     assert "[image/png file]" in work
     assert data not in work
     assert repr(raw)[2:30] not in work

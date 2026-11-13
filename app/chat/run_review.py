@@ -73,6 +73,7 @@ class Digest:
     task: str
     work: str
     omitted: int
+    images: tuple[BinaryContent, ...] = ()
 
     @property
     def chars(self) -> int:
@@ -126,6 +127,21 @@ def _call_text(part: ToolCallPart) -> str:
     return f"CALL {part.tool_name}: {json.dumps(part.args_as_dict(), ensure_ascii=False, default=str)}"
 
 
+REVIEW_MAX_IMAGES = 4
+
+
+def _images(messages: Sequence[ModelMessage]) -> tuple[BinaryContent, ...]:
+    found = [
+        item
+        for message in messages
+        for part in message.parts
+        if isinstance(part, UserPromptPart) and isinstance(part.content, list)
+        for item in part.content
+        if isinstance(item, BinaryContent) and item.media_type.startswith("image/")
+    ]
+    return tuple(found[-REVIEW_MAX_IMAGES:])
+
+
 def _steps(messages: Sequence[ModelMessage]) -> tuple[str, list[tuple[str, bool, bool]]]:
     task = ""
     steps: list[tuple[str, bool, bool]] = []
@@ -176,7 +192,7 @@ def digest(messages: Sequence[ModelMessage], *, max_chars: int = DIGEST_MAX_CHAR
         marker = OMITTED_MIDDLE.format(chars=len(work) - keep)
         work = f"{work[:head]}\n\n{marker}\n\n{work[len(work) - (keep - head) :]}"[:max_chars]
         omitted += 1
-    return Digest(task=task, work=work, omitted=omitted)
+    return Digest(task=task, work=work, omitted=omitted, images=_images(messages))
 
 
 class Meter(AbstractCapability[Any]):
@@ -280,8 +296,9 @@ async def review_answer(
             output_type=ToolOutput(Review, name="submit_review"),
             capabilities=[meter],
         )
+        prompt = review_prompt(found, instructions, proposed)
         result = await reviewer.run(
-            review_prompt(found, instructions, proposed), model_settings={"max_tokens": REVIEW_MAX_TOKENS}
+            [prompt, *found.images] if found.images else prompt, model_settings={"max_tokens": REVIEW_MAX_TOKENS}
         )
     return ReviewResult(
         verdict=result.output.verdict,
