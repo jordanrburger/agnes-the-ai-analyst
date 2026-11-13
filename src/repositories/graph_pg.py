@@ -4982,6 +4982,7 @@ class GraphPgRepository:
                 .scalars()
                 .all()
             )
+            graph_resolution.purge_keep_apart(conn)
         return {"deleted": len(edge_ids) + len(fact_ids), "skipped": False}
 
     # ------------------------------------------------------------------
@@ -5887,6 +5888,7 @@ class GraphPgRepository:
                         corpus_file_id=file_id,
                         conn=conn,
                     )
+                    graph_resolution.accept(resolution_batch, alias_type, alias_natural_key, file_id)
                 if written_id is not None:
                     claims_written += 1
                     claims_written_by_doc[doc_id] = claims_written_by_doc.get(doc_id, 0) + 1

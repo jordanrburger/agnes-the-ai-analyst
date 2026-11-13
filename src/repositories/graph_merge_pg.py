@@ -410,6 +410,8 @@ class GraphMergePgRepository:
         drop_internal_edges: bool,
         keep_canonical_attr_values: bool = False,
         keep_canonical_attr_keys: frozenset[str] = frozenset(),
+        respect_keep_apart: bool = False,
+        require_nested_collections: bool = False,
     ) -> dict[str, Any]:
         if canonical_id == merged_id:
             raise MergeRefused("same_node", f"Node {canonical_id} cannot be merged into itself.")
@@ -442,6 +444,23 @@ class GraphMergePgRepository:
                 f"Nodes {canonical_id} and {merged_id} have evidence in different collections, so a wrong merge "
                 "would join data from different permission groups. Set allow_disjoint on this merge after review.",
             )
+        if require_nested_collections and not (
+            canonical_collections
+            and merged_collections
+            and (canonical_collections <= merged_collections or merged_collections <= canonical_collections)
+        ):
+            raise MergeRefused(
+                "different_collection",
+                f"Nodes {canonical_id} and {merged_id} no longer have evidence in nested collections.",
+            )
+        if respect_keep_apart:
+            from src.repositories.graph_resolution_pg import aliases_of, kept_apart
+
+            names = aliases_of(conn, [canonical_id, merged_id])
+            if kept_apart(conn, nodes[canonical_id], names.get(canonical_id, []), names.get(merged_id, [])):
+                raise MergeRefused(
+                    "kept_apart", f"Names on {canonical_id} and {merged_id} were separated by a reviewer."
+                )
 
         node_corrections = _correction_rows(conn, "fact", [canonical_id, merged_id])
         canonical_correction = node_corrections.get(canonical_id)
@@ -770,6 +789,8 @@ class GraphMergePgRepository:
             drop_internal_edges=bool(entry.get("drop_internal_edges")),
             keep_canonical_attr_values=bool(entry.get("keep_canonical_attr_values")),
             keep_canonical_attr_keys=frozenset(entry.get("keep_canonical_attr_keys") or ()),
+            respect_keep_apart=bool(entry.get("respect_keep_apart")),
+            require_nested_collections=bool(entry.get("require_nested_collections")),
         )
         return {
             **result,

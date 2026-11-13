@@ -150,7 +150,9 @@ person:
 - `identity: true` — an identifier unique to one entity of the type: a SKU,
   a project code, an incident number. Two Nodes that share it are one entity,
   and a Node whose own id is that value ("OMTP-6952106") joins the named
-  one. Never mark an attribute that points at another entity, such as
+  one when the type marks only one identifier. A value matches only the same
+  attribute, and two Nodes whose names match but whose identifiers differ
+  become a review item. Never mark an attribute that points at another entity, such as
   `customer_id`, `parent_id` or `manager_id`: every Node sharing a customer
   would weld into one.
 - `identity: alias` — another name of the same entity that a document

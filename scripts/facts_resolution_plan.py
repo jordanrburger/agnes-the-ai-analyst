@@ -12,8 +12,10 @@ It also lists attributes that look like identifiers (present on many Nodes of a 
 almost never repeated) as suggestions to mark with `identity: true`. They are not used.
 
 `--write-keys` stores every name's keys, with the documents that name each one, so turning
-`graph_write_time_resolution` on later finds existing names. A key lasts only while one of
-those documents does. It merges nothing.
+`graph_write_time_resolution` on later finds existing names. It also records every Node that
+already holds several names as one group, so names merged before the upgrade stay together
+when their documents are extracted again. A key lasts only while one of those documents does.
+It merges nothing.
 
 Usage::
 
@@ -104,8 +106,8 @@ def merge_overrides(found: dict[str, TypeIdentity], overrides: list[str]) -> dic
     }
 
 
-def _write_keys(dsn: str, keys: dict) -> int:
-    from src.repositories.graph_resolution_pg import copy_alias_sources, write_keys
+def _write_keys(dsn: str, keys: dict) -> tuple[int, int]:
+    from src.repositories.graph_resolution_pg import backfill_merge_groups, copy_alias_sources, write_keys
 
     written = 0
     engine = sa.create_engine(dsn)
@@ -113,7 +115,8 @@ def _write_keys(dsn: str, keys: dict) -> int:
         for (type_, natural_key), alias_keys in keys.items():
             copy_alias_sources(conn, type_, [natural_key])
             written += len(write_keys(conn, type_, natural_key, alias_keys))
-    return written
+        groups = backfill_merge_groups(conn)
+    return written, groups
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -162,7 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"suggest identity: {suggestion['type']}.{suggestion['attr']} on {suggestion['nodes']} node(s)")
     if args.write_keys:
         try:
-            print(f"{_write_keys(args.dsn, keys)} key(s) written")
+            written, groups = _write_keys(args.dsn, keys)
+            print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
         except Exception as exc:  # noqa: BLE001
             print(f"error: could not write keys: {exc}", file=sys.stderr)
             return 2

@@ -27,6 +27,7 @@ from src.facts.match_keys import (
     RULE_TYPE_WORD,
     MatchKey,
     TypeIdentity,
+    identifier_values,
     identity_from_models,
     match_keys,
 )
@@ -263,6 +264,38 @@ def candidate_facts(
     return found
 
 
+def _held_identifiers(conn: Connection, fact_id: str, attrs: Iterable[str]) -> dict[str, frozenset[str]]:
+    names = sorted(set(attrs))
+    held: dict[str, set[str]] = defaultdict(set)
+    if not names:
+        return {}
+    for (claim_attrs,) in conn.execute(
+        sa.text("SELECT attrs FROM claims WHERE fact_id = :fid AND attrs ?| CAST(:names AS TEXT[])"),
+        {"fid": fact_id, "names": names},
+    ).all():
+        decoded = json.loads(claim_attrs) if isinstance(claim_attrs, str) else claim_attrs or {}
+        for name in names:
+            held[name] |= identifier_values(decoded, name)
+    return {name: frozenset(values) for name, values in held.items() if values}
+
+
+def identifiers_conflict(
+    conn: Connection, fact_id: str, identity: TypeIdentity | None, attrs: dict[str, Any] | None
+) -> bool:
+    if identity is None or not identity.identifiers or not attrs:
+        return False
+    incoming = {name: identifier_values(attrs, name) for name in identity.identifiers}
+    incoming = {name: values for name, values in incoming.items() if values}
+    if not incoming:
+        return False
+    held = _held_identifiers(conn, fact_id, incoming)
+    return any(name in held and not (values & held[name]) for name, values in incoming.items())
+
+
+def _lock_fact(conn: Connection, fact_id: str) -> bool:
+    return bool(conn.execute(sa.text("SELECT 1 FROM nodes WHERE id = :id FOR SHARE"), {"id": fact_id}).first())
+
+
 def resolve_new_alias(
     conn: Connection,
     *,
@@ -270,6 +303,8 @@ def resolve_new_alias(
     natural_key: str,
     keys: Sequence[MatchKey],
     incoming_corpora: Iterable[str],
+    identity: TypeIdentity | None = None,
+    attrs: dict[str, Any] | None = None,
 ) -> Resolution:
     found = candidate_facts(conn, type_, natural_key, keys)
     if not found:
@@ -277,8 +312,12 @@ def resolve_new_alias(
     if len(found) > 1:
         return Resolution(candidates=sorted((f, r) for f, (r, _) in found.items()), refused="several_candidates")
     fact_id, (rule, scope) = next(iter(found.items()))
+    if not _lock_fact(conn, fact_id):
+        return Resolution(refused="candidate_gone")
     if kept_apart(conn, type_, [natural_key], aliases_of(conn, [fact_id]).get(fact_id, [])):
         return Resolution(refused="kept_apart")
+    if identifiers_conflict(conn, fact_id, identity, attrs):
+        return Resolution(candidates=[(fact_id, rule)], refused="identifier_conflict")
     incoming = frozenset(c for c in incoming_corpora if c)
     held = evidence_corpora(conn, fact_id)
     if not incoming or not held or not (merges_cross_collections() or incoming <= held | scope):
@@ -393,6 +432,44 @@ def record_keep_apart(
     return written
 
 
+def purge_keep_apart(conn: Connection) -> int:
+    statement = sa.text(
+        "DELETE FROM graph_keep_apart g WHERE NOT EXISTS ("
+        "  SELECT 1 FROM node_aliases a WHERE a.type = g.type AND a.natural_key = g.natural_key"
+        ") AND NOT EXISTS ("
+        "  SELECT 1 FROM node_match_key_sources s WHERE s.type = g.type AND s.natural_key = g.natural_key"
+        ") RETURNING apart_id"
+    )
+    dropped = list(conn.execute(statement).scalars())
+    if dropped:
+        conn.execute(
+            sa.text(
+                "DELETE FROM graph_keep_apart g WHERE g.apart_id = ANY(:ids) AND NOT EXISTS ("
+                "  SELECT 1 FROM graph_keep_apart o WHERE o.apart_id = g.apart_id AND o.side <> g.side"
+                ")"
+            ),
+            {"ids": sorted(set(dropped))},
+        )
+    return len(dropped)
+
+
+def backfill_merge_groups(conn: Connection) -> int:
+    from src.facts.merge_plan import evidence_collections
+
+    rows = conn.execute(
+        sa.text(
+            "SELECT a.fact_id, MIN(a.type) FROM node_aliases a GROUP BY a.fact_id HAVING COUNT(*) > 1 "
+            "AND NOT EXISTS (SELECT 1 FROM node_match_keys k WHERE k.key_kind = :kind "
+            "AND k.type = MIN(a.type) AND k.natural_key = ANY(array_agg(a.natural_key))) ORDER BY a.fact_id"
+        ),
+        {"kind": MERGE},
+    ).all()
+    collections = evidence_collections(conn, [fact_id for fact_id, _ in rows])
+    for fact_id, type_ in rows:
+        record_merge_group(conn, type_, f"pre_{fact_id}", fact_id, collections.get(fact_id, frozenset()))
+    return len(rows)
+
+
 @dataclass
 class ResolutionBatch:
     identity: dict[str, TypeIdentity]
@@ -401,6 +478,7 @@ class ResolutionBatch:
     touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
     pending: list[tuple[str, str, list[MatchKey], list[str]]] = field(default_factory=list)
+    accepted: set[tuple[str, str, str]] = field(default_factory=set)
     attached_aliases: list[tuple[str, str, str]] = field(default_factory=list)
     attached: Counter = field(default_factory=Counter)
     refused: Counter = field(default_factory=Counter)
@@ -431,7 +509,13 @@ class ResolutionBatch:
         found = Resolution()
         if self.attach:
             found = resolve_new_alias(
-                conn, type_=type_, natural_key=natural_key, keys=keys, incoming_corpora=[c for c, _ in incoming]
+                conn,
+                type_=type_,
+                natural_key=natural_key,
+                keys=keys,
+                incoming_corpora=[c for c, _ in incoming],
+                identity=self.identity.get(type_),
+                attrs=attrs,
             )
         self.pending.append((type_, natural_key, keys, [f for _, f in incoming]))
         if found.fact_id is not None:
@@ -441,10 +525,14 @@ class ResolutionBatch:
             self.refused[found.refused] += 1
         return found
 
+    def accept(self, type_: str, natural_key: str, file_id: str | None) -> None:
+        if file_id:
+            self.accepted.add((type_, natural_key, file_id))
+
     def flush(self, conn: Connection) -> None:
         pending, self.pending = self.pending, []
         for type_, natural_key, keys, file_ids in pending:
-            accepted = _accepted_files(conn, type_, natural_key, file_ids)
+            accepted = sorted({f for f in file_ids if (type_, natural_key, f) in self.accepted})
             if not accepted:
                 continue
             self.touched[type_].update(keys)
@@ -455,21 +543,6 @@ class ResolutionBatch:
             self.proposals.append(
                 {"src": fact_id, "dst": other, "natural_key": natural_key, "reason": f"{rule}:{found.refused}"}
             )
-
-
-def _accepted_files(conn: Connection, type_: str, natural_key: str, file_ids: Sequence[str]) -> list[str]:
-    ids = sorted({f for f in file_ids if f})
-    if not ids:
-        return []
-    return list(
-        conn.execute(
-            sa.text(
-                "SELECT DISTINCT corpus_file_id FROM node_alias_file_sources "
-                "WHERE type = :type AND natural_key = :nk AND corpus_file_id = ANY(:ids)"
-            ),
-            {"type": type_, "nk": natural_key, "ids": ids},
-        ).scalars()
-    )
 
 
 def _drop_unsupported_attaches(conn: Connection, attached: Sequence[tuple[str, str, str]]) -> int:
@@ -489,6 +562,11 @@ def _drop_unsupported_attaches(conn: Connection, attached: Sequence[tuple[str, s
 def flush(batch: ResolutionBatch | None, conn: Connection) -> None:
     if batch is not None:
         batch.flush(conn)
+
+
+def accept(batch: ResolutionBatch | None, type_: str, natural_key: str, file_id: str | None) -> None:
+    if batch is not None:
+        batch.accept(type_, natural_key, file_id)
 
 
 def batch_for_ingest() -> ResolutionBatch | None:
@@ -635,6 +713,8 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                                 "rule": rule,
                                 "allow_disjoint": crosses,
                                 "keep_canonical_attr_keys": keep,
+                                "respect_keep_apart": True,
+                                "require_nested_collections": not crosses,
                             }
                         )
                 for i, left in enumerate(components):
@@ -660,6 +740,8 @@ def _apply_reconcile(entries: list[dict[str, Any]], proposals: list[dict[str, st
                 "merged_id": entry["merged_id"],
                 "allow_disjoint": entry["allow_disjoint"],
                 "keep_canonical_attr_keys": entry["keep_canonical_attr_keys"],
+                "respect_keep_apart": entry["respect_keep_apart"],
+                "require_nested_collections": entry["require_nested_collections"],
             }
         )
     merged: dict[str, int] = {}

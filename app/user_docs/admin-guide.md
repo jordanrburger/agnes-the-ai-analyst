@@ -1113,7 +1113,8 @@ from forming in the first place:
   once case, punctuation, legal forms ("Ltd", "GmbH", "Incorporated") and a
   trailing type word ("Store") are dropped. It also joins on an **Identifying
   Attribute** the ontology marks (below). A name that matches two entities
-  becomes a review item.
+  becomes a review item, and so does a name match where the two entities give
+  different values for the same Identifying Attribute.
 - **Merge Nodes that turn out to be one entity.** After each extraction batch,
   it merges entities that the same rules now match, for example when a product's
   SKU arrives after both of its names were written. At most 50 merges a batch;
@@ -1149,22 +1150,25 @@ a document or a collection removes its names from what these settings match,
 while extracting a document again keeps them. That is what lets a merge survive
 re-extraction, and it means editing a name out of a document and extracting it
 again does not forget the name: while the file stays, so does what it once
-named. To erase a name, delete the file or the collection that held it.
+named. To erase a name, delete the file or the collection that held it; once
+its entity has no other documents, a keep-apart that named it goes too.
 
 Mark Identifying Attributes in the ontology with `identity`:
 `identity: true` for an identifier unique to one entity (a SKU, a project code),
 `identity: alias` for another stated name such as a former name, and
 `identity: person_name` for a person's name, so "Nakamura, Quinn" matches
 "Quinn Nakamura" and "Q. Nakamura" joins only while exactly one person has that
-initial and surname. Never mark an attribute that points at another entity,
-such as a customer id. The ontology-building guide has the details.
+initial and surname. A value matches only the same attribute: a SKU of 42 never
+matches a serial number of 42. Never mark an attribute that points at another
+entity, such as a customer id. The ontology-building guide has the details.
 
 Before you turn either on for a graph that already exists, build a list to
 review (technical): `scripts/facts_resolution_plan.py --out plan.json --csv
 plan.csv`. It reads only, uses the same rules, leaves out anything kept apart,
 and suggests attributes that look like identifiers. Apply it as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
-already in the graph, so the settings recognise them; it merges nothing.
+already in the graph, so the settings recognise them, and to keep together the
+names of every entity merged before; it merges nothing.
 
 ## SharePoint
 
