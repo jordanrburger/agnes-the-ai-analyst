@@ -8,6 +8,7 @@ import {
   ResultTable,
   SidePanelSection,
   StateView,
+  type EditableChoice,
   type EditableColumn,
   type EditableRowEntry,
   type RowValues,
@@ -81,7 +82,11 @@ function ruleColumns(columns: PolicyColumn[]): EditableColumn[] {
   ]
 }
 
-function maskColumns(columns: PolicyColumn[], remote: boolean): EditableColumn[] {
+function maskColumns(
+  columns: PolicyColumn[],
+  remote: boolean,
+  groups: readonly EditableChoice[],
+): EditableColumn[] {
   const byName = new Map(columns.map((c) => [c.name, c]))
   return [
     {
@@ -111,9 +116,11 @@ function maskColumns(columns: PolicyColumn[], remote: boolean): EditableColumn[]
     },
     {
       id: 'groups',
-      kind: 'text',
+      kind: 'multi',
       header: 'Reveal to groups',
-      placeholder: 'group names, comma-separated',
+      placeholder: 'Add a group',
+      options: groups,
+      allowCreate: true,
       enabledWhen: (values) => maskTakesGroups(values.mask ?? ''),
     },
     {
@@ -204,6 +211,10 @@ export function PolicyRules({
     queryFn: () => client.groups(),
   })
   const groupNames = useMemo(() => (groups.data ?? []).map((group) => group.name), [groups.data])
+  const groupChoices = useMemo(
+    () => (groups.data ?? []).map((group) => ({ value: group.name, label: group.label })),
+    [groups.data],
+  )
   const groupLabels = useMemo(
     () => Object.fromEntries((groups.data ?? []).map((group) => [group.name, group.label])),
     [groups.data],
@@ -344,7 +355,7 @@ export function PolicyRules({
           rows={maskRows}
           rowKey={(row) => row.key}
           rowLabel={(row) => row.values.column || 'new mask'}
-          columns={maskColumns(list, remote)}
+          columns={maskColumns(list, remote, groupChoices)}
           initial={(row) => ({ ...row.values })}
           empty="No masks: every column passes through unchanged."
           add={{

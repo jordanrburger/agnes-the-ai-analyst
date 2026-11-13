@@ -32,11 +32,11 @@ def _target_phrase(kind: str, target_id: str) -> str:
     if kind == "everyone":
         return "access for everyone"
     if kind == "group":
-        from app.auth.group_sources import okta_labels
+        from app.auth.group_sources import group_labels
         from src.repositories import user_groups_repo
 
         group = user_groups_repo().get(target_id)
-        name = " ".join(okta_labels.group_label(group or {}).split())
+        name = " ".join(group_labels.group_label(group or {}).split())
         return f"access for the group {name}" if name else "access for a group"
     from src.notification_wording import person_name
     from src.repositories import users_repo

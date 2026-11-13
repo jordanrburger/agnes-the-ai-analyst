@@ -325,7 +325,7 @@ def _behind_reason(sessions_behind: int, lag: int, overdue: int, jobs: dict) -> 
 
 
 def _required_people(since: datetime) -> dict[str, Any]:
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
 
     names = required_group_names()
     groups_by_name = {group["name"].casefold(): group for group in user_groups_repo().list_all()}
@@ -342,7 +342,7 @@ def _required_people(since: datetime) -> dict[str, Any]:
             if row.get("active", True) and (row.get("kind") or HUMAN_KIND) == HUMAN_KIND
         ]
         groups.append(
-            {"name": group["name"], "label": okta_labels.group_label(group), "found": True, "members": len(rows)}
+            {"name": group["name"], "label": group_labels.group_label(group), "found": True, "members": len(rows)}
         )
         for row in rows:
             members.setdefault(row["id"], {"user_id": row["id"], "email": row["email"], "name": row.get("name")})

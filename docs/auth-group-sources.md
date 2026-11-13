@@ -345,7 +345,9 @@ Group names: each group becomes `entra:<object id>` with
 `Mirrored from Microsoft Entra group <mail or display name> (<id>)` as its
 description, read-only in `/admin/access`. The prefix, when set, matches the
 group's `mail` or, failing that, its `displayName`, case-insensitively — the
-same rule as `AGNES_MICROSOFT_GROUP_PREFIX`.
+same rule as `AGNES_MICROSOFT_GROUP_PREFIX`. People see the group by that
+mail (without its domain) or display name, with the source's group prefix
+left off, as for Google and Okta groups; the key stays `entra:<object id>`.
 
 ### Outcomes
 

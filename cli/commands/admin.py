@@ -2161,7 +2161,8 @@ def group_list(as_json: bool = typer.Option(False, "--json")):
     _print_rows(
         rows,
         [
-            ("name", "NAME", 24),
+            ("display_name", "NAME", 24),
+            ("name", "KEY", 24),
             ("description", "DESCRIPTION", 40),
             ("is_system", "SYSTEM", 7),
             ("member_count", "MEMBERS", 8),

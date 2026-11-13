@@ -63,7 +63,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 
-from app.auth.group_sources import okta_labels
+from app.auth.group_sources import group_labels
 from app.resource_types import ResourceType
 
 logger = logging.getLogger(__name__)
@@ -285,9 +285,11 @@ class StackResolver:
 
     def _group_name_map(self) -> dict[str, str]:
         if not self._memoize_reads:
-            return {g["id"]: okta_labels.group_label(g) or g["id"] for g in self._groups_repo().list_all()}
+            return {g["id"]: group_labels.group_label(g) or g["id"] for g in self._groups_repo().list_all()}
         if self._group_names is None:
-            self._group_names = {g["id"]: okta_labels.group_label(g) or g["id"] for g in self._groups_repo().list_all()}
+            self._group_names = {
+                g["id"]: group_labels.group_label(g) or g["id"] for g in self._groups_repo().list_all()
+            }
         return self._group_names
 
     def _grants(self, group_ids: list[str], resource_type: ResourceType) -> tuple[set, set]:

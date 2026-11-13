@@ -62475,6 +62475,8 @@ export interface components {
         };
         /** GroupBrief */
         GroupBrief: {
+            /** Directory Name */
+            directory_name?: string | null;
             /** Display Name */
             display_name: string;
             /** Id */

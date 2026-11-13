@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
-from app.auth.group_sources import okta_labels
+from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_transcript_access
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
@@ -162,7 +162,7 @@ def required_telemetry(
             if row.get("active", True) and (row.get("kind") or HUMAN_KIND) == HUMAN_KIND
         ]
         groups.append(
-            {"name": group["name"], "label": okta_labels.group_label(group), "found": True, "members": len(rows)}
+            {"name": group["name"], "label": group_labels.group_label(group), "found": True, "members": len(rows)}
         )
         for row in rows:
             member = members.setdefault(

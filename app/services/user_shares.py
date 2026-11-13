@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from app.auth.group_sources import okta_labels
+from app.auth.group_sources import group_labels
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ def shares_owned_by(owner_id: str) -> dict:
         users_repo,
     )
 
-    groups = {g["id"]: okta_labels.group_label(g) or g["id"] for g in user_groups_repo().list_all()}
+    groups = {g["id"]: group_labels.group_label(g) or g["id"] for g in user_groups_repo().list_all()}
     grants = resource_grants_repo()
     items: list[dict] = []
     for a in agents_repo().list_for_user(owner_id) or []:

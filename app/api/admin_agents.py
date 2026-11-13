@@ -115,9 +115,9 @@ def admin_agent_share_preview(
         group = user_groups_repo().get(group_id)
         if not group:
             raise HTTPException(status_code=404, detail="group_not_found")
-        from app.auth.group_sources import okta_labels
+        from app.auth.group_sources import group_labels
 
-        group_name = okta_labels.group_label(group) or group_id
+        group_name = group_labels.group_label(group) or group_id
     return build_share_preview(agent, group_id, group_name, is_everyone, show_all)
 
 

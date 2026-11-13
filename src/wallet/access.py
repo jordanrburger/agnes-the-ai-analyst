@@ -495,7 +495,7 @@ def finance_views(
 def _finance_names(
     accesses: list[dict[str, Any]], credentials: list[dict[str, Any]]
 ) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, str]]:
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
     from src.repositories import agents_repo, user_groups_repo, users_repo
 
     agent_repo = agents_repo()
@@ -508,7 +508,7 @@ def _finance_names(
     people = users_repo().get_info_by_ids(sorted(person_ids))
     wanted = {gid for access in accesses for gid in access["group_ids"]}
     groups = (
-        {g["id"]: okta_labels.group_label(g) for g in user_groups_repo().list_all() if g["id"] in wanted}
+        {g["id"]: group_labels.group_label(g) for g in user_groups_repo().list_all() if g["id"] in wanted}
         if wanted
         else {}
     )

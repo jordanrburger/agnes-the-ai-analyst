@@ -280,13 +280,13 @@ def reach_summary_for(
     owner_uncovered = False
     if data_mode == "shared" and identity and level in _MANAGE_LEVELS:
         try:
-            from app.auth.group_sources import okta_labels
+            from app.auth.group_sources import group_labels
             from src.repositories import user_groups_repo, users_repo
 
             account = users_repo().get_by_id(str(identity)) or {}
             account_name = account.get("name") or account.get("email") or str(identity)
             audience = users_repo().artifact_audience(str(identity))
-            names = {g["id"]: okta_labels.display_name(g) or g["name"] for g in user_groups_repo().list_all()}
+            names = {g["id"]: group_labels.display_name(g) or g["name"] for g in user_groups_repo().list_all()}
             everyone = everyone_group_id()
             if audience is not None:
                 serves_everyone = everyone in audience

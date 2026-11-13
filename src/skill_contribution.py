@@ -145,10 +145,10 @@ def _resolve_group_id(group_name: str) -> str | None:
 
 
 def _typed_name(group: dict) -> str:
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
 
     name = str(group["name"])
-    label = okta_labels.group_label(group)
+    label = group_labels.group_label(group)
     return name if label == name else f"{name} ({label})"
 
 

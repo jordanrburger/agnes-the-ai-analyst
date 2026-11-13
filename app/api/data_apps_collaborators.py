@@ -11,7 +11,7 @@ from app.api.data_apps import (
     _require_app_editor,
 )
 from app.auth.dependencies import get_current_user, reject_keboola_header_credential
-from app.auth.group_sources import okta_labels
+from app.auth.group_sources import group_labels
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import log_safe
 from src.data_apps.identity import service_account_of, viewer_mode
@@ -84,7 +84,7 @@ def _serialize(rows: list[dict]) -> list[dict]:
         else:
             g = user_groups_repo().get(r["principal_id"]) or {}
             email, name = None, g.get("name")
-            label = okta_labels.group_label(g) or None
+            label = group_labels.group_label(g) or None
         granted_at = r.get("granted_at")
         out.append(
             {

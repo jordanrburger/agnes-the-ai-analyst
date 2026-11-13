@@ -225,7 +225,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
     offered "everyone" twice — once as the scope and once as a group that
     grants the same thing.
     """
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
     from app.auth.super_admin import is_super_admin_group
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo
@@ -246,7 +246,7 @@ def share_targets(user_id: str, *, is_admin: bool = False) -> list[ShareTarget]:
             continue
         targets.append(
             ShareTarget(
-                id=gid, name=okta_labels.group_label(g) or gid, is_everyone=False, key=str(g.get("name") or gid)
+                id=gid, name=group_labels.group_label(g) or gid, is_everyone=False, key=str(g.get("name") or gid)
             )
         )
     return targets
@@ -328,7 +328,7 @@ def approval_gated(resource_type: str, resource_id: str) -> bool:
 
 
 def visible_share_group_names(granted: set[str], user_id: str, *, can_share: bool) -> list[str]:
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
     from src.repositories import user_group_members_repo, user_groups_repo
 
     if not can_share and EVERYONE_TARGET_ID in granted:
@@ -338,7 +338,7 @@ def visible_share_group_names(granted: set[str], user_id: str, *, can_share: boo
         if not can_share:
             named &= set(user_group_members_repo().list_groups_for_user(user_id))
         return sorted(
-            (okta_labels.group_label(n) for n in user_groups_repo().list_names_by_ids(named)), key=str.casefold
+            (group_labels.group_label(n) for n in user_groups_repo().list_names_by_ids(named)), key=str.casefold
         )
     except Exception:
         logger.warning("visible_share_group_names failed", exc_info=True)
@@ -595,7 +595,7 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
     deciders = users_repo().get_info_by_ids(
         sorted({str(r["decided_by"]) for r in by_group.values() if r.get("decided_by")})
     )
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
     from src.repositories import user_groups_repo
 
     groups = user_groups_repo()
@@ -607,7 +607,7 @@ def unseen_declines(resource_type: str, resource_id: str) -> list[dict[str, Any]
                 "group_id": gid,
                 "group_name": "Everyone"
                 if gid == EVERYONE_TARGET_ID
-                else (okta_labels.group_label(groups.get(gid) or {}) or gid),
+                else (group_labels.group_label(groups.get(gid) or {}) or gid),
                 "decided_by_name": decider.get("name") or decider.get("email"),
                 "decided_at": row["decided_at"].isoformat() if row.get("decided_at") else None,
                 "note": row.get("note"),

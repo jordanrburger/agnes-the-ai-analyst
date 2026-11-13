@@ -1,4 +1,13 @@
-import { Alert, Button, Checkbox, Combobox, SearchInput, Table, TextInput } from '@keboola/design'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Combobox,
+  MultiCombobox,
+  SearchInput,
+  Table,
+  TextInput,
+} from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from './quickFilter'
 import './patterns.css'
@@ -30,8 +39,24 @@ export type EditableColumn =
       placeholder?: string
       validate?: Validate
     })
+  | (EditableColumnBase & {
+      kind: 'multi'
+      options: readonly EditableChoice[]
+      placeholder?: string
+      allowCreate?: boolean
+      validate?: Validate
+    })
   | (EditableColumnBase & { kind: 'toggle' })
   | (EditableColumnBase & { kind: 'text'; placeholder?: string; validate?: Validate })
+
+const MULTI_SEPARATOR = ', '
+
+function multiValues(value: string): string[] {
+  return value
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
 
 const TOGGLE_ON = 'true'
 const TOGGLE_OFF = 'false'
@@ -404,6 +429,35 @@ export function EditableRows<R>({
                             {error}
                           </span>
                         )
+                        if (column.kind === 'multi') {
+                          const picked = enabled ? multiValues(value) : []
+                          const labels = new Map(
+                            column.options.map((option) => [option.value, option.label]),
+                          )
+                          const items = [
+                            ...column.options.map((option) => option.value),
+                            ...picked.filter((item) => !labels.has(item)),
+                          ]
+                          return (
+                            <Table.Cell key={column.id}>
+                              <MultiCombobox<string>
+                                aria-label={cellLabel}
+                                aria-describedby={error ? errorId : undefined}
+                                placeholder={column.placeholder}
+                                items={items}
+                                value={picked}
+                                disabled={cellDisabled}
+                                allowCreate={column.allowCreate}
+                                queryToCreateValue={(query) => query.trim()}
+                                itemToStringLabel={(item) => labels.get(item) ?? item}
+                                onValueChange={(next) =>
+                                  setCell(row, values, column.id, next.join(MULTI_SEPARATOR))
+                                }
+                              />
+                              {errorText}
+                            </Table.Cell>
+                          )
+                        }
                         if (column.kind === 'select') {
                           const options = optionsOf(column, cells.values)
                           return (

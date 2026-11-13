@@ -39,7 +39,7 @@ from app.api.server_config_settings import ServerConfigSettingsResponse, ServerC
 from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
-from app.auth.group_sources import okta_labels
+from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
@@ -20092,7 +20092,7 @@ def _policy_preview_matrix_personas(
             personas.append(
                 {
                     "kind": "group_set",
-                    "label": ", ".join(okta_labels.group_label(g) for g in groups) if groups else "(no groups)",
+                    "label": ", ".join(group_labels.group_label(g) for g in groups) if groups else "(no groups)",
                     "groups": list(groups),
                 }
             )
@@ -20104,7 +20104,7 @@ def _policy_preview_matrix_personas(
                 continue
             seen_group_tuples.add(key)
             personas.append(
-                {"kind": "policy_group", "label": okta_labels.group_label(literal_group), "groups": [literal_group]}
+                {"kind": "policy_group", "label": group_labels.group_label(literal_group), "groups": [literal_group]}
             )
         if () not in seen_group_tuples:
             seen_group_tuples.add(())
@@ -20683,7 +20683,7 @@ def preview_table_policy(
         from app.api.access_policy_native_preview import NativePersona
 
         persona = NativePersona(
-            label=request.as_user or ", ".join(okta_labels.group_label(g) for g in persona_groups),
+            label=request.as_user or ", ".join(group_labels.group_label(g) for g in persona_groups),
             user_id=persona_user_id,
             user_email=persona_user_email,
             groups=persona_groups,
@@ -20929,7 +20929,7 @@ def preview_table_policy_all_groups(
             "groups": [
                 {
                     "group": g,
-                    "label": okta_labels.group_label(g),
+                    "label": group_labels.group_label(g),
                     "rows_visible": None if r.error is not None else int(r.rows_visible or 0),
                     "error": (
                         _policy_preview_failed_detail(r.error, table_id=table_id, group=g)
@@ -20975,7 +20975,7 @@ def preview_table_policy_all_groups(
                 results.append(
                     {
                         "group": group_name,
-                        "label": okta_labels.group_label(group_name),
+                        "label": group_labels.group_label(group_name),
                         "rows_visible": None,
                         "error": _policy_preview_failed_detail(exc, table_id=table_id, group=group_name),
                     }
@@ -20984,7 +20984,7 @@ def preview_table_policy_all_groups(
             results.append(
                 {
                     "group": group_name,
-                    "label": okta_labels.group_label(group_name),
+                    "label": group_labels.group_label(group_name),
                     "rows_visible": int(rows_visible),
                     "error": None,
                 }

@@ -64,7 +64,8 @@ labels each member with its source:
   background, with an app registration an admin connects on
   [Instance settings](/admin/server-config); then a change in Entra
   reaches {{ brand }} within about 15 minutes whichever way the person
-  signs in.
+  signs in. A Microsoft group is shown by its name in Entra, like an
+  Okta group, and search also finds it by its key `entra:<object id>`.
 - **Google groups managed by an admin**: when your instance has this turned
   on, an admin sets up Google Workspace group sync on
   [Instance settings](/admin/server-config), with a service-account key

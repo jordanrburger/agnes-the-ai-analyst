@@ -85,7 +85,7 @@ from src.grant_sources import ACCESS_PAGE, resolve_source
 from src.grant_sources import describe as describe_grant_source
 from src.grant_sources import section_for as grant_section
 from app import switches
-from app.auth.group_sources import okta_labels
+from app.auth.group_sources import group_labels
 from app.auth.group_write_policy import confirm_owned_write, guard_group_write, is_google_managed
 from src import owned_groups
 from src.owned_groups import SWITCH as OWNED_GROUPS_SWITCH
@@ -848,7 +848,7 @@ _RIGHT_TYPES = frozenset(right.value for right in INTERNAL_DATA_RIGHTS)
 def _display_name(g: dict) -> str:
     if g.get("is_system"):
         return group_display_name(g)
-    return okta_labels.display_name(g) or google_group_display_name(g["name"], _derive_origin(g))
+    return group_labels.display_name(g) or google_group_display_name(g["name"], _derive_origin(g))
 
 
 def _member_count(g: dict, members_repo) -> int:
@@ -1481,7 +1481,7 @@ def _grant_to_response(g: dict) -> GrantResponse:
     return GrantResponse(
         id=g["id"],
         group_id=g["group_id"],
-        group_name=okta_labels.group_label(g.get("group_name", "")),
+        group_name=group_labels.group_label(g.get("group_name", "")),
         resource_type=g["resource_type"],
         resource_id=g["resource_id"],
         assigned_at=str(g["assigned_at"]) if g.get("assigned_at") else None,

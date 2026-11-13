@@ -182,7 +182,7 @@ def assert_email_may_use(user_email: str, agent_id: str) -> None:
 
 
 def instruction_editors(artifact: dict) -> list[dict]:
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
     from src.repositories import artifacts_repo, user_groups_repo, users_repo
 
     editors: list[dict] = []
@@ -200,7 +200,7 @@ def instruction_editors(artifact: dict) -> list[dict]:
         if grant.get("level") == "manage":
             group = user_groups_repo().get(grant["group_id"]) or {}
             editors.append(
-                {"kind": "group", "id": grant["group_id"], "name": okta_labels.group_label(group) or grant["group_id"]}
+                {"kind": "group", "id": grant["group_id"], "name": group_labels.group_label(group) or grant["group_id"]}
             )
     return editors
 

@@ -65789,6 +65789,17 @@
       },
       "GroupBrief": {
         "properties": {
+          "directory_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directory Name"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"

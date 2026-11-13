@@ -319,7 +319,7 @@ def sharing_summaries(
         share_group_ids_by_resource,
         visibility_from_group_ids,
     )
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
     from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import user_groups_repo
 
@@ -331,7 +331,7 @@ def sharing_summaries(
     rejected = recently_rejected_group_ids_by_resource(agent_type, agent_ids, requested_by=owner_id)
     decline_notes = recent_decline_notes_by_resource(agent_type, agent_ids, requested_by=owner_id)
     try:
-        names = {g["id"]: okta_labels.group_label(g) or g["id"] for g in user_groups_repo().list_all() or []}
+        names = {g["id"]: group_labels.group_label(g) or g["id"] for g in user_groups_repo().list_all() or []}
     except Exception:
         logger.warning("agents: group names unreadable; sharing summaries omitted", exc_info=True)
         return {}

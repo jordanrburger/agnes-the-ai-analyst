@@ -38,9 +38,9 @@ def _audience_group(audience: str) -> str | None:
 
 
 def _label(group: Mapping[str, Any] | str) -> str:
-    from app.auth.group_sources import okta_labels
+    from app.auth.group_sources import group_labels
 
-    return okta_labels.group_label(group)
+    return group_labels.group_label(group)
 
 
 class DomainSharing:
