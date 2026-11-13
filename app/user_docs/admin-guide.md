@@ -389,11 +389,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Server** in [Instance settings](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
-  It is shared with **Everyone** as soon as it is registered: everyone sees it
-  under Settings › Connections, can sign in with their own account, and gets its tools
-  as they are added, except tools that change data, which stay off until you
-  allow them. Pick groups before saving to share it with those groups
-  instead, or change them later on its edit page. **Register and sign in**
+  It is shared with **Everyone** as soon as it is registered: every person on
+  the instance, whatever groups they are in, sees it under Settings › Connections,
+  can sign in with their own account, and gets its tools as they are added,
+  except tools that change data, which stay off until you allow them. Service
+  accounts are not included in Everyone. Pick groups before saving to share it
+  with those groups instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
   you to the service's sign-in page. When you come back, Agnes lists its
   tools and gives them to those groups; tools that change data stay off until
@@ -410,7 +411,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>`: people in those groups see it under Settings › Connections
+  --group <group id>` (or `--group everyone` for every person): people in those
+  groups see it under Settings › Connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.

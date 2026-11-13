@@ -190,9 +190,10 @@ class TestTranslateBqError:
 
 
 class TestDefaultClientFactory:
-    def test_constructs_client_with_billing_project_as_quota(self, monkeypatch):
-        """quota_project_id must be projects.billing, NOT projects.data."""
-        from connectors.bigquery.access import BqProjects, _default_client_factory
+    @pytest.fixture
+    def fake_client(self, monkeypatch):
+        import google.api_core.client_options as co_mod
+        import google.cloud.bigquery as bq_mod
 
         captured = {}
 
@@ -201,36 +202,49 @@ class TestDefaultClientFactory:
                 captured["client_options_kwargs"] = kwargs
 
         class FakeClient:
-            def __init__(self, project, client_options):
+            def __init__(self, project, credentials, client_options):
                 captured["project"] = project
-                captured["client_options"] = client_options
-
-        import google.api_core.client_options as co_mod
-        import google.cloud.bigquery as bq_mod
+                captured["credentials"] = credentials
 
         monkeypatch.setattr(bq_mod, "Client", FakeClient)
         monkeypatch.setattr(co_mod, "ClientOptions", FakeClientOptions)
+        monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+        return captured
+
+    def test_constructs_client_with_billing_project_as_quota(self, monkeypatch, fake_client):
+        import connectors.bigquery.auth as auth_mod
+        from connectors.bigquery.access import BqProjects, _default_client_factory
+
+        monkeypatch.setattr(auth_mod, "resolve_credentials", lambda: "creds")
 
         _default_client_factory(BqProjects(billing="bill", data="data"))
 
-        assert captured["project"] == "bill"
-        assert captured["client_options_kwargs"]["quota_project_id"] == "bill"
+        assert fake_client["project"] == "bill"
+        assert fake_client["client_options_kwargs"]["quota_project_id"] == "bill"
 
-    def test_raises_auth_failed_on_default_credentials_error(self, monkeypatch):
-        """bigquery.Client(...) resolves ADC at construction; missing credentials in
-        CI / dev raise google.auth.exceptions.DefaultCredentialsError synchronously.
-        Must translate to BqAccessError(auth_failed), not propagate raw."""
-        from google.auth.exceptions import DefaultCredentialsError
+    def test_vault_key_wins_over_ambient_adc(self, monkeypatch, fake_client):
+        import connectors.bigquery.auth as auth_mod
+        from connectors.bigquery.access import BqProjects, _default_client_factory
 
+        monkeypatch.setattr(auth_mod, "_vault_sa_credentials", lambda: "vault-creds")
+        monkeypatch.setattr(auth_mod, "_adc_credentials", lambda: "vm-creds")
+
+        _default_client_factory(BqProjects(billing="bill", data="data"))
+
+        assert fake_client["credentials"] == "vault-creds"
+
+    def test_raises_auth_failed_when_no_credentials(self, monkeypatch, fake_client):
+        import connectors.bigquery.auth as auth_mod
         from connectors.bigquery.access import BqAccessError, BqProjects, _default_client_factory
 
-        class FakeClient:
-            def __init__(self, project, client_options):
-                raise DefaultCredentialsError("no ADC")
+        def _no_vault():
+            raise auth_mod.BQMetadataAuthError("BIGQUERY_SERVICE_ACCOUNT_JSON not in vault")
 
-        import google.cloud.bigquery as bq_mod
+        def _no_adc():
+            raise auth_mod.BQMetadataAuthError("no ADC")
 
-        monkeypatch.setattr(bq_mod, "Client", FakeClient)
+        monkeypatch.setattr(auth_mod, "_vault_sa_credentials", _no_vault)
+        monkeypatch.setattr(auth_mod, "_adc_credentials", _no_adc)
 
         with pytest.raises(BqAccessError) as exc_info:
             _default_client_factory(BqProjects(billing="b", data="d"))

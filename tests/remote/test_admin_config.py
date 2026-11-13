@@ -375,6 +375,7 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_mcp_live_data": SweptFlag(("features", "artifact_mcp_live_data")),
     "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
+    "artifact_viewer": SweptFlag(("features", "artifact_viewer")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(

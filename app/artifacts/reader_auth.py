@@ -954,6 +954,11 @@ def _handoff_location(share_id: str, nonce: str) -> str:
     return f"{base}/artifacts/handoff?share={quote(share_id, safe='')}&n={nonce_hash(nonce)}"
 
 
+def sign_in_challenge(share_id: str) -> HandoffRequired:
+    nonce = _secrets.token_urlsafe(32)
+    return HandoffRequired(share_id=share_id, nonce=nonce, location=_handoff_location(share_id, nonce))
+
+
 def resolve_reader_context(
     request: Request,
     share_id: str,
@@ -1391,9 +1396,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
         from src.source_access.principal import with_read_actor
 
         reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
-    return DataContext(
-        artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version
-    )
+    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version)
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
@@ -1597,6 +1600,7 @@ __all__ = [
     "UNLOCK_PER_ARTIFACT_PER_HOUR",
     "VIEWER_COOKIE",
     "AccessRequestable",
+    "sign_in_challenge",
     "DataContext",
     "HandoffRequired",
     "HandoffUnavailable",

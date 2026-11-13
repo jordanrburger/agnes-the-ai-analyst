@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0546_support_pull_state"
+    "0546_support_pull_state",
+    "0547_mcp_source_everyone_scope"
   ],
-  "stamp": "0547_graph_match_keys"
+  "stamp": "0548_graph_match_keys"
 }

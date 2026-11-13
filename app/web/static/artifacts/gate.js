@@ -10,5 +10,12 @@
   var el = document.currentScript;
   if (!el) { return; }
   var signIn = el.getAttribute("data-sign-in") || "";
+  var anchor = window.location.hash.slice(1);
+  if (signIn && /^(rv-thread-[A-Za-z0-9_-]{1,128}|present(=1)?)$/.test(anchor)) {
+    var https = window.location.protocol === "https:";
+    document.cookie = (https ? "__Host-" : "") + "pub_anchor=" +
+      (el.getAttribute("data-share") || "") + ":" + anchor +
+      "; path=/; max-age=300; samesite=lax" + (https ? "; secure" : "");
+  }
   if (signIn) { window.location.replace(signIn); }
 })();

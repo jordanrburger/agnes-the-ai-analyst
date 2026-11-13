@@ -45042,8 +45042,11 @@ export interface components {
         };
         /** ArtifactBackingAccount */
         ArtifactBackingAccount: {
-            /** Audience Names */
-            audience_names?: string[];
+            /**
+             * Audience Names
+             * @default []
+             */
+            audience_names: string[];
             /** Id */
             id: string;
             /** Label */
@@ -46002,6 +46005,8 @@ export interface components {
             remote_allowed?: boolean | null;
             /** Review Url */
             review_url?: string | null;
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -46023,6 +46028,8 @@ export interface components {
             url?: string | null;
             /** Versions Url */
             versions_url?: string | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Writing Style Ref */
@@ -46053,20 +46060,34 @@ export interface components {
         };
         /** ArtifactEditEntry */
         ArtifactEditEntry: {
-            /** Agnes Url */
+            /**
+             * Agnes Url
+             * @description Where editing with Agnes starts, when route is agnes.
+             */
             agnes_url?: string | null;
-            /** Reason */
+            /**
+             * Draft Saved At
+             * @description When the caller last saved a working copy of this artifact that is not published yet; null when there is none.
+             */
+            draft_saved_at?: string | null;
+            /**
+             * Reason
+             * @description Why the web editor cannot keep this page, when route is agnes.
+             */
             reason?: string | null;
             /**
              * Route
-             * @description editor: the in-app editor; agnes: edited through a chat with the assistant.
+             * @description editor: open the web editor (POST /api/artifacts/working-copies); agnes: open agnes_url instead.
+             * @default editor
+             * @enum {string}
              */
-            route: string;
+            route: "editor" | "agnes";
             /**
              * State
-             * @description edit: the caller may open an editor; final: the artifact is final.
+             * @description edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first.
+             * @enum {string}
              */
-            state: string;
+            state: "edit" | "final";
         };
         /** ArtifactEmbedCodesResponse */
         ArtifactEmbedCodesResponse: {
@@ -46638,6 +46659,13 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ArtifactLastRead */
+        ArtifactLastRead: {
+            /** At */
+            at?: string | null;
+            /** Version */
+            version: number;
+        };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
             /** Created At */
@@ -46877,6 +46905,8 @@ export interface components {
              * @description With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.
              */
             search_snippet?: string | null;
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -46916,6 +46946,8 @@ export interface components {
             versions_url?: string | null;
             /** Via Group Ids */
             via_group_ids?: string[] | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Webhook Count */
@@ -46971,6 +47003,13 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /** ArtifactOption */
+        ArtifactOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
         };
         /**
          * ArtifactOut
@@ -47419,6 +47458,17 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ArtifactReachText */
+        ArtifactReachText: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Text */
+            text: string;
+        };
         /** ArtifactReachWho */
         ArtifactReachWho: {
             /** Detail */
@@ -47522,6 +47572,82 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /**
+         * ArtifactSettingsContext
+         * @description What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only.
+         */
+        ArtifactSettingsContext: {
+            /**
+             * Author Slides
+             * @description Slides the author marked in the current version.
+             */
+            author_slides?: number | null;
+            /**
+             * Backing Accounts
+             * @default []
+             */
+            backing_accounts: components["schemas"]["ArtifactBackingAccount"][];
+            /**
+             * Cadence Choices
+             * @default []
+             */
+            cadence_choices: components["schemas"]["ArtifactOption"][];
+            /**
+             * Chat Agent Options
+             * @default []
+             */
+            chat_agent_options: components["schemas"]["ArtifactOption"][];
+            /** Chat Question Max Chars */
+            chat_question_max_chars: number;
+            /** Chat Questions Max */
+            chat_questions_max: number;
+            /**
+             * Chat Switch
+             * @description The instance lets artifacts offer Ask Agnes at all.
+             */
+            chat_switch: boolean;
+            /**
+             * Other Service Accounts
+             * @default 0
+             */
+            other_service_accounts: number;
+            /** Public Links */
+            public_links: boolean;
+            reach: components["schemas"]["ArtifactSettingsReach"];
+            /**
+             * Reader Menu Items
+             * @default []
+             */
+            reader_menu_items: components["schemas"]["ArtifactReaderMenuItem"][];
+            /**
+             * Remind Agent Ref
+             * @description The reminder agent's slug, else its id.
+             */
+            remind_agent_ref?: string | null;
+            /**
+             * Remote Tables Available
+             * @default false
+             */
+            remote_tables_available: boolean;
+            viewer_authors?: components["schemas"]["ArtifactViewerAuthors"] | null;
+        };
+        /**
+         * ArtifactSettingsReach
+         * @description The "Who sees what" card, every sentence computed server-side.
+         */
+        ArtifactSettingsReach: {
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachText"];
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachText"];
         };
         /** ArtifactSharedGroup */
         ArtifactSharedGroup: {
@@ -47801,6 +47927,102 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactVersionListed */
+        ArtifactVersionListed: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /**
+             * Author Name
+             * @description The person's name, or the agent's, who published it.
+             */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
         /**
          * ArtifactVersionPublished
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
@@ -47920,7 +48142,7 @@ export interface components {
         /** ArtifactVersionsResponse */
         ArtifactVersionsResponse: {
             /** Data */
-            data: components["schemas"]["ArtifactVersion"][];
+            data: components["schemas"]["ArtifactVersionListed"][];
             /** Head Version */
             head_version?: number | null;
             /** May Publish */
@@ -47939,6 +48161,82 @@ export interface components {
             group: string;
             /** Group Id */
             group_id?: string | null;
+        };
+        /**
+         * ArtifactViewerContext
+         * @description What the artifact viewer needs about the caller (``include=viewer``).
+         */
+        ArtifactViewerContext: {
+            /**
+             * Ai Available
+             * @description A server-side model is configured, so summary and decision suggestions work.
+             * @default false
+             */
+            ai_available: boolean;
+            /**
+             * Ask Url
+             * @description Ask Agnes on this artifact, when the caller may start one.
+             */
+            ask_url?: string | null;
+            /**
+             * Can Edit Summary
+             * @description The caller may edit the current version's summary (an Editor or its author).
+             * @default false
+             */
+            can_edit_summary: boolean;
+            /** @description The content system the current version was written with, when it names one. */
+            content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description The design system the current version was styled with, when it names one. */
+            design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description How the caller edits it with the web editor switch on; null when they cannot edit it from the web. */
+            edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /** Is Admin */
+            is_admin: boolean;
+            /** @description The version the caller last opened and when, while readership is on. */
+            last_read?: components["schemas"]["ArtifactLastRead"] | null;
+            /**
+             * Level
+             * @description The caller's level: read, contribute, manage, owner or admin.
+             */
+            level: string;
+            /**
+             * May Start Chat
+             * @description The caller may open a chat, e.g. to incorporate a comment.
+             */
+            may_start_chat: boolean;
+            /**
+             * My Tags
+             * @description The caller's own tags on it; null when they cannot tag it (an agent, or trashed).
+             */
+            my_tags?: string[] | null;
+            /**
+             * Numbers
+             * @description The current version has numbers a reader can check on its Check numbers page.
+             * @default false
+             */
+            numbers: boolean;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** @description Who can open it, for the bar's sharing mark; null when it could not be read. */
+            sharing?: components["schemas"]["ArtifactViewerSharing"] | null;
+        };
+        /** ArtifactViewerSharing */
+        ArtifactViewerSharing: {
+            /**
+             * Groups
+             * @default []
+             */
+            groups: string[];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "private" | "groups" | "everyone" | "public";
+            /**
+             * People
+             * @default 0
+             */
+            people: number;
         };
         /**
          * ArtifactVisit
@@ -48156,6 +48454,8 @@ export interface components {
             space_reader_enabled: boolean;
             /** Static Previews */
             static_previews: boolean;
+            /** Viewer */
+            viewer: boolean;
             /** Web Editor */
             web_editor: boolean;
         };
@@ -58714,7 +59014,7 @@ export interface components {
              * @default embed
              * @enum {string}
              */
-            purpose: "embed" | "ask";
+            purpose: "embed" | "ask" | "view";
             /** Versions */
             versions: number[];
         };
@@ -83759,6 +84059,8 @@ export interface components {
         };
         /** SpaceIndexItem */
         SpaceIndexItem: {
+            /** Cover Source */
+            cover_source?: ("author" | "extracted" | "generated") | null;
             /** Cover Url */
             cover_url?: string | null;
             /** Group Label */
@@ -83776,6 +84078,8 @@ export interface components {
             summary?: string | null;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -123028,7 +123332,10 @@ export interface operations {
     };
     get_artifact_api_artifacts__artifact_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs. */
+                include?: ("viewer" | "settings") | null;
+            };
             header?: {
                 authorization?: string | null;
             };
