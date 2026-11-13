@@ -86,6 +86,7 @@ function usePresenting(
     if (frame) frame.focus()
     else node?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!full && (event.defaultPrevented || !inStage(node, event.target))) return
       if (event.key === 'Escape') {
         exit.current()
         return
@@ -110,6 +111,13 @@ function usePresenting(
       if (trigger?.isConnected) trigger.focus()
     }
   }, [presenting, full, stage])
+}
+
+function inStage(stage: HTMLElement | null, target: EventTarget | null): boolean {
+  if (!stage || !(target instanceof Element)) return false
+  if (!stage.contains(target)) return false
+  if (target instanceof HTMLElement && target.isContentEditable) return false
+  return !target.closest('input, textarea, select, [contenteditable], [role="textbox"]')
 }
 
 const PRESENT_KEYS: readonly string[] = [
