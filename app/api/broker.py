@@ -1594,12 +1594,13 @@ def _record_completion(
         if stream_error_type is not None or incomplete:
             logger.warning(
                 "broker: streamed completion cut (provider=%s, model=%s, bytes_forwarded=%s, "
-                "classification=%s, upstream_error_type=%s)",
+                "classification=%s, upstream_error_type=%s, upstream_error_message=%r)",
                 provider,
                 _loggable_model((usage or {}).get("model") or summary.model or model_requested),
                 bytes_forwarded,
                 incomplete_error_type,
                 stream_error_type,
+                summary.stream_error_message if _otel.capture_content_enabled("chat") else None,
             )
         if status_code == 200 and not usage:
             # A 200 from the Messages API always carries usage, so "none
@@ -2988,6 +2989,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                         summary.stream_complete = bool(usage.get("stop_reason"))
                     if state["overflow"]:
                         summary.stream_error_type = _otel.sse_error_type(b"".join(tail))
+                        summary.stream_error_message = _otel.sse_error_message(b"".join(tail))
                     record = _record_completion(
                         call_id=active_call_id,
                         context=completion_context,
