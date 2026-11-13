@@ -709,6 +709,16 @@ class StoredReader:
             {"collections": list(collections)},
         )
 
+    def chunks_for(self, file_ids: Sequence[str]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {str(i): [] for i in file_ids}
+        for row in self.rows(
+            "SELECT file_id, text FROM corpus_chunks WHERE file_id = ANY(:ids) ORDER BY file_id, ordinal",
+            {"ids": list(file_ids)},
+        ):
+            if str(row["text"] or "").strip():
+                out[str(row["file_id"])].append(str(row["text"]))
+        return out
+
     def documents_by_id(self, file_ids: Sequence[str]) -> list[dict[str, Any]]:
         return self.rows(
             "SELECT cf.id AS file_id, cf.corpus_id AS collection_id, cfs.source_doc_id AS doc_id "
@@ -862,6 +872,34 @@ def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
     return ReplaySetup(model, system, models, max_doc_chars or 120_000, max_prompt_tokens or 150_000)
 
 
+def profile_documents(chunks_of: Mapping[str, Sequence[str]], setup: ReplaySetup) -> Counter[str]:
+    from connectors.sharepoint.facts_coverage import segment
+    from connectors.sharepoint.facts_extraction import _approx_tokens, _is_tabular_text, _looks_garbled
+
+    out: Counter[str] = Counter()
+    for chunks in chunks_of.values():
+        out["documents"] += 1
+        if not chunks:
+            out["no_text"] += 1
+            continue
+        text, truncated = replay_text(
+            chunks,
+            max_doc_chars=setup.max_doc_chars,
+            system_prompt_tokens=_approx_tokens(setup.system_prompt),
+            max_prompt_tokens=setup.max_prompt_tokens,
+        )
+        chars = len(text.strip())
+        table_chars = sum(u.end - u.start for u in segment(text) if u.kind in ("header", "row"))
+        share = table_chars / len(text) if text else 0.0
+        out["table_heavy"] += int(share > 0.5)
+        out[f"table_share_{min(4, int(share * 4)) * 25}"] += 1
+        out["tabular_text"] += int(_is_tabular_text(text))
+        out["garbled"] += int(_looks_garbled(text))
+        out["near_empty_lt_200_chars"] += int(chars < 200)
+        out["possibly_truncated"] += int(truncated)
+    return out
+
+
 def replay_document(
     stored: StoredDocument, aliases: Mapping[str, str], setup: ReplaySetup, second: Any, *, offsets: bool
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -1013,6 +1051,8 @@ def replay_command(args: argparse.Namespace) -> int:
     excludes = reader.exclude_paths()
     rows_by_id = {str(d["file_id"]): d for d in documents}
     done_without_claims: Counter[str] = Counter()
+    kept_nothing: list[str] = []
+    profile: Counter[str] = Counter()
     to_stdout = str(args.out) == "-"
     if not to_stdout:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -1030,6 +1070,9 @@ def replay_command(args: argparse.Namespace) -> int:
                 time.sleep(args.pause_ms / 1000)
             if args.progress and number % args.progress == 0:
                 print(f"replay: {start}/{len(documents)} files, {len(records)} replayed", file=sys.stderr, flush=True)
+            if args.profile_kept_nothing and kept_nothing:
+                profile.update(profile_documents(reader.chunks_for(kept_nothing), setup))
+                kept_nothing = []
             for stored in reader.batch(documents[start : start + args.batch]):
                 if not stored.claims:
                     entry = ledger.get(stored.file_id, {})
@@ -1044,6 +1087,9 @@ def replay_command(args: argparse.Namespace) -> int:
                             done_without_claims["changed_since_extraction"] += 1
                         else:
                             done_without_claims["kept_nothing"] += 1
+                            kept_nothing.append(stored.file_id)
+                    continue
+                if args.only_kept_nothing:
                     continue
                 if not stored.chunks:
                     without_text += 1
@@ -1056,6 +1102,8 @@ def replay_command(args: argparse.Namespace) -> int:
                     usages.append(usage)
                 if handle is not None:
                     handle.write(json.dumps(record, sort_keys=True) + "\n")
+    if args.profile_kept_nothing and kept_nothing:
+        profile.update(profile_documents(reader.chunks_for(kept_nothing), setup))
     replayed = {str(r["file_id"]) for r in records}
     summary: dict[str, Any] = {
         "files": len(documents),
@@ -1068,6 +1116,7 @@ def replay_command(args: argparse.Namespace) -> int:
             sorted(Counter(ledger.get(file_id, {}).get("status") or "not_in_ledger" for file_id in replayed).items())
         ),
         "done_without_claims": dict(sorted(done_without_claims.items())),
+        "kept_nothing_profile": dict(sorted(profile.items())),
         "connections_with_exclude_paths": sum(1 for patterns in excludes.values() if patterns),
         "replayed_extracted_on": dict(
             sorted(Counter((ledger.get(file_id, {}).get("at") or "unknown")[:10] for file_id in replayed).items())
@@ -1298,6 +1347,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     replay.add_argument("--pause-ms", type=int, default=0)
     replay.add_argument("--progress", type=int, default=0)
     replay.add_argument("--sample", type=int, default=0)
+    replay.add_argument("--profile-kept-nothing", action="store_true")
+    replay.add_argument("--only-kept-nothing", action="store_true")
     replay.add_argument("--model", default=REPLAY_MODEL)
     replay.add_argument("--lock", type=Path)
     replay.add_argument("--compare-lock", type=Path)

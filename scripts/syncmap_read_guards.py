@@ -122,6 +122,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "scripts/eval/coverage_check.py",
                 "StoredReader.documents",
                 "StoredReader.documents_by_id",
+                "StoredReader.chunks_for",
                 "StoredReader.batch",
             ),
             *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
