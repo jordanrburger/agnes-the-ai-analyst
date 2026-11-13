@@ -343,7 +343,7 @@ def without_image_data(value: Any) -> Any:
         return [without_image_data(item) for item in value]
     if isinstance(value, Mapping):
         if _is_image_block(value):
-            return {**{key: item for key, item in value.items() if key != "data"}, "omitted": True}
+            return {**{key: without_image_data(item) for key, item in value.items() if key != "data"}, "omitted": True}
         return {key: without_image_data(item) for key, item in value.items()}
     return value
 

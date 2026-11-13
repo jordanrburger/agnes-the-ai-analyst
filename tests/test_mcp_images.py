@@ -199,6 +199,17 @@ def test_a_non_image_file_block_keeps_its_data_and_metadata():
     assert stripped[2] == {"type": "file-data", "mediaType": "IMAGE/PNG", "filename": "chart.png", "omitted": True}
 
 
+def test_an_image_nested_in_a_stripped_image_block_loses_its_data_too():
+    data = _encoded()
+    block = {
+        "type": "image",
+        "mimeType": "image/png",
+        "data": data,
+        "_meta": {"thumbnail": {"type": "image", "mimeType": "image/png", "data": data}},
+    }
+    assert data not in repr(without_image_data(block))
+
+
 def test_screening_never_scans_the_logger_registry(monkeypatch):
     import logging as logging_module
 
