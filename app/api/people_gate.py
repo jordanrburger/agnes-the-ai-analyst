@@ -28,6 +28,13 @@ def require_capabilities() -> None:
         )
 
 
+def sees_private_agents(user: Any) -> bool:
+    from app.auth.access import is_admin_session
+    from app.auth.super_admin import admin_reaches_private_content
+
+    return is_admin_session(user) and admin_reaches_private_content(user)
+
+
 def acting_user_id(user: Any) -> str | None:
     from app.auth.session_principal import AgentPrincipal
 

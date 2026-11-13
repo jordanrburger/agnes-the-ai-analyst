@@ -1977,13 +1977,13 @@ def agents_index(
 
 
 def _accountability(rows: list[dict[str, Any]], user: Any) -> dict[str, dict[str, Any]] | None:
-    from app.auth.access import is_admin_session
+    from app.api.people_gate import sees_private_agents
     from src.people.place import accountability_for
     from src.people.switch import people_enabled
 
     if not rows or not use_pg() or not people_enabled():
         return None
-    return accountability_for(rows, str(user["id"]), admin=is_admin_session(user))
+    return accountability_for(rows, str(user["id"]), admin=sees_private_agents(user))
 
 
 def _capabilities(agent_id: str, caller_id: str) -> list[dict[str, Any]] | None:
