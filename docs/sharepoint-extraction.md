@@ -1081,6 +1081,23 @@ default) reads such a table in parts:
 - Each part has its own response-cache entry and its own corrective retry. A
   reply cut off at the output limit is counted per part
   (`facts_replies_truncated`).
+- A table part whose rows yield no fact is a failure the reply doesn't
+  announce: no truncation, no failed quote, just no facts. A part counts as
+  empty when none of its facts quotes text that is in one of its own rows
+  and nowhere else in the part. A name the opening text, the header or the
+  text after the table also carries doesn't count as row evidence, and only
+  facts that pass the quote check count. Each part is judged on its own
+  facts, never on another part's, and on its final facts, after any
+  corrective retry, so a part that retry fills is not reported empty. An empty part is
+  read once more, with a note that its rows are data, as an ordinary sync
+  call in either transport. If it is still empty, the run report counts it
+  in `table_parts_empty`, the document's state entry lists it under
+  `empty_parts`, and the pass logs the document and the part. It is not a
+  failed quote, because a table nothing in the ontology covers (a rota, a
+  lookup list) is empty for a good reason, and the document still counts
+  as done. The retry costs at most one extra call per part. The retry follows `extraction.facts.retry_mode`: `off` turns it off
+  too. The retry's reply has its own response-cache entry, next to each
+  part's.
 - The document is done only when every part's call succeeded. A part that
   fails fails the document (sync transport, where the parts that did answer
   stay in the response cache for the next pass) or sends the whole document
@@ -1131,6 +1148,70 @@ The rule is part of the system prompt, so it applies with an admin prompt
 override too, and switching it changes the prompt fingerprint: new and
 changed documents get it, and documents already done are read again only by
 a run an admin starts. The switch is read on every pass.
+
+### Coverage manifest
+
+Nothing used to record what a document said that extraction didn't keep. A
+fact the model never emitted, or one the quote check dropped, left no trace:
+`facts_quotes_dropped` counts refused quotes, but not which row or sentence
+lost its fact, and a fact the model withdrew on its corrective retry was
+counted nowhere. The `extraction_facts_coverage_manifest` switch (off by
+default, `extraction.facts.coverage_manifest_enabled`, read for every
+document) records a coverage manifest for each document a pass extracts.
+
+The manifest is computed in `connectors/sharepoint/facts_coverage.py` from
+three inputs: the text the model was sent (the document's chunks joined, cut
+to what the pass sent), and the document's final kept nodes and edges. It is
+computed once both transports have finished every retry and part, at the
+point where the document is handed to ingest. It needs no model call and no
+ontology, so it costs nothing and runs the same way on-prem.
+
+- The text is cut into units: markdown table rows, table headers, headings
+  and sentences. Each kept quote is located in the text, and a unit is
+  *quoted* when a kept quote overlaps it.
+- **`table_row`**: a table row no kept fact *ties*, meaning no edge, and no
+  node with an attribute beyond its name, quotes the row and names two of
+  its cells. A row quoted only by a node still counts.
+- **`amount`**: a currency amount, a percentage, "x out of y" or a number
+  with a unit that matches no kept attribute value.
+- **`id`**: an id-like code (`P-0110`, `IR-2021-0186`) that is the slug or
+  value of no kept claim.
+- **`person`**: an initial or reversed name form ("C. Eriksen", "Kovac,
+  Stefan") in no kept name or quote. Western name forms only.
+- Per table it records rows, rows quoted, rows tied, column count and a
+  layout fingerprint: a hash of the column count and the normalised header.
+- For a document read in [table parts](#long-tables-in-parts) it also records
+  each part's rows and rows tied. A part none of whose rows is tied is
+  counted in `coverage_parts_untied`. Every part counted in
+  `table_parts_empty` (no fact quotes its rows) is also untied. A part whose
+  rows are quoted only by nodes is untied but not empty.
+
+The manifest is stored in the Postgres-only `extraction_coverage` table,
+keyed by connection, document, content hash and job. Storing a document's
+manifest deletes its older ones in the same transaction, so the table holds
+one row per connection and document, however often it is re-extracted. It
+holds counts and,
+for each flag, its kind and character offsets (the flagged span and its
+unit) only, never copied text, so a restricted document's content can't
+leak through it. The repository refuses a flag with any other field. A read
+of one document's manifest goes through the same document access rule as
+its files (`ReadScope.readable_files`): a caller who can't read the document
+gets nothing. The row has an empty `second_pass` column for a later targeted
+second pass over the flagged units.
+
+The run report gains `coverage_docs`, `coverage_docs_flagged`,
+`coverage_rows_untied`, `coverage_parts_untied`, `coverage_flags_by_kind`
+and `coverage_failures`. They are `null` when the switch was off for the
+whole pass. A manifest that can't be computed or stored is logged and
+counted in `coverage_failures`; it never fails or holds up the document. The admin extraction
+page shows documents flagged and rows untied beside the facts count.
+
+On Test B (5,000 synthetic documents), the four kinds flag 1,768 units in
+828 documents, about 1% of the text, and cover 97.8% of the missing facts
+the cases need, at about 83% precision against an incomplete truth file.
+On a real corpus, tables that merge cells, have no header or spill across
+pages will tie rows less well. The manifest finds only what is missing,
+never a wrong value.
 
 ### Parallel passes (TCRD-296 gap #67)
 

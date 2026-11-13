@@ -326,6 +326,22 @@ def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monke
     assert captured == {"auth_token": "federated-token", "session_id": None}
 
 
+@pytest.mark.parametrize(("main_key", "expected"), [("sk-ant-main-KEY", "Main title"), ("", None)])
+def test_generate_title_following_the_main_provider_uses_its_key_never_the_chat_key(monkeypatch, main_key, expected):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    monkeypatch.setattr("app.chat.llm_main.main_anthropic_key", lambda: main_key)
+    captured = {}
+
+    def fake_sync(user_message, **kwargs):
+        captured.update(kwargs)
+        return "Main title"
+
+    monkeypatch.setattr(auto_title, "_generate_title_sync", fake_sync)
+    out = asyncio.run(auto_title.generate_title("Show me revenue last week", follows_main=True))
+    assert out == expected
+    assert captured == ({"api_key": main_key, "session_id": None} if main_key else {})
+
+
 # --- #1526: missing-credential visibility ------------------------------------
 
 

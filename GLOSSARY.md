@@ -59,6 +59,14 @@ _Avoid_: Aggregate query, total (unqualified), true number
 The value of an Attribute on a Claim that says which time the Claim's other values are for, such as a fiscal year, named by the caller of an Exact Answer and matched exactly. It isn't the document date.
 _Avoid_: As-of date, document date
 
+**Document Status**:
+Where a Document stands, such as draft, proposed, superseded or final, kept on every Claim from it. It comes from the status the source reports for the file, else from the Document's own Node, else from the Document's own opening: a `Status:` line, its first heading or its file name. It says nothing about who may read the Document.
+_Avoid_: Doc status, approval state, Artifact status (an Artifact's Draft or Final)
+
+**Provisional Claim**:
+A Claim whose Document Status is one the instance counts as provisional, by default draft, proposed or superseded. Reads mark it, a value from a Claim that isn't provisional wins over it, and an Exact Answer leaves it out and counts it unless the caller asks to include it.
+_Avoid_: Draft fact, unapproved claim, tentative value
+
 **Claim**:
 One Document or Source Record asserting one thing about one Entity or Relationship, carried with the Quote that says it and the date. The unit of evidence everything else in the graph is derived from.
 _Avoid_: Statement, fact, evidence
@@ -154,6 +162,10 @@ _Avoid_: Facts pass, run, job
 **Table Part**:
 One part of a long table in a Document, read by its own Claim Extraction call: a run of the table's rows, preceded by the Document's opening text and the table's header row. The Claims of every Table Part belong to the one Document.
 _Avoid_: Chunk, slice, page, batch
+
+**Coverage Manifest**:
+What one Claim Extraction of a Document left unkept: the table rows no kept Claim ties, and the amounts, ids and person names no kept Claim holds, recorded as character offsets and counts, never as text.
+_Avoid_: Coverage report, gap list, miss list
 
 **Claim Producer**:
 Anything that sends Claims to Graph Ingest: Agnes's own Claim Extraction or an external pipeline.
@@ -433,6 +445,10 @@ _Avoid_: Hub, artifacts domain, share host
 **Visit**:
 One load of an Artifact's document or Page by any reader, recorded with its time, scroll and UTM label while Access analytics is on. A reload or another Page is another Visit. A signed-in reader's Visit names them to the owner and managers; a public-link reader's Visit is Anonymous, and no webhook delivery names anyone. It is not an open, which is the separate per-reader record behind Access analytics and the Open count.
 _Avoid_: Session, pageview, read (for this record)
+
+**Recently opened**:
+A person's own list of the Artifacts they opened in a browser, on the reader page or the Artifact page, newest first. Only that person sees it, through the web, `agnes artifact recent`, the API or their own personal artifact agent; an owner, a manager and an admin never do. Opens through the CLI or an agent do not count. It is kept for the server's limit (90 days by default) or the shorter time the person picks, and an Artifact the person can no longer open stays listed by the title they saw, without a link. Not a Visit and not an open in Access analytics.
+_Avoid_: History (unqualified), recents, recently viewed
 
 **Live cursors**:
 The pointers and names of signed-in readers shown to others reading the same version of the same Artifact document or Page, with a "reading now" roster in the reader menu. A reader is shown only after choosing Show my cursor, once for every Artifact; nothing about a cursor is stored. Not a Visit and not presence in chat.
@@ -1298,6 +1314,14 @@ _Avoid_: Alert, push alert, push message
 An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
 _Avoid_: Registration, device token (alone), endpoint
 
+**Google Chat app**:
+The organization's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages about notices and their personal artifact agent's important messages. It only sends; replies in Google Chat are not read.
+_Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issue-report webhook is a different thing)
+
+**Google Chat binding**:
+The pairing of one Agnes account with one Google Workspace user and the direct message the Google Chat app has with them, made by matching the Agnes email to the Workspace user. If the same email later belongs to a different Workspace user, Agnes stops sending until an admin forgets the binding.
+_Avoid_: Google Chat link, Google Chat account link (a person never links it themselves), mapping
+
 **Metric owner notification**:
 The one Notification a Metric Owner has per metric they own while something about it waits on them: proposed corrections to decide and reports of a wrong answer to resolve. It says how many, counts that many on the bell, comes back as unread only when the number grows, and becomes a Handled notification once nothing is left or the person no longer owns the metric.
 _Avoid_: Owner alert, metric digest
@@ -2037,7 +2061,7 @@ An estimate of what one kind of AI work would have cost on another model, from t
 _Avoid_: cost forecast, cost simulation, projection
 
 **Main Provider**:
-The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat does not use it: chat's Claude calls go to the provider the Chat area names, with the chat key.
+The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat uses it only when an admin chooses **Use the main provider** (`chat.llm.provider: main`, an Anthropic or Vertex main provider only): chat's Claude calls then go here with the same key or Google Cloud project. Otherwise they go to chat's own provider, with the chat key.
 _Avoid_: default provider, primary provider
 
 **Named Provider**:

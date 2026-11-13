@@ -377,6 +377,7 @@ FIELDS: dict[str, _Field] = {
             "anthropic": ["Anthropic", "The Anthropic API, with the chat key"],
             "vertex": ["Google Vertex AI", "Claude in your Google Cloud project, set up on the server"],
             "gateway": ["Your LLM gateway", "The gateway address below, with the gateway's own key"],
+            "main": ["The main provider", "The AI area's main provider, with its key or its Google Cloud project"],
         },
     },
     "chat.llm.gateway.base_url": {
@@ -867,6 +868,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long to keep time and scroll per public-link load before the daily "
         "cleanup deletes them. 0 keeps them forever.",
+    },
+    "retention.artifact_recent_opens_days": {
+        "label": "Keep Recently opened history for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long each person's own history of opened artifacts is kept, 1 to 3650 days. A person "
+        "can choose a shorter time for their own history.",
     },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
@@ -1596,6 +1606,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many MCP tool calls one report's fetches may make per day, every page counted, for all "
         "readers together.",
+    },
+    "artifacts.limits.max_fetch_page_concurrency": {
+        "label": "Parallel MCP tool calls per refresh",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most MCP tool calls one reader's refresh makes at once, across all its fetches and pages, "
+        "1 to 10.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -2376,6 +2394,43 @@ FIELDS: dict[str, _Field] = {
         "permissions are read per document, because that mode's timing hasn't been measured.",
         "control": "toggle",
     },
+    "graph.document_status": {
+        "label": "Mark facts from drafts as provisional",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Every fact keeps the status of the document it came from. A fact from a draft shows as provisional, a "
+        "final value wins over a provisional one, and exact answers leave provisional values out and say how many. "
+        "Off, document status is ignored.",
+        "control": "toggle",
+    },
+    "graph.document_status_attributes": {
+        "label": "Document status attributes",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Attributes of a document's own node that hold its status, used when the source reports none. "
+        "Empty means document_status, doc_status and status.",
+    },
+    "graph.document_status_routes": {
+        "label": "Where document status comes from",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Any of source, node, status_line, heading and filename. Each ingest and extraction pass counts how many "
+        "documents each one marked, so drop one that marks final documents by mistake. Empty means all five.",
+    },
+    "graph.provisional_document_statuses": {
+        "label": "Provisional document statuses",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Words that make a document's status provisional, matched as whole words in any case. Empty means "
+        "draft, proposed and superseded.",
+    },
     "graph.aggregate_max_concurrent": {
         "label": "Exact answers running at once",
         "area": "knowledge",
@@ -2710,6 +2765,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Reads a table row as a statement, so a row naming both ends of an "
         "ontology relationship yields that relationship, quoting the row.",
+        "control": "toggle",
+    },
+    "extraction.facts.coverage_manifest_enabled": {
+        "label": "Coverage manifest",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Records, for each extracted document, the table rows and the amounts, ids and "
+        "names no kept fact holds, as positions only, and counts them in the run report.",
         "control": "toggle",
     },
     "extraction.facts.table_part_rows": {
@@ -5568,6 +5632,15 @@ FIELDS: dict[str, _Field] = {
         "document shows the Open comments count.",
         "control": "toggle",
     },
+    "features.artifact_recently_opened": {
+        "label": "Recently opened artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Each person gets their own history of the artifacts they opened in the browser. Only they "
+        "can see it, shorten how long it is kept or clear it.",
+        "control": "toggle",
+    },
     "features.artifact_live_cursors": {
         "label": "Live cursors on artifact documents",
         "area": "integrations",
@@ -6012,6 +6085,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Shows the Microsoft Teams card, where you store the bot's app password and copy its messaging "
         "endpoint. People chat with the bot in a 1:1 Teams chat once they have linked their Teams account.",
+    },
+    "google_chat.enabled": {
+        "label": "Google Chat notifications",
+        "area": "integrations",
+        "group": "Google Chat",
+        "tier": "advanced",
+        "help": "Sends people direct messages in Google Chat as the Agnes Chat app. Shows the Google Chat card, where "
+        "you store the service account key and send yourself a test message. Each person can turn the messages off.",
     },
     "teams.app_id": {
         "label": "Teams app ID",

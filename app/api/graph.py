@@ -199,6 +199,7 @@ class GraphAggregateRequest(BaseModel):
     limit: int = Field(default=graph_aggregate.DEFAULT_PAGE, ge=1, le=graph_aggregate.MAX_PAGE)
     rows_after: Optional[str] = Field(default=None, max_length=2000)
     groups_after: Optional[str] = Field(default=None, max_length=2000)
+    include_provisional: bool = False
 
 
 class GraphAggregateRow(BaseModel):
@@ -208,6 +209,7 @@ class GraphAggregateRow(BaseModel):
     src: Optional[str] = None
     dst: Optional[str] = None
     aliases: Optional[List[str]] = None
+    provisional: Optional[bool] = None
 
 
 class GraphAggregateGroup(BaseModel):
@@ -217,6 +219,7 @@ class GraphAggregateGroup(BaseModel):
     conflicted: int
     unparsed: int
     no_value: int
+    provisional: Optional[int] = None
 
 
 class GraphAggregateOut(BaseModel):
@@ -226,6 +229,8 @@ class GraphAggregateOut(BaseModel):
     conflicted: int
     unparsed: int
     no_value: int
+    provisional: Optional[int] = None
+    provisional_included: Optional[bool] = None
     exact_over: str
     scope_note: str
     rows: List[GraphAggregateRow]

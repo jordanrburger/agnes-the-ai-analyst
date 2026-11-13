@@ -134,12 +134,23 @@ def _read_jobs_file(slug: str, sha: str) -> tuple[dict[str, Any], list[grammar.J
         return {"status": "error", "error": exc.code, "detail": exc.detail}, []
 
 
-def start_run(row: dict, job: dict, *, triggered_by: str, actor_id: str | None) -> dict[str, Any]:
+def start_run(
+    row: dict,
+    job: dict,
+    *,
+    triggered_by: str,
+    actor_id: str | None,
+    run_id: str | None = None,
+    timeout_s: int | None = None,
+    before_insert: Any = None,
+    audit_extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     from app.api import data_apps as api
 
     repo = data_app_jobs_repo()
     slug = row["slug"]
-    run_id = uuid.uuid4().hex
+    run_id = run_id or uuid.uuid4().hex
+    limit = int(job["timeout_s"]) if timeout_s is None else min(int(timeout_s), int(job["timeout_s"]))
     run = repo.start_run(
         run_id=run_id,
         app_id=row["id"],
@@ -148,28 +159,42 @@ def start_run(row: dict, job: dict, *, triggered_by: str, actor_id: str | None) 
         deployment_id=job.get("deployment_id"),
         triggered_by=triggered_by,
         container_name=job_container_name(slug, run_id),
-        timeout_s=int(job["timeout_s"]),
+        timeout_s=limit,
         keep=grammar.RUNS_KEEP,
+        before_insert=before_insert,
     )
     if run is None:
         raise JobRunning(job["name"])
     credentials: list[str] = []
+    sending = False
     try:
         identity = api._runtime_identity(row)
         if not bool(identity.get("active", True)):
             raise JobIdentityInactive(str(identity["id"]))
-        lifetime = timedelta(seconds=int(job["timeout_s"]) + CREDENTIAL_MARGIN_S)
+        lifetime = timedelta(seconds=limit + CREDENTIAL_MARGIN_S)
         credentials, config_json = mint_job_credentials(row, identity, run_id=run_id, lifetime=lifetime)
         repo.set_credentials(run_id, credentials)
         _require_same_identity(row, identity, job_token_scopes(row, identity))
-        spec = build_job_spec(row, job, run_id=run_id, defaults=api._effective_config(), data_dir=_data_dir())
+        spec = build_job_spec(
+            row, {**job, "timeout_s": limit}, run_id=run_id, defaults=api._effective_config(), data_dir=_data_dir()
+        )
+        sending = True
         api._runner().job_up(slug, run_id, spec, config_json)
+    except RunnerUnavailable:
+        if not sending:
+            _abandon(run, credentials, RunnerUnavailable("the apps runner did not answer"))
+            _audit_start(row, job, run_id, triggered_by, actor_id, outcome="failed", extra=audit_extra)
+            report_job_problems([row["id"]])
+            raise
+        logger.warning("job run %s: the runner did not confirm the start; the reaper settles it", run_id)
+        _audit_start(row, job, run_id, triggered_by, actor_id, outcome="start_unconfirmed", extra=audit_extra)
+        return {**run, "credential_ids": credentials}
     except Exception as exc:
         _abandon(run, credentials, exc)
-        _audit_start(row, job, run_id, triggered_by, actor_id, outcome="failed")
+        _audit_start(row, job, run_id, triggered_by, actor_id, outcome="failed", extra=audit_extra)
         report_job_problems([row["id"]])
         raise
-    _audit_start(row, job, run_id, triggered_by, actor_id, outcome="started")
+    _audit_start(row, job, run_id, triggered_by, actor_id, outcome="started", extra=audit_extra)
     return {**run, "started_at": _mark_started(repo, run), "credential_ids": credentials}
 
 
@@ -298,7 +323,16 @@ def _abandon(run: dict, credentials: list[str], exc: Exception) -> None:
         _remove(api._runner(), run)
 
 
-def _audit_start(row: dict, job: dict, run_id: str, triggered_by: str, actor_id: str | None, *, outcome: str) -> None:
+def _audit_start(
+    row: dict,
+    job: dict,
+    run_id: str,
+    triggered_by: str,
+    actor_id: str | None,
+    *,
+    outcome: str,
+    extra: dict[str, Any] | None = None,
+) -> None:
     log_safe(
         user_id=actor_id,
         action="data_app.job_run",
@@ -312,6 +346,7 @@ def _audit_start(row: dict, job: dict, run_id: str, triggered_by: str, actor_id:
             "data_identity": "service_account" if service_account_of(row) else data_identity_of(row),
             "service_account_id": service_account_of(row),
             "outcome": outcome,
+            **(extra or {}),
         },
     )
 
@@ -381,6 +416,45 @@ def _reap_one(runner: Any, repo: Any, run: dict, now: datetime) -> str | None:
     if not _collect(runner, repo, run, outcome, exit_code):
         return None
     return "timed_out" if outcome == grammar.TIMED_OUT else "finished"
+
+
+def _full_run(repo: Any, run_id: str) -> dict | None:
+    found = repo.get_run_by_id(run_id)
+    return repo.get_run(found["app_id"], found["job_name"], run_id) if found else None
+
+
+def settle_run(run_id: str) -> None:
+    from app.api import data_apps as api
+
+    repo = data_app_jobs_repo()
+    run = _full_run(repo, run_id)
+    if run is None or run["status"] != grammar.RUNNING:
+        return
+    try:
+        _reap_one(api._runner(), repo, run, datetime.now(UTC))
+    except (RunnerUnavailable, RunnerError):
+        logger.info("job run %s: the runner did not answer; the next check settles it", run_id)
+
+
+def stop_run(run_id: str) -> bool:
+    from app.api import data_apps as api
+
+    repo = data_app_jobs_repo()
+    run = _full_run(repo, run_id)
+    if run is None or run["status"] != grammar.RUNNING:
+        return True
+    runner = api._runner()
+    try:
+        runner.job_stop(run["app_slug"], run_id)
+        status = runner.job_status(run["app_slug"], run_id)
+        if status.get("container") == "absent":
+            finished = _finish(repo, run, grammar.TIMED_OUT, None, "", "stopped when its workflow run ended")
+            _remove(runner, run)
+            return finished
+        return _collect(runner, repo, run, grammar.TIMED_OUT, status.get("exit_code"))
+    except (RunnerUnavailable, RunnerError):
+        logger.warning("job run %s: the runner did not confirm the stop", run_id)
+        return False
 
 
 def _remove_orphans(runner: Any, repo: Any, listed: list[dict]) -> int:

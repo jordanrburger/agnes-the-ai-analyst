@@ -174,6 +174,7 @@ __all__ = [
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
+    "extraction_coverage_repo",
     # Fleet-level provider-refusal conditions (TCRD-296 synthesis F.25)
     "extraction_conditions_repo",
     # Table access-policy revision history (#1979)
@@ -329,6 +330,7 @@ __all__ = [
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_recent_opens_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
@@ -357,6 +359,7 @@ __all__ = [
     "workflow_triggers_repo",
     "workflow_retention_repo",
     "workflow_job_grants_repo",
+    "workflow_job_links_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
@@ -405,6 +408,7 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
     "agent_voice_extensions_repo",
@@ -812,6 +816,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # ratchet: no DuckDB backend.
     "extraction_conditions": {
         PG: ("src.repositories.extraction_conditions_pg", "ExtractionConditionsPgRepository"),
+    },
+    "extraction_coverage": {
+        PG: ("src.repositories.extraction_coverage_pg", "ExtractionCoveragePgRepository"),
     },
     # Table access-policy revision history (#1979 K1-sweep finding 1) —
     # PG-only, A3 ratchet: no DuckDB backend. Deliberately NOT audit_log:
@@ -1352,6 +1359,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "workflow_job_grants": {
         PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
     },
+    "workflow_job_links": {
+        PG: ("src.repositories.workflow_job_links_pg", "WorkflowJobLinksPgRepository"),
+    },
     "workflow_watch": {
         PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
     },
@@ -1360,6 +1370,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "artifact_recent_opens": {
+        PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
@@ -1545,6 +1558,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "google_chat_bindings": {
+        PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
     },
     "agent_voice_extensions": {
         PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
@@ -1962,6 +1978,10 @@ def extraction_runs_repo() -> Any:
     last N runs' outcomes. PG-only — raises ``RequiresPostgresBackend`` on a
     DuckDB-backed instance."""
     return _build("extraction_runs")
+
+
+def extraction_coverage_repo() -> Any:
+    return _build("extraction_coverage")
 
 
 def extraction_conditions_repo() -> Any:
@@ -2504,6 +2524,11 @@ def artifact_follows_repo() -> Any:
     return _build("artifact_follows")
 
 
+def artifact_recent_opens_repo() -> Any:
+    """Each person's own history of artifacts they opened (PG-only)."""
+    return _build("artifact_recent_opens")
+
+
 def artifact_working_copies_repo() -> Any:
     return _build("artifact_working_copies")
 
@@ -2626,6 +2651,10 @@ def workflow_retention_repo() -> Any:
 
 def workflow_job_grants_repo() -> Any:
     return _build("workflow_job_grants")
+
+
+def workflow_job_links_repo() -> Any:
+    return _build("workflow_job_links")
 
 
 def report_action_runs_repo() -> Any:
@@ -2820,6 +2849,10 @@ def home_pins_repo() -> Any:
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def google_chat_bindings_repo() -> Any:
+    return _build("google_chat_bindings")
 
 
 def agent_voice_extensions_repo() -> Any:

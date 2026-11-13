@@ -134,6 +134,38 @@ def _chat_jwt_secret_ok(chat_config) -> bool:
     return True
 
 
+def _chat_follows_main_ok(chat_config) -> bool:
+    from app.chat.llm_main import dispatcher_set, refusal, refusal_message, switch_on
+    from connectors.llm.vertex_provider import invalid_vertex_setting
+
+    log = logging.getLogger("app.main")
+    kind = getattr(chat_config, "main_kind", "")
+    code = refusal(
+        kind,
+        llm_auth=getattr(chat_config, "llm_auth", "api_key"),
+        dispatcher=dispatcher_set(),
+        switch=switch_on(),
+    )
+    if code:
+        log.error("chat.llm.provider=main: %s (%s). Refusing to spawn ChatManager", refusal_message(code, kind), code)
+        return False
+    if kind != "vertex":
+        return True
+    project_id = getattr(chat_config, "vertex_project_id", "")
+    region = getattr(chat_config, "vertex_region", "")
+    if not project_id or not region:
+        log.error(
+            "chat.llm.provider=main follows a Vertex main provider without ai.vertex.project_id; "
+            "refusing to spawn ChatManager"
+        )
+        return False
+    bad = invalid_vertex_setting(project_id, region)
+    if bad:
+        log.error("chat.llm.provider=main but ai.vertex.%s is malformed; refusing to spawn ChatManager", bad)
+        return False
+    return True
+
+
 def _chat_llm_provider_ok(chat_config) -> bool:
     """Validate ``chat.llm.provider`` — refuse unknown values and a
     misconfigured vertex mode at boot.
@@ -149,6 +181,8 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     if not chat_config.enabled:
         return True
     log = logging.getLogger("app.main")
+    if getattr(chat_config, "follows_main", False) and not _chat_follows_main_ok(chat_config):
+        return False
     provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
     if provider == "anthropic":
         return True
@@ -289,6 +323,16 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
+    if getattr(chat_config, "follows_main", False):
+        from app.chat.llm_main import main_anthropic_key
+
+        if main_anthropic_key():
+            return True
+        logging.getLogger("app.main").error(
+            "chat.llm.provider=main follows the main AI provider, which has no key (the AI key on "
+            "/admin/server-config, `agnes admin ai-key set`, or ai.api_key); refusing to spawn ChatManager",
+        )
+        return False
     # Keyless (workload_identity): there is NO static ANTHROPIC_API_KEY by
     # design — the broker mints a federated token from the workload's own
     # identity. Validate the federation env instead so a misconfigured WIF
@@ -796,6 +840,7 @@ from app.api.admin_source_connections import router as source_connections_admin_
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_google_chat import router as admin_google_chat_router
 from app.api.admin_teams_secrets import router as admin_teams_secrets_router
 from app.api.admin_telemetry_health import router as admin_telemetry_health_router
 from app.api.admin_telemetry_ingest import router as admin_telemetry_ingest_router
@@ -851,6 +896,7 @@ from app.api.artifact_content_grants import router as artifact_content_grants_ro
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
+from app.api.artifact_recent_opens import router as artifact_recent_opens_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_starters import router as artifact_starters_router
@@ -2664,7 +2710,7 @@ async def lifespan(app):
             elif not _chat_anthropic_key_ok(app.state.chat_config):
                 # Fatal already logged inside the helper.  No key → no runner.
                 logger.error(
-                    "ANTHROPIC_API_KEY missing; disabling chat",
+                    "chat's LLM credential is missing; disabling chat",
                 )
                 app.state.chat_manager = None
             elif (
@@ -4100,6 +4146,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(admin_teams_secrets_router)
+    app.include_router(admin_google_chat_router)
     app.include_router(admin_search_key_router)
     app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
@@ -4276,6 +4323,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_actions_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_follows_router)
+    app.include_router(artifact_recent_opens_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)

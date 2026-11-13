@@ -266,6 +266,7 @@ export const BootstrapSchema = z.object({
       quick_search: z.boolean().optional(),
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
+      artifact_recently_opened: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
       claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),

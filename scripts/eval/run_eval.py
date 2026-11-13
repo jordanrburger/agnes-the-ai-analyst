@@ -217,7 +217,9 @@ def _cmd_load_build(args: argparse.Namespace) -> int:
 
     try:
         driver, _ = connect(args.base_url, args.instance_dir)
-        result = load_build(driver, load_lock(args.lock), identity=parse_identity(args.identity))
+        result = load_build(
+            driver, load_lock(args.lock), identity=parse_identity(args.identity), source_status=args.source_status
+        )
     except (CheckRefused, *_build_errors()) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -344,6 +346,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="type.attr=true|alias|person_name, marked in the ontology before it is imported, as an admin would",
+    )
+    load_p.add_argument(
+        "--source-status",
+        action="store_true",
+        help="Send each document's own status from the fixture index, as a source reporting a file's status would",
     )
     load_p.set_defaults(func=_cmd_load_build)
 

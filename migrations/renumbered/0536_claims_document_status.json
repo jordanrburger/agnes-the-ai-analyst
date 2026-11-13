@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0536_extraction_coverage",
+    "0537_workflow_job_links"
+  ],
+  "stamp": "0538_claims_document_status"
+}

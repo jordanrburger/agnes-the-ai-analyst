@@ -452,6 +452,18 @@ def _gate_artifact_live_cursors() -> bool:
     return switch_on()
 
 
+def _gate_artifact_recently_opened() -> bool:
+    from src.artifacts.recent_opens import enabled
+
+    return _gate_artifacts() and enabled()
+
+
+def _gate_google_chat_notifications() -> bool:
+    from src.google_chat.secrets import enabled
+
+    return enabled()
+
+
 def _gate_teams_bot() -> bool:
     from services.teams_bot.config import teams_enabled
 
@@ -460,6 +472,7 @@ def _gate_teams_bot() -> bool:
 
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "teams_bot": _gate_teams_bot,
+    "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "data_app_autoscaling": _gate_data_app_autoscaling,
@@ -467,6 +480,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "artifact_live_cursors": _gate_artifact_live_cursors,
+    "artifact_recently_opened": _gate_artifact_recently_opened,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "claude_enterprise_analytics": _gate_claude_enterprise_analytics,

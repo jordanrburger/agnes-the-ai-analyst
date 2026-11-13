@@ -3293,6 +3293,29 @@ def get_artifact_visits_retention_days() -> int:
         return 365
 
 
+ARTIFACT_RECENT_OPENS_DAYS_DEFAULT = 90
+ARTIFACT_RECENT_OPENS_DAYS_MAX = 3650
+
+
+_recent_opens_days_warned: set[str] = set()
+
+
+def get_artifact_recent_opens_retention_days() -> int:
+    val = get_value("retention", "artifact_recent_opens_days", default=ARTIFACT_RECENT_OPENS_DAYS_DEFAULT)
+    days = val if isinstance(val, int) and not isinstance(val, bool) else None
+    if days is None or days < 1:
+        marker = repr(val)
+        if marker not in _recent_opens_days_warned:
+            _recent_opens_days_warned.add(marker)
+            logger.warning(
+                "retention.artifact_recent_opens_days must be a whole number from 1 to %d; using %d",
+                ARTIFACT_RECENT_OPENS_DAYS_MAX,
+                ARTIFACT_RECENT_OPENS_DAYS_DEFAULT,
+            )
+        return ARTIFACT_RECENT_OPENS_DAYS_DEFAULT
+    return min(days, ARTIFACT_RECENT_OPENS_DAYS_MAX)
+
+
 def get_web_journey_retention_days() -> int:
     """How many days to keep ``web_journey_samples`` rows (client-measured
     web-chat journey timings, #2951 phase 1) before the daily
@@ -3694,6 +3717,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_fetch_bytes": 5242880,
     "max_fetch_run_bytes": 20971520,
     "max_fetch_calls_per_day": 20000,
+    "max_fetch_page_concurrency": 4,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,

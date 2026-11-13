@@ -3021,6 +3021,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/google-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Google Chat Status
+         * @description Whether a service account key is stored and usable, and the service account's email. Never the key.
+         */
+        get: operations["google_chat_status_api_admin_google_chat_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/google-chat/bindings/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Forget Google Chat Binding
+         * @description Forget one person's Google Chat binding, so the next message looks them up in the Workspace directory again. Use it after their Workspace user changed.
+         */
+        delete: operations["forget_google_chat_binding_api_admin_google_chat_bindings__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/google-chat/service-account-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Google Chat Key
+         * @description Store or rotate the Google Chat app's service account key (the JSON key file). Write-only; the next message uses it.
+         */
+        put: operations["set_google_chat_key_api_admin_google_chat_service_account_key_put"];
+        post?: never;
+        /**
+         * Delete Google Chat Key
+         * @description Clear the Google Chat service account key. Google Chat messages stop until a new key is stored.
+         */
+        delete: operations["delete_google_chat_key_api_admin_google_chat_service_account_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/google-chat/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Google Chat Test
+         * @description Send a test direct message to the calling admin in Google Chat and say what happened. `rebind` forgets your stored Google Chat binding first.
+         */
+        post: operations["send_google_chat_test_api_admin_google_chat_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/grants": {
         parameters: {
             query?: never;
@@ -7113,7 +7197,9 @@ export interface paths {
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
          *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-         *     ``web_journeys``, ``artifact_visits``, ``session_transcripts`` (the transcript files of
+         *     ``web_journeys``, ``artifact_visits``, ``artifact_recent_opens`` (each person's Recently
+         *     opened history, never kept forever: its window is 1 to 3650 days, 90 by default),
+         *     ``session_transcripts`` (the transcript files of
          *     the session store, each removed together with the rows derived from it),
          *     ``client_sessions`` (sessions received over OTLP or uploaded, with their
          *     events), ``telemetry_batches`` (raw OTLP request bodies), ``otlp_inbox``
@@ -16014,6 +16100,29 @@ export interface paths {
         get: operations["get_links_api_artifacts__artifact_id__links_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/opened": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Artifact Opened
+         * @description Record that you opened this artifact's page in the browser, for your own Recently opened history.
+         *
+         *     Answers 204 in every case; it records nothing for a token, an agent,
+         *     view-as, or while the feature is off.
+         */
+        post: operations["artifact_opened_api_artifacts__artifact_id__opened_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -26064,6 +26173,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/preferences/google-chat-notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Google Chat Notifications
+         * @description Whether Agnes may send the caller direct messages in Google Chat. On until they turn it off.
+         */
+        get: operations["get_google_chat_notifications_api_me_preferences_google_chat_notifications_get"];
+        /**
+         * Set Google Chat Notifications
+         * @description Turn Google Chat direct messages from Agnes on or off for the caller. Agnes notifications, email, Slack and Telegram are unchanged.
+         */
+        put: operations["set_google_chat_notifications_api_me_preferences_google_chat_notifications_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/preferences/language": {
         parameters: {
             query?: never;
@@ -26131,6 +26264,96 @@ export interface paths {
          */
         get: operations["get_profile_api_me_profile_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/recent-artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Recent Artifacts
+         * @description Your own Recently opened artifacts, newest first; only you see it.
+         *
+         *     An open is you opening an artifact in a browser: the reader page or the
+         *     artifact page. CLI and agent reads never count, and opens within about a
+         *     minute of each other count once, so the order is approximate within a
+         *     minute. Each item has ``artifact_id``, ``last_opened_at`` and
+         *     ``accessible``. An accessible item adds ``title``, ``owner_name``,
+         *     ``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no
+         *     longer open carries only ``title_seen``, the title it had when you opened
+         *     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
+         *     personal artifact agent sees only the items within its reach. Answers
+         *     ``404 recent_artifacts_disabled`` while the feature is off.
+         */
+        get: operations["list_recent_artifacts_api_me_recent_artifacts_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Recent Artifacts
+         * @description Clear your whole Recently opened history at once.
+         *
+         *     Works whether or not the feature is turned on. An open that was already
+         *     on its way when you cleared is not added back.
+         */
+        delete: operations["clear_recent_artifacts_api_me_recent_artifacts_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/recent-artifacts/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Recent Artifact
+         * @description Remove one artifact from your Recently opened history.
+         *
+         *     Opening it again adds it back. An id that is not in your history changes
+         *     nothing. Works whether or not the feature is turned on.
+         */
+        post: operations["remove_recent_artifact_api_me_recent_artifacts_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/recent-artifacts/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Recent Artifacts Settings
+         * @description How long your Recently opened history is kept: your choice, the server's limit and the effective days.
+         */
+        get: operations["get_recent_artifacts_settings_api_me_recent_artifacts_settings_get"];
+        /**
+         * Update Recent Artifacts Settings
+         * @description Choose how long your Recently opened history is kept.
+         *
+         *     ``retention_days`` is a whole number from 1 to the server's limit, or
+         *     ``null`` to follow the server. A shorter time deletes older entries at
+         *     once; they do not come back if you choose a longer time later. Works
+         *     whether or not the feature is turned on.
+         */
+        put: operations["update_recent_artifacts_settings_api_me_recent_artifacts_settings_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -50094,6 +50317,22 @@ export interface components {
             /** Status Code */
             status_code?: number | null;
         };
+        /** ChatMain */
+        ChatMain: {
+            /** Blocked */
+            blocked?: ("chat_main_provider_not_claude" | "chat_main_provider_workload_identity" | "chat_main_provider_dispatcher" | "chat_main_provider_no_key" | "chat_main_provider_no_project") | null;
+            /** Following */
+            following: boolean;
+            /** Main Label */
+            main_label: string;
+            /**
+             * Own Key Stored
+             * @default false
+             */
+            own_key_stored: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /**
          * ChatMessage
          * @description One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.
@@ -50232,6 +50471,11 @@ export interface components {
             anthropic_api_key_source: "page" | "server" | "unset";
             /** Enabled */
             enabled: boolean;
+            /**
+             * Follows Main
+             * @default false
+             */
+            follows_main: boolean;
             /** Llm Provider */
             llm_provider: string;
             llm_runtime?: components["schemas"]["ChatLlmRuntime"] | null;
@@ -60299,6 +60543,58 @@ export interface components {
             /** Matches Prefix */
             matches_prefix: boolean;
         };
+        /** GoogleChatKeyBody */
+        GoogleChatKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * GoogleChatNotifications
+         * @description Whether Agnes may send the caller direct messages in Google Chat. `true` until they turn it off.
+         */
+        GoogleChatNotifications: {
+            /** Google Chat Notifications */
+            google_chat_notifications: boolean;
+        };
+        /**
+         * GoogleChatStatus
+         * @description Whether Google Chat notifications can send. Never the key itself.
+         */
+        GoogleChatStatus: {
+            /** Client Email */
+            client_email?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Has Key */
+            has_key: boolean;
+            /** Key Id */
+            key_id?: string | null;
+            /** Usable */
+            usable: boolean;
+        };
+        /** GoogleChatTestBody */
+        GoogleChatTestBody: {
+            /**
+             * Rebind
+             * @default false
+             */
+            rebind: boolean;
+        };
+        /**
+         * GoogleChatTestResult
+         * @description The outcome of a test message to the calling admin: `status` is `sent`, `not_linked` or `failed`.
+         */
+        GoogleChatTestResult: {
+            /** Detail */
+            detail: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "sent" | "not_linked" | "failed";
+        };
         /** GoogleConfigBody */
         GoogleConfigBody: {
             /** Admin Group */
@@ -60510,6 +60806,8 @@ export interface components {
             group?: string | null;
             /** No Value */
             no_value: number;
+            /** Provisional */
+            provisional?: number | null;
             /** Unparsed */
             unparsed: number;
             /** Value */
@@ -60547,6 +60845,10 @@ export interface components {
             next_rows_after?: string | null;
             /** No Value */
             no_value: number;
+            /** Provisional */
+            provisional?: number | null;
+            /** Provisional Included */
+            provisional_included?: boolean | null;
             /** Rows */
             rows: components["schemas"]["GraphAggregateRow"][];
             /** Rows Truncated */
@@ -60583,6 +60885,11 @@ export interface components {
             /** Groups After */
             groups_after?: string | null;
             /**
+             * Include Provisional
+             * @default false
+             */
+            include_provisional: boolean;
+            /**
              * Limit
              * @default 50
              */
@@ -60611,6 +60918,8 @@ export interface components {
             group?: string | null;
             /** Id */
             id: string;
+            /** Provisional */
+            provisional?: boolean | null;
             /** Src */
             src?: string | null;
             /** Value */
@@ -73051,6 +73360,8 @@ export interface components {
             /** Elevation Paused */
             elevation_paused: boolean;
             external_identity?: components["schemas"]["ProfileExternalIdentity"] | null;
+            /** Google Chat */
+            google_chat?: ("ready" | "not_configured" | "opted_out" | "not_reachable") | null;
             /** Google Group Prefix */
             google_group_prefix?: string | null;
             group_sync: components["schemas"]["ProfileGroupSync"];
@@ -73987,6 +74298,82 @@ export interface components {
         ReceivedItemsResponse: {
             /** Items */
             items: components["schemas"]["ReceivedItemOut"][];
+        };
+        /** RecentArtifact */
+        RecentArtifact: {
+            /** Accessible */
+            accessible: boolean;
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Last Opened At
+             * Format: date-time
+             */
+            last_opened_at: string;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Reader Url */
+            reader_url?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Title Seen */
+            title_seen?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Web Url */
+            web_url?: string | null;
+        };
+        /** RecentArtifactRemove */
+        RecentArtifactRemove: {
+            /** Artifact Id */
+            artifact_id: string;
+        };
+        /** RecentArtifactsResponse */
+        RecentArtifactsResponse: {
+            /** Effective Retention Days */
+            effective_retention_days: number;
+            /** Items */
+            items: components["schemas"]["RecentArtifact"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Source
+             * @default server
+             */
+            source: string;
+        };
+        /** RecentArtifactsSettings */
+        RecentArtifactsSettings: {
+            /**
+             * Effective Retention Days
+             * @description Days your history is kept now: your choice, capped by the server.
+             */
+            effective_retention_days: number;
+            /**
+             * Note
+             * @description Set when your choice is capped by a lower server limit.
+             */
+            note?: string | null;
+            /**
+             * Server Retention Days
+             * @description The server's limit; your choice can only be shorter.
+             */
+            server_retention_days: number;
+            /**
+             * User Retention Days
+             * @description Your own choice, or null to follow the server.
+             */
+            user_retention_days: number | null;
+        };
+        /** RecentArtifactsSettingsUpdate */
+        RecentArtifactsSettingsUpdate: {
+            /**
+             * Retention Days
+             * @description A whole number of days from 1 to the server's limit, or null to follow the server.
+             */
+            retention_days: unknown;
         };
         /** RecipeDetail */
         RecipeDetail: {
@@ -78476,6 +78863,7 @@ export interface components {
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
             ai_chat?: components["schemas"]["ChatModels"] | null;
+            ai_chat_main?: components["schemas"]["ChatMain"] | null;
             /** Ai Providers */
             ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */
@@ -95557,6 +95945,237 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    google_chat_status_api_admin_google_chat_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_google_chat_binding_api_admin_google_chat_bindings__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_chat_key_api_admin_google_chat_service_account_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleChatKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_google_chat_key_api_admin_google_chat_service_account_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_google_chat_test_api_admin_google_chat_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoogleChatTestBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatTestResult"];
                 };
             };
             /** @description Not authenticated */
@@ -122712,6 +123331,51 @@ export interface operations {
             };
         };
     };
+    artifact_opened_api_artifacts__artifact_id__opened_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_artifact_ownership_transfer_api_artifacts__artifact_id__ownership_transfer_get: {
         parameters: {
             query?: never;
@@ -144483,6 +145147,100 @@ export interface operations {
             };
         };
     };
+    get_google_chat_notifications_api_me_preferences_google_chat_notifications_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatNotifications"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_google_chat_notifications_api_me_preferences_google_chat_notifications_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoogleChatNotifications"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleChatNotifications"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_preferred_language_api_me_preferences_language_get: {
         parameters: {
             query?: never;
@@ -144642,6 +145400,238 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProfileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_recent_artifacts_api_me_recent_artifacts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentArtifactsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_recent_artifacts_api_me_recent_artifacts_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_recent_artifact_api_me_recent_artifacts_remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecentArtifactRemove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_recent_artifacts_settings_api_me_recent_artifacts_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentArtifactsSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_recent_artifacts_settings_api_me_recent_artifacts_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecentArtifactsSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentArtifactsSettings"];
                 };
             };
             /** @description Not authenticated */

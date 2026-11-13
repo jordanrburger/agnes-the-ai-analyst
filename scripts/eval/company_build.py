@@ -93,6 +93,7 @@ class Document:
     date: str | None
     text: str
     sha256: str
+    status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ def load_fixture(lock: Lock) -> Fixture:
                 date=row.get("date"),
                 text=raw.decode("utf-8"),
                 sha256=hashlib.sha256(raw).hexdigest(),
+                status=row.get("status"),
             )
         )
     split = json.loads(lock.file("split").read_text(encoding="utf-8"))
@@ -606,7 +608,7 @@ def _ontology_row(row: Mapping[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def doc_row(document: Document, collections: Mapping[str, str]) -> dict[str, Any]:
+def doc_row(document: Document, collections: Mapping[str, str], *, source_status: bool = False) -> dict[str, Any]:
     row = {
         "doc_id": document.id,
         "corpus_id": collections[document.audience],
@@ -615,14 +617,21 @@ def doc_row(document: Document, collections: Mapping[str, str]) -> dict[str, Any
         "name": document.name,
         "sha256": document.sha256,
     }
+    if source_status and document.status:
+        row["status"] = document.status
     return row | ({"modified": document.date} if document.date else {})
 
 
 def ingest_document(
-    driver: Driver, document: Document, row: Mapping[str, Any], collections: Mapping[str, str]
+    driver: Driver,
+    document: Document,
+    row: Mapping[str, Any],
+    collections: Mapping[str, str],
+    *,
+    source_status: bool = False,
 ) -> dict[str, Any]:
     body = {
-        "documents": [doc_row(document, collections)],
+        "documents": [doc_row(document, collections, source_status=source_status)],
         "full_documents": [document.id],
         "nodes": list(row.get("nodes") or []),
         "edges": list(row.get("edges") or []),
@@ -887,6 +896,7 @@ def load_build(
     *,
     identity: Mapping[tuple[str, str], Any] | None = None,
     log: Callable[[str], None] = print,
+    source_status: bool = False,
 ) -> dict[str, Any]:
     verify_lock(lock)
     build = pinned_build(lock)
@@ -899,11 +909,17 @@ def load_build(
             manifest=build.manifest,
         )
         log(f"load-build: identity {', '.join(f'{t}.{a}={r}' for (t, a), r in sorted(identity.items()))}")
-    return load_saved(driver, fixture, build, lock, log=log)
+    return load_saved(driver, fixture, build, lock, log=log, source_status=source_status)
 
 
 def load_saved(
-    driver: Driver, fixture: Fixture, build: SavedBuild, lock: Lock, *, log: Callable[[str], None] = print
+    driver: Driver,
+    fixture: Fixture,
+    build: SavedBuild,
+    lock: Lock,
+    *,
+    log: Callable[[str], None] = print,
+    source_status: bool = False,
 ) -> dict[str, Any]:
     group_ids = provision_company(driver)
     enable_graph(driver)
@@ -912,7 +928,7 @@ def load_saved(
     upload_documents(driver, fixture, collections)
     await_indexed(driver, fixture, collections)
     import_ontology(driver, build.ontology_text)
-    return ingest_and_verify(driver, fixture, build, collections, log=log)
+    return ingest_and_verify(driver, fixture, build, collections, log=log, source_status=source_status)
 
 
 def ingest_and_verify(
@@ -922,13 +938,14 @@ def ingest_and_verify(
     collections: Mapping[str, str],
     *,
     log: Callable[[str], None] = print,
+    source_status: bool = False,
 ) -> dict[str, Any]:
     documents = {d.id: d for d in fixture.documents}
     written = 0
     rejected: list[dict[str, Any]] = []
     resolution: dict[str, Counter[str]] = defaultdict(Counter)
     for row in build.extracted:
-        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
+        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections, source_status=source_status)
         written += int(report.get("claims_written") or 0)
         rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in report.get("claims_rejected") or []]
         add_resolution(resolution, report)
