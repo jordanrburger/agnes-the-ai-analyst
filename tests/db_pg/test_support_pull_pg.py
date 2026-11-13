@@ -140,17 +140,18 @@ def test_a_crash_between_apply_and_commit_fetches_the_same_answer_again(tracker,
 def test_rejected_change_results_survive_a_restart_until_the_next_answer(tracker, seeded_app_both):
     issue = file_report(seeded_app_both["client"], seeded_app_both["analyst_token"])
     bad = _change(issue["id"], issue_key="EXT-2", status="not-a-status")
-    tracker.answers.append(_answer([_change(issue["id"]), bad], "cur-1"))
+    tracker.answers.append(_answer([bad, _change(issue["id"])], "cur-1"))
     _run()
 
     tracker.answers.append(_answer([], "cur-2"))
     _run()
 
     results = tracker.requests[1]["results"]
-    assert results["issue_keys"] == ["EXT-1", "EXT-2"]
+    assert results["issue_keys"] == ["EXT-2", "EXT-1"]
     assert [(r["index"], r["issue_key"], r["error"]) for r in results["rejected_changes"]] == [
-        (1, "EXT-2", "invalid_status")
+        (0, "EXT-2", "invalid_status")
     ]
+    assert all(results["issue_keys"][r["index"]] == r["issue_key"] for r in results["rejected_changes"])
     assert results["ignored_changes"] == [] and results["skipped_participants"] == []
     tracker.answers.append(_answer([], "cur-3"))
     _run()
@@ -181,3 +182,19 @@ def test_a_slower_overlapping_pull_does_not_overwrite_a_newer_cursor(tracker, se
     assert repo.store_answer(previous=None, cursor="cur-1", cursor_at=None, results={"stale": True}) is False
     state = repo.get()
     assert state["cursor"] == "cur-2" and state["results"] is None
+
+
+@pytest.mark.parametrize("bad_key", [None, " ", "K" * 129])
+def test_an_answer_with_a_change_lacking_a_usable_key_is_refused_whole(tracker, seeded_app_both, bad_key):
+    from src.repositories import support_pull_state_repo
+
+    issue = file_report(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    tracker.answers.append(_answer([], "cur-1"))
+    _run()
+    tracker.answers.append(_answer([_change(issue["id"]), _change(issue["id"], issue_key=bad_key)], "cur-2"))
+
+    assert _run()["error"] == "invalid_issue_key"
+
+    state = support_pull_state_repo().get()
+    assert state["cursor"] == "cur-1" and state["results"] is None and state["last_error"]
+    assert _support_comments(issue["id"]) == 0

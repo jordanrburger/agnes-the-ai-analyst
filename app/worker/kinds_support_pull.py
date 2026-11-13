@@ -56,16 +56,17 @@ def _answer(raw: dict[str, Any]) -> tuple[str, datetime | None, bool, list[Any]]
     return cursor, _timestamp(raw.get("cursor_at")), more, changes
 
 
-def _results(changes: list[Any], body: dict[str, Any]) -> dict[str, Any]:
-    keys = [
-        key.strip()
-        for change in changes
-        if isinstance(change, dict)
-        and isinstance(key := change.get("issue_key"), str)
-        and key.strip()
-        and len(key) <= _MAX_KEY
-        and storable_text(key) == key
-    ]
+def _issue_keys(changes: list[Any]) -> list[str] | None:
+    keys: list[str] = []
+    for change in changes:
+        key = change.get("issue_key") if isinstance(change, dict) else None
+        if not isinstance(key, str) or not key.strip() or len(key) > _MAX_KEY or storable_text(key) != key:
+            return None
+        keys.append(key)
+    return keys
+
+
+def _results(keys: list[str], body: dict[str, Any]) -> dict[str, Any]:
     return {**body, "issue_keys": keys, "skipped_participants": body.get("skipped_participants", [])}
 
 
@@ -148,6 +149,11 @@ def run_support_pull(_payload: dict) -> dict[str, Any]:
             repo.record_error("The support tracker's answer could not be read.")
             break
         next_cursor, cursor_at, more, changes = answer
+        keys = _issue_keys(changes)
+        if keys is None:
+            summary["error"] = "invalid_issue_key"
+            repo.record_error("The support tracker sent a change without a usable ticket key, so nothing was applied.")
+            break
 
         try:
             outcome = apply_support_changes({**raw, "per_change_results": True}, fetch_attachments=False)
@@ -166,7 +172,7 @@ def run_support_pull(_payload: dict) -> dict[str, Any]:
             break
 
         _log_lag(outcome.applied, state["cursor_at"])
-        results = _results(changes, outcome.body) if changes else None
+        results = _results(keys, outcome.body) if changes else None
         if not repo.store_answer(previous=state["cursor"], cursor=next_cursor, cursor_at=cursor_at, results=results):
             summary["error"] = "cursor_moved"
             logger.info("support pull: another pull moved the cursor first; this answer's cursor is not stored")

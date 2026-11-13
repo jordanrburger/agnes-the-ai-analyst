@@ -1091,8 +1091,13 @@ are one implementation for both paths. What keeps it lossless:
 - **The per-change results ride with the cursor.** After an answer that
   carried changes, every call sends `results`, the 2xx body the receiver
   built for it (`rejected_changes`, `ignored_changes`,
-  `skipped_participants`) plus that answer's `issue_keys` in order, until the
-  next answer is applied. A restart does not lose them.
+  `skipped_participants`) plus that answer's `issue_keys`, until the next
+  answer is applied. A restart does not lose them. `issue_keys` holds exactly
+  one key per change, in the answer's order, because the tracker names each
+  rejected, ignored or skipped entry by `issue_keys[index]`. An answer with a
+  change that carries no usable `issue_key` is refused whole: nothing is
+  applied, the cursor stays, the last error says so, and the next poll is at
+  the interval.
 - **The cursor is opaque**, sent back verbatim. With none stored the call
   sends `since`, the configured `support.cutover_at`, never the current time;
   with no cutover nothing is asked for and the last error says so.
