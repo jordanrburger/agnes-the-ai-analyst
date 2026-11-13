@@ -12,6 +12,8 @@
   the reader host. The viewer's own Open links stay on the reader (`?reader=1`, removed from the address
   after load). UTM tags survive the round trip. The shared link itself does not change, so Rotate link
   still revokes it.
+- **Present's controls match Agnes.** The presentation toolbar is a compact floating bar with arrow
+  buttons, the slide count, Slides, Full screen and Exit, in Agnes colours for light and dark.
 
 ### Fixed
 - **A signed-in person without access gets the request-access page from more reader links.** An older
@@ -34,7 +36,3 @@
 - **Open in new tab opens the viewer on its own.** In the viewer's ⋯ menu, Open in new tab opens
   `/artifacts/<id>?standalone=1`: the same viewer, with everything the person can do there, without the
   Agnes sidebar and footer. Back to Artifacts opens the full app.
-
-### Changed
-- **Present's controls match Agnes.** The presentation toolbar is a compact floating bar with arrow
-  buttons, the slide count, Slides, Full screen and Exit, in Agnes colours for light and dark.
