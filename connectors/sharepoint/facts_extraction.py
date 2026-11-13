@@ -141,7 +141,7 @@ from connectors.sharepoint.facts_counts import count_pending_documents, facts_do
 from connectors.sharepoint.facts_ledger import is_up_to_date
 from connectors.sharepoint.facts_exclusions import collection_ids_for, included_files
 from connectors.sharepoint.facts_model import model as _model
-from connectors.sharepoint import facts_coverage as coverage
+from connectors.sharepoint import facts_coverage as coverage, facts_second_pass as second_pass
 from connectors.sharepoint import facts_table_parts as table_parts
 from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology, vocabulary_for
 from connectors.sharepoint.facts_prompt import build_system_prompt, table_relationships_enabled
@@ -2609,7 +2609,7 @@ class _Extractor:
             return self._client, (self._call_model or self.model)
 
     def _create(self, user_message: str, *, subject_id: str | None = None, cache_prefix: str | None = None) -> Any:
-        from src.observability import llm_context, trace_generation
+        from src.observability import current_llm_context, llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
         client, model = self._ensure_client()
@@ -2635,7 +2635,7 @@ class _Extractor:
             trace_generation(
                 provider=provider_label(self.provider),
                 model=model,
-                purpose="facts_extraction",
+                purpose=current_llm_context().purpose or "facts_extraction",
                 subject_id=subject_id,
             ) as cap,
         ):
@@ -3056,8 +3056,7 @@ class _Report:
         #: fell back to sync (``retry_transport: sync``) still counts as
         #: ``docs_via_batch``, its INITIAL (and dominant-cost) completion.
         #: Sync-mode passes leave `docs_via_batch` at 0.
-        self.docs_via_batch = 0
-        self.docs_via_sync = 0
+        self.docs_via_batch = self.docs_via_sync = 0
         #: Subjects (facts/edges) removed by THIS PASS's own end-of-pass
         #: orphan sweep (TCRD-296 C.12 — live finding, 2026-09: with
         #: `sweep_orphans()` running per BATCH, 7 parallel passes deleted
@@ -5098,7 +5097,7 @@ def run_facts_extraction(
             inflight.append(
                 (
                     executor.submit(
-                        extract_one,
+                        second_pass.wrap(extract_one, extractor, report, deadline),
                         extractor,
                         work,
                         retry_mode=resolved_retry_mode,
@@ -5337,6 +5336,7 @@ def _run_batch_pass(
             parse_errors=parse_errors,
             seconds=0.0,
         )
+        second_pass.before_batch_fold(report, result, client, resolved_model, system_prompt, deadline, _record_usage)
         _fold_accepted_result(
             report=report, shipper=shipper, docs_state=docs_state, result=result, model=model, fingerprint=fingerprint
         )
