@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -771,6 +772,48 @@ def _error_response(row: dict) -> Response:
     )
 
 
+_NOT_LISTENING_DETAIL = "container not listening"
+_RECHECK_INTERVAL_SECONDS = 5.0
+_last_recheck: dict[str, float] = {}
+
+
+def _recheck_due(app_id: str) -> bool:
+    now = time.monotonic()
+    if now - _last_recheck.get(app_id, float("-inf")) < _RECHECK_INTERVAL_SECONDS:
+        return False
+    if len(_last_recheck) > 1024:
+        _last_recheck.clear()
+    _last_recheck[app_id] = now
+    return True
+
+
+async def _serve_if_listening_again(
+    request: Request, slug: str, path: str, row: dict, user: dict, via_preview: bool, credential_claims: Any
+) -> Response | None:
+    viewer_headers = await run_in_threadpool(
+        build_viewer_headers,
+        row,
+        user,
+        viewer_via(user, via_preview),
+        request_chat_session_id(request, user),
+        credential_claims,
+    )
+    try:
+        response = await _proxy(request, slug, path, viewer_headers)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return None
+    cleared = False
+    try:
+        cleared = await run_in_threadpool(data_apps_repo().clear_error, row["id"], _NOT_LISTENING_DETAIL)
+    finally:
+        if not cleared and response.background is not None:
+            await response.background()
+    if not cleared:
+        return None
+    _record_open_if_tracked(request, row, user, via_preview, response, path)
+    return response
+
+
 async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
@@ -1083,7 +1126,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                 # Already booting when we got here — only the remainder is left.
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
             if container is not None:
-                detail = "container not listening" if container == "running" else f"container {container}"
+                detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 await run_in_threadpool(
                     lambda: app_alerts.mark_error(
                         data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
@@ -1105,6 +1148,12 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         return _not_running_response(slug, state, accepts_json)
 
     if state == "error":
+        if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
+            recovered = await _serve_if_listening_again(
+                request, slug, path, row, user, via_preview, credential_claims
+            )
+            if recovered is not None:
+                return recovered
         return _error_response(row)
 
     # Defensive fallback for any future/unknown state value — fail closed
