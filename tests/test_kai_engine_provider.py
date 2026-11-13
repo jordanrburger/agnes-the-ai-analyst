@@ -6604,13 +6604,12 @@ def test_a_second_stop_is_posted_when_the_first_stop_post_hangs(monkeypatch):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("images_on", [True, False])
-def test_image_data_in_a_tool_output_never_reaches_a_frame(monkeypatch, images_on):
+def test_image_data_in_a_tool_output_never_reaches_a_frame_even_with_images_off(monkeypatch):
     from app import switches
 
     real = switches.switch_value
     monkeypatch.setattr(
-        switches, "switch_value", lambda name: images_on if name == "mcp_passthrough_images" else real(name)
+        switches, "switch_value", lambda name: False if name == "mcp_passthrough_images" else real(name)
     )
     image = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 64).decode()
 

@@ -1555,32 +1555,6 @@ def test_a_tool_result_for_an_unseen_call_omits_tool_rather_than_carry_the_id(mo
     assert "tool" not in result
 
 
-def test_an_image_block_in_a_tool_result_never_reaches_the_frame(monkeypatch):
-    mod = _make_fake_sdk(monkeypatch, with_stream_event=False)
-    payload = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
-    summary = "The tool returned 1 image (image/png, 1 KB)."
-    script = [
-        mod.AssistantMessage(content=[mod.ToolUseBlock(id="toolu_img", name="view", input={})]),
-        mod.UserMessage(
-            content=[
-                mod.ToolResultBlock(
-                    tool_use_id="toolu_img",
-                    content=[
-                        {"type": "text", "text": summary},
-                        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": payload}},
-                    ],
-                )
-            ]
-        ),
-        mod.ResultMessage(),
-    ]
-    emitted, _client = _run_real_agent_turn(monkeypatch, mod, script, [{"type": "user_msg", "text": "show"}])
-
-    result = next(f for f in emitted if f["type"] == "tool_result")
-    assert summary in result["result"]
-    assert payload not in json.dumps(emitted, default=str)
-
-
 def test_a_failed_tool_result_carries_the_sdk_verdict(monkeypatch):
     """The SDK block already knows the tool failed; forwarding it spares the
     client a guess. Without this the UI sniffed the payload for a leading

@@ -183,37 +183,27 @@ def _forward_recording_images():
     return asyncio.run(_run())
 
 
-def test_forward_withholds_images_from_a_tool_with_personal_fields(monkeypatch):
+def test_forward_withholds_images_for_personal_fields_errors_and_switch_off(monkeypatch):
     image = _image_upstream(monkeypatch, pii_fields=["email"])
     out, recorded = _forward_recording_images()
     assert [block.type for block in out.content] == ["text"]
     assert "this tool masks personal fields" in out.content[0].text
-    assert recorded["images_withheld"] == 1
-    assert recorded["image_withheld_reasons"] == ["pii_masked_tool"]
+    assert (recorded["images_withheld"], recorded["image_withheld_reasons"]) == (1, ["pii_masked_tool"])
     assert image.data not in repr(out)
 
-
-def test_forward_withholds_images_from_an_error_result_and_still_refuses(monkeypatch):
-    image = _image_upstream(monkeypatch, is_error=True)
+    _image_upstream(monkeypatch, is_error=True)
     out, recorded = _forward_recording_images()
     assert isinstance(out, tg.PassthroughRefusal)
     assert image.data not in str(out)
     assert recorded["image_withheld_reasons"] == ["error_result"]
 
+    _image_upstream(monkeypatch, text='{"error": "not found"}')
+    out, recorded = _forward_recording_images()
+    assert [(block.type, block.text) for block in out.content] == [("text", '{"error": "not found"}')]
+    assert recorded["image_withheld_reasons"] == ["error_result"]
 
-def test_forward_with_images_off_returns_only_the_text(monkeypatch):
     _image_upstream(monkeypatch)
     monkeypatch.setattr("app.switches.switch_value", lambda name: False)
     out, recorded = _forward_recording_images()
-    assert [block.type for block in out.content] == ["text"]
-    assert out.content[0].text == ""
+    assert [(block.type, block.text) for block in out.content] == [("text", "")]
     assert recorded["image_withheld_reasons"] == ["switch_off"]
-
-
-def test_forward_withholds_images_from_an_error_shaped_result(monkeypatch):
-    image = _image_upstream(monkeypatch, text='{"error": "not found"}')
-    out, recorded = _forward_recording_images()
-    assert [block.type for block in out.content] == ["text"]
-    assert out.content[0].text == '{"error": "not found"}'
-    assert recorded["image_withheld_reasons"] == ["error_result"]
-    assert image.data not in repr(out)

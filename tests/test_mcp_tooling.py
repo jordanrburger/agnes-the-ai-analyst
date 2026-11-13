@@ -1091,10 +1091,10 @@ def test_passthrough_result_preserves_structured_data(data, structured):
     assert result.is_error is False
 
 
-def test_passthrough_result_appends_images_after_the_text_and_skips_malformed_entries():
+def test_passthrough_result_appends_images_and_an_error_beside_an_image_stays_an_error():
     from mcp.types import ImageContent
 
-    from src.mcp_tooling import passthrough_tool_result
+    from src.mcp_tooling import passthrough_tool_result, tool_result_is_error
 
     result = passthrough_tool_result(
         "chart",
@@ -1103,17 +1103,7 @@ def test_passthrough_result_appends_images_after_the_text_and_skips_malformed_en
     )
     assert result.content[0].text == "chart"
     assert result.content[1:] == [ImageContent(type="image", data="QUFB", mime_type="image/png")]
+    assert tool_result_is_error(result) is False
 
-
-def test_an_error_looking_text_beside_an_image_is_still_an_error():
-    from mcp.types import CallToolResult, ImageContent, TextContent
-
-    from src.mcp_tooling import tool_result_is_error
-
-    result = CallToolResult(
-        content=[
-            TextContent(type="text", text='{"error": "view not found"}'),
-            ImageContent(type="image", data="QUFB", mime_type="image/png"),
-        ]
-    )
-    assert tool_result_is_error(result) is True
+    error = passthrough_tool_result('{"error": "view not found"}', None, [{"mime_type": "image/png", "data": "QUFB"}])
+    assert tool_result_is_error(error) is True
