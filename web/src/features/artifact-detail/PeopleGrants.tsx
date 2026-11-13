@@ -13,7 +13,7 @@ import {
 import type { PeopleEditor } from '../share-dialog/ShareDialog'
 import type { ArtifactDetailApi, PersonMatch } from './api'
 import { ROLE_ITEMS, addPersonProblem } from './access'
-import { AccessEndField } from './AccessEndField'
+import { AccessEndField, endedAccess } from './AccessEndField'
 
 export interface PeopleGrantsProps {
   client: ArtifactDetailApi
@@ -103,48 +103,57 @@ export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
             state === 'nothing_found' ? (
               <StateView state="nothing_found" message="No person with access matches." />
             ) : (
-              visible.map((person) => (
-                <div key={person.id} className="share-row tw:flex tw:flex-col tw:gap-1">
-                  <div className="tw:flex tw:items-center tw:gap-2">
-                    <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-                      <span className="tw:truncate" title={person.name}>
-                        {person.name}
-                      </span>
-                      {person.email && person.name !== person.email && (
+              visible.map((person) => {
+                const ended = endedAccess(person.endsAt)
+                return (
+                  <div key={person.id} className="share-row tw:flex tw:flex-col tw:gap-1">
+                    <div className="tw:flex tw:items-center tw:gap-2">
+                      <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
                         <span
-                          className="tw:truncate tw:text-xs tw:text-muted-foreground"
-                          title={person.email}
+                          className="tw:truncate"
+                          title={person.name}
+                          style={ended ? { color: 'var(--ds-text-muted)' } : undefined}
                         >
-                          {person.email}
+                          {person.name}
                         </span>
-                      )}
-                    </span>
-                    <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-                      <Select
-                        aria-label={`Role for ${person.name}`}
-                        items={ROLE_ITEMS}
-                        value={person.level}
-                        onValueChange={(level) => level && editor.setLevel(person.id, level)}
-                      />
-                      <span className="share-row__remove">
-                        <IconButton
-                          label={`Remove ${person.name}`}
-                          variant="invisible"
-                          size="icon-sm"
-                          onClick={() => editor.remove(person.id)}
-                        >
-                          <XIcon aria-hidden size={16} />
-                        </IconButton>
+                        {person.email && person.name !== person.email && (
+                          <span
+                            className="tw:truncate tw:text-xs tw:text-muted-foreground"
+                            title={person.email}
+                          >
+                            {person.email}
+                          </span>
+                        )}
                       </span>
-                    </span>
+                      <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+                        {!ended && (
+                          <Select
+                            aria-label={`Role for ${person.name}`}
+                            items={ROLE_ITEMS}
+                            value={person.level}
+                            onValueChange={(level) => level && editor.setLevel(person.id, level)}
+                          />
+                        )}
+                        <span className="share-row__remove">
+                          <IconButton
+                            label={`Remove ${person.name}`}
+                            variant="invisible"
+                            size="icon-sm"
+                            onClick={() => editor.remove(person.id)}
+                          >
+                            <XIcon aria-hidden size={16} />
+                          </IconButton>
+                        </span>
+                      </span>
+                    </div>
+                    <AccessEndField
+                      target={person.name}
+                      endsAt={person.endsAt ?? null}
+                      onChange={(endsAt) => editor.setEnds(person.id, endsAt)}
+                    />
                   </div>
-                  <AccessEndField
-                    target={person.name}
-                    endsAt={person.endsAt ?? null}
-                    onChange={(endsAt) => editor.setEnds(person.id, endsAt)}
-                  />
-                </div>
-              ))
+                )
+              })
             )
           }
         </LongList>

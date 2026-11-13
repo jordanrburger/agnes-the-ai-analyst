@@ -1,12 +1,13 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { AccessEndField } from './AccessEndField'
 
 const END = '2099-06-01T00:00:00+02:00'
 
 describe('AccessEndField', () => {
-  it('keeps Clear off for a group whose end may only move earlier', () => {
+  it('keeps Clear off for a group whose end may only move earlier', async () => {
     render(
       <AccessEndField
         target="Board"
@@ -16,14 +17,20 @@ describe('AccessEndField', () => {
         onChange={vi.fn()}
       />,
     )
+    await userEvent.click(
+      screen.getByRole('button', { name: /^Change the access end date for Board/ }),
+    )
     expect(
       screen.getByRole('button', { name: 'Clear the access end date for Board' }),
     ).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByText('Access ends')).toBeInTheDocument()
   })
 
-  it('lets Clear remove the end of a group the owner can share with', () => {
+  it('lets Clear remove the end of a group the owner can share with', async () => {
     render(<AccessEndField target="Finance" endsAt={END} onChange={vi.fn()} />)
+    await userEvent.click(
+      screen.getByRole('button', { name: /^Change the access end date for Finance/ }),
+    )
     expect(
       screen.getByRole('button', { name: 'Clear the access end date for Finance' }),
     ).not.toHaveAttribute('aria-disabled', 'true')
@@ -41,7 +48,11 @@ describe('AccessEndField', () => {
   it('shows the date and Clear when an end date is set, and collapses after Clear', async () => {
     const onChange = vi.fn()
     const { rerender } = render(
-      <AccessEndField target="Finance" endsAt="2026-12-12T23:59:59Z" onChange={onChange} />,
+      <AccessEndField target="Finance" endsAt={END} onChange={onChange} />,
+    )
+    expect(screen.queryByLabelText('Access ends for Finance')).toBeNull()
+    await userEvent.click(
+      screen.getByRole('button', { name: /^Change the access end date for Finance/ }),
     )
     expect(screen.getByLabelText('Access ends for Finance')).toBeInTheDocument()
     await userEvent.click(
@@ -52,5 +63,64 @@ describe('AccessEndField', () => {
     expect(
       screen.getByRole('button', { name: 'Add an access end date for Finance' }),
     ).toBeInTheDocument()
+  })
+  it('shows a set date as an Until chip instead of the date field', () => {
+    render(<AccessEndField target="Finance" endsAt={END} onChange={vi.fn()} />)
+    expect(
+      screen.getByRole('button', { name: /^Change the access end date for Finance/ }),
+    ).toHaveTextContent(/^Until /)
+  })
+
+  it('shows a plain chip without a change button when the field is off', () => {
+    render(
+      <AccessEndField
+        target="Finance"
+        endsAt={END}
+        disabled
+        disabledReason="Only the owner can change it."
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/^Until /)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Change the access end date/ })).toBeNull()
+  })
+
+  it('offers Give access again on an ended grant and opens the date field', async () => {
+    const changes: (string | null)[] = []
+    function Held() {
+      const [endsAt, setEndsAt] = useState<string | null>('2020-11-03T00:00:00Z')
+      return (
+        <AccessEndField
+          target="Eva"
+          endsAt={endsAt}
+          onChange={(next) => {
+            changes.push(next)
+            setEndsAt(next)
+          }}
+        />
+      )
+    }
+    render(<Held />)
+    expect(screen.getByText(/^Access ended /)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Access ends for Eva')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Give access again to Eva' }))
+    expect(changes).toEqual([null])
+    expect(screen.getByLabelText('Access ends for Eva')).toHaveFocus()
+  })
+
+  it('keeps Give access again off for a group whose end may only move earlier', () => {
+    render(
+      <AccessEndField
+        target="Board"
+        endsAt="2020-11-03T00:00:00Z"
+        latest="2020-11-03T00:00:00Z"
+        latestReason="Only a group you can share with can get a later end date or no end date."
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Give access again to Board' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 })

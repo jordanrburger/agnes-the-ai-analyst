@@ -1,6 +1,16 @@
-import { Button, DateInput, FormGroup, Label } from '@keboola/design'
+import { Badge, Button, DateInput, FormGroup, Label } from '@keboola/design'
+import { Calendar } from '@keboola/design/icons'
 import { useState } from 'react'
-import { dayOfEnd, endFromDay, lastDayBefore } from './accessEnds'
+import {
+  accessEndedText,
+  dayOfEnd,
+  endFromDay,
+  endedText,
+  endsSoon,
+  hasEnded,
+  lastDayBefore,
+  untilText,
+} from './accessEnds'
 import { endSummary } from './sharing'
 
 export interface AccessEndFieldProps {
@@ -13,8 +23,6 @@ export interface AccessEndFieldProps {
   latestReason?: string
   onChange: (endsAt: string | null) => void
 }
-
-const isEnded = (endsAt: string) => Date.parse(endsAt) <= Date.now()
 
 export function AccessEndNote({ endsAt }: { endsAt: string | null | undefined }) {
   if (!endsAt) return null
@@ -40,6 +48,52 @@ export function AccessEndField({
   const closed = last < today
   const clearBlocked = Boolean(latest)
   const [open, setOpen] = useState(false)
+  if (!open && !problem && endsAt && hasEnded(endsAt))
+    return (
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        <span className="tw:text-xs tw:text-muted-foreground" title={endedText(endsAt)}>
+          {accessEndedText(endsAt)}
+        </span>
+        <Button
+          variant="secondary"
+          size="small"
+          disabled={disabled || clearBlocked}
+          disabledReason={disabled ? disabledReason : clearBlocked ? latestReason : undefined}
+          aria-label={`Give access again to ${target}`}
+          onClick={() => {
+            onChange(null)
+            setOpen(true)
+          }}
+        >
+          Give access again
+        </Button>
+      </div>
+    )
+  if (!open && !problem && endsAt)
+    return (
+      <div>
+        <Badge.Root
+          variant="pill"
+          color={endsSoon(endsAt) ? 'warning-subtle' : 'neutral-subtle'}
+          title={endSummary(endsAt)}
+        >
+          {disabled ? (
+            <Badge.Label>{untilText(endsAt)}</Badge.Label>
+          ) : (
+            <Badge.Label asChild>
+              <Badge.Button
+                className="tw:gap-1"
+                aria-label={`Change the access end date for ${target}. ${endSummary(endsAt)}`}
+                onClick={() => setOpen(true)}
+              >
+                <Calendar aria-hidden size={12} />
+                {untilText(endsAt)}
+              </Badge.Button>
+            </Badge.Label>
+          )}
+        </Badge.Root>
+      </div>
+    )
   if (!endsAt && !open && !problem)
     return (
       <div>
@@ -93,5 +147,4 @@ export function AccessEndField({
   )
 }
 
-export const endedAccess = (endsAt: string | null | undefined): boolean =>
-  Boolean(endsAt) && isEnded(endsAt as string)
+export const endedAccess = (endsAt: string | null | undefined): boolean => hasEnded(endsAt)
