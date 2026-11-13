@@ -169,3 +169,15 @@ def test_more_polls_again_at_once_and_busy_waits_for_the_interval(tracker, seede
     summary = _run()
     state = support_pull_state_repo().get()
     assert summary["polls"] == 1 and state["cursor"] == "cur-2" and state["last_error"].startswith("Another pull")
+
+
+def test_a_slower_overlapping_pull_does_not_overwrite_a_newer_cursor(tracker, seeded_app_both):
+    from src.repositories import support_pull_state_repo
+
+    tracker.answers.append(_answer([], "cur-2"))
+    _run()
+
+    repo = support_pull_state_repo()
+    assert repo.store_answer(previous=None, cursor="cur-1", cursor_at=None, results={"stale": True}) is False
+    state = repo.get()
+    assert state["cursor"] == "cur-2" and state["results"] is None

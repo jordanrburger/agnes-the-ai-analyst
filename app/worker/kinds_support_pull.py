@@ -167,7 +167,10 @@ def run_support_pull(_payload: dict) -> dict[str, Any]:
 
         _log_lag(outcome.applied, state["cursor_at"])
         results = _results(changes, outcome.body) if changes else None
-        repo.store_answer(cursor=next_cursor, cursor_at=cursor_at, results=results)
+        if not repo.store_answer(previous=state["cursor"], cursor=next_cursor, cursor_at=cursor_at, results=results):
+            summary["error"] = "cursor_moved"
+            logger.info("support pull: another pull moved the cursor first; this answer's cursor is not stored")
+            break
         state = {**state, "cursor": next_cursor, "cursor_at": cursor_at, "results": results}
 
         if not more:

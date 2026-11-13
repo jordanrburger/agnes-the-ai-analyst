@@ -3607,11 +3607,6 @@ def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
-    * **Only the non-secret keys.** The two shared secrets are read
-      from the environment or the vault and never from ``instance.yaml``,
-      so a secret typed here would be stored in cleartext and then ignored.
-      The 422 points at where they do go. Any other key is refused too:
-      nothing reads it.
     * **Env-lock honesty** (409 ``field_locked_by_deployment``, the
       ``extraction`` shape): a leaf a non-blank ``AGNES_SUPPORT_*`` variable
       overrides would be saved and never read.

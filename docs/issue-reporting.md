@@ -1085,7 +1085,9 @@ are one implementation for both paths. What keeps it lossless:
   error) stores nothing, so the next poll asks for the same changes. A change
   that fails to apply every time therefore holds the cursor, as it would hold
   a push in the tracker's sweep; the tracker alerts on a cursor that stops
-  moving.
+  moving. The store is fenced on the cursor the run started from: when two
+  pulls overlap, the slower one finds the cursor moved and stores nothing, so
+  it cannot replace a newer cursor or its results.
 - **The per-change results ride with the cursor.** After an answer that
   carried changes, every call sends `results`, the 2xx body the receiver
   built for it (`rejected_changes`, `ignored_changes`,
