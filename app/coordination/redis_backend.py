@@ -49,7 +49,7 @@ import json
 import logging
 import math
 import threading
-from typing import Callable, Optional
+from typing import Callable, Optional, cast
 
 import redis as redis_lib
 
@@ -113,10 +113,7 @@ class RedisCoordinationBackend(CoordinationBackend):
         if not keys:
             return []
         try:
-            pipe = self._client.pipeline(transaction=False)
-            for key in keys:
-                pipe.get(key)
-            return pipe.execute()
+            return cast(list[Optional[str]], self._client.mget(keys))
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis kv_get_many failed: {exc}") from exc
 

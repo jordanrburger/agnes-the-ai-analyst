@@ -216,6 +216,24 @@ def test_read_session_status_tolerates_missing_and_garbage():
         mod.coordination = orig
 
 
+def test_batch_status_read_keeps_healthy_rows_when_a_redis_key_has_wrong_type(monkeypatch):
+    import fakeredis
+
+    from app.coordination.redis_backend import RedisCoordinationBackend
+
+    client = fakeredis.FakeStrictRedis(decode_responses=True)
+    monkeypatch.setattr("app.coordination.factory._instance", RedisCoordinationBackend(client))
+    payload = {"chat_id": "healthy", "state": "running"}
+    client.set(f"{STATUS_KV_PREFIX}healthy", json.dumps(payload))
+    client.lpush(f"{STATUS_KV_PREFIX}corrupt", "not-a-string")
+
+    assert read_session_statuses(["healthy", "corrupt", "missing"]) == {
+        "healthy": payload,
+        "corrupt": None,
+        "missing": None,
+    }
+
+
 # ---------------------------------------------------------------------------
 # ChatManager call sites — every place the status can change
 # ---------------------------------------------------------------------------
