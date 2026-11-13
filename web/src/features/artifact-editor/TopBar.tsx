@@ -1,5 +1,5 @@
 import { Button, TextInput } from '@keboola/design'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   FileTextIcon,
   LayersIcon,
@@ -72,6 +72,10 @@ export function TopBar({
   history,
   pageSettings,
   onPageSettings,
+  onShare,
+  onSettings,
+  share,
+  renameSignal = 0,
   leading,
   crumbs,
 }: {
@@ -96,11 +100,18 @@ export function TopBar({
   history?: TopBarHistory
   pageSettings?: ReactNode
   onPageSettings?: () => void
+  onShare?: () => void
+  onSettings?: () => void
+  share?: ReactNode
+  renameSignal?: number
   leading?: { open: boolean; onToggle: () => void; label: string }
   crumbs?: { label: string; href: string }[]
 }) {
   const narrow = useNarrow('(max-width: 767px)')
   const [renaming, setRenaming] = useState(() => !title.trim())
+  useEffect(() => {
+    if (renameSignal > 0) setRenaming(true)
+  }, [renameSignal])
   const problem =
     status.state === 'failed' || status.state === 'conflict' || status.state === 'offline'
   const other: EditorMode = mode === 'slides' ? 'document' : 'slides'
@@ -130,14 +141,21 @@ export function TopBar({
       disabledReason: locked ? 'This page is read-only.' : undefined,
       separator: narrow && !!history,
     },
-    { label: 'Preview', onSelect: onPreview, disabled: busy },
+    ...(onShare ? [{ label: 'Share…', onSelect: onShare }] : []),
+    ...(onSettings ? [{ label: 'Settings…', onSelect: onSettings }] : []),
+    {
+      label: 'Preview',
+      onSelect: onPreview,
+      disabled: busy,
+      separator: Boolean(onShare || onSettings),
+    },
     {
       label: other === 'slides' ? 'Show as slides' : 'Show as a document',
       onSelect: () => onMode(other),
       disabled: locked,
       disabledReason: locked ? 'This page is read-only.' : undefined,
     },
-    ...(narrow && onPageSettings ? [{ label: 'Page settings…', onSelect: onPageSettings }] : []),
+    ...(narrow && onPageSettings ? [{ label: 'Page style…', onSelect: onPageSettings }] : []),
     { label: 'Download as Markdown', onSelect: onDownload, separator: true },
     ...(canDiscard
       ? [
@@ -206,7 +224,7 @@ export function TopBar({
         </>
       }
       tools={
-        history || pageSettings ? (
+        history || pageSettings || share ? (
           <>
             {history && (
               <>
@@ -233,6 +251,7 @@ export function TopBar({
               </>
             )}
             {pageSettings}
+            {share}
           </>
         ) : undefined
       }

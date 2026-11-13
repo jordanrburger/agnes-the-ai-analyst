@@ -326,7 +326,8 @@ def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
     turns = _query(
         seeded_app_both,
         token,
-        "SELECT turn_id, session_id, outcome, outcome_reason, calls, failed_calls FROM agnes_ops_turn_outcomes_recent",
+        "SELECT turn_id, session_id, outcome, outcome_reason, calls, failed_calls, model, input_tokens, output_tokens "
+        "FROM agnes_ops_turn_outcomes_recent",
     ).json()
     links = _query(
         seeded_app_both,
@@ -342,7 +343,7 @@ def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
         "FROM agnes_ops_turn_outcomes_daily",
     ).json()
 
-    assert turns["rows"] == [["t-open", "s-open", "failed", "other", 2, 1]]
+    assert turns["rows"] == [["t-open", "s-open", "failed", "other", 2, 1, "claude-sonnet-5", 20, 40]]
     assert daily["rows"] == [["failed", "other", 1, 1, 2, 1]]
     assert links["rows"] == [
         ["t-open", 2, 1],

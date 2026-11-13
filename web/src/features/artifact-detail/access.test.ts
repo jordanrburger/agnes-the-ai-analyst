@@ -14,7 +14,7 @@ describe('reachOf', () => {
   })
 
   it('leaves the public link out when the instance turns it off', () => {
-    expect(reachChoices('Agnes', false).map((c) => c.value)).toEqual(['everyone', 'private'])
+    expect(reachChoices('Agnes', false).map((c) => c.value)).toEqual(['private', 'everyone'])
   })
 })
 

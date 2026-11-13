@@ -18,6 +18,16 @@ export const isReach = (value: string): value is Reach =>
 
 export function reachChoices(brand: string, publicLinks: boolean) {
   return [
+    {
+      value: 'private' as const,
+      title: 'Only people with access',
+      description: 'Only you and the people and groups above can open it.',
+    },
+    {
+      value: 'everyone' as const,
+      title: SHARING_LABEL.everyone,
+      description: `Anyone signed in to ${brand} can open it.`,
+    },
     ...(publicLinks
       ? [
           {
@@ -27,16 +37,6 @@ export function reachChoices(brand: string, publicLinks: boolean) {
           },
         ]
       : []),
-    {
-      value: 'everyone' as const,
-      title: SHARING_LABEL.everyone,
-      description: `Everyone signed in to ${brand} can open it.`,
-    },
-    {
-      value: 'private' as const,
-      title: 'Only the people and groups above',
-      description: 'Only you and the people and groups listed above.',
-    },
   ]
 }
 

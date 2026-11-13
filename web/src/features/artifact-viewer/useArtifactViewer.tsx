@@ -1089,6 +1089,15 @@ export function useArtifactViewer(
               publicLinks={bootstrap.artifacts?.public_links !== false}
               people={people}
               onDirtyChange={setShareExtraDirty}
+              onCommentSettings={
+                at(data.viewer?.level, 'manage')
+                  ? () => {
+                      setShareExtraDirty(false)
+                      setSharing(false)
+                      setSettings('pd-comments')
+                    }
+                  : undefined
+              }
             />
           )}
         />

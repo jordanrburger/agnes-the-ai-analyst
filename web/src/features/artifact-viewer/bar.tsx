@@ -443,7 +443,11 @@ export function viewerMenu(
     } else if (artifact.visibility === 'public') {
       link.push({ label: 'Set password…', onSelect: on.setPassword })
     }
-    manageItems.push({ label: 'Link and password', items: link })
+    manageItems.push(
+      link.length > 1
+        ? { label: 'Link and password', items: link }
+        : { label: 'Rotate link…', onSelect: on.rotate },
+    )
   }
   const danger: OverflowMenuItem[] = []
   if (manage && !trashed) danger.push({ label: 'Move to trash', onSelect: on.trash, danger: true })

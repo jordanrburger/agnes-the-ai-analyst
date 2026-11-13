@@ -39,20 +39,29 @@ afterEach(() => vi.restoreAllMocks())
 describe('sheet landings', () => {
   it('opens Lifecycle for the status and valid-until links, and the first section for the sheet', () => {
     expect(SHEET_TARGETS).toEqual(
-      expect.arrayContaining(['pd-sheet', 'lifecycle', 'pd-status', 'pd-valid-until', 'pd-access']),
+      expect.arrayContaining([
+        'pd-sheet',
+        'lifecycle',
+        'pd-status',
+        'pd-valid-until',
+        'pd-access',
+        'pd-comments',
+      ]),
     )
     expect(sectionFor('lifecycle')).toBe('general')
     expect(sectionFor('pd-status')).toBe('general')
     expect(sectionFor('pd-valid-until')).toBe('general')
-    expect(sectionFor('pd-access')).toBe('general')
+    expect(sectionFor('pd-access')).toBe('access')
+    expect(sectionFor('pd-comments')).toBe('access')
+    expect(sectionFor('pd-analytics')).toBe('access')
     expect(sectionFor('pd-sheet')).toBe('general')
     expect(sectionFor('pd-transfer')).toBe('ownership')
   })
 
-  it('opens the Space and Pages sections for their links', () => {
+  it('opens the one Space and pages section for both links', () => {
     expect(SHEET_TARGETS).toEqual(expect.arrayContaining(['pd-space', 'pd-pages']))
     expect(sectionFor('pd-space')).toBe('space')
-    expect(sectionFor('pd-pages')).toBe('pages')
+    expect(sectionFor('pd-pages')).toBe('space')
   })
 
   it('focuses Valid until for #lifecycle and its alias, and Status for #pd-status', () => {

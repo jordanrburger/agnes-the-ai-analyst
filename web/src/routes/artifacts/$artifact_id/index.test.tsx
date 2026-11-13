@@ -120,7 +120,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Link and password']) {
+    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Rotate link…']) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
     await user.hover(screen.getByRole('menuitem', { name: 'More links' }))
@@ -383,23 +383,29 @@ describe('artifact viewer', () => {
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
     await user.click(await screen.findByRole('menuitem', { name: 'Settings…' }))
-    expect(await screen.findByText('Sharing')).toBeInTheDocument()
     expect(await screen.findByText('Lifecycle')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rename…' })).toBeInTheDocument()
     const sections = screen.getByRole('navigation', { name: 'Sections' })
+    const names = within(sections)
+      .getAllByRole('button')
+      .map((b) => b.textContent ?? '')
     for (const name of [
       'General',
+      'Access',
       'Details',
       'Versions',
-      'Comments',
       'Reader view',
       'Live data',
-      'Analytics',
-      'Webhooks',
+      'Notifications',
       'Ownership',
     ])
-      expect(
-        within(sections).getByRole('button', { name: new RegExp(`^${name}`) }),
-      ).toBeInTheDocument()
+      expect(names.some((n) => n.startsWith(name))).toBe(true)
+    for (const gone of ['Comments', 'Analytics', 'Webhooks'])
+      expect(names.some((n) => n.startsWith(gone))).toBe(false)
+    await userEvent.setup().click(within(sections).getByRole('button', { name: /^Access/ }))
+    expect(await screen.findByText('Sharing')).toBeInTheDocument()
+    expect(screen.getByText('Comments')).toBeInTheDocument()
+    expect(screen.getByText('Record who opens it')).toBeInTheDocument()
     await userEvent.setup().click(within(sections).getByRole('button', { name: /^Reader view/ }))
     expect(await screen.findByText('Show document menu')).toBeInTheDocument()
     expect(screen.queryByText('Lifecycle')).not.toBeInTheDocument()

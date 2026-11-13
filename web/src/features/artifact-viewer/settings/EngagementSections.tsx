@@ -490,72 +490,87 @@ export interface OwnershipActions {
   purge: () => void
 }
 
-export function OwnershipRows({
+const actionButton =
+  (label: string, onClick: () => void, quiet = false) =>
+  () => (
+    <Button variant={quiet ? 'invisible' : 'secondary'} size="small" onClick={onClick}>
+      {label}
+    </Button>
+  )
+
+export function NameRows({ title, onRename }: { title: string; onRename: () => void }) {
+  return (
+    <SidePanelSection title="Name">
+      <SettingGroup>
+        <SettingRow
+          label={title.trim() || 'Untitled artifact'}
+          description="Readers see it in lists and at the top of the page."
+          control={actionButton('Rename…', onRename)}
+        />
+      </SettingGroup>
+    </SidePanelSection>
+  )
+}
+
+export function LinkRows({
   actions,
   hasPassword,
   isPublic,
-  trashed,
-  owner,
-  hasLink,
-  transfer,
 }: {
-  hasLink: boolean
   actions: OwnershipActions
   hasPassword: boolean
   isPublic: boolean
+}) {
+  return (
+    <SidePanelSection title="Link">
+      <SettingGroup>
+        <SettingRow
+          label="New link"
+          description="The old link stops working. People with access still open it from Agnes."
+          control={actionButton('Rotate link…', actions.rotate)}
+        />
+        {(hasPassword || isPublic) && (
+          <SettingRow
+            label="Password"
+            description={
+              hasPassword
+                ? 'Readers of the public link enter it first. Signed-in people with access don’t.'
+                : 'Ask for a password before the public link opens.'
+            }
+            control={() => (
+              <span className="tw:flex tw:gap-2">
+                {isPublic && (
+                  <Button variant="secondary" size="small" onClick={actions.setPassword}>
+                    {hasPassword ? 'Change…' : 'Set password…'}
+                  </Button>
+                )}
+                {hasPassword && (
+                  <Button variant="invisible" size="small" onClick={actions.clearPassword}>
+                    Clear password
+                  </Button>
+                )}
+              </span>
+            )}
+          />
+        )}
+      </SettingGroup>
+    </SidePanelSection>
+  )
+}
+
+export function OwnershipRows({
+  actions,
+  trashed,
+  owner,
+  transfer,
+}: {
+  actions: OwnershipActions
   trashed: boolean
   owner: boolean
   transfer?: ReactNode
 }) {
-  const button =
-    (label: string, onClick: () => void, quiet = false) =>
-    () => (
-      <Button variant={quiet ? 'invisible' : 'secondary'} size="small" onClick={onClick}>
-        {label}
-      </Button>
-    )
   return (
     <SidePanelSection title="Ownership">
-      {!trashed && (
-        <SettingGroup>
-          <SettingRow
-            label="Name"
-            description="The title readers see in the list and at the top of the page."
-            control={button('Rename…', actions.rename)}
-          />
-          {owner && hasLink && (
-            <SettingRow
-              label="Link"
-              description="A new link stops the old one from working. People who still have access open it from Agnes."
-              control={button('Rotate link…', actions.rotate)}
-            />
-          )}
-          {owner && hasLink && (hasPassword || isPublic) && (
-            <SettingRow
-              label="Password"
-              description={
-                hasPassword
-                  ? 'Readers of the link need the password. Signed-in people with access don’t.'
-                  : 'Ask for a password before the link opens.'
-              }
-              control={() => (
-                <span className="tw:flex tw:gap-2">
-                  {isPublic && (
-                    <Button variant="secondary" size="small" onClick={actions.setPassword}>
-                      {hasPassword ? 'Change…' : 'Set password…'}
-                    </Button>
-                  )}
-                  {hasPassword && (
-                    <Button variant="invisible" size="small" onClick={actions.clearPassword}>
-                      Clear password
-                    </Button>
-                  )}
-                </span>
-              )}
-            />
-          )}
-        </SettingGroup>
-      )}
       {transfer}
       <SettingGroup>
         {trashed ? (
@@ -579,7 +594,7 @@ export function OwnershipRows({
           <SettingRow
             label="Trash"
             description="Readers lose access until it’s restored. You can restore it from the trash."
-            control={button('Move to trash…', actions.trash, true)}
+            control={actionButton('Move to trash…', actions.trash, true)}
           />
         )}
       </SettingGroup>
