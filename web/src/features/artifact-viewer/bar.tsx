@@ -109,7 +109,7 @@ export function Marks({
         <StatusControl artifact={artifact} actions={status} />
       ) : (
         <>
-          {artifact.status === 'draft' && <DraftMark owner={artifact.viewer?.owner_name} />}
+          {artifact.status === 'draft' && <StatusMark tone="draft" />}
           {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
         </>
       )}
@@ -132,19 +132,6 @@ export function Marks({
         <SharingMark artifact={artifact} publicLinks={publicLinks} instanceName={instanceName} />
       )}
     </>
-  )
-}
-
-function DraftMark({ owner }: { owner?: string | null }) {
-  if (!owner) return <StatusMark tone="draft" />
-  return (
-    <TooltipProvider>
-      <Tooltip tooltip={`Draft · by ${owner}`} placement="bottom" triggerAsChild>
-        <span>
-          <StatusMark tone="draft" />
-        </span>
-      </Tooltip>
-    </TooltipProvider>
   )
 }
 
@@ -239,14 +226,14 @@ export function VersionChip({
           type="button"
           variant="invisible"
           size="small"
-          aria-label={`Version ${showing}${showing === head ? ', the latest' : ', an older version'}${behind ? `. Readers see version ${readerVersion}` : ''}. Pick another version`}
+          aria-label={`Version ${showing}${showing === head ? ', the latest' : ', an older version'}${behind ? `. Readers see v${readerVersion}` : ''}. Pick another version`}
         >
           {fresh && showing === head && (
             <span className="tw:sr-only">New since you last looked.</span>
           )}
           Version {showing}
           {showing === head ? '' : ' · older'}
-          {behind && ` · readers see v${readerVersion}`}
+          {behind && ` · Readers see v${readerVersion}`}
           <ChevronDown aria-hidden size={14} />
         </Button>
       </DropdownMenu.Trigger>
@@ -255,7 +242,7 @@ export function VersionChip({
           <DropdownMenu.Item key={v.number} onSelect={() => onPick(v.number)}>
             {[
               `Version ${v.number}${v.number === head ? ' (latest)' : ''}`,
-              behind && v.number === readerVersion ? 'readers see this version' : null,
+              behind && v.number === readerVersion ? 'Readers see this version' : null,
               v.note?.trim(),
               v.author_name,
               versionWhen(v),

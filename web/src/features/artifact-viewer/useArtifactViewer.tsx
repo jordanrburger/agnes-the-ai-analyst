@@ -354,9 +354,9 @@ export function useArtifactViewer(
   }, [data, id, seen, viewer])
 
   useEffect(() => {
-    if (head === null || trashed || seen === undefined) return
-    writeSeen(id, { version: head, at: new Date().toISOString() }, storage())
-  }, [id, head, trashed, seen])
+    if (current === null || trashed || seen === undefined) return
+    writeSeen(id, { version: current, at: new Date().toISOString() }, storage())
+  }, [id, current, trashed, seen])
 
   const changes = useMemo(() => {
     if (!data || !versionRows || seen === undefined || seen === null) return null
