@@ -1157,3 +1157,10 @@ def test_a_view_frame_gets_no_presence_when_the_author_turned_it_off(hosts, fram
     assert response.status_code == 200, response.text
     assert b"/_static/presence.js" not in response.content
     assert _connect_src(response) == f"connect-src https://{HOST}"
+
+
+def test_a_view_frame_never_follows_the_artifact(hosts, monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr("src.artifacts.follows.follow_on_open", lambda **kw: calls.append(kw))
+    assert _view(hosts["reader"], _view_code(hosts["main"])).status_code == 200
+    assert calls == []
