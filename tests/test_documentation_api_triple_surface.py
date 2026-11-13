@@ -1563,12 +1563,13 @@ _COLLAB_SESSIONS_REASON = (
 )
 _EXEMPT: dict[str, str] = {
     "/api/admin/artifact-guests/challenge-key/rotate": (
-        "a write-only vault action that replaces the guest sign-in secret server-side and never returns it; vault "
-        "writes are never exposed as MCP tools, and it gets its button with the guest management page"
+        "write-only vault action that replaces the guest sign-in key server-side and never returns it, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin artifact-guests rotate-key`"
     ),
     "/api/admin/artifact-guests/end-sessions": (
-        "an admin's emergency action that ends every artifact guest session at once; it gets its button with the "
-        "guest management page, and neither the CLI nor an agent's MCP tools should be able to sign out every guest"
+        "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "
+        "no agent can sign out every guest; the CLI reaches it through `agnes admin artifact-guests end-sessions`"
     ),
     "/api/workflows/{artifact_id}/job-grant": (
         "an admin's one-time setup of an instance workflow; the CLI has `agnes workflow grant-job` / `revoke-job`, "

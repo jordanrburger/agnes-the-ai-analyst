@@ -4583,7 +4583,8 @@ never shown. Each request makes one challenge with two secrets, a
 random link token and a six-digit code, stored only as HMAC-SHA256 verifiers
 bound to the challenge id under the vault secret
 `artifact_guests/challenge_key` (created on first use, read on every call,
-replaced by an Admin with `POST /api/admin/artifact-guests/challenge-key/rotate`,
+replaced by an Admin with `POST /api/admin/artifact-guests/challenge-key/rotate`
+or `agnes admin artifact-guests rotate-key`,
 which ends every unused code and link and never returns the value). A
 challenge lives 15 minutes and allows 5 attempts of its own; every attempt is
 counted under a row lock, spending either secret uses the whole challenge,
@@ -4623,8 +4624,9 @@ the first request that sees them off, however they were turned off (a hand
 edit, a fleet push), moves the epoch. So old cookies and unused codes never
 come back when the switch is turned on again, with one gap: a hand edit that
 turns guests off and on again with no guest request in between is not seen.
-`POST /api/admin/artifact-guests/end-sessions` (Admin) moves the epoch on
-demand, whatever the switches say. A code is issued and spent only under the epoch the request was
+`POST /api/admin/artifact-guests/end-sessions` (Admin; CLI `agnes admin
+artifact-guests end-sessions`) moves the epoch on demand, whatever the switches
+say. A code is issued and spent only under the epoch the request was
 admitted with. While an artifact has a live guest, switching it to live data
 is refused (`409 artifact_has_guests`); an invitation and that switch take the
 same per-artifact lock. A member session (the reader-host
