@@ -145,12 +145,12 @@ def guests_role(
 def guests_extend(
     artifact_id: str = _ARTIFACT,
     guest: str = _GUEST,
-    days: int = typer.Option(..., "--days", min=1, max=365, help="Access lasts this many days from now"),
+    days: int = typer.Option(..., "--days", min=1, max=365, help="Add this many days to the current end"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set when a guest's access ends, in days from now (at most 365). Editor or above."""
+    """Add days to a guest's access, at most 365 days from now. Editor or above."""
     guest_id = _guest_id(artifact_id, guest)
-    resp = api_patch(f"{_base(artifact_id)}/{guest_id}", json={"days": days})
+    resp = api_patch(f"{_base(artifact_id)}/{guest_id}", json={"extend_days": days})
     if resp.status_code != 200:
         _fail(resp)
     _show(resp.json(), as_json, "Extended")

@@ -38,21 +38,7 @@ export function guestErrorText(error: unknown): string {
   return humanError(error)
 }
 
-const DAY_MS = 86_400_000
-
 const HEADING = 'tw:m-0 tw:text-base tw:font-semibold section-subheading'
-
-export function extendedDays(
-  expiresAt: string,
-  days: number,
-  maxDays: number,
-  now: number = Date.now(),
-): number | null {
-  const current = new Date(expiresAt).getTime()
-  const left = Math.max(0, Math.ceil((current - now) / DAY_MS))
-  const target = Math.min(maxDays, left + days)
-  return now + target * DAY_MS > current ? target : null
-}
 
 function roleWord(role: Role): string {
   return ROLES.find((item) => item.value === role)?.label ?? role
@@ -119,10 +105,10 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
     },
   })
   const update = useMutation({
-    mutationFn: (change: { guest: ArtifactGuest; role?: Role; days?: number }) =>
+    mutationFn: (change: { guest: ArtifactGuest; role?: Role; extendDays?: number }) =>
       client.updateGuest(artifactId, change.guest.id, {
         role: change.role ?? null,
-        days: change.days ?? null,
+        extend_days: change.extendDays ?? null,
       }),
     onSuccess: (guest, change) => {
       toast.success(
@@ -158,7 +144,6 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
     (update.isPending && update.variables?.guest.id === guest.id) ||
     (remove.isPending && remove.variables?.id === guest.id)
   const extendDays = data?.default_days ?? 30
-  const maxDays = data?.max_days ?? 365
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
@@ -187,7 +172,6 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
           {data?.data.map((guest) => {
             const live = guest.status === 'live'
             const busy = busyRow(guest)
-            const extendBy = extendedDays(guest.expires_at, extendDays, maxDays)
             return (
               <ListRow
                 key={guest.id}
@@ -227,19 +211,15 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
                       <Button
                         variant="secondary"
                         size="small"
-                        disabled={busy || !!blocked || extendBy === null}
+                        disabled={busy || !!blocked}
                         disabledReason={
                           blocked
                             ? blocked.message
                             : busy
                               ? 'Wait until saving finishes.'
-                              : extendBy === null
-                                ? `Access already lasts the longest allowed, ${pluralize(maxDays, 'day')}.`
-                                : undefined
+                              : undefined
                         }
-                        onClick={() =>
-                          extendBy !== null && update.mutate({ guest, days: extendBy })
-                        }
+                        onClick={() => update.mutate({ guest, extendDays })}
                       >
                         {`Extend ${pluralize(extendDays, 'day')}`}
                       </Button>

@@ -103,6 +103,13 @@ class ArtifactGuestUpdate(BaseModel):
         le=MAX_INVITATION_DAYS,
         description="A new end: this many days from now, counted on the server's clock.",
     )
+    extend_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_INVITATION_DAYS,
+        description="Add this many days to the current end (to now when it has passed), at most "
+        f"{MAX_INVITATION_DAYS} days from now. Not together with days.",
+    )
 
 
 def _refuse(status_code: int, code: str, message: str) -> HTTPException:
@@ -336,7 +343,9 @@ def update_guest(
     A role change, or an end date that shortens or revives the invitation, ends the guest's open sessions."""
     user, pub, _level = ctx
     _person_only(request, user)
-    if body.role is None and body.days is None:
+    if body.days is not None and body.extend_days is not None:
+        raise _refuse(422, "conflicting_change", "Give days or extend_days, not both.")
+    if body.role is None and body.days is None and body.extend_days is None:
         raise _refuse(422, "nothing_to_change", "Give a new role, a new end date, or both.")
     current = _guest_of(str(pub["id"]), guest_id)
     if current.get("revoked_at") is not None:
@@ -346,7 +355,13 @@ def update_guest(
         raise _refuse(409, refusal.code, refusal.message)
     try:
         expires_at = None if body.days is None else datetime.now(UTC) + timedelta(days=body.days)
-        row = guests.update_guest(guest_id, level=body.role, expires_at=expires_at, actor_user_id=human_id(user))
+        row = guests.update_guest(
+            guest_id,
+            level=body.role,
+            expires_at=expires_at,
+            extend_days=body.extend_days,
+            actor_user_id=human_id(user),
+        )
     except guests.GuestError as exc:
         raise _translate(exc) from None
     if row is None:

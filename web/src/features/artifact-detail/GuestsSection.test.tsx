@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { artifactDetailApi } from './api'
-import { extendedDays, GuestsSection, guestSub, guestsWarning } from './GuestsSection'
+import { GuestsSection, guestSub, guestsWarning } from './GuestsSection'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -89,10 +89,22 @@ describe('GuestsSection', () => {
     handlers.set('GET /api/artifacts/a1/guests', () =>
       json(listing({ data: [{ ...ADA, status: 'expired' }] })),
     )
-    const { container } = mountWithContainer()
-    const expired = { ...ADA, status: 'expired' } as Parameters<typeof guestSub>[0]
-    expect(await screen.findByText(guestSub(expired))).toBeTruthy()
-    expect(container.querySelector('.status-mark')).toBeNull()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T12:00:00Z'))
+    try {
+      const { container } = mountWithContainer()
+      const expired = { ...ADA, status: 'expired' } as Parameters<typeof guestSub>[0]
+      const flat = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim()
+      const expected = flat(guestSub(expired))
+      await screen.findAllByText(new RegExp(ADA.name))
+      const lines = Array.from(container.querySelectorAll('*')).filter(
+        (element) => flat(element.textContent) === expected,
+      )
+      expect(lines.length).toBeGreaterThan(0)
+      expect(container.querySelector('.status-mark')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('disables role and extend with the reason while changes are refused, but still lets you remove', async () => {
@@ -185,14 +197,21 @@ describe('GuestsSection', () => {
   })
 })
 
-describe('extendedDays', () => {
-  const now = Date.UTC(2026, 10, 13)
-  const day = 86_400_000
-  it('adds the extension to the days left and never asks for more than the maximum', () => {
-    expect(extendedDays(new Date(now + 10 * day).toISOString(), 30, 365, now)).toBe(40)
-    expect(extendedDays(new Date(now - 5 * day).toISOString(), 30, 365, now)).toBe(30)
-    expect(extendedDays(new Date(now + 350 * day).toISOString(), 30, 365, now)).toBe(365)
-    expect(extendedDays(new Date(now + 365 * day).toISOString(), 30, 365, now)).toBeNull()
+describe('extending', () => {
+  it('asks the server to add the extension, never sends an end computed on this clock', async () => {
+    const user = userEvent.setup()
+    let sent: Record<string, unknown> | null = null
+    handlers.set('GET /api/artifacts/a1/guests', () => json(listing()))
+    handlers.set('PATCH /api/artifacts/a1/guests/agu_1', async (req) => {
+      sent = (await req.json()) as Record<string, unknown>
+      return json({ ...ADA })
+    })
+    mount()
+    await user.click(await screen.findByRole('button', { name: /Extend/ }))
+    await waitFor(() => expect(sent).not.toBeNull())
+    expect(sent).toMatchObject({ extend_days: 30 })
+    expect(sent).not.toHaveProperty('expires_at')
+    expect(sent).not.toHaveProperty('days')
   })
 })
 

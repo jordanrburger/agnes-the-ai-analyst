@@ -16852,6 +16852,20 @@
             "description": "A new end: this many days from now, counted on the server's clock.",
             "title": "Days"
           },
+          "extend_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Add this many days to the current end (to now when it has passed), at most 365 days from now. Not together with days.",
+            "title": "Extend Days"
+          },
           "role": {
             "anyOf": [
               {

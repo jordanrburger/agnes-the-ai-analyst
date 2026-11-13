@@ -490,25 +490,38 @@ def validated_expiry(expires_at: Any) -> datetime:
     return _validated_expiry(expires_at)
 
 
-def update_guest(guest_id: str, *, level: Any, expires_at: Any, actor_user_id: str) -> dict | None:
+def update_guest(
+    guest_id: str, *, level: Any, expires_at: Any, actor_user_id: str, extend_days: Any = None
+) -> dict | None:
     from src.repositories.artifact_guests_pg import ArtifactRefusesGuests
 
     chosen = None if level is None else _validated_level(level)
     moment = None if expires_at is None else _validated_expiry(expires_at)
-    if chosen is None and moment is None:
+    if extend_days is not None and (
+        moment is not None
+        or not isinstance(extend_days, int)
+        or isinstance(extend_days, bool)
+        or not 1 <= extend_days <= MAX_INVITATION_DAYS
+    ):
+        raise GuestError("invalid_expiry", f"extend by 1 to {MAX_INVITATION_DAYS} days, without a new end date")
+    if chosen is None and moment is None and extend_days is None:
         raise GuestError("nothing_to_change", "give a new role, a new end date, or both")
     if external_access_denied():
         raise GuestError("guests_not_allowed", "this artifact cannot have guests")
     try:
-        row = _repo().update(guest_id, level=chosen, expires_at=moment)
+        row = _repo().update(
+            guest_id, level=chosen, expires_at=moment, extend_days=extend_days, max_days=MAX_INVITATION_DAYS
+        )
     except ArtifactRefusesGuests:
         raise GuestError("guests_not_allowed", "this artifact cannot have guests") from None
     if row is not None:
         params: dict[str, Any] = {"guest_id": guest_id, "generation": int(row["generation"])}
         if chosen is not None:
             params["level"] = chosen
-        if moment is not None:
-            params["expires_at"] = moment.isoformat()
+        if moment is not None or extend_days is not None:
+            params["expires_at"] = _aware(row["expires_at"]).isoformat()
+        if extend_days is not None:
+            params["extend_days"] = int(extend_days)
         _audit(
             "artifact.guest.update",
             actor_user_id=actor_user_id,

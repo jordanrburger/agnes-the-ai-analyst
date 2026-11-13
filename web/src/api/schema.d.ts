@@ -46725,6 +46725,11 @@ export interface components {
              * @description A new end: this many days from now, counted on the server's clock.
              */
             days?: number | null;
+            /**
+             * Extend Days
+             * @description Add this many days to the current end (to now when it has passed), at most 365 days from now. Not together with days.
+             */
+            extend_days?: number | null;
             /** Role */
             role?: ("read" | "contribute") | null;
         };

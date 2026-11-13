@@ -85,3 +85,11 @@ def test_list_says_its_rows_come_from_the_server(monkeypatch):
     assert result.exit_code == 0, result.output
     assert "agu_1" in result.output
     assert result.output.strip().splitlines()[-1] == "source: server"
+
+
+def test_extend_asks_the_server_to_add_days(monkeypatch):
+    calls = _fake(monkeypatch)
+    result = CliRunner().invoke(artifact_guest.guests_app, ["extend", "art1", "agu_1", "--days", "30"])
+    assert result.exit_code == 0, result.output
+    assert calls[-1][:2] == ("PATCH", "/api/artifacts/art1/guests/agu_1")
+    assert calls[-1][2]["json"] == {"extend_days": 30}

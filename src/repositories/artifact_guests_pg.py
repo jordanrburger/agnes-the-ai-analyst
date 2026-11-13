@@ -30,6 +30,9 @@ class GuestInviteLimitReached(Exception):
     pass
 
 
+PRUNE_BATCH = 500
+
+
 def _row(result: Any) -> dict | None:
     row = result.mappings().first()
     return dict(row) if row is not None else None
@@ -148,10 +151,10 @@ class ArtifactGuestsPgRepository:
                 )
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_guest_invites WHERE invited_by = :by "
-                        "AND created_at < now() - interval '2 days'"
+                        "DELETE FROM artifact_guest_invites WHERE id IN (SELECT id FROM artifact_guest_invites "
+                        "WHERE created_at < now() - interval '2 days' ORDER BY created_at LIMIT :batch)"
                     ),
-                    {"by": invited_by},
+                    {"batch": PRUNE_BATCH},
                 )
             return row
 
@@ -231,28 +234,49 @@ class ArtifactGuestsPgRepository:
                 self._close_challenges(conn, guest_id)
             return row
 
-    def update(self, guest_id: str, *, level: str | None, expires_at: datetime | None) -> dict | None:
+    def update(
+        self,
+        guest_id: str,
+        *,
+        level: str | None,
+        expires_at: datetime | None,
+        extend_days: int | None = None,
+        max_days: int = 365,
+    ) -> dict | None:
         with self._engine.begin() as conn:
             artifact_id = conn.execute(
                 sa.text("SELECT artifact_id FROM artifact_guests WHERE id = :g"), {"g": guest_id}
             ).scalar()
             if artifact_id is None:
                 return None
-            if expires_at is not None and not self._artifact_accepts_guests(conn, str(artifact_id)):
+            changes_end = expires_at is not None or extend_days is not None
+            if changes_end and not self._artifact_accepts_guests(conn, str(artifact_id)):
                 raise ArtifactRefusesGuests()
             current = _row(
                 conn.execute(
                     sa.text(
-                        "SELECT g.level, (g.expires_at > now() AND CAST(:x AS timestamptz) > g.expires_at) AS later "
+                        "SELECT g.level, g.expires_at > now() AS live, CASE WHEN CAST(:ed AS integer) IS NULL "
+                        "THEN CAST(:x AS timestamptz) ELSE LEAST(GREATEST(g.expires_at, now()) "
+                        "+ make_interval(days => CAST(:ed AS integer)), "
+                        "now() + make_interval(days => CAST(:cap AS integer))) END AS new_end, "
+                        "g.expires_at AS old_end "
                         "FROM artifact_guests g WHERE g.id = :g AND g.revoked_at IS NULL FOR UPDATE"
                     ),
-                    {"g": guest_id, "x": expires_at},
+                    {"g": guest_id, "x": expires_at, "ed": extend_days, "cap": max_days},
                 )
             )
             if current is None:
                 return None
+            new_end = current["new_end"]
+            if extend_days is not None and new_end is not None and new_end < current["old_end"]:
+                new_end = current["old_end"]
             role_changes = level is not None and level != current["level"]
-            ends_sessions = role_changes or (expires_at is not None and not current["later"])
+            if extend_days is not None:
+                ends_sessions = role_changes or not current["live"]
+            else:
+                later = bool(current["live"]) and new_end is not None and new_end > current["old_end"]
+                ends_sessions = role_changes or (new_end is not None and not later)
+            expires_at = new_end
             row = _row(
                 conn.execute(
                     sa.text(

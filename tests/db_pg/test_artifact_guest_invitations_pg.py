@@ -463,3 +463,50 @@ def test_purging_an_artifact_does_not_give_its_inviter_their_invitations_back(wo
     )
     assert refused.status_code == 429, refused.text
     assert world["repo"].list_for_artifact("pub_guest_inv3") == []
+
+
+def test_extending_adds_days_to_the_stored_end_and_stops_at_the_limit(world):
+    guest = _invite(world).json()
+    url = f"{PATH}/{guest['id']}"
+    _sql(
+        world, "UPDATE artifact_guests SET expires_at = now() + interval '10 days 1 hour' WHERE id = :g", g=guest["id"]
+    )
+    before = world["repo"].get(guest["id"])
+    extended = world["client"].patch(url, json={"extend_days": 30}, headers=world["editor"])
+    assert extended.status_code == 200, extended.text
+    after = world["repo"].get(guest["id"])
+    assert after["expires_at"] - before["expires_at"] == timedelta(days=30)
+    assert after["generation"] == before["generation"]
+
+    _sql(world, "UPDATE artifact_guests SET expires_at = now() + interval '350 days' WHERE id = :g", g=guest["id"])
+    capped = world["client"].patch(url, json={"extend_days": 30}, headers=world["editor"])
+    assert capped.status_code == 200, capped.text
+    end = datetime.fromisoformat(capped.json()["expires_at"])
+    assert end <= datetime.now(UTC) + timedelta(days=guests.MAX_INVITATION_DAYS)
+    assert end > datetime.now(UTC) + timedelta(days=guests.MAX_INVITATION_DAYS - 1)
+
+    _sql(world, "UPDATE artifact_guests SET expires_at = now() - interval '3 days' WHERE id = :g", g=guest["id"])
+    ended = world["repo"].get(guest["id"])
+    revived = world["client"].patch(url, json={"extend_days": 30}, headers=world["editor"])
+    assert revived.status_code == 200, revived.text
+    again = world["repo"].get(guest["id"])
+    assert again["live"] and again["generation"] == ended["generation"] + 1
+    assert timedelta(days=29) < again["expires_at"] - datetime.now(UTC) <= timedelta(days=30)
+
+    both = world["client"].patch(url, json={"days": 5, "extend_days": 5}, headers=world["editor"])
+    assert both.status_code == 422
+
+
+def test_any_invitation_prunes_old_invitation_rows_of_every_inviter(world):
+    _sql(
+        world,
+        "INSERT INTO artifact_guest_invites (artifact_id, invited_by, email_canonical, created_at) "
+        "VALUES ('pub_gone', 'someone-else', 'old@example.org', now() - interval '3 days'), "
+        "('pub_gone', 'someone-else', 'recent@example.org', now() - interval '1 day')",
+    )
+    assert _invite(world).status_code == 201
+    with world["engine"].connect() as conn:
+        left = conn.execute(
+            sa.text("SELECT email_canonical FROM artifact_guest_invites WHERE invited_by = 'someone-else'")
+        ).scalars()
+        assert sorted(left) == ["recent@example.org"]
