@@ -56,11 +56,12 @@ describe('withVersion', () => {
 })
 
 describe('arrivalVersion', () => {
-  it('opens an older version only when it exists below the head', () => {
-    expect(arrivalVersion(2, 4)).toBe(2)
-    expect(arrivalVersion(4, 4)).toBeNull()
-    expect(arrivalVersion(7, 4)).toBeNull()
-    expect(arrivalVersion(2, null)).toBeNull()
+  it('opens an asked version that exists, including one after the default', () => {
+    expect(arrivalVersion(2, 4, [4, 3, 2, 1])).toBe(2)
+    expect(arrivalVersion(2, 1, [2, 1])).toBe(2)
+    expect(arrivalVersion(4, 4, [4, 3])).toBeNull()
+    expect(arrivalVersion(7, 4, [4, 3])).toBeNull()
+    expect(arrivalVersion(2, null, [2])).toBeNull()
   })
 })
 

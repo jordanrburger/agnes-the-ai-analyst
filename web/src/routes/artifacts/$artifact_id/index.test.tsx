@@ -679,6 +679,28 @@ describe('artifact viewer reading', () => {
     ).toBeInTheDocument()
   })
 
+  it('opens a live version a reader asked for beyond their default, and the default otherwise', async () => {
+    const minted: unknown[] = []
+    const record = () =>
+      handlers.set(`POST /api/artifacts/${ID}/embed-codes`, async (req) => {
+        const body = (await req.json()) as { versions: number[] }
+        minted.push(body.versions)
+        return json({ codes: Object.fromEntries(body.versions.map((v) => [String(v), `c${v}`])) })
+      })
+    window.history.replaceState(null, '', '?version=2')
+    mount('read', { head_version: 1 }, `/artifacts/${ID}?version=2`)
+    record()
+    await waitFor(() => expect(frameSrc()).toContain('c=c2'))
+    expect(minted).toEqual([[2]])
+    cleanup()
+    minted.length = 0
+    window.history.replaceState(null, '', '?version=7')
+    mount('read', { head_version: 1 }, `/artifacts/${ID}?version=7`)
+    record()
+    await waitFor(() => expect(frameSrc()).toContain('c=c1'))
+    expect(minted).toEqual([[1]])
+  })
+
   it('shows a reader that it is a draft', async () => {
     mount('read', { status: 'draft' })
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
