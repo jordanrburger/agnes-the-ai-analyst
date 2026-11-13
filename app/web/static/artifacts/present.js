@@ -198,6 +198,7 @@ html.agnes-presenting.agnes-present-scroll body {
      presentation mode, on load, exactly like the `#present` fragment. Read
      once here; the initial-entry check below is the only reader. */
   var presentationMode = String(script.getAttribute("data-presentation") || "available");
+  var parentEntry = script.getAttribute("data-entry") === "parent";
 
   var HEADING_RE = /^h[1-6]$/;
   var MIN_SCALE = 0.3;
@@ -1117,6 +1118,13 @@ html.agnes-presenting.agnes-present-scroll body {
 
   var HASH_RE = /^#present(?:=(\d+))?$/;
 
+  window.AgnesPresent = {
+    hidesOwnSlides: documentHidesItsOwnSlides,
+    state: function () {
+      return { active: active, slide: active ? current + 1 : 0, total: active && detection ? detection.slides.length : 0 };
+    }
+  };
+
   /* Deferred to `load`: entering at parse time would build the slide model
      before an author's own scripts (Mermaid, charts) have rendered their
      content, and a slide would be measured/hidden on stale DOM. */
@@ -1137,6 +1145,7 @@ html.agnes-presenting.agnes-present-scroll body {
       enter();
     }
   }
+  if (parentEntry) { return; }
   if (document.readyState === "complete") {
     tryInitialEntry();
   } else {

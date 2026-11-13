@@ -4349,6 +4349,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.presence.read": AuditEvent(
+        "artifact.presence.read",
+        "read",
+        "A reader saw who else is reading an artifact page now (names of readers who chose to be shown); "
+        "one row per person, artifact and page per 15 minutes, params hold only the version and the count listed.",
+    ),
     "artifact.sheet.create": AuditEvent(
         "artifact.sheet.create",
         "mutation",

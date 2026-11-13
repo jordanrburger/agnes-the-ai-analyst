@@ -1287,7 +1287,7 @@ def status_bar_script_tag(
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
 
-def present_script_tag(share_id: str, *, presentation: str = "available") -> str:
+def present_script_tag(share_id: str, *, presentation: str = "available", entry: str | None = None) -> str:
     """The presenter tags (design spec §3), appended like the menu above.
 
     Two ``<script src>`` tags, slide-model.js before present.js: the model
@@ -1306,11 +1306,12 @@ def present_script_tag(share_id: str, *, presentation: str = "available") -> str
     share_attr = _html_attr("data-share", share_id)
     return (
         f'<script src="/_static/slide-model.js"{share_attr}></script>'
-        f'<script src="/_static/present.js"{share_attr}{_html_attr("data-presentation", presentation)}></script>'
+        f'<script src="/_static/present.js"{share_attr}{_html_attr("data-presentation", presentation)}'
+        f"{_html_attr('data-entry', entry) if entry else ''}></script>"
     )
 
 
-def review_helper_script_tag(origin: str) -> str:
+def review_helper_script_tag(origin: str, *, page_id: str | None = None) -> str:
     """The passage-comment helper for the artifact viewer's frame (``view`` mode).
 
     The same ``review-helper.js`` the review page's frame carries, bound to the
@@ -1318,7 +1319,17 @@ def review_helper_script_tag(origin: str) -> str:
     comment highlights the viewer sends it. The viewer validates every message
     and the server re-checks every quote before a thread is created.
     """
-    return f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"></script>'
+    page = _html_attr("data-page", page_id) if page_id else ""
+    return (
+        f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"{page}></script>'
+    )
+
+
+def view_bridge_script_tag(origin: str, reader_origin: str) -> str:
+    return (
+        f'<script src="/_static/view-bridge.js"{_html_attr("data-origin", origin)}'
+        f"{_html_attr('data-reader', reader_origin)}></script>"
+    )
 
 
 def ask_helper_script_tag(origin: str) -> str:
@@ -2381,6 +2392,8 @@ __all__ = [
 
 GUEST_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"
 
+_GUEST_EMBED_PLAYER = '\n<script src="/_static/review-embed.js" data-frame="gr-frame"></script>'
+
 _GUEST_STATUS = {"final": ("Final", "final"), "draft": ("Draft", "draft"), "review": ("In review", "draft")}
 
 
@@ -2459,6 +2472,7 @@ def guest_reader_page(
     look_next: bool = False,
     theme_head: str = "",
     head_prefix: str = "",
+    embeds: bool = False,
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2561,7 +2575,7 @@ def guest_reader_page(
 <p class="gr-toast" id="gr-toast" role="status" hidden></p>
 </div>
 <script src="/_static/when.js"></script>
-<script src="/_static/guest-reader.js"></script>"""
+<script src="/_static/guest-reader.js"></script>{_GUEST_EMBED_PLAYER if embeds else ""}"""
     look_attrs = ' data-look="next" data-palette="next"' if look_next else ""
     look_sheet = '<link rel="stylesheet" href="/_static/look-next.css">\n' if look_next else ""
     return (
