@@ -70,6 +70,28 @@ def test_author_hidden_items_stay_hidden(guest, reader_state):
     assert "Copy link" in body
 
 
+def test_a_sheet_offers_its_workbook_of_the_shown_version(guest, reader_state, monkeypatch):
+    import app.api.artifacts_reader as reader
+
+    reader_state["artifact"]["reader_menu"] = True
+    reader_state["artifact"]["content_kind"] = "sheet"
+    monkeypatch.setattr(reader, "_version_source", lambda ctx, number: "sheet")
+    body = guest.get(f"/p/{SHARE}/v/1", headers=TAB).text
+    assert f'href="/p/{SHARE}/sheet.xlsx?v=1" download>Download xlsx' in body
+
+    reader_state["artifact"]["reader_menu_hidden"] = ["xlsx"]
+    assert "Download xlsx" not in guest.get(f"/p/{SHARE}", headers=TAB).text
+
+    reader_state["artifact"]["reader_menu_hidden"] = []
+    reader_state["artifact"]["reader_menu"] = False
+    assert "Download xlsx" not in guest.get(f"/p/{SHARE}", headers=TAB).text
+
+
+def test_a_document_offers_no_workbook(guest, reader_state):
+    reader_state["artifact"]["reader_menu"] = True
+    assert "Download xlsx" not in guest.get(f"/p/{SHARE}", headers=TAB).text
+
+
 @pytest.mark.parametrize(
     "headers",
     [

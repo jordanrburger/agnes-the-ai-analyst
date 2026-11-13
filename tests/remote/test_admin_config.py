@@ -382,6 +382,20 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
     "artifact_viewer": SweptFlag(("features", "artifact_viewer")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
+    "artifact_sheets": SweptFlag(
+        ("features", "artifact_sheets"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/artifacts/{slug_prefix}none/sheet/rebase",
+                (404,),
+                (404,),
+                off_code="artifact_sheets_disabled",
+                method="POST",
+            ),
+        ),
+        surface_needs_on=("artifacts",),
+    ),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),

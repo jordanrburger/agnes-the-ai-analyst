@@ -690,6 +690,30 @@ _Avoid_: Prompt version, system prompt change, prompt history
 A person's private draft of a Markdown Artifact, or of one Markdown Artifact Page, in the web editor: new, or taken from the Markdown source of an Artifact or page they can edit. A person holds at most one per page. Only its owner can read it; it is saved as they type with a revision count and becomes a version of that Artifact or page only when they publish it. A new document that is not published yet can hold **draft pages**, each its own working copy; publishing the document publishes the document and its pages together, and discarding the document discards the pages that were not published. When the page is trashed or Pages are switched off, it stays readable and deletable but cannot be saved or published. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
 _Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
 
+**Sheet**:
+An Artifact whose content is a Workbook rather than a document: a spreadsheet with formulas that its Editors change in the browser, through the CLI or through an assistant, and that readers open as a read-only table with the Workbook to download. An Artifact is a Sheet or a document from the moment it is created and never turns into the other. Not a sheet tab, and not a table from a data source.
+_Avoid_: Spreadsheet artifact, xlsx artifact, grid
+
+**Workbook**:
+The spreadsheet a Sheet holds: one or more Sheet tabs of cells, values and formulas, exchanged as an `.xlsx` file. A published version of a Sheet keeps the Workbook of that moment, which readers can download.
+_Avoid_: Excel file, spreadsheet (for the content of a Sheet)
+
+**Sheet tab**:
+One grid of cells inside a Workbook, with its own name, shown as a tab under the grid. Not a Sheet, which is the whole Artifact.
+_Avoid_: Worksheet, sheet (alone, for one tab), page
+
+**Sheet draft**:
+The one unpublished state of a Sheet, shared by everyone who can edit it: each saved change is visible to all of them at once, and any of them may publish it as a version. Readers never see it. Unlike a Working copy it is not private and not per person.
+_Avoid_: Working copy (for a Sheet), personal draft
+
+**Revision (of a Sheet draft)**:
+The count of saved changes to a Sheet draft, raised by one with each change. A change is accepted only against the current revision, so a change made against an older one is refused and nothing of it is kept. Not a version, which is what publishing makes.
+_Avoid_: Version (for an unpublished change), save number
+
+**Generation (of a Sheet draft)**:
+The count of times a Sheet draft was replaced as a whole: by importing an xlsx file over it, resetting it to a published version, basing it on the latest version, or an engine upgrade. A new generation means everyone editing reloads the Sheet. Not a Revision, which counts single changes.
+_Avoid_: Epoch, reset count
+
 **Editor assistant**:
 Agnes inside the web editor: a person selects text in a Working copy, asks it to rewrite, shorten or make it formal (or types a request), and gets a proposal shown beside the text, which they accept as one undoable change or reject. It also revises a passage to address an open comment, splits a whole document into slides by proposing **page breaks** without rewriting any text, and adds a one-paragraph summary at the top of a document. It writes nothing by itself and has no tools; each person has a daily spend limit. Shown as the **Agnes** tab and the **Ask Agnes** button. Not the Agnes chat, an agent profile or a Personal artifact agent.
 _Avoid_: Copilot, AI writer, autocomplete

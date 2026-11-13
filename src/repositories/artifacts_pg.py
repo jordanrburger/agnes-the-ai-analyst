@@ -48,7 +48,7 @@ _PUB_COLS_BASE = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
-    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
 )
 
 _PUB_COLS = f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}"
@@ -60,6 +60,7 @@ _REFERENCED_KEYS_SQL = (
     "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
     "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
     "UNION SELECT imported_queries_key AS k FROM artifact_versions WHERE imported_queries_key IS NOT NULL "
+    "UNION SELECT workbook_key AS k FROM artifact_versions WHERE workbook_key IS NOT NULL "
     "UNION SELECT html_key AS k FROM artifact_page_versions "
     "UNION SELECT source_key AS k FROM artifact_page_versions "
     "UNION SELECT object_key AS k FROM artifact_data_snapshots "
@@ -535,6 +536,7 @@ class ArtifactsPgRepository:
         content_system_ref: str | None = None,
         writing_style_ref: str | None = None,
         origin: str = "person",
+        content_kind: str = "document",
     ) -> dict[str, Any]:
         """Create one artifact. ``share_id`` starts life equal to ``id``.
 
@@ -550,10 +552,11 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref, origin)
+                       reader_menu_hidden, design_system_ref, content_system_ref, writing_style_ref, origin,
+                       content_kind)
                     VALUES
                       (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
-                       CAST(:rmh AS jsonb), :ds, :cs, :ws, :origin)
+                       CAST(:rmh AS jsonb), :ds, :cs, :ws, :origin, :kind)
                     """
                 ),
                 {
@@ -572,6 +575,7 @@ class ArtifactsPgRepository:
                     "cs": content_system_ref,
                     "ws": writing_style_ref,
                     "origin": origin,
+                    "kind": content_kind,
                 },
             )
         return self.get(pub_id)  # type: ignore[return-value]
@@ -903,7 +907,7 @@ class ArtifactsPgRepository:
         reserved = conn.execute(
             sa.text(
                 "DELETE FROM artifact_versions WHERE artifact_id = :id AND state = 'reserved' "
-                "RETURNING html_key, source_key, queries_key, imported_queries_key, cover_key"
+                "RETURNING html_key, source_key, queries_key, imported_queries_key, cover_key, workbook_key"
             ),
             {"id": artifact_id},
         ).all()
@@ -2256,6 +2260,7 @@ class ArtifactsPgRepository:
         publish_token: str | None = None,
         inherit_keywords: bool = False,
         properties: dict[str, Any] | None = None,
+        workbook_key: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -2291,10 +2296,10 @@ class ArtifactsPgRepository:
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
                    design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, writing_style_digest,
-                   summary, keywords, summary_source, publish_token, properties)
+                   summary, keywords, summary_source, publish_token, properties, workbook_key)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource, :ptoken, CAST(:properties AS jsonb))
+                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource, :ptoken, CAST(:properties AS jsonb), :wkey)
                 """
             ),
             {
@@ -2313,6 +2318,7 @@ class ArtifactsPgRepository:
                 "stype": source_type,
                 "hkey": html_key,
                 "skey": source_key,
+                "wkey": workbook_key,
                 "ds": design_system_ref,
                 "ds_state": design_system_ref_state or ("resolved" if design_system_ref else None),
                 "cs": content_system_ref,
@@ -2335,6 +2341,7 @@ class ArtifactsPgRepository:
         cover_key: str | None = None,
         cover_sha256: str | None = None,
         inherit_keywords: bool = False,
+        workbook_bytes: int = 0,
     ) -> None:
         """Flip a ``reserved`` row to ``live`` once the blob is up.
 
@@ -2362,8 +2369,8 @@ class ArtifactsPgRepository:
             sa.text(
                 """
                 UPDATE artifact_versions
-                   SET state = :state, html_bytes = :hb, source_bytes = :sb, html_sha256 = :sha,
-                       cover_key = :cover_key, cover_sha256 = :cover_sha256,
+                   SET state = :state, html_bytes = :hb, source_bytes = :sb, workbook_bytes = :wb,
+                       html_sha256 = :sha, cover_key = :cover_key, cover_sha256 = :cover_sha256,
                        finalized_at = current_timestamp
                  WHERE artifact_id = :pid AND number = :n AND state = 'reserved'
                 """
@@ -2372,6 +2379,7 @@ class ArtifactsPgRepository:
                 "state": state,
                 "hb": html_bytes,
                 "sb": source_bytes,
+                "wb": workbook_bytes,
                 "sha": html_sha256,
                 "cover_key": cover_key,
                 "cover_sha256": cover_sha256,
@@ -2852,6 +2860,7 @@ class ArtifactsPgRepository:
                     row.get("source_key"),
                     row.get("queries_key"),
                     row.get("imported_queries_key"),
+                    row.get("workbook_key"),
                 ]
                 self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
         with self._engine.begin() as conn:
@@ -2952,7 +2961,8 @@ class ArtifactsPgRepository:
                     sa.text(
                         """
                         WITH stored_versions AS (
-                            SELECT artifact_id, html_bytes, source_bytes FROM artifact_versions
+                            SELECT artifact_id, html_bytes, source_bytes + workbook_bytes AS source_bytes
+                              FROM artifact_versions
                             UNION ALL
                             SELECT p.artifact_id, v.html_bytes, v.source_bytes
                               FROM artifact_pages p
@@ -4355,14 +4365,14 @@ class ArtifactsPgRepository:
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(
             sa.text(
-                "SELECT html_key, source_key, queries_key, cover_key, imported_queries_key "
+                "SELECT html_key, source_key, queries_key, cover_key, imported_queries_key, workbook_key "
                 "FROM artifact_versions WHERE artifact_id = :id"
             ),
             {"id": artifact_id},
         ).all()
         keys: list[str] = []
-        for html_key, source_key, queries_key, cover_key, imported_queries_key in rows:
-            for key in (html_key, source_key, queries_key, cover_key, imported_queries_key):
+        for html_key, source_key, queries_key, cover_key, imported_queries_key, workbook_key in rows:
+            for key in (html_key, source_key, queries_key, cover_key, imported_queries_key, workbook_key):
                 if key:
                     keys.append(key)
         artifact_cover = conn.execute(

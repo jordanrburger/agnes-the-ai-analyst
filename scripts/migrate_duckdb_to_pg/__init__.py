@@ -123,6 +123,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_user_grants": ["artifact_id", "user_id"],
     "artifact_access_ends": ["artifact_id", "target_kind", "target_id"],
     "artifact_agent_content_grants": ["artifact_id", "agent_id"],
+    "artifact_sheet_drafts": ["artifact_id"],
+    "artifact_sheet_draft_changes": ["artifact_id", "revision"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],
     "artifact_space_members": ["space_artifact_id", "member_artifact_id"],

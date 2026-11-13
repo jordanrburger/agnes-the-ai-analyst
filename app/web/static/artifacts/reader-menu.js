@@ -1092,6 +1092,12 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     groupRow(readGroup, markdownLink);
     readRows += 1;
   }
+  if (script.getAttribute("data-xlsx") === "1" && !isHidden("xlsx")) {
+    var xlsxLink = el("a", "pubmenu-row-title", "Download xlsx");
+    xlsxLink.href = base + "/sheet.xlsx" + (version ? "?v=" + encodeURIComponent(version) : "");
+    groupRow(readGroup, xlsxLink);
+    readRows += 1;
+  }
   if (script.getAttribute("data-numbers") === "1") {
     var numbersLink = el("a", "pubmenu-row-title", "Check numbers");
     numbersLink.href = base + "/numbers";
