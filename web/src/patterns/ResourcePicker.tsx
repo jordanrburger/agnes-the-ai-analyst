@@ -395,7 +395,7 @@ export function ResourcePicker({
           ))}
         </div>
       )}
-      {footer}
+      {footer && <div className="resource-picker__footer">{footer}</div>}
     </DialogShell>
   )
 }
