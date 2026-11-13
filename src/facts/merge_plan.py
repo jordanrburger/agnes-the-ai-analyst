@@ -284,8 +284,8 @@ def _keep_apart_groups(conn) -> list[tuple[str, set[str], set[str]]]:
     for apart_id, side, type_, natural_key in conn.execute(
         sa.text("SELECT apart_id, side, type, natural_key FROM graph_keep_apart")
     ).all():
-        entry = groups.setdefault(apart_id, (type_, set(), set()))
-        entry[1 + int(side)].add(natural_key)
+        _, left, right = groups.setdefault(apart_id, (type_, set(), set()))
+        (right if int(side) else left).add(natural_key)
     return list(groups.values())
 
 
@@ -372,22 +372,22 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
 
     merges: list[dict[str, Any]] = []
     excluded = {"kept_apart": 0, "different_collections": 0}
-    for root, facts in sorted(components.items()):
-        if len(facts) < 2:
+    for root, members in sorted(components.items()):
+        if len(members) < 2:
             continue
-        type_ = type_by_fact[facts[0]]
-        names = {f: aliases_by_fact.get(f, []) for f in facts}
+        type_ = type_by_fact[members[0]]
+        names = {f: aliases_by_fact.get(f, []) for f in members}
         clash = any(
             (set(names[f]) & left and set(names[g]) & right) or (set(names[f]) & right and set(names[g]) & left)
             for t, left, right in kept_apart
             if t == type_
-            for i, f in enumerate(facts)
-            for g in facts[i + 1 :]
+            for i, f in enumerate(members)
+            for g in members[i + 1 :]
         )
         if clash:
             excluded["kept_apart"] += 1
             continue
-        entry = _plan_entry(conn, type_, facts, aliases_by_fact, None)
+        entry = _plan_entry(conn, type_, members, aliases_by_fact, None)
         entry["rules"] = sorted(component_rules.get(root, set()))
         for merged in entry["merged"]:
             if merged["disjoint_evidence"] or merged["evidence_unknown"]:
