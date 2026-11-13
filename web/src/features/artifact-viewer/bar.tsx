@@ -362,6 +362,7 @@ export interface MenuHandlers {
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
   versions?: () => void
+  xlsxVersion?: number | null
   rotate: () => void
   setPassword: () => void
   clearPassword: () => void
@@ -427,6 +428,12 @@ export function viewerMenu(
     take.push({
       label: 'Download Markdown',
       href: `${artifact.url}/export/markdown`,
+      external: true,
+    })
+  if (live && artifact.content_kind === 'sheet' && !hides.has('xlsx'))
+    take.push({
+      label: 'Download xlsx',
+      href: `${artifact.url}/sheet.xlsx${on.xlsxVersion ? `?v=${on.xlsxVersion}` : ''}`,
       external: true,
     })
   if (live && viewer?.numbers)

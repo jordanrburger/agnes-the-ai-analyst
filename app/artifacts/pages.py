@@ -2454,6 +2454,7 @@ def guest_reader_page(
     presentable: bool,
     markdown_url: str,
     copy_url: str,
+    xlsx_url: str | None = None,
     theme: str = "blue",
     look_next: bool = False,
     theme_head: str = "",
@@ -2515,6 +2516,8 @@ def guest_reader_page(
         menu_items.append(
             f'<a role="menuitem" href="{html.escape(markdown_url, quote=True)}" download>Download as Markdown</a>'
         )
+    if xlsx_url and "xlsx" not in hidden:
+        menu_items.append(f'<a role="menuitem" href="{html.escape(xlsx_url, quote=True)}" download>Download xlsx</a>')
     if "copy_for_ai" not in hidden:
         menu_items.append('<button type="button" role="menuitem" data-gr="copy-ai">Copy for ChatGPT or Claude</button>')
     menu = (

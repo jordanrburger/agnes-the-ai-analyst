@@ -76,3 +76,22 @@ describe('edit entry for a Sheet', () => {
     expect(editHref(edit, 'art-1')).toBeNull()
   })
 })
+
+describe('workbook download', () => {
+  const sheet = { ...artifact, content_kind: 'sheet' } as ArtifactView
+  const download = (items: ReturnType<typeof viewerMenu>) =>
+    items.flatMap((i) => ('items' in i && i.items ? i.items : [i])).find((i) => i.label === 'Download xlsx')
+
+  it('offers the workbook of the version on screen', () => {
+    expect(download(viewerMenu(sheet, null, handlers()))?.href).toBe(`${artifact.url}/sheet.xlsx`)
+    expect(download(viewerMenu(sheet, null, handlers({ xlsxVersion: 2 })))?.href).toBe(
+      `${artifact.url}/sheet.xlsx?v=2`,
+    )
+  })
+
+  it('offers none for a document or when the author hid it', () => {
+    expect(download(viewerMenu(artifact, null, handlers()))).toBeUndefined()
+    const hidden = { ...sheet, reader_menu_hidden: ['xlsx'] } as ArtifactView
+    expect(download(viewerMenu(hidden, null, handlers()))).toBeUndefined()
+  })
+})

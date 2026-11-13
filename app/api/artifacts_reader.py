@@ -2822,6 +2822,7 @@ def _guest_reader(
         hidden |= {"present", "markdown", "copy_for_ai"}
     presentable = str(pub.get("presentation") or "available") != "off"
     sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
+    xlsx_url = f"/p/{share}/sheet.xlsx?v={shown}" if not page_id and _serves_sheet(ctx, shown) else None
     page = pages.guest_reader_page(
         share_id=ctx.share_id,
         title=str(pub.get("title") or "Untitled"),
@@ -2839,6 +2840,7 @@ def _guest_reader(
         hidden=hidden,
         presentable=presentable,
         markdown_url=markdown_url,
+        xlsx_url=xlsx_url,
         copy_url=_host_origin() + copy_path,
         theme=get_instance_theme(),
         look_next=look_mode() == "on",
