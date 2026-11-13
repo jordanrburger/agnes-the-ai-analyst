@@ -5,7 +5,12 @@ export async function embedSrc(
   artifact: { id: string; url?: string | null },
   version: number,
   vs?: number | null,
-  opts: { reading?: boolean; pageId?: string; hash?: string } = {},
+  opts: {
+    reading?: boolean
+    pageId?: string
+    hash?: string
+    onTicket?: (ticket: string | null) => void
+  } = {},
 ): Promise<string | null> {
   if (!artifact.url) return null
   const { data, error } = await api.POST('/api/artifacts/{artifact_id}/embed-codes', {
@@ -17,8 +22,10 @@ export async function embedSrc(
     },
   } as never)
   if (error || !data) return null
-  const code = (data as { codes?: Record<string, string> }).codes?.[String(version)]
+  const minted = data as { codes?: Record<string, string>; frames?: Record<string, string> | null }
+  const code = minted.codes?.[String(version)]
   if (!code) return null
+  opts.onTicket?.(minted.frames?.[String(version)] ?? null)
   const params = new URLSearchParams({ c: code })
   const base = String(artifact.url).replace(/\/+$/, '')
   if (opts.reading) params.set('view', '1')
