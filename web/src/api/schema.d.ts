@@ -36324,6 +36324,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/knowledge-repository/share-reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Share Reads
+         * @description Who was shown which of your shared notes, when, and through which surface.
+         *
+         *     Each row is one note: `read` when it was opened, `shown_in_search` when its snippet was in a search
+         *     result. What the reader searched for is never shown. `joined_after_share` marks a read admitted through
+         *     a group the reader joined after you shared with that group. Only you, as for `GET /shares`.
+         */
+        get: operations["my_share_reads_api_v1_me_knowledge_repository_share_reads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/knowledge-repository/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Shares
+         * @description What you share from your own Personal Knowledge Repository, and with whom.
+         *
+         *     Only you: on your own token or browser session, or in a conversation that is yours alone, which this
+         *     makes private. Read from the privacy policy and labels of your repository's latest commit. Each share
+         *     lists its stops; a stop made in Agnes stays in force, even though your vault still lists the share,
+         *     until you share it again with `scoutctl kb share` at your keyboard. `pending_server_commits` counts
+         *     the commits Agnes made on top of your latest push, which your Scout pulls before it writes.
+         */
+        get: operations["my_shares_api_v1_me_knowledge_repository_shares_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/knowledge-repository/shares/clear-stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear Share Stop
+         * @description Clear one stop, so what your vault shares applies again from the next read.
+         *
+         *     This widens what is shared, so Agnes never offers it: `scoutctl kb share` calls it when you share
+         *     again at your keyboard. Only on your own token outside any conversation; an agent's token, a chat
+         *     session, a connector and an admin viewing as you get `404`.
+         */
+        post: operations["clear_share_stop_api_v1_me_knowledge_repository_shares_clear_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/knowledge-repository/shares/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * My Share Stop
+         * @description Stop a share, or stop it for one person or group, from the next read on, before any sync.
+         *
+         *     `glob` is a share exactly as `GET /shares` lists it; `person` is an email or `group:<id>` it names.
+         *     Without `person` nobody reads the share any more. Agnes only narrows: a body that would add a folder,
+         *     a person or a wider scope answers `422 share_widen_in_vault_only`, and anything `GET /shares` does not
+         *     list answers `404 share_not_found`. When your vault carries `scout-config.yaml`, Agnes also writes the
+         *     narrowing into its `privacy:` block in a commit of its own (`write_back: false` leaves the vault to you).
+         *     Only you, as for `GET /shares`.
+         */
+        post: operations["my_share_stop_api_v1_me_knowledge_repository_shares_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/push-devices": {
         parameters: {
             query?: never;
@@ -52598,6 +52699,18 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** ClearStopRequest */
+        ClearStopRequest: {
+            /** Stop Id */
+            stop_id: string;
+        };
+        /**
+         * ClearStopResponse
+         * @description The stop you cleared. What your vault shares applies again from the next read.
+         */
+        ClearStopResponse: {
+            stop: components["schemas"]["ShareStop"];
+        };
         /** ClientIdentityList */
         ClientIdentityList: {
             /** Identities */
@@ -63122,6 +63235,13 @@ export interface components {
              * @default custom
              */
             origin: string;
+        };
+        /** GroupMember */
+        GroupMember: {
+            /** Email */
+            email: string;
+            /** Name */
+            name: string;
         };
         /** GroupResponse */
         GroupResponse: {
@@ -77564,7 +77684,7 @@ export interface components {
         };
         /**
          * RepositoryStatus
-         * @description Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths.
+         * @description Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths. `pending_server_commits` counts the commits Agnes made on top of your latest push (a removed Local-Only Path, a stopped share); pull before you write when it is not zero.
          */
         RepositoryStatus: {
             /**
@@ -77599,6 +77719,11 @@ export interface components {
              * @default []
              */
             local_only_paths: string[];
+            /**
+             * Pending Server Commits
+             * @default 0
+             */
+            pending_server_commits: number;
             /**
              * Size Bytes
              * @default 0
@@ -82828,6 +82953,24 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** Share */
+        Share: {
+            /** Glob */
+            glob: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "folder" | "note";
+            /** Notes */
+            notes: number;
+            /** Principals */
+            principals: components["schemas"]["SharePrincipal"][];
+            /** Private Excluded */
+            private_excluded: number;
+            /** Stops */
+            stops: components["schemas"]["ShareStop"][];
+        };
         /** ShareEndOut */
         ShareEndOut: {
             /**
@@ -83093,6 +83236,61 @@ export interface components {
             /** Uses Own Login Today */
             uses_own_login_today?: boolean | null;
         };
+        /** SharePrincipal */
+        SharePrincipal: {
+            /** Email */
+            email?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "group" | "other";
+            /** Known */
+            known: boolean;
+            /** Members */
+            members?: components["schemas"]["GroupMember"][] | null;
+            /** Name */
+            name?: string | null;
+            /** Principal */
+            principal: string;
+        };
+        /** ShareRead */
+        ShareRead: {
+            /** Admitted By */
+            admitted_by?: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Commit */
+            commit?: string | null;
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "read" | "shown_in_search";
+            /** Joined After Share */
+            joined_after_share: boolean;
+            /** Path */
+            path: string;
+            /** Reader Email */
+            reader_email: string;
+            /** Reader Name */
+            reader_name: string;
+            /** Surface */
+            surface: string;
+        };
+        /**
+         * ShareReadsResponse
+         * @description Who was shown which of your shared notes, when and through which surface, newest first: read in full, or shown as a snippet in a search result. Never what they searched for.
+         */
+        ShareReadsResponse: {
+            /** Reads */
+            reads: components["schemas"]["ShareRead"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /** ShareRequestDecisionRequest */
         ShareRequestDecisionRequest: {
             /** Decision */
@@ -83210,6 +83408,52 @@ export interface components {
              * @description private | shared | workspace
              */
             visibility: string;
+        };
+        /** ShareStop */
+        ShareStop: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Glob */
+            glob: string;
+            /** Principal */
+            principal?: string | null;
+            /** Stop Id */
+            stop_id: string;
+            /** Surface */
+            surface: string;
+            /**
+             * Write Back
+             * @enum {string}
+             */
+            write_back: "pending" | "written" | "not_mirrored" | "not_requested" | "skipped";
+            /** Written Sha */
+            written_sha?: string | null;
+        };
+        /** ShareStopRequest */
+        ShareStopRequest: {
+            /** Glob */
+            glob: string;
+            /** Person */
+            person?: string | null;
+            /**
+             * Write Back
+             * @default true
+             */
+            write_back: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ShareStopResponse
+         * @description The stop now in force. Every read from now on leaves the share out for the people it names, before any sync.
+         */
+        ShareStopResponse: {
+            /** Created */
+            created: boolean;
+            stop: components["schemas"]["ShareStop"];
         };
         /** ShareTargetResponse */
         ShareTargetResponse: {
@@ -83384,6 +83628,27 @@ export interface components {
             id: string;
             /** Text */
             text: string;
+        };
+        /**
+         * SharesResponse
+         * @description What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share.
+         */
+        SharesResponse: {
+            /** Federation Enabled */
+            federation_enabled: boolean;
+            /** Head */
+            head?: string | null;
+            /** Mirrors Config */
+            mirrors_config: boolean;
+            /** Pending Server Commits */
+            pending_server_commits: number;
+            /** Shares */
+            shares: components["schemas"]["Share"][];
+            /**
+             * Stops Not Listed
+             * @default []
+             */
+            stops_not_listed: components["schemas"]["ShareStop"][];
         };
         /** SharingBody */
         SharingBody: {
@@ -172402,6 +172667,201 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HarnessOptionsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_share_reads_api_v1_me_knowledge_repository_share_reads_get: {
+        parameters: {
+            query?: {
+                /** @description Only reads at or after this time (ISO 8601) */
+                since?: string | null;
+                /** @description Only this reader, by email or user id */
+                person?: string | null;
+                /** @description How many audit rows to read, newest first */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareReadsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_shares_api_v1_me_knowledge_repository_shares_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_share_stop_api_v1_me_knowledge_repository_shares_clear_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClearStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearStopResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_share_stop_api_v1_me_knowledge_repository_shares_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareStopResponse"];
                 };
             };
             /** @description Not authenticated */

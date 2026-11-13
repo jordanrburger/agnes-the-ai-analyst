@@ -10318,6 +10318,56 @@ every hit, never the query text) and `.shared_read` (path, admitting principal,
 commit). Reads and hits name note paths, so an admin reading the audit log sees
 the paths of shared notes, never their content.
 
+### `/api/v1/me/knowledge-repository` — what you share (owner side of Shared Areas)
+
+Same switch, backend and refusals as `/api/v1/me/shared-knowledge`. Only the
+repository's owner reaches these: their own person credential, or a
+conversation that is theirs alone (which the answer makes private, as for
+`/api/me/knowledge-repository/search`). A reader, an admin, view-as of the
+owner, an agent or service credential, an MCP connector token and a Chat
+Channel principal get `404`.
+
+- `GET /api/v1/me/knowledge-repository/shares` — `federation_enabled`, `head`,
+  `mirrors_config` (the vault syncs `scout-config.yaml`),
+  `pending_server_commits`, and `shares`: each a folder glob from the vault's
+  `federation_defaults` or one note shared in its frontmatter, with `notes`
+  shared, `private_excluded` (notes under it left out as private or
+  local-only), `principals` (`person:` with the account's name, `group:` with
+  its current members) and `stops`. A stop stays in force until it is cleared,
+  however often the vault syncs the same share again.
+- `GET /api/v1/me/knowledge-repository/share-reads?since=&person=&limit=` — one
+  row per note shown: `at`, the reader, `surface`, `path`, `how` (`read` or
+  `shown_in_search`), `admitted_by`, `commit` and `joined_after_share` (admitted
+  through a group the reader joined after the owner first shared with it). Read
+  from the `shared_read` and `shared_searched` audit rows; never the query or
+  its hash.
+- `POST /api/v1/me/knowledge-repository/shares/stop` `{glob, person?, write_back?}`
+  — `201 {stop, created}`. `glob` is a share exactly as `GET .../shares` lists
+  it; `person` an email or `group:<id>` it names, or absent for everyone. In
+  force from the next shared read, before any sync, and for every note that
+  later lands under the glob. A person stop hides the share from that person
+  even through a group; a group stop removes only that group's admission. Any
+  field beyond these answers `422 share_widen_in_vault_only`; a glob or person
+  the share list does not hold answers `404 share_not_found`. `write_back` is
+  `pending` (a worker job commits the narrowed `federation_defaults` into the
+  vault's `scout-config.yaml` under the writer lease, rewriting only that
+  block), `not_mirrored` (the vault does not sync `scout-config.yaml`, so the
+  stop lives in Agnes only), `skipped` (a note share, or a file the job could
+  not narrow without touching anything else), `not_requested`
+  (`write_back: false`, for `scoutctl kb unshare`, which writes the vault
+  itself) or `written` with `written_sha`. Audited as
+  `knowledge_repository.share_stopped`.
+- `POST /api/v1/me/knowledge-repository/shares/clear-stop` `{stop_id}` — the
+  only way to end a stop, for `scoutctl kb share` at the owner's keyboard. The
+  owner's own token outside any conversation only: a chat session, an MCP call,
+  an agent token and view-as get `404`. Not offered in the web app, the CLI or
+  MCP, because clearing a stop widens what is shared. Audited as
+  `knowledge_repository.share_stop_cleared`.
+
+`GET /api/me/knowledge-repository` gains `pending_server_commits`: commits Agnes
+made on top of the newest pushed commit (a removed Local-Only Path, a written-back
+stop), which Scout pulls before its next write.
+
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 
 A person's own git copy of their Scout vault, hosted by Agnes for them alone,

@@ -1,0 +1,15 @@
+{
+  "path": "/me/knowledge-repository",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Your repository",
+    "chrome": "app",
+    "guard": "knowledge_repository",
+    "admin": false,
+    "private": true
+  },
+  "gate": {}
+}

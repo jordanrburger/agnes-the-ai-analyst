@@ -35779,6 +35779,34 @@
         "title": "ClaudeMdResponse",
         "type": "object"
       },
+      "ClearStopRequest": {
+        "properties": {
+          "stop_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Stop Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stop_id"
+        ],
+        "title": "ClearStopRequest",
+        "type": "object"
+      },
+      "ClearStopResponse": {
+        "description": "The stop you cleared. What your vault shares applies again from the next read.",
+        "properties": {
+          "stop": {
+            "$ref": "#/components/schemas/ShareStop"
+          }
+        },
+        "required": [
+          "stop"
+        ],
+        "title": "ClearStopResponse",
+        "type": "object"
+      },
       "ClientIdentityList": {
         "properties": {
           "identities": {
@@ -66971,6 +66999,24 @@
           "display_name"
         ],
         "title": "GroupBrief",
+        "type": "object"
+      },
+      "GroupMember": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "GroupMember",
         "type": "object"
       },
       "GroupResponse": {
@@ -107160,7 +107206,7 @@
         "type": "object"
       },
       "RepositoryStatus": {
-        "description": "Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths.",
+        "description": "Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths. `pending_server_commits` counts the commits Agnes made on top of your latest push (a removed Local-Only Path, a stopped share); pull before you write when it is not zero.",
         "properties": {
           "always_local_paths": {
             "default": [
@@ -107234,6 +107280,11 @@
             },
             "title": "Local Only Paths",
             "type": "array"
+          },
+          "pending_server_commits": {
+            "default": 0,
+            "title": "Pending Server Commits",
+            "type": "integer"
           },
           "size_bytes": {
             "default": 0,
@@ -122950,6 +123001,54 @@
         "title": "ShadowRunsResponse",
         "type": "object"
       },
+      "Share": {
+        "properties": {
+          "glob": {
+            "title": "Glob",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "folder",
+              "note"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "integer"
+          },
+          "principals": {
+            "items": {
+              "$ref": "#/components/schemas/SharePrincipal"
+            },
+            "title": "Principals",
+            "type": "array"
+          },
+          "private_excluded": {
+            "title": "Private Excluded",
+            "type": "integer"
+          },
+          "stops": {
+            "items": {
+              "$ref": "#/components/schemas/ShareStop"
+            },
+            "title": "Stops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "glob",
+          "kind",
+          "notes",
+          "private_excluded",
+          "principals",
+          "stops"
+        ],
+        "title": "Share",
+        "type": "object"
+      },
       "ShareEndOut": {
         "properties": {
           "ended": {
@@ -123718,6 +123817,162 @@
         "title": "SharePreviewItem",
         "type": "object"
       },
+      "SharePrincipal": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "kind": {
+            "enum": [
+              "person",
+              "group",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "known": {
+            "title": "Known",
+            "type": "boolean"
+          },
+          "members": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GroupMember"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Members"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "principal": {
+            "title": "Principal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "principal",
+          "kind",
+          "known"
+        ],
+        "title": "SharePrincipal",
+        "type": "object"
+      },
+      "ShareRead": {
+        "properties": {
+          "admitted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admitted By"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "how": {
+            "enum": [
+              "read",
+              "shown_in_search"
+            ],
+            "title": "How",
+            "type": "string"
+          },
+          "joined_after_share": {
+            "title": "Joined After Share",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reader_email": {
+            "title": "Reader Email",
+            "type": "string"
+          },
+          "reader_name": {
+            "title": "Reader Name",
+            "type": "string"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "reader_name",
+          "reader_email",
+          "surface",
+          "path",
+          "how",
+          "joined_after_share"
+        ],
+        "title": "ShareRead",
+        "type": "object"
+      },
+      "ShareReadsResponse": {
+        "description": "Who was shown which of your shared notes, when and through which surface, newest first: read in full, or shown as a snippet in a search result. Never what they searched for.",
+        "properties": {
+          "reads": {
+            "items": {
+              "$ref": "#/components/schemas/ShareRead"
+            },
+            "title": "Reads",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reads",
+          "truncated"
+        ],
+        "title": "ShareReadsResponse",
+        "type": "object"
+      },
       "ShareRequestDecisionRequest": {
         "properties": {
           "decision": {
@@ -124060,6 +124315,120 @@
           "visibility"
         ],
         "title": "ShareStateResponse",
+        "type": "object"
+      },
+      "ShareStop": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "glob": {
+            "title": "Glob",
+            "type": "string"
+          },
+          "principal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal"
+          },
+          "stop_id": {
+            "title": "Stop Id",
+            "type": "string"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "write_back": {
+            "enum": [
+              "pending",
+              "written",
+              "not_mirrored",
+              "not_requested",
+              "skipped"
+            ],
+            "title": "Write Back",
+            "type": "string"
+          },
+          "written_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written Sha"
+          }
+        },
+        "required": [
+          "stop_id",
+          "glob",
+          "surface",
+          "write_back",
+          "created_at"
+        ],
+        "title": "ShareStop",
+        "type": "object"
+      },
+      "ShareStopRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "glob": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Glob",
+            "type": "string"
+          },
+          "person": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person"
+          },
+          "write_back": {
+            "default": true,
+            "title": "Write Back",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "glob"
+        ],
+        "title": "ShareStopRequest",
+        "type": "object"
+      },
+      "ShareStopResponse": {
+        "description": "The stop now in force. Every read from now on leaves the share out for the people it names, before any sync.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "stop": {
+            "$ref": "#/components/schemas/ShareStop"
+          }
+        },
+        "required": [
+          "stop",
+          "created"
+        ],
+        "title": "ShareStopResponse",
         "type": "object"
       },
       "ShareTargetResponse": {
@@ -124533,6 +124902,57 @@
           "text"
         ],
         "title": "SharedWithYouOut",
+        "type": "object"
+      },
+      "SharesResponse": {
+        "description": "What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share.",
+        "properties": {
+          "federation_enabled": {
+            "title": "Federation Enabled",
+            "type": "boolean"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head"
+          },
+          "mirrors_config": {
+            "title": "Mirrors Config",
+            "type": "boolean"
+          },
+          "pending_server_commits": {
+            "title": "Pending Server Commits",
+            "type": "integer"
+          },
+          "shares": {
+            "items": {
+              "$ref": "#/components/schemas/Share"
+            },
+            "title": "Shares",
+            "type": "array"
+          },
+          "stops_not_listed": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ShareStop"
+            },
+            "title": "Stops Not Listed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "federation_enabled",
+          "mirrors_config",
+          "pending_server_commits",
+          "shares"
+        ],
+        "title": "SharesResponse",
         "type": "object"
       },
       "SharingBody": {
@@ -268984,6 +269404,302 @@
         "summary": "Get My Harness Options",
         "tags": [
           "collaborative-sessions"
+        ]
+      }
+    },
+    "/api/v1/me/knowledge-repository/share-reads": {
+      "get": {
+        "description": "Who was shown which of your shared notes, when, and through which surface.\n\nEach row is one note: `read` when it was opened, `shown_in_search` when its snippet was in a search\nresult. What the reader searched for is never shown. `joined_after_share` marks a read admitted through\na group the reader joined after you shared with that group. Only you, as for `GET /shares`.",
+        "operationId": "my_share_reads_api_v1_me_knowledge_repository_share_reads_get",
+        "parameters": [
+          {
+            "description": "Only reads at or after this time (ISO 8601)",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only reads at or after this time (ISO 8601)",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Only this reader, by email or user id",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 320,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this reader, by email or user id",
+              "title": "Person"
+            }
+          },
+          {
+            "description": "How many audit rows to read, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "How many audit rows to read, newest first",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareReadsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Share Reads",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/v1/me/knowledge-repository/shares": {
+      "get": {
+        "description": "What you share from your own Personal Knowledge Repository, and with whom.\n\nOnly you: on your own token or browser session, or in a conversation that is yours alone, which this\nmakes private. Read from the privacy policy and labels of your repository's latest commit. Each share\nlists its stops; a stop made in Agnes stays in force, even though your vault still lists the share,\nuntil you share it again with `scoutctl kb share` at your keyboard. `pending_server_commits` counts\nthe commits Agnes made on top of your latest push, which your Scout pulls before it writes.",
+        "operationId": "my_shares_api_v1_me_knowledge_repository_shares_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Shares",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/v1/me/knowledge-repository/shares/clear-stop": {
+      "post": {
+        "description": "Clear one stop, so what your vault shares applies again from the next read.\n\nThis widens what is shared, so Agnes never offers it: `scoutctl kb share` calls it when you share\nagain at your keyboard. Only on your own token outside any conversation; an agent's token, a chat\nsession, a connector and an admin viewing as you get `404`.",
+        "operationId": "clear_share_stop_api_v1_me_knowledge_repository_shares_clear_stop_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearStopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearStopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Share Stop",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/v1/me/knowledge-repository/shares/stop": {
+      "post": {
+        "description": "Stop a share, or stop it for one person or group, from the next read on, before any sync.\n\n`glob` is a share exactly as `GET /shares` lists it; `person` is an email or `group:<id>` it names.\nWithout `person` nobody reads the share any more. Agnes only narrows: a body that would add a folder,\na person or a wider scope answers `422 share_widen_in_vault_only`, and anything `GET /shares` does not\nlist answers `404 share_not_found`. When your vault carries `scout-config.yaml`, Agnes also writes the\nnarrowing into its `privacy:` block in a commit of its own (`write_back: false` leaves the vault to you).\nOnly you, as for `GET /shares`.",
+        "operationId": "my_share_stop_api_v1_me_knowledge_repository_shares_stop_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareStopRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareStopResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Share Stop",
+        "tags": [
+          "knowledge-repository"
         ]
       }
     },

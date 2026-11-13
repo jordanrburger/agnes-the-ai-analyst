@@ -39,7 +39,8 @@ Shared notes stay with you:
 
 ## When a note stops being shared
 
-- The owner removes you from a share, or marks a note private, on their laptop: it stops at their next sync.
+- The owner stops the share in {{ brand }}, or with `scoutctl kb unshare`: it stops at once, at your next read.
+- The owner removes you from a share, or marks a note private, by editing their vault on their laptop: it stops at their next sync.
 - You leave a group the note is shared with, your account is deactivated, or the owner leaves it: it stops at once.
 
 What you have already read stays with you, and the owner knows this.

@@ -1,0 +1,42 @@
+import type { SharePrincipal, ShareRead, ShareStop } from './api'
+
+export function principalName(principal: SharePrincipal): string {
+  const name = principal.name ?? principal.email ?? principal.principal
+  if (principal.kind === 'group') return `${name} (group)`
+  return name
+}
+
+export function principalText(principal: SharePrincipal): string {
+  if (principal.kind === 'group') {
+    const members = (principal.members ?? []).map((m) => m.name || m.email)
+    const who = members.length > 0 ? members.join(', ') : 'nobody else'
+    return `${principal.name ?? principal.principal} (${who})`
+  }
+  return principal.known
+    ? principalName(principal)
+    : `${principalName(principal)} (no account here)`
+}
+
+export function stopText(stop: ShareStop, principals: SharePrincipal[]): string {
+  const who = stop.principal
+    ? principalName(
+        principals.find((p) => p.principal === stop.principal) ?? {
+          principal: stop.principal,
+          kind: 'other',
+          known: false,
+        },
+      )
+    : 'everyone'
+  const vault: Record<ShareStop['write_back'], string> = {
+    pending: 'being written to your vault',
+    written: 'written to your vault',
+    not_mirrored: 'in Agnes only; your vault keeps scout-config.yaml on your laptop',
+    not_requested: 'in Agnes only',
+    skipped: 'in Agnes only; your vault still lists it',
+  }
+  return `Stopped for ${who}, ${vault[stop.write_back]}`
+}
+
+export function readHow(read: ShareRead): string {
+  return read.how === 'read' ? 'Read' : 'Shown in search'
+}

@@ -122,6 +122,26 @@ git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c http.extraHeader="X-Ag
 
 When your organization turns this on, you can open a folder or a note to named colleagues, from Scout on your laptop. They then [read it as notes shared with them](/documentation/shared-with-me), and {{ brand }} records which notes they were shown. Admins reading the audit log can see those note paths, never the notes themselves. Private notes, your Local-Only Paths, your people notes, your daily action items and your session logs are never shared, whatever folder they sit in.
 
+### What you share, who read it, and stopping a share
+
+Your repository page in {{ brand }} (**Your repository**, at `/me/knowledge-repository`) has a **Shared Areas** section with what you share, who was shown what, and a **Stop sharing** action. The same is on the command line:
+
+```bash
+agnes knowledge-repo shares
+agnes knowledge-repo share-reads --since 2026-11-01
+agnes knowledge-repo shares stop "knowledge-base/projects/agnes/**" --person michal@example.com
+```
+
+- **`shares`** lists each folder or note you share, the people and groups it names (with each group's current members), how many notes it shares, and how many notes under it are left out because they are private.
+- **`share-reads`** lists who was shown which note, when, and from where: opened in full (`read`) or as a snippet in a search result (`shown in search`). It never shows what they searched for. A read by someone who joined a group after you shared with that group is marked.
+- **`shares stop`** stops a share for everyone, or with `--person` for one person or one group (`group:<id>`). It is in force from their next read, before your laptop syncs, and it also covers notes you later add to that folder.
+
+{{ brand }} can only stop a share. Sharing a folder, or adding a person, stays `scoutctl kb share` in your vault, with its preview and its warning. A stop stays in force even though your vault still lists the share, and no sync undoes it. Running `scoutctl kb share` again at your keyboard ends it.
+
+If your vault syncs `scout-config.yaml`, {{ brand }} also writes the narrower share into its privacy settings in a commit of its own, under the writer lease. `agnes knowledge-repo status` then shows the commits waiting on top of your last push, and Scout pulls them before it next writes. If your vault keeps `scout-config.yaml` on your laptop, the stop lives in {{ brand }} only and Scout shows it as stopped in {{ brand }}.
+
+What someone already read stays with them.
+
 ## What else to know
 
 - If you turned on session telemetry with `agnes telemetry enable`, it records what Claude Code does in every folder, including your vault, and admins can read that. See [Session telemetry](/documentation/session-telemetry).
