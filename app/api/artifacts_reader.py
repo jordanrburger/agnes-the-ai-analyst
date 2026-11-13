@@ -4085,7 +4085,9 @@ def _embed_code_context(
             read_only=True,
             asset_binding=code_binding,
         ), "embed"
-    reads_as_self = code_binding["cadm"] == str(human_id(user) or "")
+    from app.artifacts.reader_auth import interactive_origin
+
+    reads_as_self = code_binding["cadm"] == str(human_id(user) or "") and interactive_origin(code_binding["org"])
     return (
         ReaderContext(
             artifact=as_seen_at(artifact, level),
