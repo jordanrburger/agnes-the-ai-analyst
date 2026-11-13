@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel
 
@@ -14,6 +14,13 @@ KeyState = Literal["stored", "missing", "not_needed", "unknown"]
 UseKind = Literal["own_calls", "tier", "route", "cascade", "fallback", "chat", "chat_model"]
 ChatEngine = Literal["kai-agent", "claude-code", "copilot"]
 ModelBlock = Literal["providers_off", "runtime_off", "listed_twice", "provider_kind"]
+ChatMainBlock = Literal[
+    "chat_main_provider_not_claude",
+    "chat_main_provider_workload_identity",
+    "chat_main_provider_dispatcher",
+    "chat_main_provider_no_key",
+    "chat_main_provider_no_project",
+]
 
 KIND_LABELS: dict[str, str] = {
     **{kind: labels[0] for kind, labels in FIELDS["ai.provider"].get("option_labels", {}).items()},
@@ -65,6 +72,14 @@ class ChatModels(BaseModel):
     options: list[ChatModelOption]
 
 
+class ChatMain(BaseModel):
+    following: bool
+    main_label: str
+    own_key_stored: bool = False
+    blocked: ChatMainBlock | None = None
+    reason: str | None = None
+
+
 @dataclass(frozen=True)
 class ChatTarget:
     provider_label: str | None
@@ -83,6 +98,7 @@ class ProviderSignals:
     copilot_switch: bool = False
     runtime: bool = False
     named_keys: Mapping[str, bool | None] = field(default_factory=dict)
+    chat_follows_main: bool = False
 
     @property
     def copilot_models(self) -> bool:
@@ -106,7 +122,19 @@ def _kind_label(kind: str) -> str:
     return KIND_LABELS.get(kind, kind or "Unknown")
 
 
+def _main_kind(config: Mapping[str, Any]) -> str:
+    return _text(_section(config, "ai").get("provider")).lower() or "anthropic"
+
+
+def _follows_main(config: Mapping[str, Any]) -> bool:
+    from app.chat.llm_main import PROVIDER
+
+    return _text(_section(_section(config, "chat"), "llm").get("provider")).lower() == PROVIDER
+
+
 def _chat_kind(config: Mapping[str, Any]) -> str:
+    if _follows_main(config):
+        return _main_kind(config)
     return _text(_section(_section(config, "chat"), "llm").get("provider")).lower() or "anthropic"
 
 
@@ -143,6 +171,7 @@ def read_signals(config: Mapping[str, Any], *, main_key: bool, chat_key: bool, c
         chat_key=chat_key,
         chat_keyless=chat_kind == "vertex" or (chat_kind != "gateway" and chat_auth == "workload_identity"),
         named_keys=named_keys,
+        chat_follows_main=_follows_main(config),
     )
 
 
@@ -220,15 +249,20 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
 
     if signals.chat_on:
         chat_kind = _chat_kind(config)
-        chat_row = AiProviderRow(
-            id="chat",
-            role="chat",
-            kind=chat_kind,
-            kind_label=_kind_label(chat_kind),
-            models=[],
-            key="not_needed" if signals.chat_keyless else ("stored" if signals.chat_key else "missing"),
-            uses=[AiProviderUse(kind="chat", label="Chat's Claude calls")],
-        )
+        chat_use = AiProviderUse(kind="chat", label="Chat's Claude calls")
+        if signals.chat_follows_main:
+            chat_row = main
+            add_use(main, chat_use)
+        else:
+            chat_row = AiProviderRow(
+                id="chat",
+                role="chat",
+                kind=chat_kind,
+                kind_label=_kind_label(chat_kind),
+                models=[],
+                key="not_needed" if signals.chat_keyless else ("stored" if signals.chat_key else "missing"),
+                uses=[chat_use],
+            )
         if signals.chat_copilot:
             served = provider_models(dict(ai)) if signals.routing else {}
             copilot = _section(_section(config, "chat"), "copilot")
@@ -247,8 +281,34 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                     if model not in chat_row.models:
                         chat_row.models.append(model)
                     add_use(chat_row, use)
-        rows["chat"] = chat_row
+        if not signals.chat_follows_main:
+            rows["chat"] = chat_row
     return list(rows.values())
+
+
+def chat_main(config: Mapping[str, Any], signals: ProviderSignals) -> ChatMain:
+    from app.chat.llm_main import NO_KEY, NO_PROJECT, dispatcher_set, refusal, refusal_message
+
+    kind = _main_kind(config)
+    llm = _section(_section(config, "chat"), "llm")
+    code = refusal(kind, llm_auth=_text(llm.get("auth")).lower() or "api_key", dispatcher=dispatcher_set())
+    if code is None and kind == "anthropic" and not signals.main_key:
+        code = NO_KEY
+    if code is None and kind == "vertex" and not _main_project(config):
+        code = NO_PROJECT
+    return ChatMain(
+        following=signals.chat_follows_main,
+        main_label=_kind_label(kind),
+        own_key_stored=signals.chat_key,
+        blocked=cast(ChatMainBlock | None, code),
+        reason=refusal_message(code, kind) if code else None,
+    )
+
+
+def _main_project(config: Mapping[str, Any]) -> str:
+    from app.chat.llm_main import chat_llm_route
+
+    return chat_llm_route({"provider": "main"}, _section(config, "ai")).vertex_project_id
 
 
 def _quoted(labels: list[str]) -> str:

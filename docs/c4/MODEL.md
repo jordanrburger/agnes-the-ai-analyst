@@ -1179,7 +1179,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
   - → `apiMcp` MCP server — Relays the kai engine's MCP requests [HTTP]
   - → `apiLlmObservability` LLM observability and cost — One record per model call; scrubs relayed sandbox OTLP [in-process]
-  - → `anthropic` Anthropic API — Forwards the prompt with a server-side key or federated token [HTTPS]
+  - → `anthropic` Anthropic API — Forwards the prompt with the chat key, the main AI key when chat follows the main provider, or a federated token [HTTPS]
   - → `vertex` Google Vertex AI — Forwards the prompt with a Google access token [HTTPS]
   - → `llmDispatcher` LLM dispatcher — Forwards /v1/messages when a dispatcher is configured [HTTPS]
   - → `llmGateway` LLM gateway — Forwards Messages calls and token counts with the gateway's vault key when chat runs on a gateway [HTTPS]

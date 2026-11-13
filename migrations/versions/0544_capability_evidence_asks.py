@@ -1,7 +1,7 @@
 """The piece of work each Capability evidence ask is about, so an open ask stays answerable.
 
-Revision ID: 0543_capability_evidence_asks
-Revises: 0542_users_lower_email_index
+Revision ID: 0544_capability_evidence_asks
+Revises: 0543_users_lower_email_index
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0543_capability_evidence_asks"
-down_revision: str | None = "0542_users_lower_email_index"
+revision: str = "0544_capability_evidence_asks"
+down_revision: str | None = "0543_users_lower_email_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

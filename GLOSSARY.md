@@ -59,6 +59,14 @@ _Avoid_: Aggregate query, total (unqualified), true number
 The value of an Attribute on a Claim that says which time the Claim's other values are for, such as a fiscal year, named by the caller of an Exact Answer and matched exactly. It isn't the document date.
 _Avoid_: As-of date, document date
 
+**Document Status**:
+Where a Document stands, such as draft, proposed, superseded or final, kept on every Claim from it. It comes from the status the source reports for the file, else from the Document's own Node, else from the Document's own opening: a `Status:` line, its first heading or its file name. It says nothing about who may read the Document.
+_Avoid_: Doc status, approval state, Artifact status (an Artifact's Draft or Final)
+
+**Provisional Claim**:
+A Claim whose Document Status is one the instance counts as provisional, by default draft, proposed or superseded. Reads mark it, a value from a Claim that isn't provisional wins over it, and an Exact Answer leaves it out and counts it unless the caller asks to include it.
+_Avoid_: Draft fact, unapproved claim, tentative value
+
 **Claim**:
 One Document or Source Record asserting one thing about one Entity or Relationship, carried with the Quote that says it and the date. The unit of evidence everything else in the graph is derived from.
 _Avoid_: Statement, fact, evidence
@@ -2097,7 +2105,7 @@ An estimate of what one kind of AI work would have cost on another model, from t
 _Avoid_: cost forecast, cost simulation, projection
 
 **Main Provider**:
-The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat does not use it: chat's Claude calls go to the provider the Chat area names, with the chat key.
+The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat uses it only when an admin chooses **Use the main provider** (`chat.llm.provider: main`, an Anthropic or Vertex main provider only): chat's Claude calls then go here with the same key or Google Cloud project. Otherwise they go to chat's own provider, with the chat key.
 _Avoid_: default provider, primary provider
 
 **Named Provider**:

@@ -977,7 +977,7 @@ def install_tool_call_audit(
         except Exception:
             caller_user_id = None
         edge = _edge_call_is_active()
-        if not caller_user_id or (name in OWNER_ONLY_TOOLS and not edge) or name in PRIVATE_HISTORY_READ_TOOL_NAMES:
+        if not caller_user_id or (not edge and (name in OWNER_ONLY_TOOLS or name in PRIVATE_HISTORY_READ_TOOL_NAMES)):
             return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"

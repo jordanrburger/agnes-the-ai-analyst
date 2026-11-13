@@ -191,9 +191,9 @@ class _EdgeIdentityMiddleware:
         )[:128]
         client_ip = reported_client_ip(scope["headers"], cfg)
 
-        async def refuse(reason: str, subject: str, error: str, status_code: int) -> None:
+        async def refuse(reason: str, subject: str, error: str, status_code: int, email: str = "") -> None:
             logger.warning("edge identity refused: %s", reason)
-            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id, client_ip)
+            await run_in_threadpool(audit_refusal, scope, reason, subject, request_id, client_ip, email)
             await JSONResponse({"error": error}, status_code=status_code)(scope, receive, send)
 
         if len(assertions) > 1 or len(assertions[0]) > MAX_ASSERTION_BYTES:
@@ -210,7 +210,13 @@ class _EdgeIdentityMiddleware:
         try:
             user = await run_in_threadpool(user_for_claims, claims, cfg)
         except NoActiveAccount as exc:
-            await refuse(str(exc), str(claims["sub"])[:256], "no_active_account", 403)
+            await refuse(
+                str(exc),
+                str(claims["sub"])[:256],
+                "no_active_account",
+                403,
+                str(claims["email"]).strip().lower()[:320],
+            )
             return
         token = await run_in_threadpool(mint_edge_token, user)
         headers = [(k, v) for k, v in scope["headers"] if k.lower() != b"authorization"]

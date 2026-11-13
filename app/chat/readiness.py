@@ -59,9 +59,13 @@ def secret_status(chat_config: Any) -> dict:
     # no Anthropic credential exists at all (Google ADC signs upstream calls).
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic") or "anthropic"
+    follows_main = bool(getattr(chat_config, "follows_main", False))
     vertex_needed = enabled and llm_provider == "vertex"
     gateway_needed = enabled and llm_provider == "gateway"
-    anthropic_key_needed = enabled and llm_auth != "workload_identity" and not vertex_needed and not gateway_needed
+    main_key_needed = enabled and follows_main and not vertex_needed
+    anthropic_key_needed = (
+        enabled and llm_auth != "workload_identity" and not vertex_needed and not gateway_needed and not follows_main
+    )
 
     jwt_val = os.environ.get(ENV_JWT, "")
     jwt_ok = len(jwt_val.encode()) >= _JWT_MIN_BYTES
@@ -101,6 +105,7 @@ def secret_status(chat_config: Any) -> dict:
         },
         "google_credentials": {"set": google_creds_ok, "required": vertex_needed},
         **_gateway_secrets(llm_provider, enabled),
+        **({"main_ai_key": {"set": _main_key_set(), "required": main_key_needed}} if follows_main else {}),
     }
     missing = sorted(k for k, v in secrets.items() if v["required"] and not v["set"])
 
@@ -118,11 +123,18 @@ def secret_status(chat_config: Any) -> dict:
         "enabled": enabled,
         "provider": provider,
         "llm_provider": llm_provider,
+        "follows_main": follows_main,
         "secrets": secrets,
         "missing": missing,
         "ready": enabled and not missing,
         "unmetered_caps": unmetered,
     }
+
+
+def _main_key_set() -> bool:
+    from app.chat.llm_main import main_anthropic_key
+
+    return bool(main_anthropic_key())
 
 
 def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
