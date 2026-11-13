@@ -848,7 +848,12 @@ def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
         inputs = load_inputs(args.lock, table_relationships=args.table_relationships)
         models, system, model = inputs.models, inputs.system_prompt, inputs.model
     else:
-        models = reader.ontology_models()
+        if args.dsn == "app":
+            from connectors.sharepoint.facts_extraction import _ontology_models
+
+            models = _ontology_models()
+        else:
+            models = reader.ontology_models()
         prompt, relationships = facts_prompt.DEFAULT_EXTRACTION_PROMPT, bool(args.table_relationships)
         if args.dsn == "app":
             enabled = getattr(facts_prompt, "table_relationships_enabled", None)
