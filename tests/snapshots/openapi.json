@@ -91929,6 +91929,24 @@
         "title": "NavWaiting",
         "type": "object"
       },
+      "Needs": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "Needs",
+        "type": "object"
+      },
       "NeedsLoginOut": {
         "properties": {
           "origin": {
@@ -124903,6 +124921,14 @@
             "default": false,
             "title": "Locked",
             "type": "boolean"
+          },
+          "needs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Needs"
+            },
+            "title": "Needs",
+            "type": "array"
           },
           "needs_confirmation": {
             "default": false,

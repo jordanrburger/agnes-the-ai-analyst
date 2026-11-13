@@ -1,40 +1,56 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import HTTPException
 
-from app.switches import switch_value
-from src.directory.resolve import directory_enabled
+from app.switches import switch_value, unmet_requirement
 from src.people.switch import capabilities_enabled, people_enabled
 from src.repositories import RequiresPostgresBackend, use_pg
 
 
-def _missing_prerequisite() -> str | None:
-    if not switch_value("people"):
-        return "the People section"
-    if not directory_enabled():
-        return "the Directory"
-    return None
+_NOUNS = {"directory": "the Directory", "people": "the People section"}
+_SUBJECTS = {
+    "people": "the People section is",
+    "capabilities": "Capabilities are",
+    "directory_sync": "Directory sync is",
+}
+
+
+def prerequisite_message(name: str, value: Callable[[str], bool] | None = None) -> str | None:
+    needed = unmet_requirement(name, value or (lambda n: bool(switch_value(n))))
+    if needed is None:
+        return None
+    return f"{_SUBJECTS[name]} switched on but need{'' if name == 'capabilities' else 's'} {_NOUNS[needed]}, which is switched off"
 
 
 def require_people() -> None:
+    _require_people(keep_code=False)
+
+
+def require_people_for_agent_route() -> None:
+    _require_people(keep_code=True)
+
+
+def _require_people(*, keep_code: bool) -> None:
     if not use_pg():
         raise RequiresPostgresBackend("people")
     if not people_enabled():
-        message = "the People section is switched off on this instance"
-        if switch_value("people"):
-            message = "the People section is switched on but needs the Directory, which is switched off"
-        raise HTTPException(status_code=409, detail={"error": "people_disabled", "message": message})
+        message = prerequisite_message("people") if switch_value("people") else None
+        message = message or "the People section is switched off on this instance"
+        detail = {"error": "people_disabled", "message": message}
+        if keep_code:
+            detail["code"] = "people_disabled"
+        raise HTTPException(status_code=409, detail=detail)
 
 
 def require_capabilities() -> None:
     if not use_pg():
         raise RequiresPostgresBackend("capabilities")
     if not capabilities_enabled():
-        message = "Capabilities are switched off on this instance"
-        if switch_value("capabilities"):
-            message = f"Capabilities are switched on but need {_missing_prerequisite()}, which is switched off"
+        message = prerequisite_message("capabilities") if switch_value("capabilities") else None
+        message = message or "Capabilities are switched off on this instance"
         raise HTTPException(status_code=409, detail={"error": "capabilities_disabled", "message": message})
 
 

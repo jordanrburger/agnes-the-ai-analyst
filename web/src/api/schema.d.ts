@@ -72536,6 +72536,13 @@ export interface components {
             /** Section */
             section: string;
         };
+        /** Needs */
+        Needs: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+        };
         /** NeedsLoginOut */
         NeedsLoginOut: {
             /** Origin */
@@ -83771,6 +83778,11 @@ export interface components {
              * @default false
              */
             locked: boolean;
+            /**
+             * Needs
+             * @default []
+             */
+            needs: components["schemas"]["Needs"][];
             /**
              * Needs Confirmation
              * @default false

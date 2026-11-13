@@ -14331,6 +14331,29 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     return warnings
 
 
+def _prerequisite_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
+    from app.api.people_gate import prerequisite_message
+    from app.switches import SWITCHES, switch_value
+
+    patch = sections.get("features")
+    if not isinstance(patch, dict):
+        return []
+    by_key = {s.config_keys[-1]: s.name for s in SWITCHES if s.config_keys[:1] == ("features",) and s.requires}
+    names = {s.config_keys[-1]: s.name for s in SWITCHES if s.config_keys[:1] == ("features",)}
+
+    def effective(name: str) -> bool:
+        for key, switch_name in names.items():
+            if switch_name == name and key in patch:
+                return bool(patch[key])
+        return bool(switch_value(name))
+
+    warnings = []
+    for key, name in by_key.items():
+        if patch.get(key) is True and (message := prerequisite_message(name, effective)):
+            warnings.append(f"features.{key}: {message}")
+    return warnings
+
+
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -14665,6 +14688,7 @@ def update_server_config(
             *_model_id_warnings(request.sections),
             *_facts_model_change_warnings(facts_model_before),
             *_source_anchor_warnings(request.sections),
+            *_prerequisite_warnings(request.sections),
         ],
     }
 

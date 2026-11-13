@@ -19,6 +19,7 @@ local imports inside `switch_value` are deliberate and have precedent in
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -105,6 +106,7 @@ class Switch:
     #: instead (`app/api/admin.py::_chat_flag_runtime_view` for the two
     #: chat flags today).
     runtime_view: str | None = None
+    requires: tuple[str, ...] = ()
 
 
 SWITCHES: tuple[Switch, ...] = (
@@ -3546,6 +3548,7 @@ SWITCHES: tuple[Switch, ...] = (
         default=False,
         effect="live",
         category="product",
+        requires=("directory",),
         editable=True,
         description=(
             "The People section: `/people` opening on the reporting lines, `/people/list` to find a colleague by "
@@ -3569,6 +3572,7 @@ SWITCHES: tuple[Switch, ...] = (
         default=False,
         effect="live",
         category="product",
+        requires=("people",),
         editable=True,
         description=(
             "Capabilities, starting with Help Records: an agent records in one line that it helped the person "
@@ -3591,6 +3595,7 @@ SWITCHES: tuple[Switch, ...] = (
         default=False,
         effect="live",
         category="product",
+        requires=("directory",),
         editable=True,
         description=(
             "Directory sync: each signed-in person's manager, title and department are read from the identity "
@@ -6570,3 +6575,15 @@ def switch_value(name: str) -> Any:
             )
         return switch.default
     return value
+
+
+def unmet_requirement(name: str, value: Callable[[str], bool] = lambda n: bool(switch_value(n))) -> str | None:
+    by_name = {s.name: s for s in SWITCHES}
+    switch = by_name.get(name)
+    for needed in switch.requires if switch else ():
+        if not value(needed):
+            return needed
+        deeper = unmet_requirement(needed, value)
+        if deeper:
+            return deeper
+    return None
