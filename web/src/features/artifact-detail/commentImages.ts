@@ -57,23 +57,35 @@ export function codeRanges(text: string): Range[] {
   const spans: Range[] = []
   const ticks = /`+/g
   const blanks = /\n[ \t]*(?=\n)/g
-  let cursor = 0
+  let blank: RegExpExecArray | null = null
+  let blankSearched = false
+  const nextBlank = (from: number) => {
+    if (!blankSearched || (blank !== null && blank.index < from)) {
+      blanks.lastIndex = from
+      blank = blanks.exec(text)
+      blankSearched = true
+    }
+    return blank
+  }
+  let pending = ticks.exec(text)
   for (const [regionStart, regionEnd] of [...fences, [text.length, text.length] as Range]) {
     let segment: Range[] = []
     let segmentEnd = -1
-    ticks.lastIndex = cursor
-    for (let tick = ticks.exec(text); tick && tick.index < regionStart; tick = ticks.exec(text)) {
-      if (tick.index >= segmentEnd) {
+    while (pending && pending.index < regionStart) {
+      if (pending.index >= segmentEnd) {
         pairTicks(text, segment, spans)
         segment = []
-        blanks.lastIndex = tick.index
-        const blank = blanks.exec(text)
-        segmentEnd = blank && blank.index < regionStart ? blank.index : regionStart
+        const found = nextBlank(pending.index)
+        segmentEnd = found && found.index < regionStart ? found.index : regionStart
       }
-      segment.push([tick.index, tick.index + tick[0].length])
+      segment.push([pending.index, pending.index + pending[0].length])
+      pending = ticks.exec(text)
     }
     pairTicks(text, segment, spans)
-    cursor = regionEnd
+    if (pending && pending.index < regionEnd) {
+      ticks.lastIndex = regionEnd
+      pending = ticks.exec(text)
+    }
   }
   return [...fences, ...spans].sort((left, right) => left[0] - right[0])
 }
