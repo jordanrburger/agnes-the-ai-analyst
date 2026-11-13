@@ -134,7 +134,8 @@ def _versions(world, count: int = 2) -> dict:
 
 
 def _get(world, artifact: dict, who: str, include: str = "viewer") -> dict:
-    response = world.client.get(f"/api/artifacts/{artifact['id']}?include={include}", headers=world.tokens[who])
+    query = f"?include={include}" if include else ""
+    response = world.client.get(f"/api/artifacts/{artifact['id']}{query}", headers=world.tokens[who])
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -348,3 +349,48 @@ def test_a_signed_in_reader_sees_a_nameless_authors_email(world, viewer_on):
     history = world.client.get(f"/api/artifacts/{artifact['id']}/versions", headers=world.tokens[BOB]).json()
     labels = {v["number"]: v["author_name"] for v in history["data"]}
     assert labels == {1: EMAILS[DAVE], 2: "Carol"}
+
+
+def _design(artifact: dict, number: int, ref: str) -> None:
+    _sql(
+        "UPDATE artifact_versions SET design_system_ref = :r, design_system_ref_state = 'unresolved' "
+        "WHERE artifact_id = :id AND number = :n",
+        r=ref,
+        id=artifact["id"],
+        n=number,
+    )
+
+
+def _page_context(world, artifact: dict, who: str) -> dict:
+    response = world.client.get(f"/api/artifacts/{artifact['id']}/page-context", headers=world.tokens[who])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize("reader_authored", [1, 2])
+def test_the_detail_page_context_describes_the_version_the_caller_is_shown(world, reader_authored):
+    world.switches["artifact_viewer"] = False
+    artifact = _versions(world)
+    _approve(artifact, 1)
+    _author(artifact, reader_authored, BOB)
+    _design(artifact, 1, "ds_first@1")
+    _design(artifact, 2, "ds_second@1")
+
+    reader = _page_context(world, artifact, BOB)
+    assert _get(world, artifact, BOB, include="")["head_version"] == 1
+    assert reader["can_edit_summary"] is (reader_authored == 1)
+    assert reader["head_design_system"]["label"] == "ds_first@1"
+
+    editor = _page_context(world, artifact, CAROL)
+    assert _get(world, artifact, CAROL, include="")["head_version"] == 2
+    assert editor["can_edit_summary"] is True
+    assert editor["head_design_system"]["label"] == "ds_second@1"
+
+
+def test_a_restricted_principal_gets_no_summary_authorship_hint_on_the_detail_page(world):
+    artifact = _create(world)
+    _team(world, artifact)
+    _author(artifact, 1, BOB)
+    assert _page_context(world, artifact, BOB)["can_edit_summary"] is True
+    agent = _principals(BOB, artifact["id"])["agent"]
+    assert _as(world, agent, artifact, path="/page-context")["can_edit_summary"] is False
