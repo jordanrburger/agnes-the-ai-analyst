@@ -970,14 +970,19 @@ def test_a_view_code_redeemed_after_the_viewer_switch_went_off_has_only_plain_au
 
 
 @pytest.mark.parametrize("live_cursors", [False, True])
-def test_embed_connect_src_is_exactly_none_or_exactly_the_reader_host(hosts, live_artifact, cursors, live_cursors):
+def test_embed_connect_src_names_the_socket_only_beside_a_presence_tag(hosts, live_artifact, cursors, live_cursors):
     cursors["on"] = live_cursors
     plain = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}", headers=HTML)
     view = _view(hosts["reader"], _view_code(hosts["main"]))
     ask = _ask(hosts["reader"], _ask_code(hosts["main"]))
     assert _connect_src(plain) == "connect-src 'none'"
-    assert _connect_src(view) == f"connect-src https://{HOST}"
     assert _connect_src(ask) == f"connect-src https://{HOST}"
+    if live_cursors:
+        assert b"/_static/presence.js" in view.content
+        assert _connect_src(view) == f"connect-src https://{HOST} wss://{HOST}"
+    else:
+        assert b"/_static/presence.js" not in view.content
+        assert _connect_src(view) == f"connect-src https://{HOST}"
 
 
 def test_a_view_code_a_password_blocks_names_the_password(hosts, instance_artifact):
@@ -1078,3 +1083,77 @@ def test_the_bridge_is_served_from_the_reader_host(hosts):
     response = hosts["reader"].get("/_static/view-bridge.js")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/javascript")
+
+
+@pytest.fixture
+def frame_presence(hosts, cursors, monkeypatch):
+    from tests.test_artifacts_presence import _Preferences
+
+    preferences = _Preferences()
+    cursors["on"] = True
+    monkeypatch.setattr("src.repositories.user_preferences_repo", lambda: preferences)
+    monkeypatch.setattr("src.artifacts.audience.audience_covers", lambda art, *a, **k: True)
+    monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
+    return preferences
+
+
+def _presence_token(body: bytes) -> str | None:
+    import re
+    from html import unescape
+
+    match = re.search(rb'<script src="/_static/presence\.js"[^>]*data-token="([^"]+)"', body)
+    return unescape(match.group(1).decode()) if match else None
+
+
+def _presence_ticket(reader: TestClient, token: str):
+    return reader.post(f"/p/{SHARE}/presence/ticket", headers={"authorization": f"Bearer {token}", "origin": "null"})
+
+
+def test_a_view_frame_of_ones_own_joins_presence_but_cannot_show_its_reader(hosts, frame_presence):
+    response = _view(hosts["reader"], _view_code(hosts["main"]))
+    assert response.status_code == 200, response.text
+    token = _presence_token(response.content)
+    assert token is not None
+    assert _connect_src(response) == f"connect-src https://{HOST} wss://{HOST}"
+    ticket = _presence_ticket(hosts["reader"], token)
+    assert ticket.status_code == 200, ticket.text
+    assert ticket.json()["visibility"] == "unset"
+    shown = hosts["reader"].post(
+        f"/p/{SHARE}/presence/visibility",
+        headers={"authorization": f"Bearer {token}", "origin": "null", "content-type": "application/json"},
+        content=json.dumps({"visibility": "visible"}),
+    )
+    assert (shown.status_code, shown.json()["error"]) == (403, "consent_required")
+    assert frame_presence.values == {}
+
+
+def test_a_frame_presence_token_dies_with_a_view_as_change(hosts, frame_presence):
+    from app.artifacts.reader_auth import note_view_as_change
+
+    token = _presence_token(_view(hosts["reader"], _view_code(hosts["main"])).content)
+    assert token is not None
+    note_view_as_change(OWNER)
+    refused = _presence_ticket(hosts["reader"], token)
+    assert (refused.status_code, refused.json()["error"]) == (403, "access_ended")
+
+
+def test_frames_that_do_not_read_as_their_person_get_no_presence(hosts, frame_presence):
+    responses = [
+        _view(hosts["reader"], _as_view_as(_view_code(hosts["main"]))),
+        _view(hosts["reader"], _view_code(_personal_token_main(hosts))),
+        _ask(hosts["reader"], _ask_code(hosts["main"])),
+        hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}", headers=HTML),
+    ]
+    for response in responses:
+        assert response.status_code == 200, response.text
+        assert b"/_static/presence.js" not in response.content
+        assert "wss:" not in _connect_src(response)
+
+
+@pytest.mark.parametrize("setting", ["reader_menu", "live_cursors"])
+def test_a_view_frame_gets_no_presence_when_the_author_turned_it_off(hosts, frame_presence, instance_artifact, setting):
+    instance_artifact[setting] = False
+    response = _view(hosts["reader"], _view_code(hosts["main"]))
+    assert response.status_code == 200, response.text
+    assert b"/_static/presence.js" not in response.content
+    assert _connect_src(response) == f"connect-src https://{HOST}"

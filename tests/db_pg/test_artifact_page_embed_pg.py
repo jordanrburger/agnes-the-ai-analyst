@@ -221,6 +221,7 @@ def test_mint_for_a_page_binds_a_view_code_to_the_page_behind_the_viewer_switch(
 
 
 VIEW_AS_BINDING = {"origin": {"k": "session"}, "admin": "an-admin", "issued_ms": 1}
+TOKEN_BINDING = {"origin": {"k": "pat", "jti": "a-token"}, "admin": OWNER, "issued_ms": 1}
 
 
 @pytest.fixture
@@ -247,7 +248,7 @@ def reading(world, switches, pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
     monkeypatch.setattr(
         "app.artifacts.reader_auth.code_binding_user",
-        lambda binding, user_id: {"id": user_id} if binding in (BINDING, VIEW_AS_BINDING) else None,
+        lambda binding, user_id: {"id": user_id} if binding in (BINDING, VIEW_AS_BINDING, TOKEN_BINDING) else None,
     )
     return pg_engine_at_head
 
@@ -352,9 +353,28 @@ def test_a_page_view_code_with_readership_off_is_not_measured(client, world, rea
 
 
 @pytest.mark.parametrize("live_cursors", [False, True])
-def test_page_embed_connect_src_ignores_live_cursors(client, world, reading, switches, live_cursors):
+def test_page_embed_connect_src_names_the_socket_only_beside_a_presence_tag(
+    client, world, reading, switches, live_cursors
+):
     switches["artifact_live_cursors"] = live_cursors
     plain = _view(client, world, _ticket(world, "p", number=2, page_id=world["page"]), flag="")
     view = _view(client, world, _ticket(world, "v", number=2, page_id=world["page"], purpose="view"))
     assert _connect_src(plain) == "connect-src 'none'"
-    assert _connect_src(view) == f"connect-src https://{HOST}"
+    assert "presence.js" not in plain.text
+    if live_cursors:
+        assert 'src="/_static/presence.js"' in view.text
+        assert _connect_src(view) == f"connect-src https://{HOST} wss://{HOST}"
+    else:
+        assert "presence.js" not in view.text
+        assert _connect_src(view) == f"connect-src https://{HOST}"
+
+
+def test_a_page_view_code_minted_with_a_personal_token_is_not_attributed(client, world, reading, switches):
+    switches["artifact_live_cursors"] = True
+    code = _ticket(world, "pat", number=2, page_id=world["page"], purpose="view", binding=TOKEN_BINDING)
+    response = _view(client, world, code)
+    assert response.status_code == 200, response.text
+    assert 'src="/_static/review-helper.js"' in response.text
+    assert "engagement.js" not in response.text and "presence.js" not in response.text
+    assert _connect_src(response) == f"connect-src https://{HOST}"
+    assert _reads(reading, world) == [] and _visits(reading, world) == []
