@@ -674,6 +674,9 @@ class ArtifactRead(Base):
     #: index over it is what makes the per-window dedup hold under concurrent
     #: serves; NULL on rows written before it existed.
     window_bucket: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    guest_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_guests.id", ondelete="CASCADE"), nullable=True
+    )
 
     __table_args__ = (
         Index("ix_artifact_reads_pub_read_at", "artifact_id", text("read_at DESC")),
@@ -681,10 +684,12 @@ class ArtifactRead(Base):
             "ux_artifact_reads_window",
             "artifact_id",
             text("COALESCE(user_id, '')"),
+            text("COALESCE(guest_id, '')"),
             "anonymous",
             "window_bucket",
             unique=True,
         ),
+        CheckConstraint("user_id IS NULL OR guest_id IS NULL", name="ck_artifact_reads_one_reader"),
     )
 
 
