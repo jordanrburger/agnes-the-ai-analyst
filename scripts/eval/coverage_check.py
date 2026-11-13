@@ -1055,7 +1055,7 @@ def replay_command(args: argparse.Namespace) -> int:
         "files_without_claims": sum(without_claims.values()),
         "files_without_claims_by_ledger_status": dict(sorted(without_claims.items())),
         "files_without_text": without_text,
-        "ledger_by_status": dict(sorted(Counter(ledger.values()).items())),
+        "ledger_by_status": dict(sorted(Counter(entry["status"] for entry in ledger.values()).items())),
         "replayed_by_ledger_status": dict(
             sorted(Counter(ledger.get(file_id, {}).get("status") or "not_in_ledger" for file_id in replayed).items())
         ),
