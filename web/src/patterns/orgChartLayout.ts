@@ -341,6 +341,14 @@ export function expandAllState(tree: LayoutTree, limit = EXPAND_CARD_LIMIT): Exp
   return { open, load, shown, stopped }
 }
 
+export function mergeOpen(
+  prev: Readonly<Record<string, boolean>>,
+  next: Readonly<Record<string, boolean>>,
+): Readonly<Record<string, boolean>> {
+  const changed = Object.keys(next).some((id) => prev[id] !== next[id])
+  return changed ? { ...prev, ...next } : prev
+}
+
 export function pickAnchor(
   layout: OrgChartLayout,
   scroll: { left: number; top: number },

@@ -12,6 +12,7 @@ import {
   anchoredScroll,
   expandAllState,
   initialScroll,
+  mergeOpen,
   pathExtent,
   pickAnchor,
   layoutOrgChart,
@@ -231,6 +232,19 @@ describe('expand and collapse state', () => {
     const plan = expandAllState(deep, 10)
     expect(plan.load).toEqual(['person:x'])
     expect(plan.stopped).toBe(true)
+  })
+})
+
+describe('mergeOpen', () => {
+  it('returns the same object when nothing changes, so a re-firing effect cannot loop', () => {
+    const prev = { a: true, b: false }
+    expect(mergeOpen(prev, { a: true })).toBe(prev)
+    expect(mergeOpen(prev, {})).toBe(prev)
+  })
+
+  it('merges a real change', () => {
+    expect(mergeOpen({ a: true }, { b: true })).toEqual({ a: true, b: true })
+    expect(mergeOpen({ a: false }, { a: true })).toEqual({ a: true })
   })
 })
 

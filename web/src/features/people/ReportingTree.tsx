@@ -16,6 +16,7 @@ import {
   EXPAND_CARD_LIMIT,
   collapseAllState,
   expandAllState,
+  mergeOpen,
   stubPlan,
 } from '../../patterns/orgChartLayout'
 import { toChartTree } from './orgChartNodes'
@@ -141,14 +142,14 @@ export function ReportingTree({
   const advance = useRef<() => void>(() => undefined)
   advance.current = () => {
     if (!expansion) return
-    setToggled((prev) => ({ ...prev, ...expansion.open }))
+    setToggled((prev) => mergeOpen(prev, expansion.open))
     expansion.load
       .filter((id) => !loading.has(id) && !failed.has(id))
       .forEach((id) => request({ id }))
   }
   useEffect(() => {
     if (expandLimit > 0) advance.current()
-  }, [expandLimit, tree])
+  }, [expandLimit, tree.nodes.size])
   if (first.isPending) return <StateView state="loading" message="Loading reporting lines" />
   if (first.isError) {
     const missing = missingParam(first.error)
