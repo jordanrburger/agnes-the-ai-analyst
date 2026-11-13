@@ -92,11 +92,19 @@ def _aside(container: Path, name: str, merged_id: str) -> Path:
 def _place(item: Path, dest: Path, container: Path, merged_id: str, *, item_wins: bool) -> None:
     if not _exists(dest):
         shutil.move(str(item), str(dest))
+    elif _is_dir(item) and _is_dir(dest):
+        _merge_dirs(item, dest, merged_id, item_wins=item_wins)
     elif item_wins:
         shutil.move(str(dest), str(_aside(container, dest.name, merged_id)))
         shutil.move(str(item), str(dest))
     else:
         shutil.move(str(item), str(_aside(container, dest.name, merged_id)))
+
+
+def _merge_dirs(source: Path, target: Path, merged_id: str, *, item_wins: bool) -> None:
+    for child in sorted(source.iterdir()):
+        _place(child, target / child.name, target, merged_id, item_wins=item_wins)
+    source.rmdir()
 
 
 def _merge_into(source: Path, target: Path, merged_id: str, *, source_wins: bool) -> str:
@@ -110,9 +118,7 @@ def _merge_into(source: Path, target: Path, merged_id: str, *, source_wins: bool
             shutil.move(str(source), str(target))
             return "moved"
         if _is_dir(source) and _is_dir(target):
-            for child in sorted(source.iterdir()):
-                _place(child, target / child.name, target, merged_id, item_wins=source_wins)
-            source.rmdir()
+            _merge_dirs(source, target, merged_id, item_wins=source_wins)
         else:
             _place(source, target, target.parent, merged_id, item_wins=source_wins)
     except OSError as exc:

@@ -139,6 +139,14 @@ def test_merge_moves_everything_and_deactivates_duplicate(env):
     (env.data_dir / "users" / ORIGINAL / "notes.txt").write_text("survivor")
     (env.data_dir / "users" / DUPLICATE / "workspace").mkdir(parents=True)
     (env.data_dir / "users" / DUPLICATE / "workspace" / "x.txt").write_text("duplicate")
+    (env.data_dir / "users" / ORIGINAL / "workspace" / "notes").mkdir(parents=True)
+    (env.data_dir / "users" / ORIGINAL / "workspace" / "notes" / "n.txt").write_text("survivor")
+    (env.data_dir / "users" / DUPLICATE / "workspace" / "notes").mkdir(parents=True)
+    (env.data_dir / "users" / DUPLICATE / "workspace" / "notes" / "n.txt").write_text("duplicate")
+    for owner, upload_id in ((ORIGINAL, "cup_" + "a" * 16), (DUPLICATE, "cup_" + "b" * 16)):
+        stored = env.data_dir / "users" / owner / "workspace" / "uploads" / ".objects" / upload_id
+        stored.mkdir(parents=True)
+        (stored / "report.csv").write_text(owner)
     (env.data_dir / "user_sessions" / "dup1").mkdir(parents=True)
     (env.data_dir / "user_sessions" / "dup1" / "s1.jsonl").write_text("{}")
 
@@ -168,6 +176,12 @@ def test_merge_moves_everything_and_deactivates_duplicate(env):
     assert (env.data_dir / "users" / ORIGINAL / "notes.txt").read_text() == "survivor"
     assert not (env.data_dir / "users" / DUPLICATE).exists()
     assert (env.data_dir / "user_sessions" / "analyst1" / "s1.jsonl").exists()
+    survivor_workspace = env.data_dir / "users" / ORIGINAL / "workspace"
+    assert (survivor_workspace / "notes" / "n.txt").read_text() == "survivor"
+    assert (survivor_workspace / "notes" / "merged-dup1" / "n.txt").read_text() == "duplicate"
+    for owner, upload_id in ((ORIGINAL, "cup_" + "a" * 16), (DUPLICATE, "cup_" + "b" * 16)):
+        assert (survivor_workspace / "uploads" / ".objects" / upload_id / "report.csv").read_text() == owner
+    assert not (survivor_workspace / "merged-dup1").exists()
 
 
 def _files(root) -> dict[str, str]:
