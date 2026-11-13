@@ -353,10 +353,7 @@ async function captureLoop(config) {
 
 function startStore(config) {
   if (config.role === "owner") captureLoop(config);
-  else if (config.role === "agent") {
-    captureLoop(config);
-    syncStore(config);
-  }
+  else if (config.role === "agent") syncStore(config);
   else markReady();
 }
 
@@ -542,7 +539,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "agnes-store-snapshot") {
     settings()
       .then((config) => {
-        if (config.store && config.role && message.origin === httpsOrigin(message.origin)) {
+        if (config.store && config.role === "owner" && message.origin === httpsOrigin(message.origin)) {
           return rememberLocal(message.origin, message.local || {});
         }
       })
@@ -560,7 +557,7 @@ chrome.webNavigation.onCompleted.addListener(async (details) => {
   if (!origin) return;
   try {
     const config = await settings();
-    if (!config.store || !config.role) return;
+    if (!config.store || config.role !== "owner") return;
     const visited = (await chrome.storage.local.get(VISITED_KEY))[VISITED_KEY] || [];
     if (visited.includes(origin)) return;
     visited.push(origin);

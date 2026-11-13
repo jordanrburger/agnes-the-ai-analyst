@@ -122,13 +122,11 @@ def clear_login_store(computer_id: str, request: Request, user: dict = Depends(_
     dependencies=_EXTENSION_GATES,
 )
 async def extension_poll(
-    computer_id: str,
-    token: str = Header(default="", alias="X-Agnes-Computer-Token", max_length=200),
-    profile: str = Header(default="", alias="X-Agnes-Profile", max_length=64, pattern="^[A-Za-z0-9_-]*$"),
+    computer_id: str, token: str = Header(default="", alias="X-Agnes-Computer-Token", max_length=200)
 ) -> dict:
-    """Wait up to 20 seconds for a request to capture the sites the owner signed in to, and answer it or answer `capture: false`. A request answers only the browser it targets: the owner's browser (no `X-Agnes-Profile`) or the agent profile that was held. Called only by the helper in the owner's browser or in an agent's profile, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`."""
+    """Wait up to 20 seconds for a request to capture the sites the owner signed in to, and answer it or answer `capture: false`. Called only by the helper in the owner's browser on the computer's own screen, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`."""
     with _mapped():
-        return await login_store.next_command(computer_id, token, profile)
+        return await login_store.next_command(computer_id, token)
 
 
 @router.post(
@@ -140,11 +138,10 @@ def capture_login_store(
     computer_id: str,
     body: LoginStoreCaptureBody,
     token: str = Header(default="", alias="X-Agnes-Computer-Token", max_length=200),
-    profile: str = Header(default="", alias="X-Agnes-Profile", max_length=64, pattern="^[A-Za-z0-9_-]*$"),
 ) -> dict:
     """Store the cookies and local storage of the sites the owner signed in to, sent by the helper in the owner's browser right after the owner handed the computer back. Called only by that helper, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. Sites outside the computer's allowed sites are dropped; the store is capped at 512 KB and the largest sites are left out first. `403 extension_token_invalid`, `409 capture_not_requested` when no hand back asked for it or `nonce` is not the latest request's (a newer hand back replaced it). Audited as `computer.login_store_capture`, counts only."""
     with _mapped():
-        return login_store.capture(computer_id, token, [site.model_dump() for site in body.sites], body.nonce, profile)
+        return login_store.capture(computer_id, token, [site.model_dump() for site in body.sites], body.nonce)
 
 
 @router.get(
