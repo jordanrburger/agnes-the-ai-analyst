@@ -1,12 +1,3 @@
-"""Directory sync: source kinds, per-provider sync rows and provenance.
-
-Imports that an instance named ``admin`` or ``sync:...`` before those names were reserved are renamed to
-``import-<name>`` first. The downgrade does not restore the old names.
-
-Revision ID: 0541_directory_sync
-Revises: 0540_agent_units_capabilities
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

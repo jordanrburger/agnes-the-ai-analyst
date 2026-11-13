@@ -98,9 +98,20 @@ _DUE_FOR_SYNC = """FROM users u
            OR s.last_outcome LIKE 'unavailable:%')"""
 
 
+_MERGE_LOCK = "directory_merge"
+
+
+def _lock_all(conn: sa.Connection) -> None:
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _MERGE_LOCK})
+
+
 def _lock_emails(conn: sa.Connection, emails: Iterable[str]) -> None:
-    for email in sorted({e for e in emails if e}):
-        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"directory_merge:{email}"})
+    wanted = sorted({e for e in emails if e})
+    if not wanted:
+        return
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock_shared(hashtext(:k))"), {"k": _MERGE_LOCK})
+    for email in wanted:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"{_MERGE_LOCK}:{email}"})
 
 
 class DirectoryPgRepository:
@@ -122,6 +133,7 @@ class DirectoryPgRepository:
         if source.startswith(SYNC_PREFIX):
             raise ValueError(f"source names starting with {SYNC_PREFIX!r} are reserved for directory sync")
         with self._engine.begin() as conn:
+            _lock_all(conn)
             conn.execute(
                 sa.text(
                     """INSERT INTO org_sources
@@ -150,7 +162,6 @@ class DirectoryPgRepository:
                     sa.text("SELECT email FROM user_org_attributes WHERE source = :source"), {"source": source}
                 ).all()
             }
-            _lock_emails(conn, previous_emails | {r["email"] for r in rows})
             conn.execute(
                 sa.text(
                     "DELETE FROM user_org_attributes WHERE source = :source AND NOT (email = ANY(CAST(:emails AS text[])))"
@@ -198,7 +209,7 @@ class DirectoryPgRepository:
                         for r in sorted(rows, key=lambda r: r["email"])
                     ],
                 )
-            self._merge(conn, sorted(previous_emails | {r["email"] for r in rows}))
+            self._merge(conn, sorted(previous_emails | {r["email"] for r in rows}), locked=True)
             header = (
                 conn.execute(
                     sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE source = :source"), {"source": source}
@@ -476,11 +487,12 @@ class DirectoryPgRepository:
         )
         return _row(row)
 
-    def _merge(self, conn: sa.Connection, emails: list[str]) -> dict[str, list[str]]:
+    def _merge(self, conn: sa.Connection, emails: list[str], *, locked: bool = False) -> dict[str, list[str]]:
         wanted = sorted({e for e in emails if e})
         if not wanted:
             return {}
-        _lock_emails(conn, wanted)
+        if not locked:
+            _lock_emails(conn, wanted)
         sync_rows = (
             conn.execute(
                 sa.text(f"SELECT {_SYNC_ROW_COLUMNS} FROM directory_sync_rows WHERE email = ANY(:emails)"),
