@@ -3342,6 +3342,14 @@ def get_web_journey_retention_days() -> int:
         return 90
 
 
+def get_jobs_retention_days() -> int:
+    val = get_value("retention", "jobs_days", default=30)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 30
+
+
 def get_collections_search_max_chunks() -> int:
     """Server-side cap on how many chunks ``GET /api/collections/search`` (and
     the ``/api/knowledge/search`` chunk leg) may rank per request (#2151).

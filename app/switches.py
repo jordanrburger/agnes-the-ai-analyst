@@ -6260,6 +6260,26 @@ SWITCHES: tuple[Switch, ...] = (
             "check passes. Read on every request."
         ),
     ),
+    Switch(
+        name="jobs_retention",
+        purpose="rollout",
+        issue=7406,
+        introduced="2026-11-13",
+        config_keys=("features", "jobs_retention"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Background job retention: the hourly `jobs-prune` job deletes finished jobs (done or failed) older "
+            "than `retention.jobs_days` (default 30, 0 keeps them forever), in batches of 5,000 for about 20 "
+            "seconds a run. Queued and running jobs stay, and so do agent runs and the SharePoint permission "
+            "refresh and folder reindex jobs, whose finished rows other code reads later. Off: finished jobs "
+            "are kept forever, as before. Read on every run."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

@@ -12,6 +12,7 @@ from src.artifacts import provenance, reader_filters, reader_params, result_reco
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
 from src.artifacts.queries import Query
+from src.job_priority import PERSON_WAITING
 from src.semantic.metric_compiler import CompileError
 from src.semantic.metric_contract import COMPILER_VERSION
 from src.source_access import bq_references
@@ -465,6 +466,7 @@ class FilteredRuns:
                             "time_range": raw_range,
                             "params": raw_params,
                         },
+                        priority=PERSON_WAITING,
                         idempotency_key=f"{JOB_KIND}:{plan.run_key}",
                     )
                 except Exception:

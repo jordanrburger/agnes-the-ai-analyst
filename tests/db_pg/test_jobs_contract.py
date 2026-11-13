@@ -592,6 +592,47 @@ def test_complete_marks_done_for_owner(repo):
     assert row["lease_expires_at"] is None
 
 
+def _finished_job(repo, kind: str, *, failed: bool = False) -> str:
+    repo.enqueue(kind, {})
+    claimed = repo.claim_next(kinds=[kind], worker_id="w1")
+    if failed:
+        repo.fail(claimed["id"], "w1", claimed["lease_token"], "boom")
+    else:
+        repo.complete(claimed["id"], "w1", claimed["lease_token"])
+    return claimed["id"]
+
+
+def test_prune_finished_deletes_only_finished_jobs_older_than_the_cutoff_in_batches(repo, monkeypatch):
+    _stepping_clock(monkeypatch, repo)
+    old_done = _finished_job(repo, "old_done")
+    old_failed = _finished_job(repo, "old_failed", failed=True)
+    record = _finished_job(repo, "record_kind")
+    queued = repo.enqueue("waiting", {})["id"]
+    running = repo.enqueue("busy", {})["id"]
+    started_at = repo.claim_next(kinds=["busy"], worker_id="w1")["started_at"]
+    cutoff = started_at if started_at.tzinfo else started_at.replace(tzinfo=timezone.utc)
+    young = _finished_job(repo, "young_done")
+
+    pruned = [repo.prune_finished(before=cutoff, limit=1, keep_kinds=["record_kind"]) for _ in range(3)]
+    assert pruned == [1, 1, 0]
+    jobs = (old_done, old_failed, record, queued, running, young)
+    assert {job_id for job_id in jobs if repo.get(job_id) is not None} == {record, queued, running, young}
+
+
+def test_a_deduped_enqueue_raises_a_queued_jobs_priority_but_never_lowers_it(repo):
+    queued = repo.enqueue("ranked", {}, idempotency_key="ranked:1")
+    repo.enqueue("busy_ranked", {}, idempotency_key="ranked:2")
+    running = repo.claim_next(kinds=["busy_ranked"], worker_id="w1")
+
+    raised = repo.enqueue("ranked", {}, priority=10, idempotency_key="ranked:1")
+    repo.enqueue("ranked", {}, priority=5, idempotency_key="ranked:1")
+    repo.enqueue("busy_ranked", {}, priority=10, idempotency_key="ranked:2")
+
+    assert raised["id"] == queued["id"] and raised["deduped"] is True and raised["priority"] == 10
+    assert repo.get(queued["id"])["priority"] == 10
+    assert repo.get(running["id"])["priority"] == 0
+
+
 def test_complete_is_noop_for_wrong_token(repo):
     """MEDIUM 1: a stale-lease `complete()` call must report `False` (not
     just avoid raising) — callers (the worker runtime's webhook notify)
