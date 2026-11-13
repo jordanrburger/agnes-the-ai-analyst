@@ -1031,3 +1031,50 @@ def test_a_view_code_minted_with_a_personal_token_is_a_read_only_preview(
     assert _engagement_token(response.content) is None
     assert b"read-notice.js" not in response.content
     assert calls == [] and measured_visits.admitted == [] and "artifact.opened" not in events
+
+
+BRIDGE = f'<script src="/_static/view-bridge.js" data-origin="{MAIN_URL}" data-reader="https://{HOST}"></script>'.encode()
+
+
+def _presenter(body: bytes) -> str | None:
+    import re
+
+    match = re.search(rb'<script src="/_static/present.js"[^>]*>', body)
+    return match.group(0).decode() if match else None
+
+
+@pytest.mark.parametrize("presentation", ["available", "start", "off"])
+def test_a_view_frame_carries_the_bridge_and_a_presenter_only_the_viewer_starts(
+    hosts, instance_artifact, presentation
+):
+    instance_artifact["presentation"] = presentation
+    body = _view(hosts["reader"], _view_code(hosts["main"])).content
+    assert BRIDGE in body
+    assert b'<script src="/_static/slide-model.js"' in body
+    tag = _presenter(body)
+    shown = "available" if presentation == "start" else presentation
+    assert tag is not None and f'data-presentation="{shown}"' in tag and 'data-entry="parent"' in tag
+    assert body.index(b"/_static/present.js") < body.index(b"/_static/view-bridge.js")
+
+
+def test_plain_ask_and_switched_off_view_frames_carry_no_bridge_or_presenter(hosts, viewer_switch):
+    plain = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}", headers=HTML)
+    ask = _ask(hosts["reader"], _ask_code(hosts["main"]))
+    code = _view_code(hosts["main"])
+    viewer_switch["on"] = False
+    off = _view(hosts["reader"], code)
+    for response in (plain, ask, off):
+        assert response.status_code == 200
+        assert b"view-bridge.js" not in response.content and b"present.js" not in response.content
+
+
+def test_a_view_as_frame_keeps_the_bridge(hosts):
+    response = _view(hosts["reader"], _as_view_as(_view_code(hosts["main"])))
+    assert response.status_code == 200, response.text
+    assert BRIDGE in response.content
+
+
+def test_the_bridge_is_served_from_the_reader_host(hosts):
+    response = hosts["reader"].get("/_static/view-bridge.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")

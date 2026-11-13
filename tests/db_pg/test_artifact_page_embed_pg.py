@@ -307,7 +307,21 @@ def test_a_page_comparison_embed_has_no_read_or_measurement(client, world, readi
     assert response.status_code == 200, response.text
     assert _connect_src(response) == "connect-src 'none'"
     assert "review-helper.js" not in response.text and "engagement.js" not in response.text
+    assert "view-bridge.js" not in response.text and "present.js" not in response.text
     assert _reads(reading, world) == [] and _visits(reading, world) == []
+
+
+def test_a_page_view_frame_carries_the_bridge_the_presenter_and_its_page(client, world, reading):
+    response = _view(client, world, _ticket(world, "frame", number=2, page_id=world["page"], purpose="view"))
+    assert response.status_code == 200, response.text
+    helper = (
+        f'<script src="/_static/review-helper.js" data-origin="{MAIN_URL}" data-mode="viewer"'
+        f' data-page="{world["page"]}"></script>'
+    )
+    assert helper in response.text
+    bridge = f'<script src="/_static/view-bridge.js" data-origin="{MAIN_URL}" data-reader="https://{HOST}"></script>'
+    assert bridge in response.text
+    assert '<script src="/_static/slide-model.js"' in response.text and 'data-entry="parent"' in response.text
 
 
 def test_a_page_view_as_code_is_neither_read_nor_measured(client, world, reading):
