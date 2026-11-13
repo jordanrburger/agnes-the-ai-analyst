@@ -1039,6 +1039,7 @@ class ArtifactsPgRepository:
         *,
         audit: dict[str, Any],
         finalizer_kind: str,
+        finalizer_priority: int,
     ) -> bool:
         from src.repositories.audit_pg import insert_audit_row
         from src.repositories.jobs_pg import insert_job_row
@@ -1058,7 +1059,7 @@ class ArtifactsPgRepository:
             conn,
             kind=finalizer_kind,
             payload={"artifact_id": artifact_id},
-            priority=0,
+            priority=finalizer_priority,
             run_after=None,
             max_attempts=5,
             idempotency_key=f"{finalizer_kind}:{artifact_id}",

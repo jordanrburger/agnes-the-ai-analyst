@@ -132,6 +132,7 @@ class TestRegisterAllKinds:
         "artifacts-usage-daily",
         "product-events-flush",
         "product-events-prune",
+        "jobs-prune",
         "product-events-unfinished-turns",
         "product-events-backfill",
         "wallet-reconcile",

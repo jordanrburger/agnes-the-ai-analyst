@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0544_semantic_dataset_links"
+    "0544_semantic_dataset_links",
+    "0545_jobs_finished_idx"
   ],
-  "stamp": "0547_directory_sync"
+  "stamp": "0548_directory_sync"
 }

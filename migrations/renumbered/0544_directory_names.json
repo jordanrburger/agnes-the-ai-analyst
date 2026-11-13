@@ -6,7 +6,8 @@
     "0541_computer_logins",
     "0542_computer_teach",
     "0543_ops_turn_outcome_usage",
-    "0544_semantic_dataset_links"
+    "0544_semantic_dataset_links",
+    "0545_jobs_finished_idx"
   ],
-  "stamp": "0551_directory_names"
+  "stamp": "0552_directory_names"
 }

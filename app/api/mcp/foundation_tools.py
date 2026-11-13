@@ -14469,7 +14469,7 @@ def register_foundation_tools(
     async def data_app_trash(slug: str) -> dict:
         """Move a hosted or linked app to trash - owner/Admin only.
 
-        The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+        The app is moved to trash. A hosted app is stopped and keeps its source code in the background, a linked app is only hidden. The slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. A hosted app's drafts are deleted. You can restore it from the trash.
 
         Args:
             slug: The app's slug.
