@@ -27,6 +27,18 @@ class KnowledgeRepositoryShareStopsPgRepository:
             ).mappings()
             return [dict(row) for row in rows]
 
+    def cleared_stops(self, *, reader: RepositoryReader, limit: int) -> list[dict[str, Any]]:
+        user_id = reader.require_owner()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT {_COLUMNS} FROM knowledge_repository_share_stops "
+                    "WHERE user_id = :u AND cleared_at IS NOT NULL ORDER BY cleared_at DESC, id LIMIT :n"
+                ),
+                {"u": user_id, "n": int(limit)},
+            ).mappings()
+            return [dict(row) for row in rows]
+
     def add(
         self, *, reader: RepositoryReader, glob: str, principal: str | None, surface: str, write_back: str
     ) -> tuple[dict[str, Any], bool]:

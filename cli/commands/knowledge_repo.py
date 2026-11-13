@@ -592,6 +592,12 @@ def shares_list(ctx: typer.Context, as_json: bool = typer.Option(False, "--json"
         for stop in share["stops"]:
             who = stop["principal"] or "everyone"
             typer.echo(f"  STOPPED for {who} since {stop['created_at']} (write-back: {stop['write_back']})")
+    for stop in data.get("stops_not_listed") or []:
+        who = stop["principal"] or "everyone"
+        typer.echo(f"{stop['glob']}  (no longer listed in your vault)  STOPPED for {who} since {stop['created_at']}")
+    for stop in data.get("cleared_stops") or []:
+        who = stop["principal"] or "everyone"
+        typer.echo(f"{stop['glob']}  stop for {who} cleared {stop['cleared_at']}")
     if data.get("pending_server_commits"):
         typer.echo(f"{data['pending_server_commits']} Agnes commit(s) on top of your last push: pull before you write.")
     typer.echo("source: server")

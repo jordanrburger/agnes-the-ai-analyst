@@ -34,6 +34,7 @@ class ShareOwner(BaseModel):
     user_id: str
     session_id: str | None = None
     surface: str
+    credential: str
 
 
 class GroupMember(BaseModel):
@@ -58,6 +59,7 @@ class ShareStop(BaseModel):
     write_back: Literal["pending", "written", "not_mirrored", "not_requested", "skipped"]
     written_sha: str | None = None
     created_at: datetime
+    cleared_at: datetime | None = None
 
 
 class Share(BaseModel):
@@ -70,7 +72,7 @@ class Share(BaseModel):
 
 
 class SharesResponse(BaseModel):
-    """What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share."""
+    """What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share; `stops_not_listed` holds stops whose glob the vault no longer lists, and `cleared_stops` the recently cleared ones with `cleared_at`."""
 
     federation_enabled: bool
     head: str | None = None
@@ -78,6 +80,7 @@ class SharesResponse(BaseModel):
     pending_server_commits: int
     shares: list[Share]
     stops_not_listed: list[ShareStop] = []
+    cleared_stops: list[ShareStop] = []
 
 
 class ShareRead(BaseModel):
@@ -142,7 +145,16 @@ def share_owner(request: Request, user=Depends(get_current_user)) -> ShareOwner:
         user_id=str(reader.user_id),
         session_id=session_id,
         surface="chat" if session_id else _surface(request, user, None),
+        credential=_credential(request, session_id),
     )
+
+
+def _credential(request: Request, session_id: str | None) -> str:
+    if session_id:
+        return "chat_session"
+    payload = getattr(request.state, "token_payload", None) or {}
+    kind = str(payload.get("typ") or "session")
+    return "mcp" if request.headers.get("X-Agnes-Client") == "mcp" else kind
 
 
 def keyboard_owner(request: Request, user=Depends(get_current_user)) -> ShareOwner:
@@ -160,7 +172,7 @@ def keyboard_owner(request: Request, user=Depends(get_current_user)) -> ShareOwn
     user_id = str(user["id"])
     if service.own(user_id) is None:
         raise HTTPException(status_code=404, detail=_NOT_FOUND)
-    return ShareOwner(user_id=user_id, surface=_surface(request, user, None))
+    return ShareOwner(user_id=user_id, surface=_surface(request, user, None), credential=_credential(request, None))
 
 
 def _refusal(exc: owner_shares.ShareRefusal) -> HTTPException:
@@ -201,7 +213,7 @@ def my_share_reads(
 def my_share_stop(body: ShareStopRequest, owner: ShareOwner = Depends(share_owner)) -> ShareStopResponse:
     """Stop a share, or stop it for one person or group, from the next read on, before any sync.
 
-    `glob` is a share exactly as `GET /shares` lists it; `person` is an email or `group:<id>` it names.
+    `glob` is a share exactly as `GET /shares` lists it; `person` is an email the share admits (directly or through a group it names) or a `group:<id>` it names.
     Without `person` nobody reads the share any more. Agnes only narrows: a body that would add a folder,
     a person or a wider scope answers `422 share_widen_in_vault_only`, and anything `GET /shares` does not
     list answers `404 share_not_found`. When your vault carries `scout-config.yaml`, Agnes also writes the
@@ -229,6 +241,7 @@ def my_share_stop(body: ShareStopRequest, owner: ShareOwner = Depends(share_owne
             "glob": stopped["glob"],
             "principal": stopped["principal"],
             "surface": owner.surface,
+            "credential": owner.credential,
             "session_id": owner.session_id,
             "write_back": stopped["write_back"],
             "created": created,
@@ -259,6 +272,7 @@ def clear_share_stop(body: ClearStopRequest, owner: ShareOwner = Depends(keyboar
             "glob": cleared["glob"],
             "principal": cleared["principal"],
             "surface": owner.surface,
+            "credential": owner.credential,
         },
         result="success",
     )

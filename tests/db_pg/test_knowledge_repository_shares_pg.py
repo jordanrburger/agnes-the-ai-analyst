@@ -181,6 +181,16 @@ def test_agnes_narrows_and_never_widens(shared_world):
     cleared = w.client.post(f"{OWNER}/shares/clear-stop", json={"stop_id": stop_id}, headers=_bearer(w.tokens.owner))
     assert cleared.status_code == 200, cleared.text
     assert _read(w, w.readers.max).status_code == 200
+    listed = w.client.get(f"{OWNER}/shares", headers=_bearer(w.tokens.owner)).json()
+    assert [(s["stop_id"], bool(s["cleared_at"])) for s in listed["cleared_stops"]] == [(stop_id, True)]
+
+
+def test_a_person_the_share_admits_through_a_group_can_be_stopped_alone(shared_world):
+    w = shared_world
+    stopped = _stop(w, {"glob": FOLDER, "person": "teammate@test.com"})
+    assert stopped.status_code == 201, stopped.text
+    assert _read(w, w.readers.teammate).status_code == 404
+    assert _read(w, w.readers.former).status_code == 200
 
 
 def test_a_vault_that_carries_scout_config_gets_the_narrowing_written_back(shared_world):

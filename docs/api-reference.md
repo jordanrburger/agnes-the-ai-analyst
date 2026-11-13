@@ -10355,7 +10355,9 @@ Channel principal get `404`.
   shared, `private_excluded` (notes under it left out as private or
   local-only), `principals` (`person:` with the account's name, `group:` with
   its current members) and `stops`. A stop stays in force until it is cleared,
-  however often the vault syncs the same share again.
+  however often the vault syncs the same share again. `stops_not_listed` holds
+  open stops whose glob no share lists any more (after a write-back or a hand
+  edit), and `cleared_stops` the 50 most recently cleared, with `cleared_at`.
 - `GET /api/v1/me/knowledge-repository/share-reads?since=&person=&limit=` — one
   row per note shown: `at`, the reader, `surface`, `path`, `how` (`read` or
   `shown_in_search`), `admitted_by`, `commit` and `joined_after_share` (admitted
@@ -10364,7 +10366,8 @@ Channel principal get `404`.
   its hash.
 - `POST /api/v1/me/knowledge-repository/shares/stop` `{glob, person?, write_back?}`
   — `201 {stop, created}`. `glob` is a share exactly as `GET .../shares` lists
-  it; `person` an email or `group:<id>` it names, or absent for everyone. In
+  it; `person` an email the share admits (named, or a member of a group it
+  names) or a `group:<id>` it names, or absent for everyone. In
   force from the next shared read, before any sync, and for every note that
   later lands under the glob. A person stop hides the share from that person
   even through a group; a group stop removes only that group's admission. Any
@@ -10383,7 +10386,10 @@ Channel principal get `404`.
   owner's own token outside any conversation only: a chat session, an MCP call,
   an agent token and view-as get `404`. Not offered in the web app, the CLI or
   MCP, because clearing a stop widens what is shared. Audited as
-  `knowledge_repository.share_stop_cleared`.
+  `knowledge_repository.share_stop_cleared` with the credential kind, as a stop
+  is. The server cannot tell a Scout scheduled run on the owner's own PAT from
+  the owner at the keyboard; refusing a clear from a scheduled run is Scout's
+  job for now.
 
 `GET /api/me/knowledge-repository` gains `pending_server_commits`: commits Agnes
 made on top of the newest pushed commit (a removed Local-Only Path, a written-back

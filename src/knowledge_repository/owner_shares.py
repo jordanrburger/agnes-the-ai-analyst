@@ -150,7 +150,16 @@ def current_shares(owner_id: str) -> dict[str, Any]:
     policy, head, blobs = _policy(owner_id)
     stops = _stops_repo().open_stops(reader=RepositoryReader.owner(owner_id))
     if not policy.federation_enabled:
-        return {"federation_enabled": False, "head": head, "mirrors_config": SCOUT_CONFIG_PATH in blobs, "shares": []}
+        return {
+            "federation_enabled": False,
+            "head": head,
+            "mirrors_config": SCOUT_CONFIG_PATH in blobs,
+            "shares": [],
+            "stops_not_listed": [_stop_out(s) for s in stops],
+            "cleared_stops": [
+                _stop_out(s) for s in _stops_repo().cleared_stops(reader=RepositoryReader.owner(owner_id), limit=50)
+            ],
+        }
     rows = _labels(owner_id)
     folders: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -198,6 +207,9 @@ def current_shares(owner_id: str) -> dict[str, Any]:
         "mirrors_config": SCOUT_CONFIG_PATH in blobs,
         "shares": shares,
         "stops_not_listed": orphaned,
+        "cleared_stops": [
+            _stop_out(s) for s in _stops_repo().cleared_stops(reader=RepositoryReader.owner(owner_id), limit=50)
+        ],
     }
 
 
@@ -210,6 +222,7 @@ def _stop_out(row: dict[str, Any]) -> dict[str, Any]:
         "write_back": row["write_back"],
         "written_sha": row["written_sha"],
         "created_at": row["created_at"],
+        "cleared_at": row.get("cleared_at"),
     }
 
 
@@ -224,6 +237,20 @@ def _resolve_target(person: str | None) -> str | None:
     return "person:" + text.strip().lower()
 
 
+def _admitted_by_share(share: dict[str, Any], principal: str) -> bool:
+    if principal in {p["principal"] for p in share["principals"]}:
+        return True
+    if not principal.startswith("person:"):
+        return False
+    email = principal.partition(":")[2]
+    return any(
+        str(member.get("email") or "").strip().lower() == email
+        for entry in share["principals"]
+        if entry["kind"] == "group" and entry["known"]
+        for member in entry.get("members") or []
+    )
+
+
 def stop(owner_id: str, *, glob: str, person: str | None, write_back: bool, surface: str) -> tuple[dict, bool]:
     view = current_shares(owner_id)
     share = next((s for s in view["shares"] if s["glob"] == glob.strip()), None)
@@ -235,7 +262,7 @@ def stop(owner_id: str, *, glob: str, person: str | None, write_back: bool, surf
             "with its glob as written there; widening a share is done in your vault with scoutctl kb share",
         )
     principal = _resolve_target(person)
-    if principal is not None and principal not in {p["principal"] for p in share["principals"]}:
+    if principal is not None and not _admitted_by_share(share, principal):
         raise ShareRefusal(
             SHARE_NOT_FOUND,
             404,

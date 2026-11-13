@@ -36451,7 +36451,7 @@ export interface paths {
          * My Share Stop
          * @description Stop a share, or stop it for one person or group, from the next read on, before any sync.
          *
-         *     `glob` is a share exactly as `GET /shares` lists it; `person` is an email or `group:<id>` it names.
+         *     `glob` is a share exactly as `GET /shares` lists it; `person` is an email the share admits (directly or through a group it names) or a `group:<id>` it names.
          *     Without `person` nobody reads the share any more. Agnes only narrows: a body that would add a folder,
          *     a person or a wider scope answers `422 share_widen_in_vault_only`, and anything `GET /shares` does not
          *     list answers `404 share_not_found`. When your vault carries `scout-config.yaml`, Agnes also writes the
@@ -83461,6 +83461,8 @@ export interface components {
         };
         /** ShareStop */
         ShareStop: {
+            /** Cleared At */
+            cleared_at?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -83681,9 +83683,14 @@ export interface components {
         };
         /**
          * SharesResponse
-         * @description What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share.
+         * @description What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share; `stops_not_listed` holds stops whose glob the vault no longer lists, and `cleared_stops` the recently cleared ones with `cleared_at`.
          */
         SharesResponse: {
+            /**
+             * Cleared Stops
+             * @default []
+             */
+            cleared_stops: components["schemas"]["ShareStop"][];
             /** Federation Enabled */
             federation_enabled: boolean;
             /** Head */
