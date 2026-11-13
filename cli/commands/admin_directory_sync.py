@@ -20,6 +20,8 @@ def _fail(resp) -> None:
         msg = body.get("detail") or body.get("error") or resp.text
     except (ValueError, AttributeError):
         msg = resp.text
+    if isinstance(msg, dict):
+        msg = msg.get("message") or msg.get("error") or resp.text
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
     raise typer.Exit(1)
 
@@ -58,13 +60,16 @@ def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
 def run(
     provider: str | None = typer.Option(None, "--provider", help="entra, okta or google; every one when left out"),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many people to read per provider"),
+    email: str | None = typer.Option(
+        None, "--email", help="Re-read this one person now, even when they were read in the last 15 minutes"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Read signed-in people's names, managers, titles and units now."""
     if provider is not None and provider not in PROVIDERS:
         typer.echo(f"Error: --provider must be one of {', '.join(PROVIDERS)}.", err=True)
         raise typer.Exit(1)
-    resp = api_post(f"{BASE}/run", json={"provider": provider, "limit": limit}, timeout=90.0)
+    resp = api_post(f"{BASE}/run", json={"provider": provider, "limit": limit, "email": email}, timeout=90.0)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -74,15 +79,17 @@ def run(
     again = False
     for row in body["providers"]:
         if row["skipped"]:
-            typer.echo(f"{row['provider']}: skipped, not configured")
+            typer.echo(f"{row['provider']}: skipped. {row.get('message') or 'Not connected.'}")
             continue
         typer.echo(
             f"{row['provider']}: read {row['read']}, updated {row['updated']}, unchanged {row['unchanged']}, "
             f"gone {row['gone']}, failed {row['failed']}, not eligible {row['not_eligible']}, "
-            f"remaining {row['remaining']}"
+            f"remaining {row['remaining']}, blocked {row.get('blocked', 0)}"
         )
         if row["missing_scope"]:
             typer.echo(f"  Missing permission: {row['missing_scope']}")
+        if row.get("message"):
+            typer.echo(f"  {row['message']}")
         again = again or bool(row["remaining"])
     if body["timed_out"]:
         typer.echo("The run stopped at its time limit.")

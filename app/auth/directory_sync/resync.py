@@ -13,6 +13,8 @@ from src.directory.sync import (
     ReadResult,
     clock_source,
     directory_sync_enabled,
+    missing_scope_outcomes,
+    not_configured_message,
     source_for,
 )
 
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 RUN_BUDGET_SECONDS = 45.0
 RUN_LIMIT_MAX = 500
+RESYNC_WINDOW_MINUTES = 15
 
 
 def apply_read(provider: str, user_id: str, email: str, result: ReadResult) -> str:
@@ -179,7 +182,10 @@ def _empty_tally(provider: str, *, skipped: bool) -> dict[str, Any]:
         "failed": 0,
         "not_eligible": 0,
         "remaining": 0,
+        "blocked": 0,
+        "recently_read": 0,
         "missing_scope": None,
+        "message": None,
     }
 
 
@@ -196,8 +202,41 @@ def _count(tally: dict[str, Any], outcome: str) -> None:
         tally["not_eligible"] += 1
 
 
+class PersonNotFound(LookupError):
+    pass
+
+
+def _person(email: str) -> dict[str, Any]:
+    from src.repositories import users_repo
+    from src.user_identity import normalize_email
+
+    row = users_repo().get_by_email(normalize_email(email))
+    if not row or not row.get("active", True) or (row.get("kind") or "human") != "human":
+        raise PersonNotFound(email)
+    return {"id": row["id"], "email": row["email"]}
+
+
+def _message(tally: dict[str, Any]) -> str | None:
+    parts: list[str] = []
+    if tally["blocked"]:
+        permission = tally["missing_scope"] or "the read permission"
+        parts.append(
+            f"{tally['blocked']} could not be read until {permission} is granted; they are not counted as remaining."
+        )
+    if tally["recently_read"]:
+        parts.append(
+            f"{tally['recently_read']} read in the last {RESYNC_WINDOW_MINUTES} minutes were skipped; "
+            "re-read one person now with an email."
+        )
+    return " ".join(parts) or None
+
+
 def run_now(
-    provider: str | None = None, limit: int = 100, *, budget_seconds: float = RUN_BUDGET_SECONDS
+    provider: str | None = None,
+    limit: int = 100,
+    *,
+    email: str | None = None,
+    budget_seconds: float = RUN_BUDGET_SECONDS,
 ) -> dict[str, Any]:
     from app.auth.group_resync import RESYNC_INTERVAL_SECONDS, resync_user
     from src.repositories import directory_repo
@@ -206,18 +245,23 @@ def run_now(
         raise ValueError(f"unknown directory sync provider {provider!r}")
     limit = max(1, min(int(limit), RUN_LIMIT_MAX))
     chosen = PROVIDERS if provider is None else (provider,)
+    person = _person(email) if email else None
     deadline = time.monotonic() + budget_seconds
     enabled = directory_sync_enabled()
     timed_out = False
     tallies: list[dict[str, Any]] = []
     for name in chosen:
         if not (enabled and provider_configured(name)):
-            tallies.append(_empty_tally(name, skipped=True))
+            skipped = _empty_tally(name, skipped=True)
+            skipped["message"] = not_configured_message(name)
+            tallies.append(skipped)
             continue
         tally = _empty_tally(name, skipped=False)
         tallies.append(tally)
         clock = clock_source(name)
-        for row in directory_repo().due_for_sync(clock, limit, RESYNC_INTERVAL_SECONDS):
+        blocked_outcomes = missing_scope_outcomes()
+        due = [person] if person else directory_repo().due_for_sync(clock, limit, RESYNC_INTERVAL_SECONDS)
+        for row in due:
             if time.monotonic() >= deadline:
                 timed_out = True
                 break
@@ -228,9 +272,14 @@ def run_now(
                 logger.warning("%s directory sync: run failed for user %s", name, row["id"], exc_info=True)
                 outcome = "unavailable:error"
             _count(tally, outcome)
-        tally["remaining"] = directory_repo().count_due(clock, RESYNC_INTERVAL_SECONDS)
+        tally["remaining"] = (
+            0 if person else directory_repo().count_due(clock, RESYNC_INTERVAL_SECONDS, blocked_outcomes)
+        )
+        tally["blocked"] = directory_repo().count_blocked(clock, blocked_outcomes)
+        tally["recently_read"] = 0 if person else directory_repo().count_recently_read(clock, RESYNC_INTERVAL_SECONDS)
     state = directory_repo().sync_state() if any(not t["skipped"] for t in tallies) else {}
     for tally in tallies:
         if not tally["skipped"]:
             tally["missing_scope"] = (state.get(source_for(tally["provider"])) or {}).get("missing_scope")
+            tally["message"] = _message(tally)
     return {"providers": tallies, "timed_out": timed_out}

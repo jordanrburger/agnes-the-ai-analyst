@@ -14,6 +14,12 @@ MISSING_SCOPE = {
     "okta": "okta.users.read",
     "google": "https://www.googleapis.com/auth/admin.directory.user.readonly",
 }
+MISSING_SCOPE_CODES = ("scope_not_granted", "permission_missing")
+SETTINGS_PATH = {
+    "entra": "Admin > Settings > Access > Microsoft Entra ID group source",
+    "okta": "Admin > Settings > Access > Okta group source",
+    "google": "Admin > Settings > Access > Google group source",
+}
 SYNC_FIELDS = ("unit", "manager_email", "title", "name")
 
 UNIT_PART_MAX = 200
@@ -27,6 +33,17 @@ def source_for(provider: str) -> str:
     if provider not in PROVIDERS:
         raise ValueError(f"unknown directory sync provider {provider!r}")
     return SYNC_PREFIX + provider
+
+
+def not_configured_message(provider: str) -> str:
+    return (
+        f"{LABELS[provider]} is not connected, so there is nothing to read. "
+        f"Connect its group source in {SETTINGS_PATH[provider]}, then run directory sync again."
+    )
+
+
+def missing_scope_outcomes() -> list[str]:
+    return [f"unavailable:{code}" for code in MISSING_SCOPE_CODES]
 
 
 def clock_source(provider: str) -> str:

@@ -73,6 +73,11 @@ class DirectorySyncStatus(BaseModel):
 class DirectorySyncRunIn(BaseModel):
     provider: ProviderKey | None = Field(default=None, description="One provider, or every one when empty.")
     limit: int = Field(default=100, ge=1, le=500, description="How many people to read per provider at most.")
+    email: str | None = Field(
+        default=None,
+        max_length=320,
+        description="Re-read this one person now, even when they were read in the last fifteen minutes.",
+    )
 
 
 class DirectorySyncRunProvider(BaseModel):
@@ -84,8 +89,13 @@ class DirectorySyncRunProvider(BaseModel):
     gone: int
     failed: int
     not_eligible: int
-    remaining: int
+    remaining: int = Field(description="People still due, not counting the blocked ones.")
+    blocked: int = Field(
+        default=0, description="People whose read failed on a missing permission; grant `missing_scope` first."
+    )
+    recently_read: int = Field(default=0, description="People skipped because they were read in the last 15 minutes.")
     missing_scope: str | None = None
+    message: str | None = Field(default=None, description="The next step, in words.")
 
 
 class DirectorySyncRunResult(BaseModel):
@@ -159,11 +169,20 @@ def run_directory_sync(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory_sync),
 ) -> DirectorySyncRunResult:
-    """Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due; run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`."""
-    from app.auth.directory_sync.resync import run_now
+    """Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due (not counting the blocked); run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A person whose read failed on a missing permission is `blocked`, not `remaining`; `missing_scope` names the permission to grant. `recently_read` counts people skipped because they were read in the last fifteen minutes. `email` re-reads that one person now whatever their last read (`404 directory_sync_person_unknown` for an email no active account has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`."""
+    from app.auth.directory_sync.resync import PersonNotFound, run_now
 
     request = body or DirectorySyncRunIn()
-    result = run_now(request.provider, request.limit)
+    try:
+        result = run_now(request.provider, request.limit, email=(request.email or "").strip() or None)
+    except PersonNotFound as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_sync_person_unknown",
+                "message": f"No active account has the email {str(exc)!r}.",
+            },
+        ) from exc
     providers = [DirectorySyncRunProvider(**row) for row in result["providers"]]
     log_safe(
         user_id=user.get("id"),
@@ -174,6 +193,7 @@ def run_directory_sync(
             "read": sum(p.read for p in providers),
             "updated": sum(p.updated for p in providers),
             "timed_out": bool(result["timed_out"]),
+            "single_person": bool(request.email),
         },
     )
     return DirectorySyncRunResult(providers=providers, timed_out=bool(result["timed_out"]))

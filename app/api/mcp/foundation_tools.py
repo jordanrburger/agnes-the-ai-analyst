@@ -8936,16 +8936,17 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def admin_directory_sync_run(provider: str = "", limit: int = 100) -> dict:
+    async def admin_directory_sync_run(provider: str = "", limit: int = 100, email: str = "") -> dict:
         """Read up to ``limit`` signed-in people's name, manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
 
         Args:
             provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
             limit: How many people to read per provider, 1 to 500.
+            email: Re-read this one person now, even when they were read in the last fifteen minutes; empty reads whoever is due.
 
-        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``not_eligible``, ``remaining`` and ``missing_scope``; run it again while ``remaining`` is above zero. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
+        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``not_eligible``, ``remaining``, ``blocked`` (people whose read failed on a missing permission, not counted as remaining), ``recently_read`` (people skipped because they were read in the last fifteen minutes), ``missing_scope`` (the permission to grant) and ``message`` (the next step, for example how to connect a provider that is not configured); run it again while ``remaining`` is above zero. 404 ``directory_sync_person_unknown`` for an ``email`` no active account has. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
         """
-        body = {"provider": provider.strip() or None, "limit": limit}
+        body = {"provider": provider.strip() or None, "limit": limit, "email": email.strip() or None}
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}/api/admin/directory/sync/run", headers=headers_fn(), json=body, timeout=90)
             _raise_for_status_with_detail(r)
