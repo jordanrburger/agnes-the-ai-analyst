@@ -195,6 +195,8 @@ def _authorize_call(
     if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
         _note_unavailable(caller, caller_agent_id, tool_id, "tool_changed")
         raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
+    if fresh.get("mutating") and _edge_call_is_active():
+        raise EdgeToolNotAllowed(str(fresh.get("exposed_name") or tool_id))
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)

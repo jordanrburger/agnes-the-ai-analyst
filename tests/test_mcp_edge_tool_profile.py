@@ -211,6 +211,25 @@ def test_edge_serves_allowlisted_read_only_passthrough_tool(seeded_app, monkeypa
     assert [c["tool_id"] for c in calls] == ["src-1.pt_read"]
 
 
+def test_edge_refuses_tool_that_turned_mutating_before_the_call(seeded_app, monkeypatch):
+    from app.api.mcp import tools_generator as tg
+
+    real_forward = tg._forward_with_gates
+    _passthrough_rows(monkeypatch, [_row("pt_read")])
+    monkeypatch.setattr(tg, "_forward_with_gates", real_forward)
+    fresh = {**_row("pt_read", mutating=True), "mode": tg.PASSTHROUGH, "enabled": True}
+    monkeypatch.setattr(tg, "tool_registry_repo", lambda: SimpleNamespace(get=lambda _tool_id: fresh))
+    cfg = edge.EdgeIdentityConfig("h", "r", "u", "i", "a", ("example.com",), ("read_thing", "pt_read"))
+    monkeypatch.setattr(edge, "load", lambda: cfg)
+    mcp, _listing = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        with pytest.raises(EdgeToolNotAllowed):
+            asyncio.run(mcp.call_tool("pt_read", {}, _context()))
+    finally:
+        auth_context_var.reset(reset)
+
+
 def test_edge_hides_passthrough_tool_the_caller_is_not_granted(seeded_app, monkeypatch):
     from app.api.mcp import tools_generator as tg
 
