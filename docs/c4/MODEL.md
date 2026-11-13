@@ -1427,6 +1427,8 @@ The embedding and re-ranking calls of artifact search. Each call runs in a separ
 
 The spreadsheet engine of Sheets (IronCalc, the same version as the browser editor): creates a workbook, imports xlsx after checking the archive in the parent, applies cell inputs and the editor's opaque change bytes, reads cell ranges and renders a published version's read-only HTML and xlsx. It is never imported in the API process: every operation runs a fresh python -m src.\_sheet_engine_worker child in its own process group with a scrubbed environment, a private temp directory and memory, CPU, file-size and file-count limits (fail closed on Linux), killed at its deadline; at most sheet_calc_concurrency children run at once with a short queue, beyond that the caller gets sheet_engine_busy. Limits are read from artifacts.limits on every call.
 
+- Uses:
+  - → `sheetEngineWorker` Sheet engine worker — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
 
@@ -3306,6 +3308,15 @@ Short-lived Python child process, one per artifact live-data run over MCP fetche
 
 - Used by:
   - ← `apiArtifactsLiveData` Artifacts live data — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
+
+### Sheet engine worker — `sheetEngineWorker`
+
+*Container · Python, IronCalc*
+
+Short-lived Python child process, one per Sheet operation (create, import, apply, read, render): started by the api with a minimal environment in its own session and a private working directory, held to the Sheet limits (address space sheet_calc_memory_mb, CPU sheet_calc_seconds, file size and open files), runs the IronCalc engine on the workbook and inputs it is handed as files, writes its result there and exits; its process group is killed at the deadline.
+
+- Used by:
+  - ← `apiSheetEngine` Sheet engine — Starts one per operation; request and workbook in as files in a private working directory, result read back from it [subprocess, files]
 
 ### kai-agent engine — `kaiAgent`
 
