@@ -421,6 +421,12 @@
   display: none;
 }
 
+.prose-view__inline-body.prose-view__inline-body--images img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
 .prose-view__body [data-table-cue] {
   --prose-table-fade-left: 0px;
   --prose-table-fade-right: 0px;

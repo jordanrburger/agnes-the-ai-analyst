@@ -38,15 +38,26 @@ const INLINE_COMPONENTS: MarkdownComponents = {
   a: ExternalLink,
 }
 
+const { img: _hiddenImage, ...INLINE_WITH_IMAGES } = INLINE_COMPONENTS
+
 export interface ProseInlineProps {
   source: string
+  sameOriginImages?: boolean
 }
 
-export function ProseInline({ source }: ProseInlineProps) {
+export function ProseInline({ source, sameOriginImages = false }: ProseInlineProps) {
   return (
     <TooltipProvider>
-      <div className="prose-view__inline-body">
-        <Markdown components={INLINE_COMPONENTS}>{source}</Markdown>
+      <div
+        className={
+          sameOriginImages
+            ? 'prose-view__inline-body prose-view__inline-body--images'
+            : 'prose-view__inline-body'
+        }
+      >
+        <Markdown components={sameOriginImages ? INLINE_WITH_IMAGES : INLINE_COMPONENTS}>
+          {source}
+        </Markdown>
       </div>
     </TooltipProvider>
   )

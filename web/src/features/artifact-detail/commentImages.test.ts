@@ -27,6 +27,16 @@ describe('comment image markers', () => {
     )
   })
 
+  it('rewrites a linked image and keeps a quoted title for the Markdown parser', () => {
+    const url = `/api/artifacts/art/comments/pct_1/images/${SHA}`
+    expect(
+      resolveCommentImages(`[![shot](agnes-asset:${SHA})](https://example.com)`, 'art', 'pct_1'),
+    ).toBe(`[![shot](${url})](https://example.com)`)
+    expect(resolveCommentImages(`![shot](agnes-asset:${SHA} 'Screenshot')`, 'art', 'pct_1')).toBe(
+      `![shot](${url} 'Screenshot')`,
+    )
+  })
+
   it('shows an image as its alt text in a plain preview', () => {
     expect(
       plainCommentImages(`See ![my  chart](agnes-asset:${SHA}) and ![](agnes-asset:${SHA})`),
