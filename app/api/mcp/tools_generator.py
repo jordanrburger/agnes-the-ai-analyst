@@ -791,7 +791,7 @@ def install_passthrough(
             return passthrough_caller_fn()
         return caller_id_fn() if caller_id_fn else None
 
-    def _listing_caller() -> Any:
+    def _passthrough_caller() -> Any:
         caller = _caller()
         if isinstance(caller, str) and _edge_call_is_active():
             from app.api.mcp_policy import CallerAuthority
@@ -802,7 +802,7 @@ def install_passthrough(
 
     def _passthrough_tools() -> list[MCPTool]:
         try:
-            caller = _listing_caller()
+            caller = _passthrough_caller()
             caller_agent_id = caller_agent_fn() if caller_agent_fn else None
             catalog = passthrough_catalog(_is_foundation)
             rows = _visible_catalog_rows(catalog, caller, caller_agent_id)
@@ -855,8 +855,10 @@ def install_passthrough(
             return _edge_visible(served, _read_only_names(served))
         return _visible(all_tools) + (_passthrough_tools())
 
-    async def _edge_read_only() -> frozenset[str]:
-        served = await sdk_list_tools() + await asyncio.to_thread(_passthrough_tools)
+    async def _edge_read_only(name: Optional[str] = None) -> frozenset[str]:
+        served = await sdk_list_tools()
+        if name is None or not _is_foundation(name):
+            served = served + await asyncio.to_thread(_passthrough_tools)
         return _read_only_names(served)
 
     async def _filtered_list_tools() -> list[Any]:
@@ -872,7 +874,7 @@ def install_passthrough(
         try:
             return await _forward_with_gates(
                 arguments=arguments,
-                caller=_caller(),
+                caller=await asyncio.to_thread(_passthrough_caller),
                 tool_id=row["tool_id"],
                 caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
                 row=row,
@@ -886,7 +888,7 @@ def install_passthrough(
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
 
     async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
-        if _edge_call_is_active() and not await asyncio.to_thread(_edge_may_call, name, await _edge_read_only()):
+        if _edge_call_is_active() and not await asyncio.to_thread(_edge_may_call, name, await _edge_read_only(name)):
             raise EdgeToolNotAllowed(name)
         if _is_foundation(name):
             return await sdk_call_tool(name, arguments, context)

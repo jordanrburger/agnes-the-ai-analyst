@@ -176,7 +176,7 @@ def _passthrough_rows(monkeypatch, rows):
     calls = []
 
     async def _forward(**kwargs):
-        calls.append(kwargs["tool_id"])
+        calls.append(kwargs)
         return "forwarded"
 
     monkeypatch.setattr(tg, "_forward_with_gates", _forward)
@@ -208,7 +208,7 @@ def test_edge_serves_allowlisted_read_only_passthrough_tool(seeded_app, monkeypa
                 asyncio.run(mcp.call_tool(name, {}, _context()))
     finally:
         auth_context_var.reset(reset)
-    assert calls == ["src-1.pt_read"]
+    assert [c["tool_id"] for c in calls] == ["src-1.pt_read"]
 
 
 def test_edge_hides_passthrough_tool_the_caller_is_not_granted(seeded_app, monkeypatch):
@@ -228,25 +228,28 @@ def test_edge_hides_passthrough_tool_the_caller_is_not_granted(seeded_app, monke
         auth_context_var.reset(reset)
 
 
-def test_edge_admin_caller_gets_no_grant_short_circuit(seeded_app, monkeypatch):
+def test_edge_lists_and_calls_passthrough_without_admin_rights(seeded_app, monkeypatch):
     from app.api.mcp import tools_generator as tg
     from app.api.mcp_policy import CallerAuthority
 
-    _passthrough_rows(monkeypatch, [_row("pt_read")])
+    calls = _passthrough_rows(monkeypatch, [_row("pt_read")])
     seen = []
 
     def _rows_for(cat, caller, *_a, **_k):
         seen.append(caller)
-        return []
+        return list(cat.by_tool_id.values())
 
     monkeypatch.setattr(tg, "_visible_catalog_rows", _rows_for)
     monkeypatch.setattr(tg, "_active_caller", lambda caller: caller)
     cfg = edge.EdgeIdentityConfig("h", "r", "u", "i", "a", ("example.com",), ("read_thing", "pt_read"))
     monkeypatch.setattr(edge, "load", lambda: cfg)
-    _mcp, listing = _build()
+    mcp, listing = _build()
     reset = _as_client(edge.EDGE_CLIENT_ID)
     try:
-        assert [t.name for t in asyncio.run(listing())] == ["read_thing"]
+        assert {t.name for t in asyncio.run(listing())} == {"read_thing", "pt_read"}
+        asyncio.run(mcp.call_tool("pt_read", {}, _context()))
     finally:
         auth_context_var.reset(reset)
-    assert seen and all(c == CallerAuthority(user_id=USER) for c in seen)
+    non_admin = CallerAuthority(user_id=USER)
+    assert seen and all(c == non_admin for c in seen)
+    assert [c["caller"] for c in calls] == [non_admin]
