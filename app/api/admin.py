@@ -18964,6 +18964,19 @@ def update_table(
     up changes (e.g. a renamed dataset) without waiting for the next
     scheduled sync.
     """
+    response, _ = apply_table_update(table_id, request, background, user)
+    return response
+
+
+def apply_table_update(
+    table_id: str,
+    request: UpdateTableRequest,
+    background: BackgroundTasks,
+    user: dict,
+    *,
+    under_lock: Callable[[dict], None] | None = None,
+    audit_extra: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], bool]:
     # Only when the edit touches a field the rebuild reads
     # (`_BQ_EXTRACT_FIELDS`) — a description-only edit schedules none. Kept
     # out of the docstring above, which is the endpoint's OpenAPI description.
@@ -18992,6 +19005,8 @@ def update_table(
             raise HTTPException(status_code=404, detail="Table not found")
         if (existing.get("source_type") or "") == "collection" and request.source_type not in (None, "collection"):
             raise _collection_owned_table(table_id, existing)
+        if under_lock is not None:
+            under_lock(existing)
 
         # v79 — validate connection_id FK (+ source_type coherence) before
         # persisting, mirroring register_table. Judged against the row's
@@ -19684,7 +19699,7 @@ def update_table(
         action="update_table",
         resource=table_id,
         params=_sanitize_for_audit(
-            {"updated_fields": sorted(updates.keys()), **updates, **_mode_change.audit_params()}
+            {"updated_fields": sorted(updates.keys()), **updates, **_mode_change.audit_params(), **(audit_extra or {})}
         ),
     )
 
@@ -19709,6 +19724,7 @@ def update_table(
                 {
                     "access_policy_sql": _final_access_policy_sql,
                     "access_policy_note": _final_access_policy_note,
+                    **(audit_extra or {}),
                 }
             ),
         )
@@ -19744,7 +19760,7 @@ def update_table(
     }
     if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
         response.update(_data_app_share_warning_fields(table_id, user.get("id")))
-    return response
+    return response, _policy_body_written
 
 
 def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[str, Any]:
