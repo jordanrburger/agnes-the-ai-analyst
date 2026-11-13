@@ -350,6 +350,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
 | Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
 | Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
+| Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |
 | Show an app's state in Admin → Apps with the shared status marks; a running app stays unmarked. Off: the coloured state badges. See [`feature-flags.md`](feature-flags.md) | — | `features.admin_apps_status_marks` | `false` | `get_admin_apps_status_marks_enabled()` |
@@ -691,6 +692,29 @@ ceiling or outside an allowlist. See [`agents.md`](agents.md).
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` / `max_run_minutes_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD / 30 minutes) | `get_agent_execution_config()` |
+
+### Computers
+
+A persistent machine per owner, with Docker inside, that the owner's agents
+work in. Behind the `computers` switch (`features.computers_enabled`). Every
+key is read on each call, so an admin changes it without a restart, on
+`/admin/server-config` (Server & operations → Computers) or in `instance.yaml`; reader:
+`src.computers.config.settings()`.
+
+| `instance.yaml` key | Default | Meaning |
+|---|---|---|
+| `computers.backend` | `incus` | Machine backend. |
+| `computers.kind` | `auto` | `vm`, `container` or `auto` (a VM where the host allows it, else a system container). |
+| `computers.image` | `agnes-computer/<app version>`, or the newest alias of the same release on the host | Image alias a machine is launched from; a container computer adds `/container` unless the alias ends with it. See [`computers.md`](computers.md#image). |
+| `computers.cpus` | `2` | CPUs per machine. |
+| `computers.memory_mb` | `4096` | Memory per machine, in MiB. |
+| `computers.disk_gb` | `20` | Disk per machine, in GiB. |
+| `computers.max_running` | `5` | Machines running at once on the instance. |
+| `computers.max_per_owner` | `10` | Machines one owner may have, their agents' computers included. An agent whose owner is at the limit works on the owner's "My computer". |
+| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it no new agent computer is created and the agent works on its owner's "My computer". |
+| `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
+| `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
+| `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
 
 ### AI model routing
 

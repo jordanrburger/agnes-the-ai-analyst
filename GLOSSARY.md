@@ -1675,7 +1675,7 @@ A change to an agent's schedules that the agent writes down for its owner after 
 _Avoid_: Draft schedule (a draft is an agent still being written), pending schedule, request (a request is an access request or an Agent Question), suggestion
 
 **Settings Change**:
-A change to one agent's settings asked for in a chat: its name, role, instructions, tone, greeting, knowledge, plugins, connections, where it answers, sign-ins, allowed actions, routines or what it checks with the person before acting, recorded with the values before and after. When the owner asks for it in their own live turn it is made at once and the chat shows it with an Undo; when an agent decides it on its own or a scheduled, triggered or delegated run asks for it, and always for a change that lets the agent do more, it waits on a card until the owner applies or declines it. Only the agent's owner can apply or undo one.
+A change to one agent's settings asked for in a chat: its name, role, instructions, tone, greeting, knowledge, plugins, connections, where it answers, sign-ins, allowed actions, routines, what it checks with the person before acting or the computer it works on, recorded with the values before and after. When the owner asks for it in their own live turn it is made at once and the chat shows it with an Undo; when an agent decides it on its own or a scheduled, triggered or delegated run asks for it, and always for a change that lets the agent do more, it waits on a card until the owner applies or declines it. Only the agent's owner can apply or undo one.
 _Avoid_: Proposal on its own (a Schedule Proposal changes schedules only), edit, patch, update request
 
 **Pause (agent)**:
@@ -2131,6 +2131,38 @@ _Avoid_: Release, version, issue
 **Availability**:
 Whether a capability can be used on this instance by the person looking: on, off and an admin can turn it on, off and the operator sets it, or not available on this instance because a prerequisite such as Postgres is missing. Separate from the capability's editorial status (Available, Admin turns on, Experimental).
 _Avoid_: Status (that word is the editorial label), enabled, entitlement
+
+## Computers
+
+A person's own persistent machine that their agents work in.
+
+**Computer**:
+A person's own persistent machine their agents work in, with its own files, browser and Docker. Every agent has its own computer by default, created on its first run and named after it; several agents share one only when their owner assigns them to it, and **My computer** is the owner's own, used by conversations without an agent. Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
+_Avoid_: Desk, sandbox, VM (as the user-facing name), Hibernated (the API's word for Asleep), Delete (for Remove)
+
+**Take control**:
+The owner of a Computer taking over its screen; while they hold it, their agents' browser waits. **Hand back** ends it and lets the agent that asked carry on. An agent asks for it with a **hand request**, which reaches the owner's Inbox and phone.
+_Avoid_: Hold (the API's word), take over (for the button), handover, lock
+
+**Allowed sites**:
+The sites a Computer's browser may open, set by the computer's owner; an empty list means any site. They limit the browser only, not the agent's other tools or Docker inside the computer.
+_Avoid_: Allowlist, allowed origins (the stored form), whitelist
+
+**Saved login**:
+A username and password the owner of a Computer saves for a site on it. Agents on that Computer ask for it to be filled into a page and never see the password; the owner sees the site, label and username, never the password again. It is filled only into a page of its own site that the Computer's allowed sites cover.
+_Avoid_: Credential (that word is an agent's own tokens and keys), vault entry, account
+
+**Login store**:
+The cookies and local storage of the sites the owner of a Computer signed in to on their own screen, kept in the vault and captured when the owner hands the Computer back. Each agent's browser on that Computer starts with them, so an agent does not sign in again. The owner sees only the list of sites and can clear it; no one reads a value.
+_Avoid_: Cookie jar, session store, saved logins (those are a username and password the owner saves for a site)
+
+**Screen**:
+The desktop of a Computer as the owner watches it. With screens for each agent on, the owner has a screen of their own and every agent with a browser open has one too; the Computer's page picks which to watch, and Take control holds only the owner's.
+_Avoid_: Display (the technical word inside the Computer), monitor
+
+**Teach a task**:
+The owner of a Computer records a task in its browser while holding the screen, and Agnes saves it as a private draft skill in their Library. The steps (pages opened, clicks, typed text, never a password or a screenshot) and the sites and sign-ins the task needs travel with the skill; the owner tests it in the Computer and publishes it like any skill.
+_Avoid_: Macro, recording (the saved steps before they become a skill), record and replay
 
 ## Support Mirror
 

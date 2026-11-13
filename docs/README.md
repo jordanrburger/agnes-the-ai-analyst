@@ -38,6 +38,7 @@ Using the platform to analyze data.
 Deploying, configuring, and running an Agnes instance.
 
 - [`PLATFORM_SETUP.md`](PLATFORM_SETUP.md) — **the day-2 operator playbook** (marketplaces, scheduler cadence, telemetry, privacy posture, daily routine)
+- [`computers.md`](computers.md) — computers: the Incus host, the `computers-runner` sidecar, the image, kind and KVM, capacity, backups of the home volumes and the screen relay's security
 - [`ecosystem-map.md`](ecosystem-map.md) — bird's-eye view of all 5 tiers (OSS + infra + marketplace + initial-workspace + legacy)
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform deployment into a new GCP project
 - [`DEPLOYMENT.md`](DEPLOYMENT.md) — picks between the Terraform and Docker Compose paths

@@ -182,6 +182,7 @@ apiJiraConnector -> appState "Jira token and webhook secret from the vault" "SQL
 
 apiSemanticApi -> apiSemanticEngine "Fetches, validates, stores and projects documents; submits findings and reads effective documents" "in-process"
 apiSemanticApi -> gwChatManager "Auto-draft sweep runs headless sessions" "in-process"
+apiSemanticApi -> apiConfig "Stores or removes a git source's access token in the vault" "in-process"
 apiSemanticApi -> appState "Semantic models, sources, feedback, mutes and semantic annotations" "SQL"
 
 apiSemanticEngine -> gitHosts "Clones registered semantic-model repositories" "git"
@@ -189,6 +190,7 @@ apiSemanticEngine -> keboola "Metastore semantic models, metrics and glossary" "
 apiSemanticEngine -> snowflake "Semantic views" "DuckDB Snowflake extension"
 apiSemanticEngine -> databricks "Unity Catalog metric views" "Statement Execution API"
 apiSemanticEngine -> apiEgressSafety "Git host, scheme and token allowlists" "in-process"
+apiSemanticEngine -> apiConfig "A source's vault-stored access token, read on each clone while its switch is on" "in-process"
 apiSemanticEngine -> appState "semantic_models, their projections, semantic_annotations and semantic improvement proposals" "SQL"
 
 apiKnowledgeApi -> apiKnowledgeSearch "Fans one query over collections, knowledge and tables" "in-process"

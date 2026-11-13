@@ -1128,6 +1128,50 @@ checks against.
 - /api/admin/registry/{table_id}/policy/compile
 - /api/admin/registry/{table_id}/policy/revisions
 
+### `/api/v1/computers` — Computers
+
+- /api/v1/computers
+- /api/v1/computers/{computer_id}
+- /api/v1/computers/{computer_id}/agents
+- /api/v1/computers/{computer_id}/sites
+- /api/v1/computers/{computer_id}/hold
+- /api/v1/computers/{computer_id}/take-control
+- /api/v1/computers/{computer_id}/hand-back
+- /api/v1/computers/{computer_id}/hand-request
+- /api/v1/computers/{computer_id}/logins
+- /api/v1/computers/{computer_id}/logins/check
+- /api/v1/computers/{computer_id}/logins/fill
+- /api/v1/computers/{computer_id}/logins/{login_id}
+- /api/v1/computers/{computer_id}/logins/extension/poll
+- /api/v1/computers/{computer_id}/logins/extension/redeem
+- /api/v1/computers/{computer_id}/logins/extension/result
+- /api/v1/computers/{computer_id}/snapshots
+- /api/v1/computers/{computer_id}/snapshots/{name}/restore
+- /api/v1/computers/{computer_id}/teach
+- /api/v1/computers/{computer_id}/teach/stop
+- /api/v1/computers/{computer_id}/teach/{recording_id}
+- /api/v1/computers/{computer_id}/teach/{recording_id}/test
+- /api/v1/computers/{computer_id}/teach/extension/poll
+- /api/v1/computers/{computer_id}/teach/extension/steps
+- /api/v1/computers/{computer_id}/teach/extension/result
+- /api/v1/computers/{computer_id}/login-store
+- /api/v1/computers/{computer_id}/login-store/capture
+- /api/v1/computers/{computer_id}/login-store/extension/poll
+- /api/v1/computers/{computer_id}/login-store/extension/values
+- /api/v1/computers/{computer_id}/files
+- /api/v1/computers/{computer_id}/hibernate
+- /api/v1/computers/{computer_id}/reset
+- /api/v1/computers/{computer_id}/services
+- /api/v1/computers/{computer_id}/services/{container}/stop
+- /api/v1/computers/{computer_id}/start
+- /api/v1/agents/{slug}/computer
+- /api/v1/agents/{slug}/computer/start
+- /api/v1/agents/{slug}/computer/hibernate
+
+### `/api/admin/computers` — Computers (admin)
+
+- /api/admin/computers
+
 ### `/api/admin/register-table` — Table registration
 
 - /api/admin/register-table
@@ -1407,10 +1451,10 @@ Gates with the mode on, each a `403` with a typed `detail` and each today's admi
 
 ### `/api/admin/grants` — Resource grants
 
-- /api/admin/grants — `POST {group_id, resource_type, resource_id, requirement?, scope?}`; `resource_id` is the resource's id (a data package's `pkg_…` id, not its slug). A `table`, `data_package`, `memory_domain`, `memory_item`, `recipe`, `memory_domain_curation`, `decision_domain`, `semantic_model`, `design_system`, `collection`, `agent`, `corpus_file`, `store_entity`, `mcp_source` or `knowledge_digest` id that does not exist answers `404 resource_not_found`, and a grant that already exists `409`.
+- /api/admin/grants — `POST {group_id, resource_type, resource_id, requirement?, scope?}`; `resource_id` is the resource's id (a data package's `pkg_…` id, not its slug). A `table`, `data_package`, `memory_domain`, `memory_item`, `recipe`, `memory_domain_curation`, `decision_domain`, `semantic_model`, `design_system`, `collection`, `agent`, `corpus_file`, `store_entity`, `mcp_source`, `knowledge_digest`, `marketplace_plugin`, `data_app` or `slack_channel` id that does not exist answers `404 resource_not_found` (a `marketplace_plugin` id is `<marketplace>/<plugin>` and only the marketplace must be registered, a `data_app` id is its slug, a `slack_channel` id is a channel id such as `C0123ABCD`, not the channel's name), and a grant that already exists `409`.
 - /api/admin/grants/{grant_id}
 - /api/admin/grants/reconcile-everyone-scope
-- /api/admin/grants:batch — `POST {items: [{op: "create", group_id, resource_type, resource_id, requirement?, scope?} | {op: "delete", grant_id}]}` (1–500 items), admin only; creating, changing or deleting a grant of `transcript_access` or `audit_log_access` needs a super admin and, while super admin mode is off, is refused for everyone (`super_admin_required`, as an item error in a batch). All or nothing: every item is checked as `POST /api/admin/grants` and `DELETE /api/admin/grants/{grant_id}` check it, plus `409 grant_exists` for a grant that already exists and `409 duplicate_in_batch` for an item repeated in the batch. When any item fails, nothing is written and the response is `422 {error: "grant_batch_refused", message, items: [{index, status, error, message}]}`. An MCP source's last-group rule (`409 member_access_last_group`) is checked against the groups left after the whole batch, so one batch can replace a source's only group. Otherwise the rows are written in one transaction (on the Postgres backend; the frozen DuckDB backend undoes the rows already written instead) and the answer is `200 {created: [Grant], deleted: [grant_id], follow_up_failed: [grant_id]}`; each item writes the same audit row as its single route, plus one `resource_grant.batch_applied` row for the batch. `follow_up_failed` lists grants whose row was written but whose follow-up work (share-request closing, MCP tool grants, Required installs) failed and was logged. A create naming a `table`, `data_package`, `memory_domain`, `memory_item`, `recipe`, `memory_domain_curation`, `decision_domain`, `semantic_model`, `design_system`, `collection`, `agent`, `corpus_file`, `store_entity`, `mcp_source` or `knowledge_digest` id that does not exist writes nothing, and every such create is listed as a `404 resource_not_found` item of the `422` refusal. A write that loses a race to another change writes nothing and answers `409 grant_batch_conflict`. CLI `agnes admin grant batch FILE`.
+- /api/admin/grants:batch — `POST {items: [{op: "create", group_id, resource_type, resource_id, requirement?, scope?} | {op: "delete", grant_id}]}` (1–500 items), admin only; creating, changing or deleting a grant of `transcript_access` or `audit_log_access` needs a super admin and, while super admin mode is off, is refused for everyone (`super_admin_required`, as an item error in a batch). All or nothing: every item is checked as `POST /api/admin/grants` and `DELETE /api/admin/grants/{grant_id}` check it, plus `409 grant_exists` for a grant that already exists and `409 duplicate_in_batch` for an item repeated in the batch. When any item fails, nothing is written and the response is `422 {error: "grant_batch_refused", message, items: [{index, status, error, message}]}`. An MCP source's last-group rule (`409 member_access_last_group`) is checked against the groups left after the whole batch, so one batch can replace a source's only group. Otherwise the rows are written in one transaction (on the Postgres backend; the frozen DuckDB backend undoes the rows already written instead) and the answer is `200 {created: [Grant], deleted: [grant_id], follow_up_failed: [grant_id]}`; each item writes the same audit row as its single route, plus one `resource_grant.batch_applied` row for the batch. `follow_up_failed` lists grants whose row was written but whose follow-up work (share-request closing, MCP tool grants, Required installs) failed and was logged. A create naming a `table`, `data_package`, `memory_domain`, `memory_item`, `recipe`, `memory_domain_curation`, `decision_domain`, `semantic_model`, `design_system`, `collection`, `agent`, `corpus_file`, `store_entity`, `mcp_source`, `knowledge_digest`, `marketplace_plugin`, `data_app` or `slack_channel` id that does not exist writes nothing, and every such create is listed as a `404 resource_not_found` item of the `422` refusal. A write that loses a race to another change writes nothing and answers `409 grant_batch_conflict`. CLI `agnes admin grant batch FILE`.
 
 ### `/api/admin/access-overview` — Access overview
 
@@ -1755,6 +1799,22 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
   than returned at `count: 0`, so an empty `signals` array is the healthy
   state. A signal whose resolver raised comes back with `failed: true` so a
   broken check never reads as all-clear. Admin-only.
+
+- /api/admin/dashboard/resources
+
+  Server resources of the instance for the `/admin` dashboard's "Server
+  resources" card and `agnes admin resources`: the data disk (`disk.data`,
+  and `disk.state` when the state directory is on another filesystem) with
+  total, used and free bytes and the free ratio; `disk.floor_bytes` and
+  `disk.status` (`ok`, `warning`, `error`) are the disk guard's reading of the
+  data disk against its free-space floor (`error` under the floor, `warning`
+  under twice the floor); the size of the synced parquet files
+  per source and in total (`extracts`); memory from `/proc/meminfo` plus the
+  container limit and usage from cgroup (`memory`); and logical CPU count,
+  container CPU quota and the 1, 5 and 15 minute load average (`cpu`). Every
+  field is best effort and comes back `null` when the host or container does
+  not expose it. Memoised in process for about 30 seconds. Answers 404 while
+  the `admin_server_resources` switch is off. Admin-only.
 
 ### `/api/admin/reports` — Marketplace usage digest (admin)
 
@@ -6852,6 +6912,7 @@ apply to the model (see *Semantic annotations* below).
 - /api/admin/semantic-models/{slug}/packages/{package_id}
 - /api/admin/semantic-sources
 - /api/admin/semantic-sources/{source_id}
+- /api/admin/semantic-sources/{source_id}/secret
 - /api/admin/semantic-sources/{source_id}/sync
 - /api/semantic-models/search
 - /api/semantic-models/{slug}.yaml
@@ -6874,6 +6935,21 @@ would otherwise silently revert the change. `POST
 .../semantic-sources/{id}/sync` fetches and imports one source now; a
 failed fetch imports nothing and is recorded on the source, never mistaken
 for "upstream went empty".
+
+`PUT /api/admin/semantic-sources/{id}/secret` (`{"value": "<token>"}`, `204`)
+stores the git access token of a private-repository `git` source in the
+secrets vault, and `DELETE` on the same path removes it. Write-only: the
+value is encrypted at rest and never returned, and a source summary reports
+only `secret_stored` (true or false). A sync clones with the vault token when
+there is one, else with the variable named by `config.token_env`, else without
+a credential. The value must be one token with no whitespace; it is refused
+`400` when the repository host is not on `AGNES_SEMANTIC_GIT_HOST_ALLOWLIST`
+(when set), `400 not_a_git_source` on another kind, `404` for an unknown
+source and `409 vault_key_not_configured` when the server has no vault key.
+Changing the host of `config.repo_url` removes the stored token, and so does
+deleting the source. Both routes, and `secret_stored`, answer `409
+feature_disabled` / `false` while `features.semantic_source_vault_token_enabled`
+is off (off by default).
 
 `POST /api/admin/semantic-models/{model_id}/detach` is the escape hatch out
 of that flat `409 source_owned` guard, for a source-owned model that is
@@ -10015,7 +10091,7 @@ through the rail's own `_compute_can_chat` (chat enabled AND an explicit
 route refuses), the destinations the rail offers this caller
 (`can_agent_conversations`, `can_agent_topics`, `can_chat_channels`, `can_agent_panel`,
 `can_notifications`, `can_personal_agent`, `can_artifacts`, `can_wallet`,
-`can_user_memory`, `can_review_memory` — booleans from `app.web.router.rail_capabilities`, the one
+`can_user_memory`, `can_review_memory`, `can_computers` — booleans from `app.web.router.rail_capabilities`, the one
 function the web rail's chrome context also reads, so the two cannot disagree;
 topics and channels are false whenever agent conversations are; never an
 allowlist or a setting; a client that finds a key absent is talking to an older
@@ -12082,6 +12158,8 @@ scope and token issuance, remain interactive-session-only. CLI:
 `--clear-model` restores the server default and `--clear-budget` removes the
 budget limit. A git-bound prompt edit returns `409 source_owned`.
 
+Behind the `computers` switch (ignored while it is off), `PUT /api/v1/agents/{agent_id}` also takes `computer`, the computer the agent works on, with the values of the Settings Change field: a computer id of the owner's (another person's is `403 scope_item_not_accessible`), `own` for the agent's own computer (created when it has none; `409 computer_no_room` when there is no room) or an empty string for no assignment. Only the owner may set it (`403 agent_not_owned`); it is applied after the other fields and audited as `agent.update` with `fields: ["computer"]`. CLI `agnes agent computer assign <agent> --computer <id> | --own | --none`. Every agent read by its owner carries `computer`: the id of the computer the agent is assigned to, or `null` (also `null` for anyone else and while the switch is off).
+
 `status` accepts only `draft` or `ready`: an invalid supplied update value
 returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
 normalized status the same way; omitted, null or blank create status defaults
@@ -12931,7 +13009,7 @@ All behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`).
 
 ### `/api/v1/agent-settings-changes` — an agent's settings changed from chat
 
-`POST /api/v1/agent-settings-changes` — `{agent_id?, patch: {name?, role?, instructions?, tone?, greeting?, knowledge?: [str], plugins?: [str], connections?: [str], surfaces?, sign_in_modes?, action_policy?, schedules?: [{name, schedule_local, prompt, enabled}], timezone?, check_before?, status?, runtime?, run_review?, instructions_artifact?, channels_allowed?, execution_profile?, voice?, paused?, unattended_tools?: [str], sharing?: [str], spending?: {amount_usd?, period?, task?, per_purchase_cap_usd?, expires_in_days?, revoke?}, triggers?: {name: {prompt_template?, verifier?, event_filter?, payload_filter?, rate_limit_per_hour?, enabled?} | null}, my_approval_level?, lifecycle?, template_name?, template_description?}}` → `201 {id, agent_id, agent_name, status, origin, critical, changes: [{field, label, before, after, added, removed}], ignored, created_at, expires_at, decided_at, undoable, reason, revealed}`. The patch covers every setting the agent builder edits: `execution_profile`, `voice` and `triggers` are merged into what the agent has, `unattended_tools` and `sharing` are full lists, `lifecycle` is one of `duplicate`, `save_as_template` (with `template_name` and a `template_description` of at least 60 characters), `delete` (none can be undone, and neither can a `spending` change: the budget's usage stays with the mandate it was spent from). A share a non-admin requests for an admin's approval comes back in `revealed` as waiting. A setting switched off on this instance comes back in `ignored`. Called by the `agent_settings_update` tool with the credential of a chat session; `agent_id` defaults to the session's agent and must be owned by the session's person (`404 agent_not_found`). Values are reduced by the agent builder's sanitizer and applied through the same path as `PUT /api/v1/agents/{agent_id}`. In the owner's verified live turn (web, Slack or Teams) the change is applied at once (`status: applied`); in any other turn it is a proposal (`status: pending`, 24 hours), and so is a critical change: a connection signed in with the owner's account, a new or changed allowed action, a runtime or review policy, allowing team channels, more internet access or a raised run limit, turning voice calls on, sharing with more groups, a spending budget, any trigger change, a change to unattended tools, a looser approval level, deleting the agent. Pausing the agent of the calling session also waits for the owner. `unattended_tools` is refused outside the owner's live turn (`403 human_turn_required`). Knowledge, plugins or connections beyond what the calling session's agent reaches are refused (`403 scope_item_not_accessible`) except in the owner's live turn, where they become a critical card; confirming it still checks that the owner can use each item. Confirming returns `revealed` once (a new trigger's address and secret, a link to a copy); the in-chat routes never return a secret. `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets the line of the instructions that says what the agent checks with the person before acting. A proposal from an unattended run is also posted to the owner's main conversation with that agent as a card they can apply or decline, and the same proposal sent again from the same session returns the pending one. `400 nothing_to_change`, `429 too_many_pending_changes`, `403 scope_item_not_accessible`.
+`POST /api/v1/agent-settings-changes` — `{agent_id?, patch: {name?, role?, instructions?, tone?, greeting?, knowledge?: [str], plugins?: [str], connections?: [str], surfaces?, sign_in_modes?, action_policy?, schedules?: [{name, schedule_local, prompt, enabled}], timezone?, check_before?, status?, runtime?, run_review?, instructions_artifact?, channels_allowed?, execution_profile?, voice?, paused?, unattended_tools?: [str], sharing?: [str], spending?: {amount_usd?, period?, task?, per_purchase_cap_usd?, expires_in_days?, revoke?}, triggers?: {name: {prompt_template?, verifier?, event_filter?, payload_filter?, rate_limit_per_hour?, enabled?} | null}, my_approval_level?, computer?, lifecycle?, template_name?, template_description?}}` → `201 {id, agent_id, agent_name, status, origin, critical, changes: [{field, label, before, after, added, removed}], ignored, created_at, expires_at, decided_at, undoable, reason, revealed}`. The patch covers every setting the agent builder edits: `execution_profile`, `voice` and `triggers` are merged into what the agent has, `unattended_tools` and `sharing` are full lists, `lifecycle` is one of `duplicate`, `save_as_template` (with `template_name` and a `template_description` of at least 60 characters), `delete` (none can be undone, and neither can a `spending` change: the budget's usage stays with the mandate it was spent from). A share a non-admin requests for an admin's approval comes back in `revealed` as waiting. `computer` (behind the `computers` switch) is the computer the agent works on: a computer id of the owner's, `own` (the agent's own computer, created when it has none; none for the default agent) or an empty string for none, and the change row shows the computer's name. A setting switched off on this instance comes back in `ignored`. Called by the `agent_settings_update` tool with the credential of a chat session; `agent_id` defaults to the session's agent and must be owned by the session's person (`404 agent_not_found`). Values are reduced by the agent builder's sanitizer and applied through the same path as `PUT /api/v1/agents/{agent_id}`. In the owner's verified live turn (web, Slack or Teams) the change is applied at once (`status: applied`); in any other turn it is a proposal (`status: pending`, 24 hours), and so is a critical change: a connection signed in with the owner's account, a new or changed allowed action, a runtime or review policy, allowing team channels, more internet access or a raised run limit, turning voice calls on, sharing with more groups, a spending budget, any trigger change, a change to unattended tools, a looser approval level, deleting the agent. Pausing the agent of the calling session also waits for the owner. `unattended_tools` is refused outside the owner's live turn (`403 human_turn_required`). Knowledge, plugins or connections beyond what the calling session's agent reaches are refused (`403 scope_item_not_accessible`) except in the owner's live turn, where they become a critical card; confirming it still checks that the owner can use each item. Confirming returns `revealed` once (a new trigger's address and secret, a link to a copy); the in-chat routes never return a secret. `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets the line of the instructions that says what the agent checks with the person before acting. A proposal from an unattended run is also posted to the owner's main conversation with that agent as a card they can apply or decline, and the same proposal sent again from the same session returns the pending one. `400 nothing_to_change`, `429 too_many_pending_changes`, `403 scope_item_not_accessible`.
 
 `GET /api/v1/agent-settings-changes/current?agent_id=` — the agent's current values for every setting the patch takes (`settings`) and what each accepts (`choices`: grant keys, the tools and arguments `action_policy` can limit, share groups, run-limit bounds); the `agent_settings_get` tool. `GET /api/v1/agent-settings-changes/secret-card?kind=&ref=&agent_id=` — a card for the `agent_secret_offer` tool that opens a secure form in the owner's browser for the agent's own connection token (`connection`), a Git token (`git`), a new agent token (`agent_token`) or a new trigger secret (`trigger_secret`); the secret never passes through the chat. `422 unknown_secret_kind`.
 
@@ -13029,6 +13107,48 @@ Sharing a template goes through `PUT /api/sharing/store_entity/{id}` and follows
 
 - /api/v1/agents/{agent_id}/pause
 - /api/v1/agents/{agent_id}/resume
+
+### Computers — a person's own machine for their agents
+
+A Computer is a person's own persistent machine that their agents work in. Behind the `computers` switch: while it is off every route answers `404 computers_disabled`; Postgres only (`501 requires_postgres_backend` otherwise). A person sees and changes only their own Computers; anyone else gets `404 computer_not_found`. A Computer's `status` is `stopped`, `starting`, `running`, `hibernated` or `error`.
+
+`GET /api/v1/computers` — `200 [{id, name, kind, status, is_default, cpus, memory_mb, disk_gb, last_used_at, created_at, view_path, ready, agents: [{id, name}]}]`: your Computers. The first call creates your default Computer, "My computer", without starting it. A session or a personal access token.
+
+`POST /api/v1/computers` — `{name, kind?}` (`kind` is `auto`, `vm` or `container`) → `201` the Computer. An interactive session only. Errors: `409 computer_limit_per_owner`, `409 computer_kind_unavailable`.
+
+`GET /api/v1/computers/{computer_id}` — `200` the Computer; for its owner `ready` and `status` come from the runner. An admin can read another person's Computer (audited as `computer.admin_read`) but cannot change it.
+
+`POST /api/v1/computers/{computer_id}/start`, `.../hibernate` — no body → `200` the Computer. `hibernate` keeps the files and refuses with `409 computer_busy` while sessions run on it; `start` refuses with `409 computer_capacity` when every running slot is taken.
+
+`POST /api/v1/computers/{computer_id}/reset` — no body → `200` the Computer, recreated from the current image with its home kept; an interactive session only, `409 computer_busy` while sessions run. `DELETE /api/v1/computers/{computer_id}` — `204`, removes the Computer and its home; an interactive session only.
+
+`PUT /api/v1/computers/{computer_id}/agents` — `{agent_ids: [...]}` → `200` the Computer. The listed agents work on this Computer and the unlisted ones no longer do; an interactive session only. `422 agent_not_owned` when any listed agent is not yours.
+
+`PUT /api/v1/computers/{computer_id}/sites` — `{sites: [...]}` (up to 50) → `200` the Computer, whose `allowed_sites` lists the sites its browser may open, each stored as an origin (`example.com` becomes `https://example.com`; scheme, host and port, no path). An empty list allows any site. It applies to conversations that start afterwards, enforced by the browser itself. An interactive session only; `422 invalid_site`; `404 computer_browser_disabled` while the `computer_browser` switch is off, when every Computer's `allowed_sites` reads `[]`. Audited as `computer.sites_update`. CLI `agnes computer sites <id> [site …] [--clear]`; no MCP tool, so an agent cannot widen its own browser's reach.
+
+**Take control, Hand back and the hand request** (also behind `computer_browser`). A Computer carries `held` (the owner holds the screen), `held_at` and `hand_request: {reason, session_id, requested_at} | null`. `POST /api/v1/computers/{computer_id}/take-control` — Take control → `200` the Computer: while held, every `browser_*` tool call of its agents is refused with a message to end the turn and wait (the runner reads `GET .../hold` before each one). Audited as `computer.hold`. `POST .../hand-back` — `{note?}` → `200` the Computer: the hold and the hand request are cleared, the *Needs you* item resolved, and the conversation that asked gets a message from the owner that the computer is back (with the note), which starts its next turn. Audited as `computer.hand_back`. Both need an interactive session of the owner. `POST .../hand-request` — `{reason, session_id?}` → `200 {held, held_at, hand_request}`: an agent asks its owner to take over; the conversation comes from the caller's credential (else `session_id`); the owner gets the *Needs you* item `computer_hand_request` (`target_type` `computer`) and an iPhone notification "Needs you to take over its computer" that opens the conversation. Audited as `computer.hand_request`. `GET .../hold` → `{held, held_at, hand_request}`, readable from the agent's own conversation. Owner only throughout (`404 computer_not_found`); `404 computer_browser_disabled` while the switch is off. CLI `agnes computer take-control|hand-back [--note]|hand-request`; MCP `computer_request_person` (the agent's own, in the chat sandbox and not approval-gated).
+
+`GET /api/v1/computers/{computer_id}/logins` — `200 [{id, computer_id, origin, label, username, created_by, created_at, last_used_at}]`: the logins saved for the Computer's browser, never a password. `POST /api/v1/computers/{computer_id}/logins` — `{origin, label?, username, password}` → `201` the saved login without the password; `origin` is an https site (`example.com` becomes `https://example.com`), the password goes to the vault and is never returned again. `409 login_exists`, `409 too_many_logins` (50 per Computer), `422 invalid_origin|invalid_username|invalid_password`. Audited as `computer.login_add`. `DELETE /api/v1/computers/{computer_id}/logins/{login_id}` → `204`; removes the login and its vault entry; `404 login_not_found`; audited as `computer.login_remove`. `GET /api/v1/computers/{computer_id}/logins/check` — `200 {connected, seen_seconds_ago, logins}`: whether the filler in the Computer's browser asked Agnes for work in the last minute. All of these: only the owner, writes in an interactive session only, `404 computer_logins_disabled` while the `computer_logins` switch is off. CLI `agnes computer logins <id> [--check]`, `agnes computer login add|remove`; no MCP tool, since a secret write is never MCP-exposed.
+
+**Teach a task** (behind the `computer_teach` switch, needs `computers` and `computer_browser`; `404 computer_teach_disabled` while off). `POST /api/v1/computers/{computer_id}/teach/start` → `201` a recording `{id, computer_id, status, stop_reason, step_count, max_steps, max_minutes, started_at, stopped_at, skill_name, skill_entity_id, test_status, test_report, extension_connected}`: the browser in the Computer reports the owner's navigations, clicks and typed text as steps with the page's accessibility snapshot (never a screenshot, never a password); `409 screen_not_held` unless the owner holds the screen (Take control), `409 recording_in_progress`. A recording stops after 15 minutes or 200 steps, or on hand back (`stop_reason` `time_cap|step_cap|hand_back|owner`). `POST .../teach/stop` — `{name, description?, recording_id?}` → `201 {recording, skill_id, skill_name, visibility_status, boundaries, needs_logins: [{origin, saved}], hint}`: saves the open recording, or the stopped one `recording_id` names (`409 recording_required` when none is open and no id is given), as a private draft skill in the owner's Library (`SKILL.md` with `boundaries:` and `needs_logins:` plus `steps.json`); publish it with `agnes store update <skill_id> --access everyone`. `409 nothing_recorded`, `409` for a skill name the owner already uses, `422` when the store's checks refuse the skill (a `description` shorter than 60 characters). `GET .../teach` lists recordings; `GET .../teach/{recording_id}` shows one with its steps in words and the test report. `POST .../teach/{recording_id}/test` → `202`: replays the steps through the recorder in the browser, one at a time; read the report from the show route (`passed`, `failed` or `skipped` per step, stopping at the first failure; a sign-in step uses the saved login). `409 extension_not_connected|test_in_progress|computer_not_running`. Owner only, `start|stop|test` in an interactive session only; audited as `computer.teach_start|teach_stop|teach_test`. CLI `agnes computer teach start|stop|test|list`; no MCP tool, since it records the owner's hands. `GET|POST .../teach/extension/{poll,steps,result}` are called only by the recorder in the browser with the Computer's own credential. `steps` also needs the recording's one-time key (`X-Agnes-Recording-Key`, delivered in the first poll's `recording_key`). A Computer's `teach` is `{recording_id, started_at, unsaved_recording_id}`.
+
+**Screens and the login store** (behind the `computer_screens` switch, needs `computers` and `computer_browser`; `404 computer_screens_disabled` while off). With the switch on, `GET /api/v1/computers/{computer_id}` also answers `screens: [{agent_id, agent_name, session_id, display, view_path}]`, one per agent browser open on a running Computer besides the owner's own screen at `view_path`; the screen of agent `n` is served by the same relay at `/computers/{computer_id}/view/screen-{n}/...`. `GET /api/v1/computers/{computer_id}/login-store` → `200 {sites: [{origin, cookies, local_items, captured_at}], captured_at}`: the sites whose cookies and local storage were captured when the owner last handed the Computer back, with counts, never a value; `DELETE` of the same path → `204` clears it (audited as `computer.login_store_clear`), signed in as a person. Only the owner. The three `.../login-store/capture` (POST), `.../login-store/extension/poll` and `.../login-store/extension/values` (GET) routes are called only by the helper in the Computer's browsers with the Computer's own credential (`X-Agnes-Computer-Token`, `403 extension_token_invalid`): `capture` takes `{sites: [{origin, cookies, local}]}` right after a hand back asked for it (`409 capture_not_requested` otherwise), keeps only the Computer's allowed sites, caps the store at 512 KB and answers `{sites, dropped}`; `values?since=<captured_at>` gives an agent's browser profile the store (or `unchanged: true`); every capture and every release is audited as `computer.login_store_capture` and `computer.login_store_inject` with counts only.
+
+`POST /api/v1/computers/{computer_id}/logins/fill` — `{site?, login_id?}` → `200 {filled, login_id, origin, fields}`: the Computer's browser types the saved login into the page it shows; the answer never carries a value. Give the `site` or a `login_id`. From an agent's session of the Computer's owner, or the agent's own credential acting for them (`403 post_requires_agent_session` otherwise). `404 login_not_found`, `409 login_ambiguous|origin_mismatch|site_not_allowed|tab_mismatch|no_login_fields|form_posts_elsewhere|extension_not_connected|computer_not_running|fill_in_progress`, `504 fill_timed_out`. Audited as `computer.login_fill`. CLI `agnes computer login fill`; MCP `computer_fill_login` (hidden while the switch is off, asks the owner for approval). `GET .../logins/extension/poll`, `POST .../logins/extension/redeem` and `POST .../logins/extension/result` belong to the filler inside the Computer's browser alone: they authenticate with the Computer's own credential (`X-Agnes-Computer-Token`), `redeem` answers a login's values only for a valid, unexpired, single-use signed grant whose tab origin is the login's site and inside the Computer's allowed sites, and each release or refusal is audited as `computer.login_use`. No CLI command or MCP tool reaches them.
+
+`GET /api/v1/computers/{computer_id}/files?path=` — `200 [{name, size, mtime, type}]`: the entries of one folder (default `/home/agent`); `409 computer_not_running`, `400 not_a_directory`.
+
+`GET /api/v1/computers/{computer_id}/services` — `200 [{name, image, status, ports}]`: the containers running on the Computer. `POST /api/v1/computers/{computer_id}/services/{container}/stop` — `204`, audited as `computer.service_stop`; `400 bad_container_name`.
+
+`GET /api/admin/computers` — admin only: `200 {computers: [... , owner_user_id, owner_email], capacity: {running, max}}` for every Computer.
+
+Every agent has its own Computer by default: the agent's first run creates one named after the agent and assigns it, unless the owner is at `computers.max_per_owner` or the host's storage pool is below `computers.pool_min_free_gb`, in which case the agent works on "My computer". The owner's default agent works on "My computer". An owner shares one Computer between agents by assigning them to it; from the agent's side the assignment is a Settings Change (`computer` in `POST /api/v1/agent-settings-changes`), which the owner can undo.
+
+`GET /api/v1/agents/{slug}/computer` — `200 {computer: <the Computer> | null, source, view_path}` for an agent you own. `source` is `own` (no other agent is assigned to it), `shared` (other agents are), `owner_default` (no assignment yet: the agent works on "My computer" until its first run creates its own) or `none`. `404 agent_not_found` for an agent you do not own. A session or a personal access token.
+
+`POST /api/v1/agents/{slug}/computer/start` — no body → `200` the same shape. Creates the agent's own Computer first when it has none, then starts it; audited as `computer.start`. `POST /api/v1/agents/{slug}/computer/hibernate` — no body → `200` the same shape, `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it; audited as `computer.hibernate`. CLI `agnes agent computer`; MCP `agent_computer`, `agent_computer_start`, `agent_computer_hibernate` (not offered inside a chat sandbox).
+
+Runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. The screen is served at `/computers/{computer_id}/view/...` for the owner's session only. CLI `agnes computer`.
 
 ### `/api/v1/agent-tasks` — the tasks an agent keeps for its owner
 

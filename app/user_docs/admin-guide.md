@@ -80,6 +80,17 @@ A source can hold thousands of tables. Only the ones you register are
 managed and synced, and appear in analysts' catalogs. That keeps sync time,
 storage and the catalog under control.
 
+Synced copies are stored as files on the instance's data disk. There is no
+per-table or per-source quota: the limit is the free space on that disk. When
+the `admin_server_resources` switch is on, the [admin dashboard](/admin) shows
+a **Server resources** card with the data disk (used and free), the size of the
+synced copies per source, memory and CPU. The disk is graded the way the
+disk guard grades it, against its free-space floor:
+the card turns amber when free space is under twice the floor and red when it is
+under the floor, and **Data disk almost full** appears under Needs fixing. Ask
+whoever runs {{ brand }} to grow the data disk, or unregister tables you no
+longer need. `agnes admin resources` prints the same numbers.
+
 You can choose tables in the **+ Add source** flow, or open
 [Tables](/admin/tables) to see every registered table. On Tables you can
 register more, and set each table's query mode and sync schedule. There are
@@ -274,7 +285,13 @@ compute anything, so this step pays off quickly.
   and `agnes admin semantic source sync` say "nothing pruned" with the
   reason, and every admin gets a Needs you item in the Inbox that resolves
   itself after the next sync without problems. A model you removed at the
-  source stays until then.
+  source stays until then. For a private git
+  repository, paste an access token in the **Access token** field of the
+  form, or use **Set token** on the source's row later. {{ brand }} keeps it
+  encrypted, never shows it again, and uses it for that source's clones;
+  **Remove token** deletes it. This needs the setting "Store semantic source
+  git tokens in the vault" to be on. Changing the repository's host or
+  deleting the source removes the token.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed. Tables
@@ -376,8 +393,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
-  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
-  register a client automatically, so when Google sign-in is configured
+  Google's own MCP servers (Gmail, Google Calendar, Google Chat, Google
+  Drive, Google Docs and Google Sheets) cannot register a client
+  automatically, so when Google sign-in is configured
   Agnes signs people in with the instance's Google sign-in app instead and
   requests the scopes the server publishes. Before anyone connects, add the
   redirect URL shown on **Sign-in ready** to that app's authorized redirect

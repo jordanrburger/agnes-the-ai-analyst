@@ -423,7 +423,9 @@ def refusal_is_due(reason: str, who: str) -> bool:
         return True
 
 
-def audit_refusal(scope: Any, reason: str, subject: str, request_id: str, client_ip: str = "") -> None:
+def audit_refusal(
+    scope: Any, reason: str, subject: str, request_id: str, client_ip: str = "", email: str = ""
+) -> None:
     from starlette.requests import Request
 
     from app.auth.client_ip import trusted_client_ip
@@ -440,6 +442,7 @@ def audit_refusal(scope: Any, reason: str, subject: str, request_id: str, client
         client_kind="mcp",
         result=reason,
         edge_subject=subject or None,
+        edge_email=email or None,
         edge_request_id=request_id or None,
         edge_client_ip=client_ip or None,
     )
