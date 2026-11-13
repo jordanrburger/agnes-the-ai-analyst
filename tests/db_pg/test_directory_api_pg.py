@@ -128,7 +128,12 @@ class TestDirectoryImport:
 
         r = _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Sales", "unit_path": ["Engineering"]}])
         assert r.status_code == 422
-        assert r.json()["detail"] == {"error": "directory_rows_inconsistent", "emails": ["analyst@test.com"]}
+        detail = r.json()["detail"]
+        assert (detail["error"], detail["emails"], bool(detail["message"])) == (
+            "directory_rows_inconsistent",
+            ["analyst@test.com"],
+            True,
+        )
 
         r = _import(
             client,

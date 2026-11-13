@@ -79,7 +79,7 @@ def unit(
     name: str = typer.Argument(..., help="The unit's name, or its path with ' / ' between levels"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Show one unit: its place in the tree, its sub-units and the people whose own unit it is.
+    """Show one unit: its place in the tree, its sub-units and its own people.
 
     The directory lives only on the server, imported by an admin, so there is no local copy to choose;
     the output ends with `source: server`. A unit of people names no lead.

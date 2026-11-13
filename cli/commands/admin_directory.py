@@ -172,7 +172,7 @@ def _sync_providers() -> list[dict]:
 
 @admin_directory_app.command("sources")
 def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """Show every directory source in the order it wins, and how much of each is visible today."""
+    """Show every directory source, in the order it wins, with its people today."""
     resp = api_get(f"{BASE}/sources")
     if resp.status_code != 200:
         _fail(resp)
