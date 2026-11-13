@@ -218,7 +218,10 @@ def _check_capacity() -> None:
 
 def _admit(computer_id: str) -> dict:
     s = settings()
-    row = computers_repo().admit_start(computer_id, s.max_running)
+    try:
+        row = computers_repo().admit_start(computer_id, s.max_running)
+    except KeyError:
+        raise ComputerError(404, "computer_not_found", "That computer no longer exists.") from None
     if row is None:
         raise ComputerError(
             409,
@@ -244,12 +247,12 @@ def start(computer: dict) -> dict:
         with _runner_errors():
             result = client.up(row["incus_name"], spec)
     except ComputerError as exc:
-        if exc.code == "computers_runner_unavailable":
-            _update(row["id"], status=previous)
-        elif exc.code == "computers_runner_error":
+        if exc.code == "computers_runner_error":
             current = computers_repo().get(row["id"])
             if current is None or current["status"] != "running":
                 _update(row["id"], status="error")
+        else:
+            _update(row["id"], status=previous)
         raise
     _forget_browser_check(row["id"])
     fields: dict[str, Any] = {"status": "running"}
@@ -380,10 +383,17 @@ def reset(computer: dict) -> dict:
     _refuse_if_busy(computer, client)
     image = _image(client, computer["kind"])
     spec = _spec(computer, image)
-    if computer["status"] not in ("starting", "running"):
+    previous = computer["status"]
+    admitted = previous not in ("starting", "running")
+    if admitted:
         _admit(computer["id"])
-    with _runner_errors(computer, mark_error=True):
-        client.rm(computer["incus_name"], True)
+    try:
+        with _runner_errors(computer, mark_error=True):
+            client.rm(computer["incus_name"], True)
+    except ComputerError as exc:
+        if admitted and exc.code != "computers_runner_error":
+            _update(computer["id"], status=previous)
+        raise
     try:
         with _runner_errors(computer, mark_error=True):
             client.up(computer["incus_name"], spec)

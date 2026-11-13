@@ -695,3 +695,25 @@ def test_reset_with_the_runner_gone_after_rm_leaves_no_running_row(world):
         service.reset(target)
     assert ("rm", target["incus_name"], True) in world.client.calls
     assert world.repo.rows[target["id"]]["status"] == "stopped"
+
+
+def test_reset_that_loses_the_runner_frees_its_slot(world):
+    world.cfg["settings"] = make_settings(max_running=1)
+    target = row(world, status="hibernated")
+    other = row(world, "bob")
+
+    def gone(name, keep_home):
+        raise ComputersRunnerUnavailable("down")
+
+    world.client.rm = gone
+    with pytest.raises(ComputerError) as err:
+        service.reset(target)
+    assert err.value.code == "computers_runner_unavailable"
+    assert world.repo.rows[target["id"]]["status"] == "hibernated"
+    assert service.start(other)["status"] == "running"
+
+
+def test_admit_of_a_vanished_computer_is_not_found(world):
+    with pytest.raises(ComputerError) as err:
+        service._admit("missing")
+    assert err.value.code == "computer_not_found"
