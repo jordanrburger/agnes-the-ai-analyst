@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { SettingGroup, SettingRow, SideNav, SidePanel, StateView } from '../../../patterns'
+import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { PagesSection } from '../../artifact-detail/PagesSection'
 import { SpaceSettings } from './SpaceSettings'
@@ -15,8 +15,7 @@ import {
   type OwnershipActions,
 } from './EngagementSections'
 import { useRouteContext } from '@tanstack/react-router'
-import { NotificationsSection, TransferSection } from './OtherSections'
-import { OwnerTransferControl } from '../../ownership-transfer/OwnerTransferControl'
+import { NotificationsSection, OfferOwnership, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
 import { About, Related, Summary, Tags, type DetailsContext } from '../DetailsPanel'
 import { VersionsBody, type VersionsContext } from '../VersionsPanel'
@@ -163,8 +162,9 @@ export function SettingsSheet({
   onShare: () => void
 }) {
   const path = { artifact_id: id }
-  const agentProfiles =
-    useRouteContext({ from: '__root__' }).bootstrap.flags?.guards.agent_profiles !== false
+  const { bootstrap } = useRouteContext({ from: '__root__' })
+  const agentProfiles = bootstrap.flags?.guards.agent_profiles !== false
+  const brand = bootstrap.instance.name
   const artifact = useQuery({
     queryKey: ['artifact-viewer', id, 'settings'],
     queryFn: async () => {
@@ -483,7 +483,11 @@ export function SettingsSheet({
       items.push({
         id: 'ownership',
         label: 'Ownership',
-        hint: trashed ? 'In trash' : undefined,
+        hint: trashed
+          ? 'In trash'
+          : a.ownership_transfer?.status === 'pending'
+            ? 'Offer waiting'
+            : undefined,
         body: (
           <div id="sheet-pd-transfer">
             <OwnershipRows
@@ -493,24 +497,18 @@ export function SettingsSheet({
               transfer={
                 owner || isAdmin ? (
                   <>
-                    {owner && (!trashed || a.ownership_transfer?.status === 'pending') && (
-                      <SettingGroup>
-                        <SettingRow
-                          label="Owner"
-                          description="Offer it to someone else. Nothing changes until they accept."
-                          layout="stacked"
-                          control={() => (
-                            <OwnerTransferControl
-                              api={api}
-                              artifactId={id}
-                              ownerId={a.owner_user_id}
-                              offer={a.ownership_transfer ?? null}
-                              canOffer={!trashed}
-                            />
-                          )}
+                    {owner &&
+                      ((!trashed && a.owner_user_id === me) ||
+                        a.ownership_transfer?.status === 'pending') && (
+                        <OfferOwnership
+                          api={api}
+                          id={id}
+                          ownerId={a.owner_user_id}
+                          offer={a.ownership_transfer ?? null}
+                          canOffer={!trashed && a.owner_user_id === me}
+                          brand={brand}
                         />
-                      </SettingGroup>
-                    )}
+                      )}
                     {isAdmin && (
                       <TransferSection api={api} id={id} dataMode={a?.data_mode ?? null} />
                     )}

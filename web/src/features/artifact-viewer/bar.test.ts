@@ -63,3 +63,43 @@ describe('space menu item', () => {
     expect(off.filter((l) => spaceLabels.includes(l))).toEqual([])
   })
 })
+
+describe('offer ownership menu item', () => {
+  it('opens the offer dialog for the owner', () => {
+    const open = vi.fn()
+    const items = viewerMenu(
+      artifact,
+      { level: 'owner' } as never,
+      handlers({ offer: { open, waitingFor: null } }),
+    )
+    const item = items.find((i) => i.label === 'Offer ownership…')
+    item?.onSelect?.()
+    expect(open).toHaveBeenCalled()
+  })
+
+  it('says why it is off while an offer waits', () => {
+    const items = viewerMenu(
+      artifact,
+      { level: 'owner' } as never,
+      handlers({ offer: { open: vi.fn(), waitingFor: 'Jakub Král' } }),
+    )
+    const item = items.find((i) => i.label === 'Offer ownership…')
+    expect(item?.disabled).toBe(true)
+    expect(item?.disabledReason).toBe(
+      'Waiting for Jakub Král to accept. Cancel that offer in Settings › Ownership first.',
+    )
+  })
+
+  it('stays out of the menu without a handler or in the trash', () => {
+    const none = labels(viewerMenu(artifact, { level: 'owner' } as never, handlers()))
+    expect(none).not.toContain('Offer ownership…')
+    const trashed = labels(
+      viewerMenu(
+        { ...artifact, status: 'trashed' } as ArtifactView,
+        { level: 'owner' } as never,
+        handlers({ offer: { open: vi.fn(), waitingFor: null } }),
+      ),
+    )
+    expect(trashed).not.toContain('Offer ownership…')
+  })
+})

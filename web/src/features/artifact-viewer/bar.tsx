@@ -345,6 +345,7 @@ export interface MenuHandlers {
   copy: (text: string, what: string) => void
   watch: () => void
   settings: () => void
+  offer?: { open: () => void; waitingFor: string | null }
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
   versions?: () => void
@@ -429,6 +430,16 @@ export function viewerMenu(
     label: manage ? 'Settings…' : 'Details…',
     onSelect: on.settings,
   })
+  if (!trashed && on.offer)
+    manageItems.push(
+      on.offer.waitingFor
+        ? {
+            label: 'Offer ownership…',
+            disabled: true,
+            disabledReason: `Waiting for ${on.offer.waitingFor} to accept. Cancel that offer in Settings › Ownership first.`,
+          }
+        : { label: 'Offer ownership…', onSelect: on.offer.open },
+    )
   if (manage && !trashed && on.space)
     manageItems.push({
       label: on.space.isSpace ? 'Space settings…' : 'Use as space homepage…',

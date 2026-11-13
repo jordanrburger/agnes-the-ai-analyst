@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
 import {
@@ -19,6 +19,14 @@ import { toast } from '../../../patterns/toast'
 import { agentLabel, digestLabel, surfaceLabel } from '../../artifacts-filters/watchChannelApi'
 import { WEBHOOK_EVENTS } from '../../artifact-detail/webhooks'
 import { humanError } from '../../../api/errorMessages'
+import {
+  invalidateTransfer,
+  ownershipTransferApi,
+  personName,
+  type OwnershipOffer,
+} from '../../ownership-transfer/api'
+import { transferError } from '../../ownership-transfer/errors'
+import { TransferDialog } from '../../ownership-transfer/TransferDialog'
 
 type Watch = components['schemas']['ArtifactWatch']
 
@@ -192,6 +200,83 @@ export function NotificationsSection({
         />
       )}
     </SidePanelSection>
+  )
+}
+
+export function OfferOwnership({
+  api,
+  id,
+  ownerId,
+  offer,
+  canOffer,
+  brand,
+}: {
+  api: ApiClient
+  id: string
+  ownerId: string | null | undefined
+  offer: OwnershipOffer | null
+  canOffer: boolean
+  brand: string
+}) {
+  const queryClient = useQueryClient()
+  const client = useMemo(() => ownershipTransferApi(api), [api])
+  const [open, setOpen] = useState(false)
+  const cancel = useMutation({
+    mutationFn: (transferId: string) => client.cancel(transferId),
+    onSuccess: () => {
+      toast.success('Offer cancelled')
+      invalidateTransfer(queryClient, id)
+    },
+  })
+  const waiting = offer?.status === 'pending' ? offer : null
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      {canOffer && (
+        <SettingGroup>
+          <SettingRow
+            label="Owner"
+            description="Offering ownership hands everything to the new owner when they accept: sharing, live data and agents."
+            control={() =>
+              waiting ? null : (
+                <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
+                  Offer ownership…
+                </Button>
+              )
+            }
+          />
+        </SettingGroup>
+      )}
+      {waiting && (
+        <Note
+          tone="warn"
+          role="status"
+          heading={`Waiting for ${personName(waiting.to_user)} to accept`}
+          actions={[
+            {
+              label: cancel.isPending ? 'Cancelling…' : 'Cancel offer',
+              onClick: () => {
+                if (!cancel.isPending) cancel.mutate(waiting.id)
+              },
+            },
+          ]}
+        >
+          {`Sent ${relativeAgo(waiting.created_at)}. Nothing changes until they do.`}
+        </Note>
+      )}
+      {cancel.error && (
+        <Note tone="danger" role="alert">
+          {`Could not cancel the offer: ${transferError(cancel.error)}`}
+        </Note>
+      )}
+      <TransferDialog
+        api={api}
+        artifactId={id}
+        ownerId={ownerId}
+        open={open}
+        onClose={() => setOpen(false)}
+        facts={{ brand }}
+      />
+    </div>
   )
 }
 

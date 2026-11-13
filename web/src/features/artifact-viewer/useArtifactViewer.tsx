@@ -22,6 +22,8 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
 import { ShareRequests } from '../artifact-detail/ShareRequests'
 import { OfferBanner } from '../ownership-transfer/OfferBanner'
+import { personName } from '../ownership-transfer/api'
+import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
@@ -256,6 +258,7 @@ export function useArtifactViewer(
   const [shareExtraDirty, setShareExtraDirty] = useState(false)
   const detailClient = useMemo(() => artifactDetailApi(api), [api])
   const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
+  const [offering, setOffering] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const closeCompare = useCallback(() => setComparing(null), [])
   const closeSheet = () => {
@@ -852,6 +855,16 @@ export function useArtifactViewer(
               }
           : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
+        offer:
+          bootstrap.user.id && a.owner_user_id === bootstrap.user.id
+            ? {
+                open: () => setOffering(true),
+                waitingFor:
+                  a.ownership_transfer?.status === 'pending'
+                    ? personName(a.ownership_transfer.to_user)
+                    : null,
+              }
+            : undefined,
         space: spacesOn
           ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
           : undefined,
@@ -870,7 +883,7 @@ export function useArtifactViewer(
       comparing ? null : (
         <>
           {!at(a.viewer?.level, 'owner') && a.ownership_transfer?.status === 'pending' && (
-            <OfferBanner api={api} artifactId={a.id} offer={a.ownership_transfer} />
+            <OfferBanner api={api} artifactId={a.id} offer={a.ownership_transfer} look="page" />
           )}
           <Banners
             trashed={trashed}
@@ -1158,6 +1171,17 @@ export function useArtifactViewer(
             count: versionsCtx.versions.length,
             head,
           }}
+        />
+      )}
+
+      {offering && (
+        <TransferDialog
+          api={api}
+          artifactId={id}
+          ownerId={data.owner_user_id}
+          open
+          onClose={() => setOffering(false)}
+          facts={{ brand: bootstrap.instance.name }}
         />
       )}
 
