@@ -18,7 +18,7 @@ import { useUrlSearchTerm } from '../../patterns/listState'
 import {
   adminDirectoryApi,
   correctionsKey,
-  nextCorrectionsOffset,
+  nextCorrectionsCursor,
   orphansKey,
   sourcesKey,
 } from '../../features/admin-directory/api'
@@ -90,8 +90,8 @@ function AdminDirectoryRoute() {
   const corrections = useInfiniteQuery({
     queryKey: correctionsKey,
     queryFn: ({ pageParam }) => client.corrections(pageParam),
-    initialPageParam: 0,
-    getNextPageParam: nextCorrectionsOffset,
+    initialPageParam: null as string | null,
+    getNextPageParam: nextCorrectionsCursor,
     enabled: peopleOn,
   })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
@@ -108,8 +108,8 @@ function AdminDirectoryRoute() {
   const sourceRows = { ...sources, data: rows }
 
   const openReports = corrections.data?.pages[0]?.open_count ?? 0
-  const correctionItems = corrections.data?.pages.flatMap((page) => page.items) ?? []
-  const orphanRows = orphans.data?.items ?? []
+  const correctionItems = corrections.data?.pages.flatMap((page) => page.data) ?? []
+  const orphanRows = orphans.data?.data ?? []
   const items: NoteItem[] = []
   if (openReports > 0)
     items.push({

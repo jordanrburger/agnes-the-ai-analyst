@@ -44,7 +44,7 @@ function status(error: unknown): number | undefined {
 
 async function findPeople(term: string): Promise<PersonOption[]> {
   const found = await peopleApi.search({ q: term, limit: FIND_LIMIT })
-  return found.items
+  return found.data
     .filter((row) => row.kind === 'person' && row.email)
     .map((row) => ({ id: row.email ?? row.key, email: row.email ?? row.key, name: row.name }))
 }

@@ -77,7 +77,7 @@ function useAboutChoices(record: HelpRecordOut | null) {
     retry: false,
   })
   if (!ofAgent.isSuccess || !ofOwner.isSuccess) return null
-  return aboutChoices([ofAgent.data.items, ofOwner.data.items])
+  return aboutChoices([ofAgent.data.data, ofOwner.data.data])
 }
 
 function AboutField({
@@ -171,7 +171,7 @@ export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
     },
   })
 
-  const found = decided ?? records.data?.items.find((entry) => entry.id === recordId) ?? null
+  const found = decided ?? records.data?.data.find((entry) => entry.id === recordId) ?? null
   const choices = useAboutChoices(found)
   const preset = found?.capability?.id
   const chosenAbout =
@@ -190,7 +190,7 @@ export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
         }
       />
     )
-  const record = decided ?? records.data.items.find((entry) => entry.id === recordId) ?? null
+  const record = decided ?? records.data.data.find((entry) => entry.id === recordId) ?? null
   if (!record)
     return <StateView state="not_found" message="This Help Record is no longer available." />
 

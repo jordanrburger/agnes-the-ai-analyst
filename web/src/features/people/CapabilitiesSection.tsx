@@ -286,7 +286,7 @@ export function capabilitiesSection({
         />
       ),
     }
-  const items = mine.data.items
+  const items = mine.data.data
   const empty = listedCapabilities(items).length === 0 && proposedCapabilities(items).length === 0
   return {
     ...base,

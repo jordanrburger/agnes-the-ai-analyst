@@ -2896,7 +2896,7 @@ export interface paths {
         };
         /**
          * List Directory Corrections
-         * @description The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200) from `offset`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.
+         * @description The reports people made about a wrong manager, unit, title or name in the directory, open ones first, then newest first, a page of `limit` (at most 200), paged by `cursor` from `next_cursor`, with `total` across every page. Each shows what the directory has now (`current`) and which source that field came from (`current_source`), next to what the reporter proposes. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["list_directory_corrections_api_admin_directory_corrections_get"];
         put?: never;
@@ -49204,12 +49204,12 @@ export interface components {
         };
         /** CapabilityList */
         CapabilityList: {
-            /** Items */
-            items: components["schemas"]["CapabilityOut"][];
-            /** Limit */
-            limit: number;
-            /** Offset */
-            offset: number;
+            /** Data */
+            data: components["schemas"]["CapabilityOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Total */
             total: number;
         };
@@ -53716,12 +53716,12 @@ export interface components {
         };
         /** CorrectionList */
         CorrectionList: {
-            /** Items */
-            items: components["schemas"]["CorrectionOut"][];
-            /** Limit */
-            limit: number;
-            /** Offset */
-            offset: number;
+            /** Data */
+            data: components["schemas"]["CorrectionOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /**
              * Open Count
              * @description How many reports wait for a decision.
@@ -62781,8 +62781,12 @@ export interface components {
         };
         /** HelpRecordList */
         HelpRecordList: {
-            /** Items */
-            items: components["schemas"]["HelpRecordOut"][];
+            /** Data */
+            data: components["schemas"]["HelpRecordOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Total */
             total: number;
         };
@@ -72000,8 +72004,15 @@ export interface components {
         };
         /** OrphanList */
         OrphanList: {
-            /** Items */
-            items: components["schemas"]["OrphanAgent"][];
+            /** Data */
+            data: components["schemas"]["OrphanAgent"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** OtlpExportStatus */
         OtlpExportStatus: {
@@ -73225,17 +73236,17 @@ export interface components {
         };
         /** PeopleSearchResponse */
         PeopleSearchResponse: {
+            /** Data */
+            data: components["schemas"]["PeopleSearchRow"][];
             /**
              * Directory Empty
              * @description No directory source has been imported yet.
              */
             directory_empty: boolean;
-            /** Items */
-            items: components["schemas"]["PeopleSearchRow"][];
-            /** Limit */
-            limit: number;
-            /** Offset */
-            offset: number;
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
             /** Total */
             total: number;
             /** @description How many match the search in each view: people for `everyone`, `my_unit` (null when the directory does not know you) and `leads`, agents you may run or own for `agents`. */
@@ -97229,7 +97240,8 @@ export interface operations {
                 /** @description `open` for the reports that wait, `all` for every report. */
                 state?: "open" | "all";
                 limit?: number;
-                offset?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -137727,7 +137739,8 @@ export interface operations {
                 /** @description Only this agent's Capabilities. */
                 agent_id?: string;
                 limit?: number;
-                offset?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -137828,7 +137841,8 @@ export interface operations {
                 /** @description Only Capabilities in this state. */
                 state?: ("proposed" | "declared" | "confirmed" | "stale" | "retired" | "dismissed") | null;
                 limit?: number;
-                offset?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -138125,7 +138139,8 @@ export interface operations {
                 /** @description Also list the agents you may run or own. */
                 include_agents?: boolean;
                 limit?: number;
-                offset?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -168391,7 +168406,8 @@ export interface operations {
                 state?: ("recorded" | "confirmed" | "declined" | "hidden") | null;
                 id?: string | null;
                 limit?: number;
-                offset?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;

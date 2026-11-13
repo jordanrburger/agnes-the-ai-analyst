@@ -78,10 +78,10 @@ export interface PeopleViewCounts {
 }
 
 export interface PeopleSearchResponse {
-  items: PeopleSearchRow[]
+  data: PeopleSearchRow[]
+  has_more: boolean
+  next_cursor: string | null
   total: number
-  limit: number
-  offset: number
   directory_empty: boolean
   view_unavailable: 'not_in_directory' | null
   view_counts?: PeopleViewCounts | null
@@ -201,7 +201,9 @@ export interface HelpRecordOut {
 }
 
 export interface HelpRecordList {
-  items: HelpRecordOut[]
+  data: HelpRecordOut[]
+  has_more: boolean
+  next_cursor: string | null
   total: number
 }
 
@@ -240,11 +242,11 @@ export interface CorrectionOut {
 }
 
 export interface CorrectionList {
-  items: CorrectionOut[]
+  data: CorrectionOut[]
+  has_more: boolean
+  next_cursor: string | null
   open_count: number
   total: number
-  limit: number
-  offset: number
 }
 
 export interface CorrectionDecision {
@@ -265,7 +267,9 @@ export interface OrphanAgent {
 }
 
 export interface OrphanList {
-  items: OrphanAgent[]
+  data: OrphanAgent[]
+  has_more: boolean
+  next_cursor: string | null
 }
 
 export const UNIT_SEPARATOR = ' / '
@@ -674,10 +678,10 @@ export interface CapabilityUpdate {
 }
 
 export interface CapabilityList {
-  items: CapabilityOut[]
+  data: CapabilityOut[]
+  has_more: boolean
+  next_cursor: string | null
   total: number
-  limit: number
-  offset: number
 }
 
 export type CapabilityEvidenceState = 'open' | 'confirmed' | 'declined'

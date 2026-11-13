@@ -122,7 +122,7 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
             ...current,
             pages: current.pages.map((page) => ({
               ...page,
-              items: page.items.filter((item) => item.id !== id),
+              data: page.data.filter((item) => item.id !== id),
               open_count: Math.max(0, page.open_count - 1),
               total: Math.max(0, page.total - 1),
             })),
@@ -158,7 +158,7 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
       </Note>
     )
   const items = query.data.pages
-    .flatMap((page) => page.items)
+    .flatMap((page) => page.data)
     .filter((item) => item.state === 'open')
   const total = query.data.pages[0]?.total ?? items.length
   if (items.length === 0)

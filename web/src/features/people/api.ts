@@ -56,7 +56,7 @@ export interface PeopleQuery {
   unit?: string
   includeAgents?: boolean
   limit?: number
-  offset?: number
+  cursor?: string | null
 }
 
 export const peopleKey = (query: PeopleQuery) => [...PEOPLE_KEY, 'search', query] as const
@@ -72,7 +72,7 @@ function searchPath(query: PeopleQuery): string {
   if (query.unit) params.set('unit', query.unit)
   if (query.includeAgents) params.set('include_agents', 'true')
   params.set('limit', String(query.limit ?? PEOPLE_PAGE))
-  if (query.offset) params.set('offset', String(query.offset))
+  if (query.cursor) params.set('cursor', query.cursor)
   return `/api/directory/people?${params.toString()}`
 }
 
@@ -122,20 +122,24 @@ export interface PeopleSearchAll {
 }
 
 export async function searchAll(
-  query: Omit<PeopleQuery, 'limit' | 'offset'>,
+  query: Omit<PeopleQuery, 'limit' | 'cursor'>,
   bound = SEARCH_ALL_BOUND,
 ): Promise<PeopleSearchAll> {
-  const first = await peopleApi.search({ ...query, limit: SEARCH_PAGE_MAX })
-  const end = Math.min(first.total, bound)
-  const offsets: number[] = []
-  for (let offset = first.items.length; offset < end; offset += SEARCH_PAGE_MAX)
-    offsets.push(offset)
-  const rest = await Promise.all(
-    offsets.map((offset) => peopleApi.search({ ...query, limit: SEARCH_PAGE_MAX, offset })),
-  )
-  const items = [first, ...rest].flatMap((page) => page.items).slice(0, bound)
-  const total = Math.max(first.total, ...rest.map((page) => page.total))
-  return { items, total, more: Math.max(0, total - items.length) }
+  const items: PeopleSearchRow[] = []
+  let total = 0
+  let cursor: string | null = null
+  do {
+    const page: PeopleSearchResponse = await peopleApi.search({
+      ...query,
+      limit: SEARCH_PAGE_MAX,
+      cursor,
+    })
+    items.push(...page.data)
+    total = Math.max(total, page.total)
+    cursor = page.has_more ? page.next_cursor : null
+  } while (cursor && items.length < bound)
+  const kept = items.slice(0, bound)
+  return { items: kept, total, more: Math.max(0, total - kept.length) }
 }
 
 export function directoryUnit(api: ApiClient, unit: string): Promise<DirectoryUnit> {

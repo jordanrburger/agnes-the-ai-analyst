@@ -4,7 +4,7 @@ import { stringifySearch } from '../../searchParams'
 import { useMemo } from 'react'
 import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { useUrlSearchTerm } from '../../patterns/listState'
-import { PEOPLE_PAGE, peopleApi, peopleKey, unitsKey } from '../../features/people/api'
+import { peopleApi, peopleKey, unitsKey } from '../../features/people/api'
 import {
   ACCOUNTS_ONLY,
   AccountsOnlyNote,
@@ -58,16 +58,15 @@ function PeopleRoute() {
   }
   const list = useInfiniteQuery({
     queryKey: peopleKey(query),
-    queryFn: ({ pageParam }) => peopleApi.search({ ...query, offset: pageParam }),
-    initialPageParam: 0,
-    getNextPageParam: (last) =>
-      last.offset + last.items.length < last.total ? last.offset + PEOPLE_PAGE : undefined,
+    queryFn: ({ pageParam }) => peopleApi.search({ ...query, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => (last.has_more ? last.next_cursor : undefined),
   })
   const first = list.data?.pages[0]
   const directoryEmpty = first?.directory_empty === true
   const unavailable = first?.view_unavailable ?? null
   const rows = useMemo<PeopleSearchRow[] | undefined>(
-    () => list.data?.pages.flatMap((page) => page.items),
+    () => list.data?.pages.flatMap((page) => page.data),
     [list.data],
   )
   const nobody =

@@ -71,7 +71,7 @@ export function CapabilityProposalPanel({
       />
     )
   const capability =
-    decide.data ?? mine.data.items.find((entry) => entry.id === capabilityId) ?? null
+    decide.data ?? mine.data.data.find((entry) => entry.id === capabilityId) ?? null
   if (!capability)
     return <StateView state="not_found" message="This proposal is no longer available." />
 
