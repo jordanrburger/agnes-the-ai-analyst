@@ -435,13 +435,9 @@ def _chat_claude_way_out(cfg: SimpleNamespace, chat: ChatModels | None) -> _Clau
     switches = [need for need in needs if need.code == NEEDS_CLAUDE_SWITCH]
     fixes = []
     if models:
-        groups = [
-            [CHAT_MODEL_LABELS.get(need.field, need.field) for need in models if tiers == (".routing." in need.field)]
-            for tiers in (False, True)
-        ]
-        fixes.append(
-            "pick a named provider's model for " + ", or for ".join(_quoted(group) for group in groups if group)
-        )
+        purposes = [need for need in models if ".routing." not in need.field] or models
+        labels = [CHAT_MODEL_LABELS.get(need.field, need.field) for need in purposes]
+        fixes.append(f"pick a named provider's model for {_quoted(labels)}")
     if switches:
         fixes.append(f"turn on {_quoted([_label_for_path(need.field) for need in switches])}")
     if not fixes:

@@ -223,8 +223,8 @@ export function serverConfigApi(api: ApiClient) {
         return {
           ok: true,
           text: sandbox
-            ? 'Chat’s sandbox works, and chat needs no Claude key here.'
-            : 'Chat needs no Claude key here.',
+            ? "Chat's sandbox works, and chat needs no key here."
+            : 'Chat needs no key here.',
         }
       const problems = [
         !withoutClaude &&

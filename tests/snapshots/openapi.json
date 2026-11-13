@@ -32844,6 +32844,17 @@
       },
       "ChatModels": {
         "properties": {
+          "automatic_unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Unavailable"
+          },
           "engine": {
             "enum": [
               "kai-agent",

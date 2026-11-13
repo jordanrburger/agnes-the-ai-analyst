@@ -51403,6 +51403,8 @@ export interface components {
         };
         /** ChatModels */
         ChatModels: {
+            /** Automatic Unavailable */
+            automatic_unavailable?: string | null;
             /**
              * Engine
              * @enum {string}

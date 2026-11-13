@@ -74,6 +74,7 @@ class ChatModels(BaseModel):
     engine: ChatEngine
     sets_models: bool
     options: list[ChatModelOption]
+    automatic_unavailable: str | None = None
 
 
 class ChatMain(BaseModel):
@@ -412,7 +413,27 @@ def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatMode
                     unavailable=reason,
                 )
             )
-    return ChatModels(engine=signals.engine, sets_models=True, options=options)
+    return ChatModels(
+        engine=signals.engine,
+        sets_models=True,
+        options=options,
+        automatic_unavailable=None if signals.claude else _automatic_block(config, options),
+    )
+
+
+def _automatic_block(config: Mapping[str, Any], options: list[ChatModelOption]) -> str | None:
+    from app.chat.copilot_policy import ROUTING_DEFAULTS
+
+    routing = _section(_section(_section(config, "chat"), "copilot"), "routing")
+    runs = {option.id for option in options if not option.claude and option.blocked is None}
+    tiers = [_text(_section(routing, tier).get("model")) or default.model for tier, default in ROUTING_DEFAULTS.items()]
+    if all(model in runs for model in tiers):
+        return None
+    return (
+        "Automatic can't be used while chat has no Claude provider, because it picks between Claude models. "
+        "Pick a named provider's model here, or set the three Automatic models (simple messages, harder work, "
+        "hardest work) under Chat models to named providers' models."
+    )
 
 
 def chat_target(config: Mapping[str, Any], chat: ChatModels) -> ChatTarget:

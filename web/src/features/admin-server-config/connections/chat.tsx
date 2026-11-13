@@ -421,11 +421,10 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   else status = { tone: 'off', text: 'Not set up' }
   const notes = [
     keyless &&
+      !withoutClaude &&
       (usesGoogle
         ? "Chat runs through Google Cloud here, so it doesn't need a key of its own."
-        : withoutClaude
-          ? 'Chat runs only on models from named providers here, so it needs no Claude key.'
-          : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
+        : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     pendingChange === 'saved' &&
@@ -446,7 +445,11 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
       ready={key.set || keyless}
       config={fingerprint(key.set, r.llm_provider, r.provider)}
       title="Chat key"
-      about="Chat uses its own AI key, separate from the main AI key that powers summaries and checks."
+      about={
+        withoutClaude
+          ? 'Chat needs a key only for Claude models. Every model it picks by itself comes from a named provider here.'
+          : 'Chat uses its own AI key, separate from the main AI key that powers summaries and checks.'
+      }
       status={status}
       note={notes.length ? notes.map((n) => <p key={n}>{n}</p>) : undefined}
       keyField={

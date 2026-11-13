@@ -1092,6 +1092,7 @@ def test_chat_models_offer_what_a_save_accepts(engine, providers, switches, expe
     assert chat.sets_models is (expected is not None)
     assert [(o.id, o.blocked) for o in chat.options] == (expected or [])
     assert all((o.unavailable is None) is (o.blocked is None) for o in chat.options)
+    assert (chat.automatic_unavailable is None) is switches.get("claude", True)
 
 
 @pytest.mark.parametrize(
