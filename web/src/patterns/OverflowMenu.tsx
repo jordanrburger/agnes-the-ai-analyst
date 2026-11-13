@@ -1,7 +1,7 @@
 import { DropdownMenu } from '@keboola/design'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
-import { Fragment, useRef } from 'react'
+import { Fragment, useRef, useState, type ReactNode } from 'react'
 
 export interface OverflowMenuItem {
   label: string
@@ -13,6 +13,7 @@ export interface OverflowMenuItem {
   external?: boolean
   separator?: boolean
   keepFocus?: boolean
+  items?: OverflowMenuItem[]
 }
 
 export interface OverflowMenuProps {
@@ -20,12 +21,37 @@ export interface OverflowMenuProps {
   tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
+  trigger?: ReactNode
+  align?: 'start' | 'end'
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }
 
-function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () => void }) {
+function Item({
+  item,
+  onKeepFocus,
+  onDone,
+}: {
+  item: OverflowMenuItem
+  onKeepFocus: () => void
+  onDone: () => void
+}) {
   const className = item.danger ? 'pattern-menu__item--danger' : undefined
+  if (item.items && item.items.length > 0) {
+    return (
+      <DropdownMenu.Sub>
+        <DropdownMenu.SubTrigger disabled={item.disabled}>{item.label}</DropdownMenu.SubTrigger>
+        <DropdownMenu.SubContent>
+          {item.items.map((child, i) => (
+            <Fragment key={i}>
+              {child.separator && i > 0 && <DropdownMenu.Separator />}
+              <Item item={child} onKeepFocus={onKeepFocus} onDone={onDone} />
+            </Fragment>
+          ))}
+        </DropdownMenu.SubContent>
+      </DropdownMenu.Sub>
+    )
+  }
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
@@ -47,6 +73,7 @@ function Item({ item, onKeepFocus }: { item: OverflowMenuItem; onKeepFocus: () =
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
+        onDone()
       }}
       asModalTrigger
     >
@@ -67,50 +94,68 @@ export function OverflowMenu({
   tooltip,
   items,
   variant = 'secondary',
-  open,
+  trigger,
+  align = 'end',
+  open: openProp,
   onOpenChange,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const open = openProp ?? ownOpen
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next)
+    onOpenChange?.(next)
+  }
   if (items.length === 0) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild>
-        <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
-          <EllipsisIcon aria-hidden size={16} />
-        </IconButton>
+        {trigger ?? (
+          <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
+            <EllipsisIcon aria-hidden size={16} />
+          </IconButton>
+        )}
       </DropdownMenu.Trigger>
       <DropdownMenu.Content
-        align="end"
+        align={align}
         data-row-activate-ignore
         onCloseAutoFocus={(event) => {
-          if (keepFocus.current) event.preventDefault()
+          if (keepFocus.current || openDialogShown()) event.preventDefault()
           keepFocus.current = false
         }}
       >
         {safe.map((item, i) => (
-          <Fragment key={`${i}-${item.label}`}>
+          <Fragment key={i}>
             {item.separator && i > 0 && <DropdownMenu.Separator />}
             <Item
               item={item}
               onKeepFocus={() => {
                 keepFocus.current = true
               }}
+              onDone={() => setOpen(false)}
             />
           </Fragment>
         ))}
         {safe.length > 0 && danger.length > 0 && <DropdownMenu.Separator />}
         {danger.map((item, i) => (
           <Item
-            key={`danger-${i}-${item.label}`}
+            key={`danger-${i}`}
             item={item}
             onKeepFocus={() => {
               keepFocus.current = true
             }}
+            onDone={() => setOpen(false)}
           />
         ))}
       </DropdownMenu.Content>
     </DropdownMenu>
+  )
+}
+
+function openDialogShown(): boolean {
+  return [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(
+    (dialog) => dialog.getClientRects().length > 0,
   )
 }

@@ -598,7 +598,9 @@ def member_access_show(
 @member_access_app.command("set")
 def member_access_set(
     name_or_id: str = typer.Argument(..., help="Source name or id (src_*)"),
-    groups: list[str] = typer.Option(..., "--group", help="User group id; repeat for several"),
+    groups: list[str] = typer.Option(
+        ..., "--group", help="User group id, or everyone for every person; repeat for several"
+    ),
     allow_writes: bool = typer.Option(False, "--allow-writes", help="Also grant the tools that change data"),
     as_json: bool = typer.Option(False, "--json", help="Print the raw JSON response"),
 ):
