@@ -422,6 +422,12 @@ def _gate_graph_source_anchors() -> bool:
     return bool(switch_value("graph_source_anchors"))
 
 
+def _gate_semantic_dataset_links() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("semantic_dataset_links"))
+
+
 def _gate_semantic_drafter_access() -> bool:
     from app.switches import switch_value
 
@@ -480,6 +486,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "teams_bot": _gate_teams_bot,
     "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
+    "semantic_dataset_links": _gate_semantic_dataset_links,
     "semantic_drafter_access": _gate_semantic_drafter_access,
     "data_app_autoscaling": _gate_data_app_autoscaling,
     "disk_guard": _gate_disk_guard,

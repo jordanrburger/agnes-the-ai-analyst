@@ -76,6 +76,28 @@ describe('editor TopBar', () => {
     expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveFocus()
   })
 
+  it('reaches Share and Settings from the title menu while editing', async () => {
+    const user = userEvent.setup()
+    const onShare = vi.fn()
+    const onSettings = vi.fn()
+    bar({ onShare, onSettings })
+    await user.click(screen.getByRole('button', { name: /document actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Share…' }))
+    expect(onShare).toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: /document actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Settings…' }))
+    expect(onSettings).toHaveBeenCalled()
+  })
+
+  it('leaves Share and Settings out before the document exists', async () => {
+    const user = userEvent.setup()
+    bar()
+    await user.click(screen.getByRole('button', { name: /document actions$/i }))
+    await screen.findByRole('menuitem', { name: 'Rename' })
+    expect(screen.queryByRole('menuitem', { name: 'Share…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Settings…' })).not.toBeInTheDocument()
+  })
+
   it('opens on the title field when the document has no title yet', () => {
     bar({ title: '' })
     expect(screen.getByRole('textbox', { name: 'Title' })).toBeInTheDocument()

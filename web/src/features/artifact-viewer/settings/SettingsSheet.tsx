@@ -2,12 +2,14 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
-import { SideNav, SidePanel, StateView } from '../../../patterns'
+import { SettingGroup, SettingRow, SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { PagesSection } from '../../artifact-detail/PagesSection'
 import { SpaceSettings } from './SpaceSettings'
 import {
   AnalyticsRows,
+  LinkRows,
+  NameRows,
   OwnershipRows,
   WebhookRows,
   type OwnershipActions,
@@ -51,34 +53,34 @@ export const SHEET_TARGETS = [
   'pd-space',
   'pd-pages',
   'pd-links',
+  'pd-comments',
 ] as const
 
 type SectionId =
   | 'general'
-  | 'space'
-  | 'pages'
+  | 'access'
   | 'details'
+  | 'space'
   | 'versions'
-  | 'comments'
   | 'readers'
   | 'data'
-  | 'activity'
   | 'automations'
   | 'ownership'
 
 const TARGET_SECTION: Record<string, SectionId> = {
   'pd-sheet': 'general',
-  'pd-links': 'general',
-  'pd-reach': 'general',
+  'pd-links': 'access',
+  'pd-reach': 'access',
   'pd-settings': 'general',
   lifecycle: 'general',
   'pd-status': 'general',
   'pd-valid-until': 'general',
-  'pd-access': 'general',
+  'pd-access': 'access',
+  'pd-comments': 'access',
   'pd-readers': 'readers',
   'pd-chat': 'readers',
   'pd-data': 'data',
-  'pd-analytics': 'activity',
+  'pd-analytics': 'access',
   'pd-notifications': 'automations',
   'pd-transfer': 'ownership',
   'pd-details': 'details',
@@ -88,7 +90,7 @@ const TARGET_SECTION: Record<string, SectionId> = {
   'pd-connections-section': 'details',
   'pd-versions': 'versions',
   'pd-space': 'space',
-  'pd-pages': 'pages',
+  'pd-pages': 'space',
 }
 
 export function sectionFor(target: string | null): SectionId {
@@ -106,6 +108,7 @@ const FOCUSABLE =
 
 const TARGET_ANCHOR: Record<string, string> = {
   'pd-access': 'pd-reach',
+  'pd-comments': 'pd-access',
   'pd-details': 'pd-summary',
   'pd-connections-section': 'pd-related',
 }
@@ -143,8 +146,10 @@ export function SettingsSheet({
   spacePath = [],
   page,
   ownership,
+  onRename,
 }: {
   ownership?: OwnershipActions
+  onRename?: () => void
   canManage?: boolean
   spacePath?: string[]
   page?: string
@@ -236,10 +241,42 @@ export function SettingsSheet({
   const a = artifact.data
   const items: { id: SectionId; label: string; hint?: string; body: ReactNode }[] = []
   if (a) {
+    const isPublic = a.visibility === 'public'
+    const linkRows = manage && ownership && owner && !trashed && Boolean(a.url)
+    const rename = ownership?.rename ?? onRename
+    const nameRow = manage && rename && !trashed
+    if (nameRow || (editable && ctx))
+      items.push({
+        id: 'general',
+        label: 'General',
+        hint: a.status === 'final' ? 'Final' : undefined,
+        body: (
+          <>
+            {nameRow && rename && (
+              <div id="sheet-pd-name">
+                <NameRows title={a.title ?? ''} onRename={rename} />
+              </div>
+            )}
+            {editable && ctx && (
+              <div id="sheet-pd-settings">
+                <LifecycleSection
+                  api={api}
+                  id={id}
+                  a={a}
+                  ctx={ctx}
+                  owner={owner}
+                  lastValidDay={pageContext.data?.settings_redesign_enabled === true}
+                  agentProfiles={agentProfiles}
+                />
+              </div>
+            )}
+          </>
+        ),
+      })
     items.push({
-      id: 'general',
-      label: 'General',
-      hint: a.status === 'final' ? 'Final' : a.status === 'trashed' ? 'In trash' : undefined,
+      id: 'access',
+      label: 'Access',
+      hint: isPublic ? 'Public link' : undefined,
       body: (
         <>
           {ctx && (
@@ -256,72 +293,32 @@ export function SettingsSheet({
               />
             </div>
           )}
-          {editable && ctx && (
-            <div id="sheet-pd-settings">
-              <LifecycleSection
+          {linkRows && ownership && (
+            <div id="sheet-pd-links">
+              <LinkRows
+                actions={ownership}
+                hasPassword={a.has_password === true}
+                isPublic={isPublic}
+              />
+            </div>
+          )}
+          <div id="sheet-pd-access">
+            <CommentRulesSection api={api} id={id} a={a} editable={editable} />
+          </div>
+          {manage && (
+            <div id="sheet-pd-analytics">
+              <AnalyticsRows
                 api={api}
                 id={id}
-                a={a}
-                ctx={ctx}
-                owner={owner}
-                lastValidDay={pageContext.data?.settings_redesign_enabled === true}
-                agentProfiles={agentProfiles}
+                recording={a.readership_enabled === true}
+                publicUrl={isPublic ? (a.url ?? null) : null}
+                onShare={onShare}
               />
             </div>
           )}
         </>
       ),
     })
-    const spaces = pageContext.data
-    const finalEditable = spaces?.settings_redesign_enabled === true
-    if (spaces?.knowledge_spaces_enabled && !trashed) {
-      const detailApi = artifactDetailApi(api)
-      const appears = appearsIn.data?.data.length ?? 0
-      if (manage || spaces.is_space || appears > 0)
-        items.push({
-          id: 'space',
-          label: 'Space',
-          hint: spaces.is_space
-            ? 'A space'
-            : appears > 0
-              ? `In ${pluralize(appears, 'space')}`
-              : undefined,
-          body: (
-            <div id="sheet-pd-space">
-              <SpaceSettings
-                api={api}
-                id={id}
-                isSpace={spaces.is_space}
-                manage={manage}
-                spacePath={spacePath}
-              />
-            </div>
-          ),
-        })
-      if ((manage && (finalEditable || a.status !== 'final')) || spaces.has_pages)
-        items.push({
-          id: 'pages',
-          label: 'Pages',
-          hint: undefined,
-          body: (
-            <div id="sheet-pd-pages">
-              <PagesSection
-                client={detailApi}
-                artifactId={id}
-                canEdit={manage && (finalEditable || a.status !== 'final')}
-                pageId={pageSel.id}
-                pageVersion={pageSel.version}
-                readerEnabled={spaces.space_reader_enabled}
-                treeEnabled={spaces.confluence_import_enabled}
-                readerUrl={a.url}
-                spacePath={spacePath}
-                viewHints={{}}
-                onSelectPage={selectPage}
-              />
-            </div>
-          ),
-        })
-    }
     if (details)
       items.push({
         id: 'details',
@@ -342,6 +339,57 @@ export function SettingsSheet({
           </>
         ),
       })
+    const spaces = pageContext.data
+    const finalEditable = spaces?.settings_redesign_enabled === true
+    if (spaces?.knowledge_spaces_enabled && !trashed) {
+      const detailApi = artifactDetailApi(api)
+      const appears = appearsIn.data?.data.length ?? 0
+      const spaceShown = manage || spaces.is_space || appears > 0
+      const pagesEditable = manage && (finalEditable || a.status !== 'final')
+      const pagesShown = pagesEditable || spaces.has_pages
+      if (spaceShown || pagesShown)
+        items.push({
+          id: 'space',
+          label: spaceShown && pagesShown ? 'Space and pages' : spaceShown ? 'Space' : 'Pages',
+          hint: spaces.is_space
+            ? 'A space'
+            : appears > 0
+              ? `In ${pluralize(appears, 'space')}`
+              : undefined,
+          body: (
+            <>
+              {spaceShown && (
+                <div id="sheet-pd-space">
+                  <SpaceSettings
+                    api={api}
+                    id={id}
+                    isSpace={spaces.is_space}
+                    manage={manage}
+                    spacePath={spacePath}
+                  />
+                </div>
+              )}
+              {pagesShown && (
+                <div id="sheet-pd-pages">
+                  <PagesSection
+                    client={detailApi}
+                    artifactId={id}
+                    canEdit={pagesEditable}
+                    pageId={pageSel.id}
+                    pageVersion={pageSel.version}
+                    readerEnabled={spaces.space_reader_enabled}
+                    treeEnabled={spaces.confluence_import_enabled}
+                    readerUrl={a.url}
+                    spacePath={spacePath}
+                    viewHints={{}}
+                    onSelectPage={selectPage}
+                  />
+                </div>
+              )}
+            </>
+          ),
+        })
+    }
     if (versions)
       items.push({
         id: 'versions',
@@ -358,16 +406,6 @@ export function SettingsSheet({
           </div>
         ),
       })
-    items.push({
-      id: 'comments',
-      label: 'Comments',
-      hint: a.comments_open ? undefined : 'Commenters and Editors only',
-      body: (
-        <div id="sheet-pd-access">
-          <CommentRulesSection api={api} id={id} a={a} editable={editable} />
-        </div>
-      ),
-    })
     if (editable && ctx) {
       items.push({
         id: 'readers',
@@ -419,27 +457,10 @@ export function SettingsSheet({
         ),
       })
     }
-    if (manage)
-      items.push({
-        id: 'activity',
-        label: 'Analytics',
-        hint: a.readership_enabled ? 'Recording opens' : undefined,
-        body: (
-          <div id="sheet-pd-analytics">
-            <AnalyticsRows
-              api={api}
-              id={id}
-              recording={a.readership_enabled === true}
-              publicUrl={a.visibility === 'public' ? (a.url ?? null) : null}
-              onShare={onShare}
-            />
-          </div>
-        ),
-      })
     if (!trashed || manage)
       items.push({
         id: 'automations',
-        label: manage && (a.owner_user_id === me || !isAdmin) ? 'Webhooks' : 'Watching',
+        label: 'Notifications',
         hint: undefined,
         body: (
           <div id="sheet-pd-notifications">
@@ -467,22 +488,28 @@ export function SettingsSheet({
           <div id="sheet-pd-transfer">
             <OwnershipRows
               actions={ownership}
-              hasPassword={a.has_password === true}
-              isPublic={a.visibility === 'public'}
               trashed={trashed}
               owner={owner}
-              hasLink={Boolean(a.url)}
               transfer={
                 owner || isAdmin ? (
                   <>
-                    {owner && (
-                      <OwnerTransferControl
-                        api={api}
-                        artifactId={id}
-                        ownerId={a.owner_user_id}
-                        offer={a.ownership_transfer ?? null}
-                        canOffer={!trashed}
-                      />
+                    {owner && (!trashed || a.ownership_transfer?.status === 'pending') && (
+                      <SettingGroup>
+                        <SettingRow
+                          label="Owner"
+                          description="Offer it to someone else. Nothing changes until they accept."
+                          layout="stacked"
+                          control={() => (
+                            <OwnerTransferControl
+                              api={api}
+                              artifactId={id}
+                              ownerId={a.owner_user_id}
+                              offer={a.ownership_transfer ?? null}
+                              canOffer={!trashed}
+                            />
+                          )}
+                        />
+                      </SettingGroup>
                     )}
                     {isAdmin && (
                       <TransferSection api={api} id={id} dataMode={a?.data_mode ?? null} />

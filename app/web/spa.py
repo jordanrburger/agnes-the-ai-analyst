@@ -2588,7 +2588,14 @@ def match_spa_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
         regex, convertors = _compiled_path(route.path)
         match = regex.match(path)
         if match:
-            return route, {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+            params = {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
+            if is_splat(route.path) and not params[_SPLAT_PARAM]:
+                parent = route.path[: -len(_SPLAT)]
+                index = next((r for r in candidates if r.path == parent), None)
+                if index is None:
+                    continue
+                return index, {k: v for k, v in params.items() if k != _SPLAT_PARAM}
+            return route, params
     return None
 
 
@@ -2656,6 +2663,9 @@ async def spa_catch_all(
     matched = match_spa_route(path)
     if matched is not None:
         route, path_params = matched
+        if path != "/" and path.endswith("/") and not is_splat(route.path):
+            query = request.url.query
+            return RedirectResponse(path.rstrip("/") + (f"?{query}" if query else ""), status_code=308)
         request.scope[PAGE_TEMPLATE_SCOPE_KEY] = route.path
         request.scope["path_params"] = path_params
         if user is None and not (route.public or route.session_only):

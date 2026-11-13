@@ -103,6 +103,7 @@ export interface PeopleEditor {
   setEnds: (id: string, endsAt: string | null) => void
   remove: (id: string) => void
   registerSave: (key: string, entry: ExtraSave | null) => void
+  dirty: boolean
 }
 
 export interface ShareDialogProps {
@@ -408,6 +409,7 @@ export function ShareDialog({
     setEnds: (personId, endsAt) => setModel((m) => (m ? setPersonEnds(m, personId, endsAt) : m)),
     remove: (personId) => setModel((m) => (m ? removePerson(m, personId) : m)),
     registerSave,
+    dirty,
   }
 
   return (
@@ -649,18 +651,20 @@ export function ShareDialog({
             >
               {footerText}
             </span>
-            <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
-              {extra ? 'Done' : 'Cancel'}
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              disabled={busy}
-              disabledReason={dirty ? undefined : 'Nothing to save yet.'}
-              onClick={() => void save()}
-            >
-              {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
-            </Button>
+            <span className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+              <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
+                {extra ? 'Done' : 'Cancel'}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={busy}
+                disabledReason={dirty ? undefined : 'Nothing to save yet.'}
+                onClick={() => void save()}
+              >
+                {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
+              </Button>
+            </span>
           </Modal.Footer>
         </Modal.Content>
       </Modal>

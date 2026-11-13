@@ -1,4 +1,4 @@
-import { Button, Combobox, Select } from '@keboola/design'
+import { Button, Combobox, Label, Select } from '@keboola/design'
 import { Search } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useId, useState } from 'react'
@@ -45,10 +45,47 @@ export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <p className="tw:m-0 tw:font-semibold">People with access</p>
-      {editor.people.length === 0 ? (
-        <p className="tw:m-0 tw:text-muted-foreground">Not shared with any person directly yet.</p>
-      ) : (
+      <Label
+        htmlFor={searchId}
+        className="tw:block tw:text-xs tw:font-semibold"
+        style={{ color: 'var(--ds-text-secondary)' }}
+      >
+        Add a person
+      </Label>
+      <Combobox<PersonMatch>
+        key={pickerKey}
+        id={searchId}
+        prefix={<Search aria-hidden size={16} />}
+        placeholder="Add a person by name or email"
+        items={matches.data ?? []}
+        value={null}
+        allowClear={false}
+        filter={null}
+        itemToStringLabel={(m) => `${m.name || m.email} <${m.email}>`}
+        isItemEqualToValue={(a, b) => a.user_id === b.user_id}
+        itemToLabel={(m) => `${m.name || m.email} <${m.email}>`}
+        empty={
+          term.length < MIN_QUERY
+            ? 'Type at least 2 characters.'
+            : (searchError ?? `No person matches “${term}”.`)
+        }
+        onQueryChange={setQuery}
+        onValueChange={(m) => m && add(m)}
+      />
+      {problem && (
+        <Note tone="danger" role="alert">
+          {problem}
+        </Note>
+      )}
+      {editor.people.length > 0 && (
+        <h3
+          className="tw:m-0 tw:mt-3 tw:text-xs tw:font-semibold"
+          style={{ color: 'var(--ds-text-secondary)' }}
+        >
+          People with access
+        </h3>
+      )}
+      {editor.people.length > 0 && (
         <LongList
           rows={editor.people}
           noun={{ one: 'person', other: 'people' }}
@@ -102,35 +139,6 @@ export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
             )
           }
         </LongList>
-      )}
-      <Combobox<PersonMatch>
-        key={pickerKey}
-        id={searchId}
-        aria-label="Add a person"
-        prefix={<Search aria-hidden size={16} />}
-        placeholder="Add a person by name or email"
-        items={matches.data ?? []}
-        value={null}
-        allowClear={false}
-        filter={null}
-        itemToStringLabel={(m) => `${m.name || m.email} <${m.email}>`}
-        isItemEqualToValue={(a, b) => a.user_id === b.user_id}
-        itemToLabel={(m) => `${m.name || m.email} <${m.email}>`}
-        empty={
-          term.length < MIN_QUERY
-            ? 'Type at least 2 characters.'
-            : (searchError ?? `No person matches “${term}”.`)
-        }
-        onQueryChange={setQuery}
-        onValueChange={(m) => m && add(m)}
-      />
-      <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
-        A person added here gets Reader access; change the role before saving.
-      </p>
-      {problem && (
-        <Note tone="danger" role="alert">
-          {problem}
-        </Note>
       )}
     </div>
   )

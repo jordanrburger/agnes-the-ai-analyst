@@ -96,6 +96,7 @@ EXCLUDED_FROM_SWEEP = {
     "plugins_destination": "a guardrail approval finishing while it is on installs the entity into its author's stack",
     "voice_calls": "with voice credentials configured, a call while it is on is admitted and billed",
     "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
+    "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
     "semantic_source_vault_token": "a semantic source sync while it is on clones with a vault token ahead of the env var",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
     "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
@@ -267,6 +268,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts": SweptFlag(("extraction", "facts", "enabled")),
     "extraction_facts_spend_cap": SweptFlag(("extraction", "facts", "spend_cap_enabled")),
     "extraction_facts_coverage_manifest": SweptFlag(("extraction", "facts", "coverage_manifest_enabled")),
+    "extraction_facts_coverage_second_pass": SweptFlag(("extraction", "facts", "coverage_second_pass_enabled")),
     "extraction_facts_table_parts": SweptFlag(("extraction", "facts", "table_parts_enabled")),
     "extraction_facts_table_relationships": SweptFlag(("extraction", "facts", "table_relationships_enabled")),
     "mcp_query_param_token": SweptFlag(

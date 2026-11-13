@@ -38,8 +38,11 @@ from the start.
   documentation and artifacts.
 - **It cannot share or change anything.** Sharing, publishing, webhooks, settings
   and admin tools are closed for this connection, even if you are an admin.
-- **Outside services stay out.** Tools that your admin connected from other
-  services are not available this way.
+- **Outside services only when your admin allows them.** A tool that your
+  admin connected from another service works only if your admin allowed it for
+  this connection, it only reads, and you have access to it. If that service
+  signs in as you, connect it in [Settings › Connections](/settings/connections)
+  first.
 - **Every call is recorded.** {{ brand }} writes each call to its audit log under
   your account.
 

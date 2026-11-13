@@ -1,14 +1,15 @@
 import type { ExtraSave } from '../share-dialog/ShareDialog'
 import { AccessEndField } from './AccessEndField'
 import { endErrorCode, endErrorMessage } from './accessEnds'
-import { Button, Checkbox, FormGroup, Label, TextInput } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChoiceList, Note } from '../../patterns'
+import { Note, copyText } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
 import {
   MIN_LINK_PASSWORD_LENGTH,
+  isReach,
   passwordProblem,
   reachChoices,
   reachOf,
@@ -68,7 +69,9 @@ export function LinkReach({
 }: LinkReachProps) {
   const queryClient = useQueryClient()
   const passwordId = useId()
-  const [reach, setReach] = useState<Reach>(() => reachOf(artifact))
+  const reachId = useId()
+  const saved = reachOf(artifact, publicLinks)
+  const [reach, setReach] = useState<Reach>(saved)
   const [requirePassword, setRequirePassword] = useState(Boolean(artifact.has_password))
   const [password, setPassword] = useState('')
   const savedPublicEnd = artifact.public_link_ends_at ?? null
@@ -91,7 +94,7 @@ export function LinkReach({
       setFieldProblem(null)
     }
   const dirty =
-    reach !== reachOf(artifact) ||
+    reach !== saved ||
     requirePassword !== Boolean(artifact.has_password) ||
     password.trim() !== '' ||
     ends.public !== undefined ||
@@ -146,66 +149,86 @@ export function LinkReach({
     register({ check: () => latest.current.check(), save: () => latest.current.save() })
     return () => register(null)
   }, [register])
+  const choices = reachChoices(brand, publicLinks)
+  const chosen = choices.find((choice) => choice.value === reach)
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <p className="tw:m-0 tw:font-semibold">Who can open the link</p>
+      <Label
+        htmlFor={reachId}
+        className="tw:block tw:text-xs tw:font-semibold"
+        style={{ color: 'var(--ds-text-secondary)' }}
+      >
+        General access
+      </Label>
       {!publicLinks && artifact.visibility === 'public' && (
         <Note tone="warn">
-          Public link turned off on this instance — only signed-in people it is shared with can open
-          it. Pick another option to change who can open it.
+          Public links are turned off here, so only people with access can open it.
         </Note>
       )}
-      <ChoiceList
-        label="Who can open the link"
-        describe="always"
-        value={reach}
-        onChange={edit(setReach)}
-        items={reachChoices(brand, publicLinks).map((choice) => ({
-          ...choice,
-          detail:
-            choice.value === 'public' ? (
-              <div className="tw:flex tw:flex-col tw:gap-2">
-                <Checkbox
-                  checked={requirePassword}
-                  description="Anyone opening the public link enters it first; you and Editors skip it."
-                  onCheckedChange={edit((checked: boolean) => setRequirePassword(checked))}
-                >
-                  Require a password to open the link
-                </Checkbox>
-                {requirePassword && (
-                  <FormGroup>
-                    <Label htmlFor={passwordId}>Password</Label>
-                    <TextInput
-                      id={passwordId}
-                      type="password"
-                      autoComplete="new-password"
-                      value={password}
-                      placeholder={
-                        artifact.has_password
-                          ? 'Password is set; type a new one to change it'
-                          : `Enter at least ${MIN_LINK_PASSWORD_LENGTH} characters`
-                      }
-                      onValueChange={edit(setPassword)}
-                      aria-invalid={fieldProblem ? true : undefined}
-                    />
-                    {fieldProblem && <FormGroup.Error role="alert">{fieldProblem}</FormGroup.Error>}
-                  </FormGroup>
-                )}
-                <AccessEndField
-                  target="the public link"
-                  endsAt={publicEnd}
-                  onChange={edit(setPublicEnd)}
-                />
-              </div>
-            ) : choice.value === 'everyone' ? (
-              <AccessEndField
-                target="everyone signed in"
-                endsAt={everyoneEnd}
-                onChange={edit(setEveryoneEnd)}
+      <div className="tw:flex tw:flex-col tw:gap-1">
+        <div className="tw:self-start">
+          <Select
+            id={reachId}
+            items={choices.map((choice) => ({ value: choice.value, label: choice.title }))}
+            value={chosen?.value ?? 'private'}
+            onValueChange={(value) => value && isReach(value) && edit(setReach)(value)}
+          />
+        </div>
+        {chosen && <p className="tw:m-0 tw:text-muted-foreground">{chosen.description}</p>}
+        {reach === 'public' && saved === 'public' && artifact.url && (
+          <div className="tw:self-start">
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => void copyText(artifact.url ?? '', { copied: 'Link copied' })}
+            >
+              Copy link
+            </Button>
+          </div>
+        )}
+      </div>
+      {reach === 'public' && publicLinks && (
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          <Checkbox
+            checked={requirePassword}
+            onCheckedChange={edit((checked: boolean) => setRequirePassword(checked))}
+          >
+            Require a password
+          </Checkbox>
+          {requirePassword && (
+            <FormGroup>
+              <Label htmlFor={passwordId}>Password</Label>
+              <TextInput
+                id={passwordId}
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                placeholder={
+                  artifact.has_password
+                    ? 'Password is set; type a new one to change it'
+                    : `Enter at least ${MIN_LINK_PASSWORD_LENGTH} characters`
+                }
+                onValueChange={edit(setPassword)}
+                aria-invalid={fieldProblem ? true : undefined}
               />
-            ) : undefined,
-        }))}
-      />
+              {fieldProblem && <FormGroup.Error role="alert">{fieldProblem}</FormGroup.Error>}
+              <FormGroup.Help>You and Editors open it without the password.</FormGroup.Help>
+            </FormGroup>
+          )}
+          <AccessEndField
+            target="the public link"
+            endsAt={publicEnd}
+            onChange={edit(setPublicEnd)}
+          />
+        </div>
+      )}
+      {reach === 'everyone' && (
+        <AccessEndField
+          target="everyone signed in"
+          endsAt={everyoneEnd}
+          onChange={edit(setEveryoneEnd)}
+        />
+      )}
       {problem && (
         <Note tone="danger" role="alert">
           {problem}
