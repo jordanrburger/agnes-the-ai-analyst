@@ -1181,7 +1181,10 @@ def flags_draw(args: argparse.Namespace) -> int:
             d.get("path"), excludes.get(ledger.get(str(d["file_id"]), {}).get("connection_id", ""), [])
         )
     ]
-    pool: dict[str, list[str]] = {kind: [] for kind in FLAG_QUOTA}
+    quota = (
+        {kind: int(n) for kind, n in (item.split("=") for item in args.quota.split(","))} if args.quota else FLAG_QUOTA
+    )
+    pool: dict[str, list[str]] = {kind: [] for kind in quota}
     documents_used = 0
     skipped_truncated = 0
     for number, start in enumerate(range(0, len(eligible), args.batch)):
@@ -1202,9 +1205,9 @@ def flags_draw(args: argparse.Namespace) -> int:
                     pool[flag["kind"]].append(f"{stored.file_id}:{flag['start']}:{flag['end']}:{flag['kind']}")
     chooser = random.Random(args.seed)
     drawn = []
-    for kind, quota in FLAG_QUOTA.items():
+    for kind, wanted in quota.items():
         candidates = sorted(pool[kind])
-        drawn += chooser.sample(candidates, min(quota, len(candidates)))
+        drawn += chooser.sample(candidates, min(wanted, len(candidates)))
     print(
         json.dumps(
             {
@@ -1408,6 +1411,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         sub.add_argument("--lock", type=Path)
         sub.add_argument("--table-relationships", action="store_true")
         sub.add_argument("--ids", default="")
+        sub.add_argument("--quota", default="")
         sub.add_argument("--ontology", action="store_true")
         sub.add_argument("--facts", type=int, default=8)
         sub.add_argument("--unit-chars", type=int, default=500)
