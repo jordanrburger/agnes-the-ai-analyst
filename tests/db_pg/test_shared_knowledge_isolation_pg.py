@@ -276,6 +276,22 @@ def test_links_to_unshared_notes_show_their_text_never_their_path(shared_world):
     assert body["frontmatter"]["related"] == "sam"
 
 
+def test_a_link_name_opens_the_shared_note_and_never_a_hidden_one(shared_world):
+    headers = _bearer(shared_world.readers.max)
+
+    def read(target: str):
+        return shared_world.client.get(f"/api/v1/me/shared-knowledge/analyst@test.com/files/{target}", headers=headers)
+
+    for target in ("design", "design.md", "knowledge-base/projects/agnes/design", "agnes/design"):
+        opened = read(target)
+        assert opened.status_code == 200 and opened.json()["path"] == DESIGN, (target, opened.text)
+    missing = read("knowledge-base/projects/agnes/no-such-note.md")
+    assert missing.status_code == 404
+    for target in ("secret", "impossible", "sam", "people/sam", "zdenek", "knowledge-base/people/zdenek", "outside"):
+        hidden = read(target)
+        assert (hidden.status_code, hidden.json()) == (404, missing.json()), (target, hidden.text)
+
+
 def test_a_group_member_reads_and_a_former_member_does_not(shared_world):
     from src.repositories import user_group_members_repo
 

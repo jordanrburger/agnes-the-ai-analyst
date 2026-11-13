@@ -269393,7 +269393,7 @@
     },
     "/api/v1/me/shared-knowledge/{owner}/files/{path}": {
       "get": {
-        "description": "Read one note another person shares with you, 20,000 characters at a time.\n\n`owner` is their email or user id, `path` the note's path as search returns it. A note that is not\nshared with you answers `404 file_not_found`, whether or not it exists. Your read is recorded for the owner.",
+        "description": "Read one note another person shares with you, 20,000 characters at a time.\n\n`owner` is their email or user id, `path` the note's path as search returns it, or a link to it as a note\nshows it (`design`, `design.md`, `sub/notes.md`), which opens the one note shared with you that it names.\nA note that is not shared with you answers `404 file_not_found`, whether or not it exists. Your read is\nrecorded for the owner.",
         "operationId": "read_shared_with_me_api_v1_me_shared_knowledge__owner__files__path__get",
         "parameters": [
           {

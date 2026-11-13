@@ -733,17 +733,54 @@ def _repository_row(owner_id: str) -> dict[str, Any] | None:
     return knowledge_repositories_repo().get(reader=RepositoryReader.owner(owner_id))
 
 
+_LIST_HINTS = {
+    "cli": "`agnes knowledge-repo shared` lists what is",
+    "mcp": "shared_with_me lists what is",
+    "chat": "shared_with_me, or `agnes knowledge-repo shared`, lists what is",
+}
+_LEADING_DOTS = re.compile(r"^(?:\.{1,2}/)+")
+
+
+def note_not_shared(surface: str) -> RepositoryReadError:
+    hint = _LIST_HINTS.get(surface, "GET /api/v1/me/shared-knowledge lists what is")
+    return RepositoryReadError(FILE_NOT_FOUND, 404, f"No note by that path or name is shared with you; {hint}")
+
+
+def _visible_target(view: _OwnerView, path: str) -> str | None:
+    key = link_key(_LEADING_DOTS.sub("", path.strip().replace("\\", "/")).split("#", 1)[0])
+    if not key:
+        return None
+    view.live.prime(view.paths)
+    found = []
+    for candidate in view.paths:
+        bare = (candidate[:-3] if candidate.lower().endswith(".md") else candidate).lower()
+        if (bare == key or bare.endswith(f"/{key}")) and view.live.normal(candidate):
+            found.append(candidate)
+    return found[0] if len(found) == 1 else None
+
+
 def read_shared(
     reader_user_id: str, owner: str, path: str, *, offset: int, session_id: str | None, surface: str
 ) -> dict[str, Any]:
     view = _named_view(reader_user_id, owner, session_id)
-    not_found = RepositoryReadError(
-        FILE_NOT_FOUND, 404, "That note is not shared with you. See what is with shared_with_me"
-    )
-    clean = normalize_path(path)
-    indexed = _index().file(reader=view.reader, path=clean)
-    if indexed is None or not view.live.normal(clean):
-        raise not_found
+    not_found = note_not_shared(surface)
+    try:
+        exact: str | None = normalize_path(path)
+    except RepositoryReadError:
+        exact = None
+    indexed = _index().file(reader=view.reader, path=exact) if exact else None
+    if exact is not None and indexed is not None and view.live.normal(exact):
+        clean = exact
+    else:
+        resolved = _visible_target(view, path)
+        if resolved is None:
+            if exact is None:
+                normalize_path(path)
+            raise not_found
+        clean = resolved
+        indexed = _index().file(reader=view.reader, path=clean)
+        if indexed is None:
+            raise not_found
     repository = _repository_row(view.owner_id)
     if repository is None or kr_paths.is_local_only(clean, list(repository["local_only_paths"])):
         raise not_found
