@@ -169,14 +169,6 @@ def _age_days(moment: datetime | None, now: datetime) -> float | None:
     return (now - moment).total_seconds() / 86400
 
 
-def _later(a: datetime | None, b: datetime | None) -> datetime | None:
-    if a is None:
-        return b
-    if b is None:
-        return a
-    return max(a, b)
-
-
 def recompute(capability_id: str) -> dict[str, Any] | None:
     repo = capabilities_repo()
     row = repo.get(capability_id)
@@ -192,7 +184,7 @@ def recompute(capability_id: str) -> dict[str, Any] | None:
     found = (
         capability_evidence_repo().confirmations([capability_id], now - timedelta(days=window)).get(capability_id) or {}
     )
-    last = _later(row.get("last_evidence_at"), found.get("last_evidence_at"))
+    last = found.get("last_evidence_at")
     confirmed = bool(row.get("confirmed_by_holder_at")) and int(found.get("confirmations") or 0) > 0
     age = _age_days(last or row.get("confirmed_by_holder_at"), now)
     if age is not None and age > 2 * stale_after and state == "stale":
@@ -201,7 +193,7 @@ def recompute(capability_id: str) -> dict[str, Any] | None:
         new_state = "stale"
     elif confirmed:
         new_state = "confirmed"
-    elif state == "stale":
+    elif state in ("stale", "confirmed"):
         new_state = "declared"
     else:
         new_state = state

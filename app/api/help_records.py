@@ -105,9 +105,8 @@ def _capabilities(rows: list[dict[str, Any]], caller_id: str) -> dict[str, dict[
     found = [
         c for c in (repo.get(cid) for cid in sorted({r["capability_id"] for r in rows if r.get("capability_id")})) if c
     ]
-    agents = [c for c in found if c.get("holder_kind") == "agent"]
-    allowed = {c["id"] for c in visible_rows(agents, caller_id)}
-    shown = [c for c in found if c.get("holder_kind") != "agent" or c["id"] in allowed]
+    allowed = {c["id"] for c in visible_rows(found, caller_id)}
+    shown = [c for c in found if c["id"] in allowed]
     return {c["id"]: c for c in outputs(shown, caller_id)}
 
 
@@ -361,6 +360,10 @@ def decide_help_record(
         raise _refuse(409, "help_record_decided", "This Help Record was already decided.")
     if body.decision == "confirm":
         row = _link_capability(row, caller, capability_id, new_capability)
+    elif body.decision == "hide" and row.get("capability_id"):
+        from src.people.capabilities import recompute
+
+        recompute(str(row["capability_id"]))
     log_safe(
         user_id=caller,
         action="help_record.decide",

@@ -527,13 +527,14 @@ class TestCapabilityEvidence:
 
         other = client.post(decide, json={"decision": "confirm", "new_capability": "Refund disputes"}, headers=p1)
         assert other.status_code == 200, other.text
-        created = other.json()["capability"]
-        assert (created["name"], created["state"], created["holder"]["person"]["user_id"]) == (
-            "Refund disputes",
-            "proposed",
-            "owner1",
-        )
-        assert help_records_repo().get(unknown.json()["id"])["capability_id"] == created["id"]
+        assert other.json()["capability"] is None
+        created = capabilities_repo().get(help_records_repo().get(unknown.json()["id"])["capability_id"])
+        assert (created["name"], created["state"], created["holder_id"]) == ("Refund disputes", "proposed", "owner1")
+        owner_view = client.get(HELP, params={"as": "helper"}, headers=_auth("owner1", "owner1@test.com"))
+        shown = {i["id"]: i["capability"] for i in owner_view.json()["items"]}
+        assert shown[unknown.json()["id"]]["id"] == created["id"]
+        helped_view = client.get(HELP, params={"as": "helped"}, headers=p1)
+        assert {i["id"]: i["capability"] for i in helped_view.json()["items"]}[unknown.json()["id"]] is None
 
         _set_switches(tmp_path, capabilities=False)
         owner = _auth("owner1", "owner1@test.com")
@@ -542,3 +543,20 @@ class TestCapabilityEvidence:
             off = client.post(f"{EVIDENCE}/ev_x/{action}", json={}, headers=owner)
             assert off.status_code == 409 and off.json()["detail"]["error"] == "capabilities_disabled"
         assert run_capability_evidence({}) == {"skipped": "capabilities_disabled"}
+
+    def test_hiding_the_only_confirmed_help_record_returns_the_capability_to_declared(self, world):
+        from src.repositories import capabilities_repo
+
+        client, _tmp, engine = world
+        payouts = self._declare("person", "owner1", "Payouts")
+        self._confirmed_help(engine, "hr_only", "p1", "s1")
+        self._sql(engine, "UPDATE help_records SET capability_id = :c WHERE id = 'hr_only'", c=payouts)
+        from src.people.capabilities import recompute
+
+        assert recompute(payouts)["state"] == "confirmed"
+        hidden = client.post(
+            f"{HELP}/hr_only/decide", json={"decision": "hide"}, headers=_auth("p1", "p1@test.com")
+        )
+        assert hidden.status_code == 200, hidden.text
+        row = capabilities_repo().get(payouts)
+        assert row["state"] == "declared" and row["last_evidence_at"] is None
