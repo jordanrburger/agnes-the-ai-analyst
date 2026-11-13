@@ -13,7 +13,8 @@
     "0539_computers",
     "0540_computer_hand",
     "0541_computer_logins",
-    "0542_computer_teach"
+    "0542_computer_teach",
+    "0543_ops_turn_outcome_usage"
   ],
-  "stamp": "0548_capability_evidence_asks"
+  "stamp": "0549_capability_evidence_asks"
 }

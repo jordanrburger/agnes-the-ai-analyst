@@ -1,7 +1,7 @@
 """An index on users by lower(email), for the directory's case-blind matches.
 
-Revision ID: 0547_users_lower_email_index
-Revises: 0546_agent_contact_backup_only
+Revision ID: 0548_users_lower_email_index
+Revises: 0547_agent_contact_backup_only
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0547_users_lower_email_index"
-down_revision: str | None = "0546_agent_contact_backup_only"
+revision: str = "0548_users_lower_email_index"
+down_revision: str | None = "0547_agent_contact_backup_only"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

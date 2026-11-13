@@ -4,7 +4,8 @@
     "0539_computers",
     "0540_computer_hand",
     "0541_computer_logins",
-    "0542_computer_teach"
+    "0542_computer_teach",
+    "0543_ops_turn_outcome_usage"
   ],
-  "stamp": "0545_directory_sync"
+  "stamp": "0546_directory_sync"
 }

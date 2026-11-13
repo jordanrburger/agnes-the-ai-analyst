@@ -2,6 +2,7 @@ import { Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PaneHostContext } from '../../patterns/PaneHost'
+import { RecordTitle } from '../../patterns/RecordTitle'
 import { StateView } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { NotificationItem } from './api'
@@ -154,21 +155,9 @@ export function InboxPane({
           />
         )}
         {item && (
-          <span
-            title={displayTitle(item)}
-            style={{
-              flex: '1 1 auto',
-              minWidth: 0,
-              fontSize: 14,
-              fontWeight: 500,
-              color: 'var(--ds-text-primary)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
+          <RecordTitle variant="bar" title={displayTitle(item)}>
             {displayTitle(item)}
-          </span>
+          </RecordTitle>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
           {item && content.kind === 'panel' && content.panel.name === 'share_request' && (

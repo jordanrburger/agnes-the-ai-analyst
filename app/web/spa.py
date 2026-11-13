@@ -1918,6 +1918,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
         "src/islands/space-map/main.tsx",
+        "src/islands/page-map/main.tsx",
     }
 )
 
