@@ -1502,6 +1502,22 @@ if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
 fi
 
+MEMORY_LIMITS_SERVICES=""
+%{ if caddy_mem_limit != "" ~}
+MEMORY_LIMITS_SERVICES="$MEMORY_LIMITS_SERVICES  caddy:\n    mem_limit: ${caddy_mem_limit}\n"
+%{ endif ~}
+%{ if postgres_mem_limit != "" ~}
+if [ "$PERSISTED_BACKEND" = "side_car" ]; then
+    MEMORY_LIMITS_SERVICES="$MEMORY_LIMITS_SERVICES  postgres:\n    mem_limit: ${postgres_mem_limit}\n"
+fi
+%{ endif ~}
+if [ -n "$MEMORY_LIMITS_SERVICES" ]; then
+    printf 'services:\n%b' "$MEMORY_LIMITS_SERVICES" > "$APP_DIR/docker-compose.memory-limits.yml"
+    COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.memory-limits.yml"
+else
+    rm -f "$APP_DIR/docker-compose.memory-limits.yml"
+fi
+
 %{ if dispatcher_enabled ~}
 # --- 4b. Opt-in LLM dispatcher (token-arbitrage PoC) ---
 # Runs as extra compose services (docker-compose.dispatcher.yml below —

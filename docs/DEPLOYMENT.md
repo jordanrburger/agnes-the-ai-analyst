@@ -74,6 +74,16 @@ Postgres' stock defaults (`shared_buffers` 128-160 MiB, `work_mem` 4 MiB,
 made every Postgres parallel worker fail with "could not resize shared
 memory segment" (~2850 times in 30 minutes), killing a facts extraction job.
 
+`postgres_mem_limit` and `caddy_mem_limit` (same per-VM objects) default to
+`""`, which leaves the Postgres side-car and Caddy without a memory limit. Set
+them (e.g. `postgres_mem_limit = "20g"`, `caddy_mem_limit = "256m"`) when the
+instance runs with `data_apps.host_memory_reserve_bytes` above zero: that
+admission check refuses every new chat sandbox and data app while any running
+container has no limit. The startup script writes them to
+`docker-compose.memory-limits.yml`; the Postgres limit applies only while
+`database.backend` is `side_car`. Keep the Postgres limit above
+`shared_buffers` plus `shm_size` from the table above.
+
 The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
 `agnes_pg_shared_buffers_mb` / etc. in `infra/modules/customer-instance/
 startup-script.sh.tpl` (unit-tested in `tests/test_startup_vm_sizing.py`) —
