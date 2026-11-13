@@ -2296,7 +2296,10 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
         headers["x-api-key"] = dispatcher_key
     elif wif_mode:
         from app.auth.wif import WIFAuthError, get_federated_access_token
+        from app.chat.llm_main import federation_env_missing
 
+        if federation_env_missing():
+            await asyncio.to_thread(_refuse_without_claude, chat_cfg)
         try:
             # Offload the (synchronous, network-bound, ~10s-timeout) token
             # exchange so a refresh can't stall the single-worker chat event

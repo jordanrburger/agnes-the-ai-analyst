@@ -214,6 +214,27 @@ def chat_needs_claude(chat_config: object) -> bool:
         return True
 
 
+def unkeyed_default_providers() -> list[str]:
+    from app.chat.copilot_policy import DEFAULT_POLICIES, ROUTING_DEFAULTS
+    from app.instance_config import get_value
+    from connectors.llm.providers import named_providers, provider_status
+
+    copilot = get_value("chat", "copilot", default={})
+    settings = copilot if isinstance(copilot, Mapping) else {}
+    routing = settings.get("routing")
+    routing = routing if isinstance(routing, Mapping) else {}
+    ai = _ai_config()
+    served = provider_models(ai)
+    tiers = [_model_of(routing.get(tier), default.model) for tier, default in ROUTING_DEFAULTS.items()]
+    models: list[str] = []
+    for purpose in ("conversation", "work"):
+        model = _model_of(settings.get(purpose), DEFAULT_POLICIES[purpose].model)
+        models += [model] if model in served else tiers
+    providers = named_providers(ai)
+    names = sorted({served[model].provider for model in models if model in served})
+    return [name for name in names if name in providers and provider_status(providers[name])["key_set"] is False]
+
+
 def configured_models() -> dict[str, ChatProviderModel]:
     return provider_models(_ai_config())
 

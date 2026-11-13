@@ -18,12 +18,16 @@ only fails at the first sandbox spawn, deep inside a user's chat.
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import UTC, datetime
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 # Env-var names chat reads — the single source of truth for what it needs.
 ENV_ANTHROPIC = "ANTHROPIC_API_KEY"
+PROVIDER_KEYS = "chat_provider_keys"
 ENV_JWT = "JWT_SECRET_KEY"
 ENV_APPS_RUNNER_TOKEN = "APPS_RUNNER_TOKEN"
 
@@ -112,6 +116,7 @@ def secret_status(chat_config: Any) -> dict:
         "google_credentials": {"set": google_creds_ok, "required": vertex_needed},
         **_gateway_secrets(llm_provider, enabled),
         **({"main_ai_key": {"set": _main_key_set(), "required": main_key_needed}} if follows_main else {}),
+        **({PROVIDER_KEYS: {"set": _provider_keys_set(), "required": True}} if runs_without_claude else {}),
     }
     missing = sorted(k for k, v in secrets.items() if v["required"] and not v["set"])
 
@@ -136,6 +141,16 @@ def secret_status(chat_config: Any) -> dict:
         "ready": enabled and not missing,
         "unmetered_caps": unmetered,
     }
+
+
+def _provider_keys_set() -> bool:
+    from app.chat.copilot_providers import unkeyed_default_providers
+
+    try:
+        return not unkeyed_default_providers()
+    except Exception:
+        logger.warning("could not check the keys of the providers chat's models come from", exc_info=True)
+        return True
 
 
 def _claude_needed(chat_config: Any) -> bool:

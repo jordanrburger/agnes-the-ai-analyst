@@ -2766,7 +2766,9 @@ What changes when that holds and no Claude credential exists:
 - **Readiness.** `GET /api/admin/chat/readiness` returns
   `runs_without_claude: true` and does not list the chat key as needed;
   **Test chat** checks the sandbox only. The settings overview raises no
-  missing-key item.
+  missing-key item. Readiness lists `chat_provider_keys` as missing while a
+  named provider those models come from has no key, so chat does not read as
+  ready when its first turn would be refused.
 - **Overview while chat still needs Claude.** On the Copilot engine with the
   switch on and no Claude credential, the `chat_no_key` item names both ways
   out (the chat key, or a named provider's model for each setting still on
@@ -2781,7 +2783,8 @@ What changes when that holds and no Claude credential exists:
 - **Claude calls that still arrive.** A model a person picked, an agent's
   own Claude model or a stale conversation can still send a Claude call: the
   broker answers `503 chat_no_claude_provider` instead of forwarding an empty
-  key. Fast replies and background runs never start, since they need Claude
+  key, and the same under `chat.llm.auth: workload_identity` with incomplete
+  federation settings. Fast replies and background runs never start, since they need Claude
   tiers. Auto-titles fall back to the first sentence of the message, as on any
   instance without a Claude credential.
 

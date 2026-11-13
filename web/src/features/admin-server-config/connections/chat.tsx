@@ -392,8 +392,9 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   const usesGoogle = r.llm_provider === 'vertex'
   const withoutClaude = !!r.runs_without_claude
   const keyless = usesGoogle || (r.enabled && !key.required)
+  const providerKeyMissing = r.missing.includes('chat_provider_keys')
   const otherNeeds = r.missing
-    .filter((m) => m !== 'anthropic_api_key')
+    .filter((m) => m !== 'anthropic_api_key' && m !== 'chat_provider_keys')
     .map((m) => CHAT_NEEDS[m] ?? m)
   const failure = r.llm_runtime
     ? (CHAT_FAILURE[r.llm_runtime.reason] ?? CHAT_FAILURE.provider_error)
@@ -401,7 +402,7 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
   let status: { tone: ConnectionTone; text: string }
   if (r.enabled && r.missing.includes('anthropic_api_key'))
     status = { tone: 'bad', text: "Missing, chat can't answer" }
-  else if (r.enabled && otherNeeds.length)
+  else if (r.enabled && (otherNeeds.length || providerKeyMissing))
     status = { tone: 'bad', text: 'Chat is missing something' }
   else if (failure)
     status = {
@@ -425,6 +426,8 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
       (usesGoogle
         ? "Chat runs through Google Cloud here, so it doesn't need a key of its own."
         : "Chat signs in to the AI company with the server's own identity here, so it needs no key."),
+    providerKeyMissing &&
+      "The provider chat's models come from has no key yet. Add it under AI providers in the AI area.",
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     pendingChange === 'saved' &&
@@ -461,7 +464,11 @@ function ChatKeyConnection({ client, data }: { client: ServerConfigApi; data: Se
       }
       test={{
         label: 'Test chat',
-        blockedReason: key.set || keyless ? undefined : 'Add a key first.',
+        blockedReason: providerKeyMissing
+          ? "Add the provider's key under AI providers first."
+          : key.set || keyless
+            ? undefined
+            : 'Add a key first.',
         run: () => client.testChatKey(false, withoutClaude),
       }}
     />
