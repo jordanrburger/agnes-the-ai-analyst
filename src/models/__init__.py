@@ -246,6 +246,7 @@ from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
 from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
+from src.models.semantic_dataset_links import SemanticDatasetLink
 from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccurrence, SemanticFeedbackVote
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
@@ -627,6 +628,7 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticAnnotation",
+    "SemanticDatasetLink",
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",

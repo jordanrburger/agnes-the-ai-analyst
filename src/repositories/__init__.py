@@ -236,6 +236,7 @@ __all__ = [
     "memory_detection_runs_repo",
     "memory_signals_repo",
     "semantic_annotations_repo",
+    "semantic_dataset_links_repo",
     "memory_items_repo",
     "memory_notes_repo",
     "memory_item_links_repo",
@@ -1048,6 +1049,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "semantic_annotations": {
         PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
+    },
+    "semantic_dataset_links": {
+        PG: ("src.repositories.semantic_dataset_links_pg", "SemanticDatasetLinksPgRepository"),
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
@@ -2173,6 +2177,10 @@ def memory_signals_repo() -> Any:
 
 def semantic_annotations_repo() -> Any:
     return _build("semantic_annotations")
+
+
+def semantic_dataset_links_repo() -> Any:
+    return _build("semantic_dataset_links")
 
 
 def memory_items_repo() -> Any:

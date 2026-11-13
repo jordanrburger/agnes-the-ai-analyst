@@ -7584,6 +7584,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/semantic-dataset-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Dataset Links
+         * @description Every dataset of one semantic model with the registered table it resolves to, or why it does not.
+         */
+        get: operations["list_dataset_links_api_admin_semantic_dataset_links_get"];
+        /**
+         * Put Dataset Link
+         * @description Link one dataset of a semantic model to a registered table; the link survives every sync.
+         */
+        put: operations["put_dataset_link_api_admin_semantic_dataset_links_put"];
+        post?: never;
+        /**
+         * Delete Dataset Link
+         * @description Remove a dataset's manual link; the dataset falls back to the automatic match, or becomes unmapped.
+         */
+        delete: operations["delete_dataset_link_api_admin_semantic_dataset_links_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/semantic-dataset-links/unmapped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unmapped Datasets
+         * @description Datasets of every valid model that resolve to no registered table, and links whose dataset is gone.
+         */
+        get: operations["list_unmapped_datasets_api_admin_semantic_dataset_links_unmapped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/semantic-feedback": {
         parameters: {
             query?: never;
@@ -56821,6 +56869,34 @@ export interface components {
              */
             name: string;
         };
+        /** DatasetLinkIn */
+        DatasetLinkIn: {
+            /** Table Id */
+            table_id: string;
+        };
+        /** DatasetLinkStatusOut */
+        DatasetLinkStatusOut: {
+            /** Dataset */
+            dataset: string;
+            /** Reason */
+            reason: ("no_source" | "not_db_schema_table" | "no_registered_table" | "link_target_missing") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "linked" | "unmapped";
+            /** Table Id */
+            table_id: string | null;
+            /** Via */
+            via: ("manual" | "automatic") | null;
+        };
+        /** DatasetLinksOut */
+        DatasetLinksOut: {
+            /** Datasets */
+            datasets: components["schemas"]["DatasetLinkStatusOut"][];
+            /** Model Id */
+            model_id: string;
+        };
         /** DatasetSettingRequest */
         DatasetSettingRequest: {
             /** Dataset */
@@ -72336,6 +72412,20 @@ export interface components {
             /** Step */
             step?: string | null;
         };
+        /** OrphanedLinkOut */
+        OrphanedLinkOut: {
+            /** Dataset */
+            dataset: string;
+            /** Model Id */
+            model_id: string;
+            /**
+             * Reason
+             * @constant
+             */
+            reason: "link_dataset_missing";
+            /** Table Id */
+            table_id: string;
+        };
         /** OtlpExportStatus */
         OtlpExportStatus: {
             content_export: components["schemas"]["ContentExportSummary"];
@@ -79613,6 +79703,8 @@ export interface components {
             orphaned_table_bindings: components["schemas"]["SemanticHealthTableBinding"][];
             /** Sources */
             sources: components["schemas"]["SemanticHealthSyncRow"][];
+            /** Unmapped Datasets */
+            unmapped_datasets: components["schemas"]["SemanticHealthUnmappedDataset"][];
         };
         /** SemanticHealthSyncRow */
         SemanticHealthSyncRow: {
@@ -79645,6 +79737,19 @@ export interface components {
             name?: string | null;
             /** Table Id */
             table_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthUnmappedDataset */
+        SemanticHealthUnmappedDataset: {
+            /** Dataset */
+            dataset: string;
+            /** Model Id */
+            model_id: string;
+            /** Reason */
+            reason: string;
+            /** Slug */
+            slug?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -80001,6 +80106,11 @@ export interface components {
             /** Constraints */
             constraints: components["schemas"]["SemanticOverviewConstraint"][];
             counts: components["schemas"]["SemanticOverviewCounts"];
+            /**
+             * Dataset Links Enabled
+             * @default false
+             */
+            dataset_links_enabled: boolean;
             /** Datasets */
             datasets: components["schemas"]["SemanticOverviewDataset"][];
             /** Description */
@@ -80169,6 +80279,21 @@ export interface components {
             name: string;
             /** Source */
             source?: string | null;
+            table?: components["schemas"]["SemanticOverviewDatasetTable"] | null;
+        };
+        /** SemanticOverviewDatasetTable */
+        SemanticOverviewDatasetTable: {
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "linked" | "unmapped";
+            /** Table Id */
+            table_id?: string | null;
+            /** Via */
+            via?: ("manual" | "automatic") | null;
         };
         /** SemanticOverviewGlossaryTerm */
         SemanticOverviewGlossaryTerm: {
@@ -87737,6 +87862,33 @@ export interface components {
         UnfreezeBody: {
             /** Reason */
             reason?: string | null;
+        };
+        /** UnmappedDatasetOut */
+        UnmappedDatasetOut: {
+            /** Dataset */
+            dataset: string;
+            /** Model Id */
+            model_id: string;
+            /** Model Slug */
+            model_slug: string | null;
+            /** Reason */
+            reason: ("no_source" | "not_db_schema_table" | "no_registered_table" | "link_target_missing") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "linked" | "unmapped";
+            /** Table Id */
+            table_id: string | null;
+            /** Via */
+            via: ("manual" | "automatic") | null;
+        };
+        /** UnmappedDatasetsOut */
+        UnmappedDatasetsOut: {
+            /** Orphaned Links */
+            orphaned_links: components["schemas"]["OrphanedLinkOut"][];
+            /** Unmapped */
+            unmapped: components["schemas"]["UnmappedDatasetOut"][];
         };
         /** UnreadCount */
         UnreadCount: {
@@ -108812,6 +108964,196 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DrafterAccessResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_dataset_links_api_admin_semantic_dataset_links_get: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetLinksOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_dataset_link_api_admin_semantic_dataset_links_put: {
+        parameters: {
+            query: {
+                model_id: string;
+                dataset: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetLinkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetLinkStatusOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dataset_link_api_admin_semantic_dataset_links_delete: {
+        parameters: {
+            query: {
+                model_id: string;
+                dataset: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unmapped_datasets_api_admin_semantic_dataset_links_unmapped_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnmappedDatasetsOut"];
                 };
             };
             /** @description Not authenticated */

@@ -1875,6 +1875,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "Someone listed the approved caveats and corrections served with a semantic model.",
     ),
+    "semantic_dataset_link.set": AuditEvent(
+        "semantic_dataset_link.set",
+        "mutation",
+        "An admin linked a semantic model dataset to a registered table.",
+    ),
+    "semantic_dataset_link.clear": AuditEvent(
+        "semantic_dataset_link.clear",
+        "mutation",
+        "An admin removed the link between a semantic model dataset and a registered table.",
+    ),
+    "semantic_dataset_links.browse": AuditEvent(
+        "semantic_dataset_links.browse",
+        "read",
+        "An admin listed the table links of a semantic model's datasets, or the datasets that resolve to no table.",
+    ),
     "semantic_model.detach": AuditEvent(
         "semantic_model.detach",
         "mutation",

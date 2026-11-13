@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0543_ops_turn_outcome_usage"
+    "0543_ops_turn_outcome_usage",
+    "0544_semantic_dataset_links"
   ],
-  "stamp": "0545_session_owner_restricted"
+  "stamp": "0546_session_owner_restricted"
 }

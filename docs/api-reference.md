@@ -7116,6 +7116,43 @@ page renders. No CLI or MCP analogue — the agent's read path is
 `get_semantic_context` / `get_semantic_schema`, the CLI's is `agnes catalog
 --metrics`.
 
+### `/api/admin/semantic-dataset-links` — Semantic dataset links
+
+A dataset link ties one dataset of a semantic model to a registered table when
+the automatic match (exact id or name, then `DATABASE.SCHEMA.TABLE`) finds
+none. It is kept apart from the stored document, so it survives every sync and
+works on models a source owns. Off by default behind the
+`semantic_dataset_links` switch (`semantic_layer.dataset_links_enabled`, see
+[`feature-flags.md`](feature-flags.md)), and Postgres-only.
+
+- /api/admin/semantic-dataset-links
+- /api/admin/semantic-dataset-links/unmapped
+
+All routes need `require_admin`. On the DuckDB app-state backend a write answers
+the typed `501 requires_postgres_backend`; with the switch off every route
+answers `409` with `{"detail": {"error": "feature_disabled"}}`. Other errors are
+`{"detail": {"error": <code>, ...}}`.
+
+`GET /api/admin/semantic-dataset-links?model_id=<id>` lists every dataset of one
+valid model as `{model_id, datasets: [{dataset, status, table_id, via,
+reason}]}`. `status` is `linked` (with `table_id` and `via`, `manual` for a
+link or `automatic` for the match) or `unmapped` (with a `reason`:
+`no_source`, `not_db_schema_table`, `no_registered_table` or
+`link_target_missing`). `404 model_not_found`, `409 model_invalid`.
+
+`GET /api/admin/semantic-dataset-links/unmapped` lists the datasets of every
+valid model that resolve to no table as `{unmapped: [...], orphaned_links:
+[{model_id, dataset, table_id, reason}]}`; an orphaned link names a dataset
+the model no longer has (`link_dataset_missing`).
+
+`PUT /api/admin/semantic-dataset-links?model_id=<id>&dataset=<name>` with body
+`{table_id}` (an unknown field is a `422`) links the dataset to a registered
+table, replacing an earlier link, re-projects the model and returns the
+dataset's new status. `404 dataset_not_found`, `422 table_not_registered`.
+`DELETE` with the same query removes the link and answers `204`; the dataset
+falls back to the automatic match, or becomes unmapped. `404 link_not_found`
+when none was set.
+
 ### `/api/admin/semantic-findings`, `/api/admin/semantic-annotations` and `/api/semantic-models/{slug}/annotations` — Semantic annotations
 
 A semantic annotation is an admin's reviewed caveat or correction to one
