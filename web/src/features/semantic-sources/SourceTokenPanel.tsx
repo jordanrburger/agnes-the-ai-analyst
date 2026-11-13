@@ -51,6 +51,7 @@ export function SourceTokenPanel({
             variant="primary"
             onClick={() => onSave(token.trim())}
             disabled={busy || !token.trim()}
+            disabledReason={busy || token.trim() ? undefined : 'Paste the token first.'}
           >
             {saving ? 'Saving…' : 'Save token'}
           </Button>
