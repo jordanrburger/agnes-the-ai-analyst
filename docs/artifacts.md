@@ -4594,7 +4594,7 @@ while the artifact still accepts guests, under the same per-artifact lock as
 an invitation. Turning either guest switch off
 in `/admin/server-config` writes the setting first and then moves the instance
 epoch (`artifact_guest_epoch`, migrations `0549_artifact_guests` and
-`0550_artifact_guest_epoch_observed`) in the same save; if the epoch cannot
+`0550_artifact_guest_observed`) in the same save; if the epoch cannot
 move, the setting stays off and the save answers `503
 artifact_guests_shutdown_failed`, asking the admin to end all guest sessions.
 Every guest admission (a guest page, a sign-in, a session check) records that

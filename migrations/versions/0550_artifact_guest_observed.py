@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0550_artifact_guest_epoch_observed"
+revision: str = "0550_artifact_guest_observed"
 down_revision: str | Sequence[str] | None = "0549_artifact_guests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
