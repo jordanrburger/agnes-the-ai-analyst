@@ -199,6 +199,14 @@ export function ResourcePicker({
     setKindKey(null)
     onDismiss()
   }
+  const review = () => {
+    if (reviewing) {
+      setSnapshot(null)
+      return
+    }
+    setTerm('')
+    setSnapshot(chosen)
+  }
   const toggle = (item: PickerItem, on: boolean) =>
     setChosen((now) =>
       on
@@ -368,7 +376,7 @@ export function ResourcePicker({
       error={error}
       onDismiss={busy ? () => {} : close}
       onEscape={() => {
-        if (document.activeElement?.id !== SEARCH_ID || !term) return false
+        if (!term) return false
         setTerm('')
         return true
       }}
@@ -422,7 +430,7 @@ export function ResourcePicker({
                   type="button"
                   className="resource-picker__nav-item resource-picker__nav-item--selected"
                   aria-current={reviewing ? 'true' : undefined}
-                  onClick={() => setSnapshot(reviewing ? null : chosen)}
+                  onClick={review}
                 >
                   <span className="resource-picker__nav-icon" aria-hidden="true">
                     <Check size={18} />
@@ -473,7 +481,7 @@ export function ResourcePicker({
                       size="small"
                       aria-pressed={reviewing}
                       disabled={!reviewing && chosen.length === 0}
-                      onClick={() => setSnapshot(reviewing ? null : chosen)}
+                      onClick={review}
                     >
                       Selected {chosen.length}
                     </Button>

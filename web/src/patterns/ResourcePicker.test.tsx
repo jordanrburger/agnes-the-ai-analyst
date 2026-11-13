@@ -55,6 +55,7 @@ describe('ResourcePicker', () => {
     const user = userEvent.setup()
     const { onSubmit } = picker()
     await user.click(screen.getByRole('checkbox', { name: /Orders/ }))
+    await user.type(screen.getByRole('searchbox'), 'SQL')
     await user.click(screen.getByRole('checkbox', { name: /SQL helper/ }))
     const nav = within(screen.getByRole('navigation', { name: 'Kind' }))
     await user.click(nav.getByRole('button', { name: /Selected/ }))

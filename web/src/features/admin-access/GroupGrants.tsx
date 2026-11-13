@@ -231,7 +231,9 @@ export function GrantPicker({
             </Segmented>
             {stay > 0 && (
               <span className="resource-picker__lead-note">
-                {stay === tiered.length ? 'These stay Optional' : `${stay} stay Optional`}
+                {stay === tiered.length
+                  ? 'These stay Optional'
+                  : `${pluralize(stay, 'stays', 'stay')} Optional`}
               </span>
             )}
           </>
