@@ -210,6 +210,12 @@ class TestPeopleSearchAndJobDescription:
         assert (card["private_agent_count"], card["ask_agent"]["id"]) == (1, "ag_shared")
         assert [s["role"] for s in card["escalation"]] == ["manager"]
 
+        admin_card = client.get(
+            "/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(admin_token)
+        ).json()
+        assert sorted(a["id"] for a in admin_card["agents"]) == ["ag_private", "ag_shared"]
+        assert admin_card["private_agent_count"] == 0
+
         analyst = create_access_token("analyst1", "analyst@test.com")
         own = client.get("/api/directory/person", headers=_auth(analyst)).json()
         assert sorted(a["id"] for a in own["agents"]) == ["ag_draft", "ag_private", "ag_shared"]

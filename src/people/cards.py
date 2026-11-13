@@ -41,8 +41,8 @@ def person_agents(owner_id: str, caller_id: str, *, admin: bool) -> tuple[list[d
         shown = owned
         private = 0
     else:
-        visible = place.visible_agent_ids(caller_id)
         ready = [a for a in owned if agent_status(a) == "ready"]
+        visible = {a["id"] for a in ready} if admin else place.visible_agent_ids(caller_id)
         shown = [a for a in ready if a["id"] in visible]
         private = len(ready) - len(shown)
     if not shown:
