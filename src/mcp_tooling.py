@@ -31,7 +31,7 @@ from typing import Any
 
 import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
 
 DEFAULT_MAX_OUTPUT_CHARS = 100_000
 MAX_OUTPUT_CHARS_ENV = "AGNES_MCP_MAX_OUTPUT_CHARS"
@@ -1628,9 +1628,16 @@ def cap_passthrough_result(text: str, data: Any, *, tool_name: str) -> tuple[str
     return _fit_with_note(f"{text}\n\n{serialized}" if serialized else text, cut_note, cap), None
 
 
-def passthrough_tool_result(text: str, data: Any) -> CallToolResult:
+def passthrough_tool_result(text: str, data: Any, images: Iterable[Any] = ()) -> CallToolResult:
     structured = data if isinstance(data, dict) or data is None else {"data": data}
-    return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)
+    content: list[ContentBlock] = [TextContent(type="text", text=text)]
+    for image in images or ():
+        if not isinstance(image, Mapping):
+            continue
+        mime_type, payload = image.get("mime_type"), image.get("data")
+        if isinstance(mime_type, str) and isinstance(payload, str) and mime_type and payload:
+            content.append(ImageContent(type="image", data=payload, mime_type=mime_type))
+    return CallToolResult(content=content, structured_content=structured)
 
 
 def _payload_is_error(payload: Mapping) -> bool:
@@ -1646,9 +1653,15 @@ def tool_result_is_error(result: Any) -> bool:
     if isinstance(structured, Mapping):
         return _payload_is_error(structured)
     content = getattr(result, "content", None)
-    if not isinstance(content, list) or len(content) != 1:
+    if not isinstance(content, list):
         return False
-    text = getattr(content[0], "text", None)
+    content = [block for block in content if getattr(block, "type", None) != "image"]
+    if len(content) != 1:
+        return False
+    return _text_is_error(getattr(content[0], "text", None))
+
+
+def _text_is_error(text: Any) -> bool:
     if not isinstance(text, str) or not text.lstrip().startswith("{") or '"error"' not in text:
         return False
     try:
@@ -1656,6 +1669,14 @@ def tool_result_is_error(result: Any) -> bool:
     except ValueError:
         return False
     return isinstance(payload, Mapping) and _payload_is_error(payload)
+
+
+def passthrough_payload_is_error(text: str, data: Any) -> bool:
+    if isinstance(data, Mapping):
+        return _payload_is_error(data)
+    if data is not None:
+        return False
+    return _text_is_error(text)
 
 
 _EVERYONE_SENTINEL = "everyone"

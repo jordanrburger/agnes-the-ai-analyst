@@ -1122,6 +1122,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="mcp_passthrough_images",
+        purpose="rollout",
+        issue=7430,
+        introduced="2026-11-13",
+        config_keys=("features", "mcp_passthrough_images"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An image a registered MCP source's tool returns reaches the agent as an image, "
+            "after a check of its type, size and dimensions (the mcp.passthrough_image_* settings). "
+            "Images from a tool with personal fields and from an error result are withheld. "
+            "Off: only the text of a tool result reaches the agent, as before."
+        ),
+    ),
+    Switch(
         name="agent_glass_avatars",
         purpose="rollout",
         introduced="2026-10-21",
@@ -4833,6 +4852,43 @@ SWITCHES: tuple[Switch, ...] = (
             "they are shown; an artifact's Editors can turn it off per artifact. Off: no cursor script, the "
             "presence endpoints answer 404 and open sockets close at the next re-check, at most 75 seconds later. "
             "Live, read per page load and per re-check."
+        ),
+    ),
+    Switch(
+        name="artifact_guests",
+        purpose="rollout",
+        issue=7431,
+        introduced="2026-11-13",
+        config_keys=("features", "artifact_guests"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact guests: a person outside the organization, invited by email to one artifact, signs in on "
+            "the reader host with a one-time code or link sent to that email and gets a guest session for that "
+            "artifact only, never an Agnes account. Off: every guest sign-in page and form on the reader host "
+            "answers 404, no code is sent and no guest session is accepted. Also needs "
+            "`artifact_guests_enabled` and email delivery (SMTP). Postgres only. Live, read per request."
+        ),
+    ),
+    Switch(
+        name="artifact_guests_enabled",
+        purpose="kill",
+        config_keys=("features", "artifact_guests_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Emergency off for artifact guests. Off: every guest session and every unused sign-in code ends at "
+            "once and stays ended when this is turned on again, guest sign-in pages answer 404 and no invitation "
+            "is accepted; members are not affected. Only has an effect while `artifact_guests` is on. Live, read "
+            "per request."
         ),
     ),
     Switch(
