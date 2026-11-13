@@ -325,7 +325,11 @@
   var UPLOADS_AT_ONCE = 2;
   var UPLOAD_WAIT = "Wait for the image to finish uploading.";
 
-  function addImages(getBox, errBox, files) {
+  function addImages(getBox, errBox, files, isBusy) {
+    if (isBusy && isBusy()) {
+      setError(errBox, "Wait until it is posted, then add the image.");
+      return;
+    }
     var images = files.filter(function (file) { return IMAGE_TYPES.indexOf(file.type) !== -1; });
     if (images.length < files.length) {
       setError(errBox, "Only PNG, JPEG, GIF and WebP images can be added to a comment.");
@@ -375,14 +379,14 @@
     return !!data && Array.prototype.indexOf.call(data.types || [], "Files") !== -1;
   }
 
-  function attachImages(box, errBox, getBox) {
+  function attachImages(box, errBox, getBox, isBusy) {
     var target = getBox || function () { return box; };
     box.addEventListener("paste", function (event) {
       var data = event.clipboardData;
       if (!canAttachImages || !data || !data.files || !data.files.length) { return; }
       if (data.getData("text/plain").trim() !== "") { return; }
       event.preventDefault();
-      addImages(target, errBox, Array.prototype.slice.call(data.files));
+      addImages(target, errBox, Array.prototype.slice.call(data.files), isBusy);
     });
     box.addEventListener("dragover", function (event) {
       if (!canAttachImages || !carriesFiles(event.dataTransfer)) { return; }
@@ -392,7 +396,7 @@
     box.addEventListener("drop", function (event) {
       if (!canAttachImages || !carriesFiles(event.dataTransfer)) { return; }
       event.preventDefault();
-      addImages(target, errBox, Array.prototype.slice.call(event.dataTransfer.files || []));
+      addImages(target, errBox, Array.prototype.slice.call(event.dataTransfer.files || []), isBusy);
     });
     var pick = el("button", "btn btn-sm", "Add image");
     pick.type = "button";
@@ -405,7 +409,7 @@
       picker.multiple = true;
       picker.addEventListener("change", function () {
         var files = Array.prototype.slice.call(picker.files || []);
-        if (files.length) { addImages(target, errBox, files); }
+        if (files.length) { addImages(target, errBox, files, isBusy); }
       });
       picker.click();
     });
@@ -417,11 +421,14 @@
 
   function setupStaticAttach() {
     if (staticAttach.length) { return; }
-    [["rv-comment", "rv-composer-error", "rv-cancel"], ["rv-doc-comment", "rv-doc-error", "rv-doc-post"]].forEach(function (ids) {
+    [
+      ["rv-comment", "rv-composer-error", "rv-cancel", function () { return composerSend !== null; }],
+      ["rv-doc-comment", "rv-doc-error", "rv-doc-post", function () { return $("rv-doc-post").disabled; }]
+    ].forEach(function (ids) {
       var box = $(ids[0]);
       var anchor = $(ids[2]);
       if (!box || !anchor || !anchor.parentNode) { return; }
-      var pick = attachImages(box, $(ids[1]));
+      var pick = attachImages(box, $(ids[1]), null, ids[3]);
       anchor.parentNode.appendChild(pick);
       staticAttach.push(pick);
     });
@@ -1335,7 +1342,7 @@
       box.setAttribute("data-rv-reply", thread.id);
       replyAttach = attachImages(box, errBox, function () {
         return document.querySelector('textarea[data-rv-reply="' + thread.id + '"]') || box;
-      });
+      }, function () { return !!busy[thread.id]; });
       replyAttach.hidden = box.hidden;
     }
 

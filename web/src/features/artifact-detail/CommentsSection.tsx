@@ -66,7 +66,6 @@ export function CommentsSection({
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
-  const images = useCommentImages({ artifactId, csrfToken, fieldId: ids.body, setBody })
   const list = useQuery({
     queryKey: KEYS.comments(artifactId, filter),
     queryFn: () => client.comments(artifactId, filter),
@@ -108,6 +107,13 @@ export function CommentsSection({
       refresh()
     },
     onError: (error) => setProblem(`Could not post the comment: ${error.message}`),
+  })
+  const images = useCommentImages({
+    artifactId,
+    csrfToken,
+    fieldId: ids.body,
+    setBody,
+    busy: post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
   })
 
   const data = list.data
@@ -241,6 +247,12 @@ export function CommentsSection({
             {images.problem && <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>}
           </FormGroup>
           <div className="tw:flex tw:items-center tw:gap-2">
+            {imagesEnabled && (
+              <AddImageButton
+                disabledReason={post.isPending ? 'Posting the comment.' : undefined}
+                onFiles={images.add}
+              />
+            )}
             <Button
               disabled={post.isPending || images.uploading}
               disabledReason={
@@ -250,12 +262,6 @@ export function CommentsSection({
             >
               {post.isPending ? 'Posting…' : 'Post'}
             </Button>
-            {imagesEnabled && (
-              <AddImageButton
-                disabledReason={post.isPending ? 'Posting the comment.' : undefined}
-                onFiles={images.add}
-              />
-            )}
           </div>
         </div>
       )}

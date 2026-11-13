@@ -22,13 +22,12 @@ import {
   StateView,
   relativeAgo,
 } from '../../patterns'
-import { ProseBlock, ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { humanError, placeErrors } from '../../api/errorMessages'
 import { originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
-import { hasCommentImages, resolveCommentImages } from '../artifact-detail/commentImages'
+import { CommentText } from '../artifact-detail/CommentText'
 
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
@@ -124,26 +123,14 @@ export interface CommentsContext {
 
 const UPLOAD_WAIT = 'Wait for the image to finish uploading.'
 
-function CommentText({
-  source,
-  artifactId,
-  threadId,
-}: {
-  source: string
-  artifactId: string
-  threadId: string
-}) {
-  if (!hasCommentImages(source)) return <ProseInline source={source} />
-  return <ProseBlock source={resolveCommentImages(source, artifactId, threadId)} />
-}
-
 function useComposerImages(
   artifactId: string,
   fieldId: string,
   setBody: Dispatch<SetStateAction<string>>,
+  busy: string | null,
 ) {
   const csrfToken = useRouteContext({ from: '__root__' }).bootstrap.csrf_token
-  return useCommentImages({ artifactId, csrfToken, fieldId, setBody })
+  return useCommentImages({ artifactId, csrfToken, fieldId, setBody, busy })
 }
 
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' } | null
@@ -313,7 +300,6 @@ function ReplyBox({
 }) {
   const id = useId()
   const [text, setText] = useState('')
-  const images = useComposerImages(ctx.id, id, setText)
   const withImages = ctx.imagesEnabled === true
   const send = useMutation({
     mutationFn: () => state.client.reply(t.id, text.trim()),
@@ -325,6 +311,12 @@ function ReplyBox({
       void state.refresh()
     },
   })
+  const images = useComposerImages(
+    ctx.id,
+    id,
+    setText,
+    send.isPending ? 'Wait until the reply is posted, then add the image.' : null,
+  )
   return (
     <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
       <Label htmlFor={id} className="tw:sr-only">
@@ -356,6 +348,7 @@ function ReplyBox({
       <div className="tw:flex tw:justify-end tw:gap-2">
         {withImages && (
           <AddImageButton
+            size="small"
             disabledReason={send.isPending ? 'Sending the reply.' : undefined}
             onFiles={images.add}
           />
@@ -577,7 +570,6 @@ export function CommentComposer({
   const bodyId = useId()
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
-  const images = useComposerImages(artifactId ?? '', bodyId, setBody)
   const withImages = imagesEnabled && !!artifactId
   const [open, setOpen] = useState(false)
   const passage = state.passage
@@ -603,6 +595,12 @@ export function CommentComposer({
       void state.refresh()
     },
   })
+  const images = useComposerImages(
+    artifactId ?? '',
+    bodyId,
+    setBody,
+    post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
+  )
   const server = placeErrors(post.error, { title: [], body: [] })
   if (trashed)
     return <StateView state="empty" message="It’s in the trash and takes no new comments." />
@@ -665,6 +663,7 @@ export function CommentComposer({
         <div className="tw:flex tw:justify-end tw:gap-2">
           {withImages && (
             <AddImageButton
+              size="small"
               disabledReason={post.isPending ? 'Posting the comment.' : undefined}
               onFiles={images.add}
             />

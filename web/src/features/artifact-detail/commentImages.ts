@@ -148,6 +148,25 @@ export function plainCommentImages(source: string): string {
   })
 }
 
+export type CommentPart = { text: string } | { alt: string; sha256: string }
+
+export function splitCommentImages(source: string): CommentPart[] {
+  const code = codeRanges(source)
+  const parts: CommentPart[] = []
+  let last = 0
+  for (const found of source.matchAll(
+    /!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:([0-9a-f]{64})>?(?:\s+"[^"\n]*")?\s*\)/g,
+  )) {
+    const at = found.index ?? 0
+    if (inside(code, at)) continue
+    if (at > last) parts.push({ text: source.slice(last, at) })
+    parts.push({ alt: found[1] ?? '', sha256: found[2] ?? '' })
+    last = at + found[0].length
+  }
+  if (last < source.length) parts.push({ text: source.slice(last) })
+  return parts
+}
+
 export function commentImageUrl(artifactId: string, threadId: string, sha256: string): string {
   return `/api/artifacts/${encodeURIComponent(artifactId)}/comments/${encodeURIComponent(threadId)}/images/${sha256}`
 }

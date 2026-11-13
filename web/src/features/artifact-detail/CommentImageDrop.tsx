@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { ImagePlus } from '@keboola/design/icons'
-import { useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useRef, useState, type ComponentProps, type Dispatch, type SetStateAction } from 'react'
 import { useReplyFileDrop } from '../issues/useReplyFileDrop'
 import {
   NOT_AN_IMAGE,
@@ -18,11 +18,13 @@ export function useCommentImages({
   csrfToken,
   fieldId,
   setBody,
+  busy = null,
 }: {
   artifactId: string
   csrfToken: string
   fieldId: string
   setBody: Dispatch<SetStateAction<string>>
+  busy?: string | null
 }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [uploading, setUploading] = useState(0)
@@ -57,6 +59,10 @@ export function useCommentImages({
   }
 
   const add = (files: File[]) => {
+    if (busy) {
+      setProblem(busy)
+      return
+    }
     const images = files.filter(isCommentImage)
     if (images.length < files.length) setProblem(NOT_AN_IMAGE)
     if (images.length === 0) return
@@ -85,14 +91,17 @@ export function useCommentImages({
 export function AddImageButton({
   disabledReason,
   onFiles,
+  size,
 }: {
   disabledReason?: string
   onFiles: (files: File[]) => void
+  size?: ComponentProps<typeof Button>['size']
 }) {
   return (
     <Button
       type="button"
       variant="invisible"
+      size={size}
       disabled={Boolean(disabledReason)}
       disabledReason={disabledReason}
       onClick={() => pickImages(onFiles)}
