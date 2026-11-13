@@ -224,8 +224,6 @@ class TestDefaultClientFactory:
         assert fake_client["client_options_kwargs"]["quota_project_id"] == "bill"
 
     def test_vault_key_wins_over_ambient_adc(self, monkeypatch, fake_client):
-        """TEAG-1936: on a GCE VM ADC always resolves to the VM's identity, so
-        the vault key must be tried before it, as the DuckDB token path does."""
         import connectors.bigquery.auth as auth_mod
         from connectors.bigquery.access import BqProjects, _default_client_factory
 
@@ -237,8 +235,6 @@ class TestDefaultClientFactory:
         assert fake_client["credentials"] == "vault-creds"
 
     def test_raises_auth_failed_when_no_credentials(self, monkeypatch, fake_client):
-        """No vault key and no ADC must translate to BqAccessError(auth_failed)
-        with a hint, not a raw google-auth exception."""
         import connectors.bigquery.auth as auth_mod
         from connectors.bigquery.access import BqAccessError, BqProjects, _default_client_factory
 

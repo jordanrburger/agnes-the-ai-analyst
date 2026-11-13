@@ -586,16 +586,22 @@ def run_bq_query_to_arrow_stream(
     return result, job_info
 
 
-def _default_client_factory(projects: BqProjects):
-    """Real BigQuery client construction. Raises BqAccessError on import / auth / config issues.
+def _auth_failed(message: str) -> BqAccessError:
+    return BqAccessError(
+        "auth_failed",
+        message,
+        details={
+            "hint": (
+                "Run `gcloud auth application-default login` for local dev, set "
+                "GOOGLE_APPLICATION_CREDENTIALS to a service-account key, or paste "
+                "a service-account JSON via Admin → Datasource Credentials."
+            ),
+        },
+    )
 
-    Credentials come from ``connectors.bigquery.auth.resolve_credentials``, the
-    same order the DuckDB extension token uses: ``GOOGLE_APPLICATION_CREDENTIALS``,
-    then the vault ``BIGQUERY_SERVICE_ACCOUNT_JSON``, then ambient Application
-    Default Credentials (the metadata server on a GCE VM). When none is
-    available it raises ``BqAccessError(auth_failed)`` with a hint, so endpoints
-    surface a structured 502 instead of a raw stack trace.
-    """
+
+def _default_client_factory(projects: BqProjects):
+    """Real BigQuery client construction. Raises BqAccessError on import / auth / config issues."""
     try:
         from google.api_core.client_options import ClientOptions  # type: ignore
         from google.cloud import bigquery  # type: ignore
@@ -606,28 +612,23 @@ def _default_client_factory(projects: BqProjects):
             details={"original": str(e)},
         )
 
+    from google.auth.exceptions import GoogleAuthError  # type: ignore
+
     from connectors.bigquery.auth import BQMetadataAuthError, resolve_credentials
 
     try:
         credentials = resolve_credentials()
     except BQMetadataAuthError as e:
-        raise BqAccessError(
-            "auth_failed",
-            f"GCP credentials unavailable: {e}",
-            details={
-                "hint": (
-                    "Run `gcloud auth application-default login` for local dev, set "
-                    "GOOGLE_APPLICATION_CREDENTIALS to a service-account key, or paste "
-                    "a service-account JSON via Admin → Datasource Credentials."
-                ),
-            },
-        )
+        raise _auth_failed(f"GCP credentials unavailable: {e}")
 
-    return bigquery.Client(
-        project=projects.billing,
-        credentials=credentials,
-        client_options=ClientOptions(quota_project_id=projects.billing),
-    )
+    try:
+        return bigquery.Client(
+            project=projects.billing,
+            credentials=credentials,
+            client_options=ClientOptions(quota_project_id=projects.billing),
+        )
+    except GoogleAuthError as e:
+        raise _auth_failed(f"GCP credentials unusable: {e}")
 
 
 def _default_pool_size() -> int:

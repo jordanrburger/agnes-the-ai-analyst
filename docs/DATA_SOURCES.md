@@ -251,7 +251,8 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 - Google Cloud project with BigQuery access
 - Credentials: a service account key stored as the `BIGQUERY_SERVICE_ACCOUNT_JSON`
   datasource secret, or Application Default Credentials (ADC). A stored key wins
-  over ADC, including the VM's own service account on GCE.
+  over ambient ADC, including the VM's own service account on GCE; only
+  `GOOGLE_APPLICATION_CREDENTIALS` takes precedence over it.
 
 ### Configuration
 
@@ -278,8 +279,11 @@ filtered subsets locally.
 - Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
   `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
   Application Default Credentials (`gcloud auth application-default login`).
-  The DuckDB extension token and the Python BigQuery client share this order
-  (`connectors/bigquery/auth.py`), so every BigQuery call runs under one identity.
+  The DuckDB extension token and the Python BigQuery client share the explicit
+  part of this order (`GOOGLE_APPLICATION_CREDENTIALS`, then the vault secret;
+  `connectors/bigquery/auth.py`), so a configured key is the service identity of
+  both. Without one, the Python client uses ambient ADC, which on a GCE VM is the
+  metadata server. Delegated (per-user) BigQuery access is separate.
 
 ### Configuration
 

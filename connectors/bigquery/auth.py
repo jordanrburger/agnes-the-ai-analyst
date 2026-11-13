@@ -2,23 +2,19 @@
 
 Resolution order (first one that returns a token wins):
 
-1. **GOOGLE_APPLICATION_CREDENTIALS** — env-pinned SA key file, read through
-   google-auth's Application Default Credentials.
+1. **GOOGLE_APPLICATION_CREDENTIALS / gcloud ADC** — env-pinned SA key file
+   or ``gcloud auth application-default login`` credentials. Covered by the
+   existing ``_fetch_adc_token`` path which honours
+   ``GOOGLE_APPLICATION_CREDENTIALS`` before falling back to gcloud ADC.
 2. **Vault ``BIGQUERY_SERVICE_ACCOUNT_JSON``** — admin-pasted SA key JSON,
    stored encrypted in ``system_secrets``. In-memory only — the key is never
    written to disk. Wins over the VM's ambient identity deliberately: an admin
-   who pastes a key via the UI expects it to take effect on every host,
-   GCE VMs included.
+   who pastes a key via the UI expects it to take effect on non-GCP hosts.
 3. **GCE metadata server** — production path on a GCP VM with an attached
    service account. Fast (no library overhead) and what most GCE deployments
    use when no explicit key is provided.
-4. **Application Default Credentials via google-auth** — gcloud ADC and other
-   ambient sources, reached only when GCE metadata is unavailable.
-
-Tiers 1 and 2 are the explicit identities, resolved by
-``_explicit_credentials``. Both ``get_metadata_token`` (the DuckDB extension
-token) and ``resolve_credentials`` (the Python ``bigquery.Client``) go through
-it, so every BigQuery call of a process runs under one identity.
+4. **Application Default Credentials via google-auth** — same ADC path as
+   tier 1, reached only when GCE metadata is unavailable.
 
 The fallback chain lets developers test BQ-touching codepaths
 (``/api/v2/scan``, ``/api/v2/sample``, ``/api/v2/schema``, hybrid query)
@@ -120,12 +116,6 @@ def _refresh(creds, label: str):
 
 
 def _adc_credentials():
-    """Application Default Credentials with the cloud-platform scope, not yet refreshed.
-
-    Covers ``GOOGLE_APPLICATION_CREDENTIALS``, gcloud ADC and, on a GCE VM,
-    the metadata server. Raises ``BQMetadataAuthError`` if google-auth isn't
-    installed or no credentials are discoverable.
-    """
     try:
         import google.auth  # noqa: PLC0415
     except ImportError as e:
@@ -142,21 +132,20 @@ def _adc_credentials():
 
 
 def _fetch_adc_token() -> Tuple[str, int]:
-    """Tier 4 (and tier 1 when ``GOOGLE_APPLICATION_CREDENTIALS`` is set).
+    """Fall-back path using google-auth's Application Default Credentials.
 
-    Returns ``(token, expires_in_seconds)``; raises ``BQMetadataAuthError``.
+    Covers the laptop path (`gcloud auth application-default login` ADC
+    creds) and the `GOOGLE_APPLICATION_CREDENTIALS` service-account-key-file
+    path. Returns ``(token, expires_in_seconds)``.
+
+    Raises ``BQMetadataAuthError`` if google-auth isn't installed or no
+    credentials are discoverable.
     """
     creds = _refresh(_adc_credentials(), "ADC")
     return creds.token, _expires_in(creds)
 
 
 def _vault_sa_credentials():
-    """Tier 2: vault ``BIGQUERY_SERVICE_ACCOUNT_JSON`` → refreshed in-memory credentials.
-
-    Raises ``BQMetadataAuthError`` if the vault entry is absent, the JSON is
-    invalid, or google-auth is not installed.  The SA JSON is never written to
-    disk — credentials are constructed in-memory only.
-    """
     try:
         from app.datasource_secrets import datasource_secret  # noqa: PLC0415
 
@@ -182,11 +171,6 @@ def _vault_sa_credentials():
 
 
 def _explicit_credentials() -> Optional[Tuple[object, str]]:
-    """Tiers 1 and 2: ``(refreshed credentials, source label)`` or None.
-
-    ``GOOGLE_APPLICATION_CREDENTIALS`` first, then the vault key. A source
-    that fails to produce a token falls through to the next one.
-    """
     if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
         try:
             return _refresh(_adc_credentials(), "ADC"), "GOOGLE_APPLICATION_CREDENTIALS"
@@ -199,15 +183,6 @@ def _explicit_credentials() -> Optional[Tuple[object, str]]:
 
 
 def resolve_credentials():
-    """google-auth credentials for a Python ``bigquery.Client``.
-
-    Same order as ``get_metadata_token``: the explicit identities
-    (``GOOGLE_APPLICATION_CREDENTIALS``, then the vault key), then ambient
-    Application Default Credentials, which on a GCE VM is the metadata server.
-
-    Raises:
-        BQMetadataAuthError: if no source yields credentials.
-    """
     explicit = _explicit_credentials()
     if explicit is not None:
         creds, source = explicit

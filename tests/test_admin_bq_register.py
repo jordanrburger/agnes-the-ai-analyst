@@ -138,8 +138,6 @@ def _private_bq_rebuild_slot(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_bq_credentials(monkeypatch):
-    """The precheck tests mock bigquery.Client; keep credential resolution off
-    the host's ADC and vault so they pass on a runner without either."""
     import connectors.bigquery.auth as auth_mod
 
     monkeypatch.setattr(auth_mod, "resolve_credentials", lambda: None)
