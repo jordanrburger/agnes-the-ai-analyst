@@ -556,7 +556,7 @@ export function useArtifactViewer(
     const asked = arrival.current
     if (asked.present) {
       asked.present = false
-      if (!hides.has('present')) autoPresent.current = { slide: asked.slide }
+      if (presentable) autoPresent.current = { slide: asked.slide }
       return
     }
     if (
@@ -565,10 +565,10 @@ export function useArtifactViewer(
       !asked.comments &&
       !asked.thread &&
       (!askedPage || askedPage === 'home') &&
-      !hides.has('present')
+      presentable
     )
       autoPresent.current = { slide: null }
-  }, [data, hides, askedPage])
+  }, [data, presentable, askedPage])
   const pageList = useQuery({
     queryKey: ['artifact-viewer', id, 'comment-pages'],
     queryFn: () => artifactDetailApi(api).pages(id),
