@@ -790,6 +790,15 @@ def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, 
     assert [c["user_id"] for c in calls] == [OWNER]
 
 
+def test_view_code_data_token_reads_as_the_reader_not_as_view_as(hosts, live_artifact):
+    from app.auth.jwt import verify_token
+
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+    claims = verify_token(_data_token(response.content))
+    assert "vas" not in claims
+    assert claims["bnd"]["sb"] == "code" and claims["bnd"]["cadm"] == OWNER
+
+
 def test_view_code_without_the_flag_and_flag_without_view_code_are_plain(hosts, live_artifact):
     _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}", headers=HTML))
     _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}&view=1", headers=HTML))
