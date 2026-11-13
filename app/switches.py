@@ -5088,6 +5088,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="admin_server_resources",
+        purpose="rollout",
+        issue=5778,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_server_resources"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Server resources for admins: a card on the /admin dashboard with the data disk (used, free, a bar, "
+            "graded by the disk guard's floor), the size of the synced extracts per source, memory (host and "
+            "container limit) and CPU (cores, container quota, load), `GET /api/admin/dashboard/resources`, "
+            "`agnes admin resources`, and a \"Data disk almost full\" row in Needs fixing when the disk is at or "
+            "below twice the floor. Off: none of these exist and the route answers 404, as before. Live, read on "
+            "every request."
+        ),
+    ),
+    Switch(
         name="chat_merge_follow_ups",
         purpose="rollout",
         issue=5724,
