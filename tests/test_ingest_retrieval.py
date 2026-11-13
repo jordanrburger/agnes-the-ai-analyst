@@ -654,6 +654,52 @@ def test_search_with_meta_capped_scan_with_no_match_is_refused_not_empty(e2e_env
     assert excinfo.value.cap == 1
 
 
+def _database_error(sqlstate: str):
+    import sqlalchemy as sa
+
+    class _PgError(Exception):
+        pass
+
+    error = _PgError()
+    error.sqlstate = sqlstate
+    return sa.exc.OperationalError("SELECT 1", {}, error)
+
+
+class _FailingCandidates:
+    def __init__(self, inner, error):
+        self._inner = inner
+        self._error = error
+
+    def search_candidates(self, *args, **kwargs):
+        raise self._error
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "outcome"),
+    [("57014", "refused"), ("55P03", "refused"), ("08006", "propagates")],
+    ids=["statement-timeout", "lock-timeout", "connection-error"],
+)
+def test_search_with_meta_all_terms_database_error(e2e_env, monkeypatch, sqlstate, outcome):
+    import sqlalchemy as sa
+
+    from src.ingest import retrieval
+
+    cid = _seed("rs-db-error", [{"ordinal": 0, "text": "Riveronium is a compound"}])
+    failing = _FailingCandidates(retrieval.corpus_chunks_repo(), _database_error(sqlstate))
+    monkeypatch.setattr(retrieval, "corpus_chunks_repo", lambda: failing)
+
+    if outcome == "propagates":
+        with pytest.raises(sa.exc.OperationalError):
+            retrieval.search_with_meta(collection_scope([cid]), "unrelated phrase")
+        return
+    with pytest.raises(retrieval.SearchQueryTooBroad) as excinfo:
+        retrieval.search_with_meta(collection_scope([cid]), "unrelated phrase")
+    assert excinfo.value.reason == "capped_no_match"
+
+
 def test_search_query_too_broad_reports_which_reason(e2e_env, monkeypatch):
     """The two refusal reasons are distinguishable — a caller renders a
     different next step for "your query has no real word" than for "the cap

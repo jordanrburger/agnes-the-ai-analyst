@@ -888,8 +888,15 @@ def _search_with_meta(
     # second ceiling on the same candidate set, so the SQL LIMIT is the
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
-    body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
-    body_timed_out = bool(getattr(body_chunks, "partial", False))
+    try:
+        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
+    except sa.exc.OperationalError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+        body_chunks = []
+        body_timed_out = True
+    else:
+        body_timed_out = bool(getattr(body_chunks, "partial", False))
     body_capped = len(body_chunks) >= cap or body_timed_out
 
     # Filename-match candidates, kept SEPARATE from `body_chunks` (see the
