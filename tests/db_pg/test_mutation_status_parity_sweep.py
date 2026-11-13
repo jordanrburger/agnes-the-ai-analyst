@@ -81,6 +81,14 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/admin/artifact-guests/challenge-key/rotate": (
+        "artifact_guests_repo() is PG-only (0551_artifact_guests, A3 ratchet); a rotation also ends every guest "
+        "session, so it is refused with the typed 501 on DuckDB before the vault key is written"
+    ),
+    "POST /api/admin/artifact-guests/end-sessions": (
+        "artifact_guests_repo() is PG-only (0551_artifact_guests, A3 ratchet); the action works whatever the guest "
+        "switches say, so DuckDB answers the typed 501 where Postgres moves the guest epoch"
+    ),
     "DELETE /api/me/recent-artifacts": (
         "artifact_recent_opens_repo() is PG-only (0535_artifact_recent_opens, A3 ratchet); see src/repositories/artifact_recent_opens_pg.py"
     ),

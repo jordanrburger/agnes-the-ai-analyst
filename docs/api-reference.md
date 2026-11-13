@@ -6457,6 +6457,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/admin/artifacts/usage-telemetry/test — `POST` (no body): sends one synthetic OTLP record (`event.name=agnes.artifacts.usage_telemetry.test`) to `artifacts.usage_telemetry.endpoint` through the webhook SSRF guard and answers `{status_code, ok, error, duration_ms}` (`200` whatever the collector said). Works while `enabled` is still off. A passing test clears the recorded error and resumes paused delivery. 20 per admin per hour (`429`). CLI `agnes admin artifacts telemetry-test`.
 - /api/admin/artifacts/usage-telemetry/status — `GET` → `{enabled, endpoint_host, headers_set, backlog, oldest_pending_at, last_success_at, last_error, paused}` (the endpoint's host only, never the full URL). CLI `agnes admin artifacts telemetry-status`.
 - /api/admin/artifacts/{artifact_id}/code-review — `POST {decision: approve|revoke, reason (1-1000 chars), version?}` (admin): "approve anyway" releases one version's viewer data despite its check (the only release when no model is configured or `artifacts.code_review.enabled` is off); `revoke` holds it again (`needs_admin`). Bound to the version's content; the reason is stored on the version, the audit row `artifact.code_review.override` carries its length only. Does not override the approved-author rule. CLI `agnes admin artifacts code-review --approve|--revoke --reason`, MCP `admin_artifacts_code_review`.
+- /api/admin/artifact-guests/end-sessions — `POST`, admin only: ends every artifact guest session and every unused guest sign-in code on the instance at once by moving the instance guest epoch; answers `{epoch}`, whatever the guest switches say (it is the recovery step after a failed shutdown). Audited as `artifact.guest.sessions_invalidated`. CLI: `agnes admin artifact-guests end-sessions`.
+- /api/admin/artifact-guests/challenge-key/rotate — `POST`, admin only, write-only: replaces the vault secret `artifact_guests/challenge_key` with a new random value generated on the server and answers `{rotated: true}`; the value is never returned. It then moves the guest epoch, so every guest session and unused sign-in code and link ends; if that step fails after the key was replaced it answers `503 artifact_guest_sessions_not_ended`, asking the admin to run end-sessions. Postgres only: a DuckDB app-state instance answers the typed `501` before anything is written, like end-sessions. Audited as `artifact.guest.challenge_key_rotate` plus `artifact.guest.sessions_invalidated`. CLI: `agnes admin artifact-guests rotate-key`.
 - /api/admin/artifacts/gc — enqueue the three GC job kinds (`artifacts-blob-delete`, `artifacts-reserved-expire`, `artifacts-reconcile` — `src/artifacts/gc.py`). Self-gates on `artifacts.enabled`. Also run daily by the scheduler (`services/scheduler/__main__.py`'s `artifacts-gc` tuple).
 
 **Gates** (spec §7 — `app.artifacts.access`). `GET`/`POST
@@ -6647,6 +6649,25 @@ only network the document has. The helper exposes `Agnes.data(name)`,
 with `data-agnes-query` / `data-agnes-key` for the docked artifact's Pick
 and Region selections); the reader menu shows "Data as of …", the last error,
 truncation and a Refresh control in Agnes's own chrome.
+
+**Guest sign-in** (switches `artifact_guests` and `artifact_guests_enabled`, Postgres only; off: every route below
+answers `404`). Chrome pages outside the author's sandbox, `Cache-Control: no-store`; every POST is a form with the
+reader-host CSRF token and this host's own `Origin` (`403` otherwise).
+
+- `GET /p/{share_id}/guest` — asks for the invited email; shows the current guest (and a sign-out button) when a
+  guest session is live, or that an Agnes session is used instead. Without SMTP it says email sign-in is unavailable.
+- `POST /p/{share_id}/guest/code` — form `email`. The same `200` page for an invited, unknown, expired or removed
+  address, held to the next whole second; an invited address gets a six-digit code and a one-time link by email
+  (15 minutes, five attempts, one use, a new request ends the previous one, at most five codes per hour). `400` for an address Agnes cannot
+  accept, `429` past the per-address, per-IP, per-artifact or per-instance limit, `503` without SMTP.
+- `POST /p/{share_id}/guest/verify` — form `email`, `code`. `303` to `/p/{share_id}` with the host-only `pub_guest`
+  cookie (at most 12 hours, never past the invitation), or `400` with the same message for every failure.
+- `GET /p/{share_id}/guest/link?c=…&t=…` — the emailed link; shows "Sign in as <email>" and never signs in
+  (`Referrer-Policy: no-referrer`). `POST` the same path (form `c`, `t`, `csrf_token` bound to the challenge)
+  spends it like `/verify`; `Origin: null` is accepted here, any other origin must be this host's.
+- `POST /p/{share_id}/guest/signout` — ends the guest's sessions server-side (the invitation's generation moves, so
+  every browser of that guest is signed out) and clears only `pub_guest`; `503` and the cookie kept when that cannot be
+  recorded.
 
 **Live cursors** (switch `artifact_live_cursors`; off: every route below answers `404` and the socket closes `4403`).
 The document carries `<script src="/_static/presence.js" data-share=… data-token=…>` for a signed-in reader only;

@@ -4553,6 +4553,98 @@ travel in the file as the author wrote them. A Sheet has no retained source:
 `/source` answers `404 no_source`; `/export/markdown` converts the rendered
 table.
 
+## Guests (sign-in foundation)
+
+Behind the rollout switch `artifact_guests` (issue #7431) and the kill switch
+`artifact_guests_enabled`, Postgres only. A guest is a person outside the
+organization invited by email to ONE artifact. This first slice ships the
+identity and the sign-in; reading as a guest, guest comments and the
+invitation dialog follow behind the same switch.
+
+**Identity.** One `artifact_guests` row per canonical email per artifact
+(migration `0551_artifact_guests`): display name, role (`read` or
+`contribute`), end date, removal time, inviter and a `generation`. A guest is
+never a `users` row and never reaches `ArtifactsService._user_id()` or
+`human_actor()`: code holds a typed `GuestPrincipal`
+(`src/artifacts/guests.py`) whose fields are `guest_id`, not `id`. Email
+canonicalisation (`canonical_email`) is the account rule (trim, lower-case,
+no dot or `+tag` rewriting) plus ASCII only: an internationalised address is
+refused everywhere the same way. Removing a guest keeps the row for
+attribution. Comment threads and replies carry a nullable `author_guest_id`;
+a check refuses a row naming both a member and a guest author.
+
+**Sign-in.** `/p/{share}/guest` on the reader host asks for the email.
+`POST /p/{share}/guest/code` answers the same page, status and body for an
+invited, unknown, expired or removed address and holds every accepted answer
+to the next whole second (a refusal for a rate limit or a bad form answers at
+once, and the wait never holds a worker thread); the email is sent after the
+response, only if the code is still live then, and a mail failure is logged,
+never shown. Each request makes one challenge with two secrets, a
+random link token and a six-digit code, stored only as HMAC-SHA256 verifiers
+bound to the challenge id under the vault secret
+`artifact_guests/challenge_key` (created on first use, read on every call,
+replaced by an Admin with `POST /api/admin/artifact-guests/challenge-key/rotate`
+or `agnes admin artifact-guests rotate-key`,
+which then moves the guest epoch, so every guest session and unused code and
+link ends, and never returns the value; a request already past its admission
+read the old key and fails on the epoch check). A
+challenge lives 15 minutes and allows 5 attempts of its own; every attempt is
+counted under a row lock, spending either secret uses the whole challenge,
+and a new request ends the previous challenge. At most five codes are made
+per invitation per hour (a sixth request sends nothing and answers the same);
+requests are also limited per address and artifact, per IP, per artifact and
+per instance; attempts per IP and per artifact. The link
+(`/p/{share}/guest/link?c=…&t=…`, built from the configured reader origin,
+query redacted from access logs in every path variant) opens a page with
+`Referrer-Policy: no-referrer`; GET never signs in. The "Sign in as <email>"
+button POSTs it with a CSRF token bound to the challenge and the browser's
+`pub_csrf` cookie. Under `no-referrer` browsers send `Origin: null`, which this
+one form accepts; any other origin must be the reader host's own. Without SMTP the page says email sign-in is unavailable and
+the request answers 503 for every address.
+
+**Session.** A host-only `pub_guest` cookie (`__Host-` over HTTPS, HttpOnly,
+SameSite=Lax), token type `artguest` with an empty subject, bound to the
+reader host, the guest, the artifact, the guest's `generation` and the
+instance guest epoch, lasting until the invitation ends or 12 hours, whichever
+is first. Every resolution re-checks both switches, `external_access`
+(`deny` refuses guests), the artifact (not in the bin, `data_mode` `none`),
+the invitation (not removed, not ended) and both counters. Removing, re-inviting
+or changing a guest's role moves `generation`, and so does an end date
+change that shortens the invitation or revives an ended one; only a later
+end date on a live invitation keeps sessions; an end date can change only
+while the artifact still accepts guests, under the same per-artifact lock as
+an invitation. Turning either guest switch off
+in `/admin/server-config` writes the setting first and then moves the instance
+epoch (`artifact_guest_epoch`, migrations `0551_artifact_guests` and
+`0552_artifact_guest_observed`) in the same save; if the epoch cannot
+move, the setting stays off and the save answers `503
+artifact_guests_shutdown_failed`, asking the admin to end all guest sessions.
+Every guest admission (a guest page, a sign-in, a session check) records that
+guests are on and then reads the switches again, so a request that read them
+on just before a shutdown is turned away; it also records when guests are off:
+the first request that sees them off, however they were turned off (a hand
+edit, a fleet push), moves the epoch. So old cookies and unused codes never
+come back when the switch is turned on again, with one gap: a hand edit that
+turns guests off and on again with no guest request in between is not seen.
+`POST /api/admin/artifact-guests/end-sessions` (Admin; CLI `agnes admin
+artifact-guests end-sessions`) moves the epoch on demand, whatever the switches
+say. A code is issued and spent only under the epoch the request was
+admitted with. While an artifact has a live guest, switching it to live data
+is refused (`409 artifact_has_guests`); an invitation and that switch take the
+same per-artifact lock. A member session (the reader-host
+`pub_session` or a PAT) always wins over a guest cookie and the two never
+combine. `POST /p/{share}/guest/signout` ends the guest's sessions server-side
+by moving the invitation's `generation` (every browser of that guest is signed
+out) and clears only `pub_guest`; if that cannot be recorded it answers 503 and
+keeps the cookie. A sign-out form of a different document than the one the
+guest cookie belongs to ends nothing and leaves that cookie in place. Audit actions: `artifact.guest.sign_in_requested`,
+`artifact.guest.sign_in`, `artifact.guest.sign_in_failed`,
+`artifact.guest.sign_out`, `artifact.guest.invite`, `artifact.guest.update`,
+`artifact.guest.revoke`, `artifact.guest.sessions_invalidated` and
+`artifact.guest.challenge_key_rotate`, with the
+guest id in `params` and `user_id` empty for the guest's own actions; no
+address, code or link is recorded.
+
 ## Status bars
 
 Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;

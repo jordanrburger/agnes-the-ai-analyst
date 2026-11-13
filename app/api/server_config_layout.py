@@ -5939,6 +5939,24 @@ FIELDS: dict[str, _Field] = {
         "turn it off for that artifact.",
         "control": "toggle",
     },
+    "features.artifact_guests": {
+        "label": "Artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A person outside the organization who was invited to one artifact signs in to it with a code "
+        "sent to their email, and gets access to that artifact only. Needs email delivery.",
+        "control": "toggle",
+    },
+    "features.artifact_guests_enabled": {
+        "label": "Allow artifact guests",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Turn off to end every guest session and unused sign-in code at once. They stay ended when you "
+        "turn it on again. Members are not affected.",
+        "control": "toggle",
+    },
     "features.artifact_embeds": {
         "label": "Embeds in artifact pages",
         "area": "integrations",
