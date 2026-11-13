@@ -6,5 +6,5 @@
 - **"Open in the reader" keeps you in the reader for the whole browser session, for that artifact only.** Before, the choice lapsed after 30 seconds and the next link sent you back to the viewer.
 - **Readers of a public link never see an author's or owner's email.** Without a display name, people appear under a neutral label in the version list, comments and status bar; signed-in readers see the email as before.
 - **A password-protected artifact in the viewer asks for the password, not a sign-in.**
-- **Viewer reads are counted per reader in usage analytics**, instead of being merged into one anonymous open per artifact.
+- **Usage analytics count every signed-in reader-host open per reader.** The `artifact.opened` event's 15-minute dedupe now keys each signed-in open by the reader who made it, not only reads from the viewer; opens whose reader carried no email used to fold into one anonymous key per artifact, so open counts per artifact rise compared with before.
 - **Embedded previews never open a live-cursor connection.** With live cursors on, a comparison preview stays fully offline and a reading frame reaches only its own reader host.

@@ -1785,6 +1785,7 @@ def get_knowledge(
     switch is off.
     """
     from app.artifacts import knowledge
+    from src.artifacts.code_review import as_seen_at
 
     user, pub, level = ctx
     try:
@@ -1792,7 +1793,7 @@ def get_knowledge(
         return knowledge.build(
             svc,
             user,
-            pub,
+            as_seen_at(pub, level),
             level,
             actor,
             max_chars=max_chars,
