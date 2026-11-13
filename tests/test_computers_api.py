@@ -285,42 +285,62 @@ def owner_browser_started(world):
     return any(screens.OWNER_BROWSER_SCRIPT in cmd for cmd in world.guest_calls)
 
 
-def test_taking_control_for_a_hand_request_hands_over_the_asking_agents_screen(world, monkeypatch):
+def _capture_targets(world, monkeypatch, row):
+    from app.coordination.memory import MemoryCoordinationBackend
+    from src.computers import login_store
+
+    bus = MemoryCoordinationBackend()
+    monkeypatch.setattr(login_store, "_coordination", lambda: bus)
+    monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
+    monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
+    return lambda profile: login_store._pending(row["id"], profile)
+
+
+def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_captured(world, monkeypatch):
+    from app.api import computers as computers_api
+    from src.computers import config, teach
+    from src.computers.errors import ComputerError
+
     row = _screens_world(world, monkeypatch, "s-a")
+    pending = _capture_targets(world, monkeypatch, row)
     base = f"/api/v1/computers/{row['id']}"
     held = world.http.post(f"{base}/take-control", headers=world.owner).json()
-    assert held["held"] is True
     assert held["held_screen"]["view_path"].startswith(f"/computers/{row['id']}/view/screen-1/")
     assert held["held_screen"]["agent_id"] == "a-a"
     assert not owner_browser_started(world)
-    state = world.http.get(f"{base}/hold", headers=world.owner).json()
-    assert state["held_profile"] == "agent-a-a"
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] == "agent-a-a"
     one = world.http.get(base, headers=world.owner).json()
     assert one["held_screen"]["display"] == ":100"
     assert [screen["display"] for screen in one["screens"]] == [":101", ":100"]
-
-
-def test_turning_screens_off_during_a_handoff_stops_exposing_the_held_profile(world, monkeypatch):
-    from app.api import computers as computers_api
-    from src.computers import config
-
-    row = _screens_world(world, monkeypatch, "s-a")
-    base = f"/api/v1/computers/{row['id']}"
-    world.http.post(f"{base}/take-control", headers=world.owner)
-    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] == "agent-a-a"
+    with pytest.raises(ComputerError) as refused:
+        teach.start(world.repo.get(row["id"]), {"id": world.repo.get(row["id"])["held_by_user_id"]})
+    assert (refused.value.status_code, refused.value.code) == (409, "teach_needs_own_screen")
     monkeypatch.setattr(config, "screens_enabled", lambda: False)
     monkeypatch.setattr(computers_api, "screens_enabled", lambda: False)
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
     assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
+    monkeypatch.setattr(config, "screens_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert pending("agent-a-a")
+    assert pending("") is None and pending("agent-a-b") is None
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.repo.get(row["id"])["held_profile"] is None
 
 
-def test_taking_control_with_no_hand_request_uses_the_owners_own_screen(world, monkeypatch):
+def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(world, monkeypatch):
     row = _screens_world(world, monkeypatch, None)
+    pending = _capture_targets(world, monkeypatch, row)
     base = f"/api/v1/computers/{row['id']}"
     held = world.http.post(f"{base}/take-control", headers=world.owner).json()
     assert (held["held"], held["held_screen"]) == (True, None)
     assert owner_browser_started(world)
+    request(world, world.repo.get(row["id"]), world.session_id)
+    one = world.http.get(base, headers=world.owner).json()
+    assert (one["held"], one["held_screen"]) == (True, None)
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert pending("") and pending("agent-a-a") is None
 
 
 def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):
@@ -333,30 +353,6 @@ def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_scree
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
     world.live.append({"index": 3, "agent_id": "a-a", "session_id": world.session_id, "display": ":102"})
     assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
-    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
-
-
-def test_a_hand_request_opened_after_a_manual_hold_does_not_redirect_it(world, monkeypatch):
-    row = _screens_world(world, monkeypatch, None)
-    base = f"/api/v1/computers/{row['id']}"
-    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
-    assert held["held_screen"] is None
-    request(world, world.repo.get(row["id"]), world.session_id)
-    one = world.http.get(base, headers=world.owner).json()
-    assert (one["held"], one["held_screen"]) == (True, None)
-    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
-
-
-def test_handing_back_clears_the_held_screen(world, monkeypatch):
-    row = _screens_world(world, monkeypatch, "s-a")
-    base = f"/api/v1/computers/{row['id']}"
-    world.http.post(f"{base}/take-control", headers=world.owner)
-    monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
-    monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
-    monkeypatch.setattr("src.computers.hand._request_capture", lambda *a, **k: None)
-    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
-    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
-    assert world.repo.get(row["id"])["held_profile"] is None
 
 
 def test_an_agents_computer_is_created_on_start_and_shown_with_its_source(world):

@@ -35445,7 +35445,7 @@ export interface paths {
         };
         /**
          * Extension Poll
-         * @description Wait up to 20 seconds for a request to capture the sites the owner signed in to, and answer it or answer `capture: false`. Called only by the helper in the owner's browser on the computer's own screen, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`.
+         * @description Wait up to 20 seconds for a request to capture the sites the owner signed in to, and answer it or answer `capture: false`. A request answers only the browser it targets: the owner's browser (no `X-Agnes-Profile`) or the agent profile that was held. Called only by the helper in the owner's browser or in an agent's profile, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`.
          */
         get: operations["extension_poll_api_v1_computers__computer_id__login_store_extension_poll_get"];
         put?: never;
@@ -170065,6 +170065,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-Agnes-Computer-Token"?: string;
+                "X-Agnes-Profile"?: string;
             };
             path: {
                 computer_id: string;
@@ -170116,6 +170117,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-Agnes-Computer-Token"?: string;
+                "X-Agnes-Profile"?: string;
             };
             path: {
                 computer_id: string;

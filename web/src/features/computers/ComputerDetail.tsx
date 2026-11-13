@@ -198,7 +198,12 @@ export function ComputerDetail({
                           <Button onClick={() => setSaving(true)}>Save the taught task</Button>
                         ) : null}
                         <Button
-                          disabled={teach.start.isPending}
+                          disabled={teach.start.isPending || Boolean(computer.held_screen)}
+                          title={
+                            computer.held_screen
+                              ? "Teaching records your own screen. Hand the agent's screen back first."
+                              : undefined
+                          }
                           onClick={() => teach.start.mutate(computer)}
                         >
                           Teach a task

@@ -353,7 +353,10 @@ async function captureLoop(config) {
 
 function startStore(config) {
   if (config.role === "owner") captureLoop(config);
-  else if (config.role === "agent") syncStore(config);
+  else if (config.role === "agent") {
+    captureLoop(config);
+    syncStore(config);
+  }
   else markReady();
 }
 

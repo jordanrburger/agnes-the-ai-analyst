@@ -96,10 +96,11 @@ def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
 
 def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     session_id = row.get("hand_request_session_id")
+    profile = held_profile(row)
     cleared = {"held_by_user_id": None, "held_at": None, "held_profile": None, **dict.fromkeys(_REQUEST_FIELDS)}
     updated = computers_repo().update(row["id"], **cleared)
     recording_id = _stop_recording(row["id"])
-    _request_capture(row["id"])
+    _request_capture(row["id"], profile)
     write_audit(
         user_email=user["email"],
         action="computer.hand_back",
@@ -110,7 +111,7 @@ def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any]
     return updated, session_id
 
 
-def _request_capture(computer_id: str) -> None:
+def _request_capture(computer_id: str, profile: str | None = None) -> None:
     from src.computers.config import screens_enabled
 
     if not screens_enabled():
@@ -118,7 +119,7 @@ def _request_capture(computer_id: str) -> None:
     from src.computers import login_store
 
     try:
-        login_store.request_capture(computer_id)
+        login_store.request_capture(computer_id, profile)
     except Exception:
         logger.warning("computer %s: the login store capture was not requested", computer_id, exc_info=True)
 
