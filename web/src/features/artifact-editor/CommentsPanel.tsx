@@ -3,6 +3,8 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { StateView } from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
+import { resolveCommentImages } from '../artifact-detail/commentImages'
 import { originallyLabel } from '../artifact-detail/comments'
 import { AskAgnesAboutComment } from './assistantSlot'
 import type { EditorSlotContext } from './slots'
@@ -120,7 +122,9 @@ export function CommentsList({
                 {selector.exact}
               </blockquote>
             )}
-            <span style={{ fontSize: 14 }}>{thread.body}</span>
+            <ProseBlock
+              source={resolveCommentImages(String(thread.body ?? ''), artifactId, thread.id)}
+            />
             {context && <AskAgnesAboutComment context={context} thread={thread} />}
             {selector && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

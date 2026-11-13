@@ -59,6 +59,7 @@
   var activeId = null;
   var headVersion = null;
   var canComment = false;
+  var canAttachImages = false;
   var canModerate = false;
   var docScrollY = null;
   var docLoadedAt = Date.now();
@@ -130,12 +131,167 @@
     });
   }
 
-  function markdownBody(text) {
+  var COMMENT_IMAGE = /(\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g;
+  var IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+  function resolveImages(source, threadId) {
+    if (!threadId) { return source; }
+    var base = PATH + "/comments/" + encodeURIComponent(threadId) + "/images/";
+    return source.replace(COMMENT_IMAGE, function (match, lead, sha) { return lead + base + sha; });
+  }
+
+  function markdownBody(text, threadId) {
     var source = text || "";
     if (!window.AgnesMarkdown) { return el("p", "rv-text", source); }
     var node = el("div", "rv-text rv-md");
-    node.innerHTML = window.AgnesMarkdown.render(source, openLinksOutside, { breaks: true });
+    node.innerHTML = window.AgnesMarkdown.render(resolveImages(source, threadId), openLinksOutside, { breaks: true });
     return node;
+  }
+
+  function imageAlt(file) {
+    var name = String(file && file.name || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+    name = name.replace(/[\[\]()<>\n\r]/g, "").trim();
+    return name || "image";
+  }
+
+  function imageError(status, data, text) {
+    var code = data && typeof data.error === "string" ? data.error : "";
+    if (code === "image_too_large") { return "That image is too big for a comment. Add a smaller one."; }
+    if (code === "not_an_image") { return "Only PNG, JPEG, GIF and WebP images can be added to a comment."; }
+    return "Could not add the image: " + message(status, data, text) + ". Try again.";
+  }
+
+  function uploadImage(file) {
+    return fetch(PATH + "/comment-images", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file
+    }).then(function (resp) {
+      return resp.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (err) { data = null; }
+        if (data && data.detail && typeof data.detail === "object") { data = data.detail; }
+        if (!resp.ok || !data || typeof data.marker !== "string") {
+          throw new Error(imageError(resp.status, data, text));
+        }
+        return data;
+      });
+    }, function () {
+      throw new Error("Could not reach Agnes to add the image. Try again.");
+    });
+  }
+
+  function changed(box) {
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function insertAtCursor(box, text) {
+    var start = typeof box.selectionStart === "number" ? box.selectionStart : box.value.length;
+    var end = typeof box.selectionEnd === "number" ? box.selectionEnd : start;
+    var before = box.value.slice(0, start);
+    var after = box.value.slice(end);
+    var lead = before && before.charAt(before.length - 1) !== "\n" ? "\n" : "";
+    var trail = after && after.charAt(0) !== "\n" ? "\n" : "";
+    box.value = before + lead + text + trail + after;
+    var caret = (before + lead + text).length;
+    try { box.setSelectionRange(caret, caret); } catch (err) {}
+    changed(box);
+  }
+
+  function swapText(box, from, to) {
+    var at = box.value.indexOf(from);
+    if (at === -1) { return; }
+    box.value = box.value.slice(0, at) + to + box.value.slice(at + from.length);
+    changed(box);
+  }
+
+  var uploadCount = 0;
+  var uploadsRunning = 0;
+  var UPLOAD_WAIT = "Wait for the image to finish uploading.";
+
+  function addImages(getBox, errBox, files) {
+    files.forEach(function (file) {
+      if (IMAGE_TYPES.indexOf(file.type) === -1) {
+        setError(errBox, "Only PNG, JPEG, GIF and WebP images can be added to a comment.");
+        return;
+      }
+      uploadCount += 1;
+      var alt = imageAlt(file);
+      var placeholder = "![Uploading " + alt + " " + uploadCount + "…]()";
+      setError(errBox, "");
+      insertAtCursor(getBox(), placeholder);
+      uploadsRunning += 1;
+      uploadImage(file).then(function (data) {
+        uploadsRunning -= 1;
+        swapText(getBox(), placeholder, "![" + alt + "](" + data.marker + ")");
+      }, function (err) {
+        uploadsRunning -= 1;
+        swapText(getBox(), placeholder, "");
+        setError(errBox, err.message);
+      });
+    });
+  }
+
+  function carriesFiles(data) {
+    return !!data && Array.prototype.indexOf.call(data.types || [], "Files") !== -1;
+  }
+
+  function attachImages(box, errBox, getBox) {
+    var target = getBox || function () { return box; };
+    box.addEventListener("paste", function (event) {
+      var data = event.clipboardData;
+      if (!canAttachImages || !data || !data.files || !data.files.length) { return; }
+      if (data.getData("text/plain").trim() !== "") { return; }
+      event.preventDefault();
+      addImages(target, errBox, Array.prototype.slice.call(data.files));
+    });
+    box.addEventListener("dragover", function (event) {
+      if (!canAttachImages || !carriesFiles(event.dataTransfer)) { return; }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    });
+    box.addEventListener("drop", function (event) {
+      if (!canAttachImages || !carriesFiles(event.dataTransfer)) { return; }
+      event.preventDefault();
+      addImages(target, errBox, Array.prototype.slice.call(event.dataTransfer.files || []));
+    });
+    var picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = IMAGE_TYPES.join(",");
+    picker.multiple = true;
+    picker.hidden = true;
+    picker.addEventListener("change", function () {
+      var files = Array.prototype.slice.call(picker.files || []);
+      picker.value = "";
+      if (files.length) { addImages(target, errBox, files); }
+    });
+    var pick = el("button", "btn btn-sm", "Add image");
+    pick.type = "button";
+    pick.title = "Add an image (you can also paste or drop one into the box)";
+    pick.addEventListener("click", function (event) {
+      event.stopPropagation();
+      picker.click();
+    });
+    var wrap = el("span", "rv-attach");
+    wrap.appendChild(pick);
+    wrap.appendChild(picker);
+    wrap.hidden = !canAttachImages;
+    return wrap;
+  }
+
+  var staticAttach = [];
+
+  function setupStaticAttach() {
+    if (staticAttach.length) { return; }
+    [["rv-comment", "rv-composer-error", "rv-cancel"], ["rv-doc-comment", "rv-doc-error", "rv-doc-post"]].forEach(function (ids) {
+      var box = $(ids[0]);
+      var anchor = $(ids[2]);
+      if (!box || !anchor || !anchor.parentNode) { return; }
+      var wrap = attachImages(box, $(ids[1]));
+      anchor.parentNode.appendChild(wrap);
+      staticAttach.push(wrap);
+    });
   }
 
   function badge(text, kind) {
@@ -948,7 +1104,7 @@
       if (note) { item.appendChild(el("div", note.cls, note.text)); }
     }
     if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
-    item.appendChild(markdownBody(thread.body));
+    item.appendChild(markdownBody(thread.body, thread.id));
 
     var replies = thread.replies || [];
     if (replies.length) {
@@ -966,7 +1122,7 @@
         }
         head.appendChild(copyButton(function () { return replyLink(reply.id); }));
         row.appendChild(head);
-        row.appendChild(markdownBody(reply.body));
+        row.appendChild(markdownBody(reply.body, thread.id));
         replyList.appendChild(row);
       });
       item.appendChild(replyList);
@@ -1041,6 +1197,14 @@
     var actions = el("div", "rv-actions");
     var base = "/comments/" + encodeURIComponent(thread.id);
     var replyMentions = canComment ? attachMentions(box, "reply:" + thread.id, thread.id) : null;
+    var replyAttach = null;
+    if (canComment && canAttachImages) {
+      box.setAttribute("data-rv-reply", thread.id);
+      replyAttach = attachImages(box, errBox, function () {
+        return document.querySelector('textarea[data-rv-reply="' + thread.id + '"]') || box;
+      });
+      replyAttach.hidden = box.hidden;
+    }
 
     function button(label, cls, onClick) {
       var node = el("button", "btn btn-sm" + (cls ? " " + cls : ""), label);
@@ -1062,9 +1226,22 @@
 
     if (canComment) {
       var postButton = button(box.hidden ? "Reply" : "Post", "", function (node) {
-        if (box.hidden) { box.hidden = false; node.textContent = "Post"; box.focus(); return; }
+        if (box.hidden) {
+          box.hidden = false;
+          if (replyAttach) { replyAttach.hidden = false; }
+          node.textContent = "Post";
+          box.focus();
+          return;
+        }
         var text = box.value.trim();
-        if (!text) { box.hidden = true; node.textContent = "Reply"; delete drafts[thread.id]; return; }
+        if (!text) {
+          box.hidden = true;
+          if (replyAttach) { replyAttach.hidden = true; }
+          node.textContent = "Reply";
+          delete drafts[thread.id];
+          return;
+        }
+        if (uploadsRunning) { setError(errBox, UPLOAD_WAIT); return; }
         var replyBody = text.slice(0, MAX_BODY);
         var repliesBefore = countReplies(threads, thread.id, replyBody);
         run(node, function () {
@@ -1083,6 +1260,7 @@
         });
       });
       if (FLOW) { bindSend(box, postButton); }
+      if (replyAttach) { actions.appendChild(replyAttach); }
     }
     actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
     if (canModerate) {
@@ -1200,6 +1378,7 @@
     }
     var text = $("rv-comment").value.trim();
     if (!text) { setError($("rv-composer-error"), "Write something first."); return; }
+    if (uploadsRunning) { setError($("rv-composer-error"), UPLOAD_WAIT); return; }
     var token = {};
     function current() { return composerSend === token; }
     var body = text.slice(0, MAX_BODY);
@@ -1239,6 +1418,7 @@
     var errBox = $("rv-doc-error");
     var text = box.value.trim();
     if (!text) { setError(errBox, "Write something first."); return; }
+    if (uploadsRunning) { setError(errBox, UPLOAD_WAIT); return; }
     if (text.length > MAX_DOCUMENT_BODY) { setError(errBox, "That is over 200 KB."); return; }
     var button = $("rv-doc-post");
     button.disabled = true;
@@ -1268,6 +1448,9 @@
       threads = (data && data.threads) || [];
       canComment = !!(data && data.may_comment);
       canModerate = !!(data && data.may_moderate);
+      canAttachImages = canComment && !!(data && data.may_attach_images);
+      if (canAttachImages) { setupStaticAttach(); }
+      staticAttach.forEach(function (wrap) { wrap.hidden = !canAttachImages; });
       show($("rv-doc-composer"), canComment);
       show($("rv-hint"), canComment);
       if (!canComment) { closeComposer(); }

@@ -1,5 +1,6 @@
 import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import {
   ConfirmAction,
@@ -13,6 +14,7 @@ import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type CommentFilter, type CommentStatus } from './api'
 import { CommentCard } from './CommentCard'
+import { CommentImageDrop, useCommentImages } from './CommentImageDrop'
 import { COMMENT_BODY_MAX, COMMENT_TITLE_MAX, commentHeading, emptyText } from './comments'
 import { humanError } from '../../api/errorMessages'
 
@@ -38,6 +40,7 @@ export interface CommentsSectionProps {
   reviewUrl: string | null | undefined
   liveVersions: number[]
   importedFirst?: boolean
+  imagesEnabled?: boolean
   onChanged: () => void
 }
 
@@ -52,15 +55,18 @@ export function CommentsSection({
   reviewUrl,
   liveVersions,
   importedFirst = false,
+  imagesEnabled = false,
   onChanged,
 }: CommentsSectionProps) {
-  const ids = { title: useId(), body: useId() }
+  const ids = { title: useId(), body: useId(), image: useId() }
+  const csrfToken = useRouteContext({ from: '__root__' }).bootstrap.csrf_token
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<CommentFilter>('open')
   const [confirm, setConfirm] = useState<Pending>(null)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
+  const images = useCommentImages({ artifactId, csrfToken, fieldId: ids.body, setBody })
   const list = useQuery({
     queryKey: KEYS.comments(artifactId, filter),
     queryFn: () => client.comments(artifactId, filter),
@@ -210,7 +216,7 @@ export function CommentsSection({
         </Note>
       )}
       {data?.may_comment && (
-        <div className="tw:flex tw:flex-col tw:gap-2">
+        <div className="tw:flex tw:flex-col tw:gap-2" {...(imagesEnabled ? images.form : {})}>
           <p className="tw:m-0 tw:font-semibold">Write a document comment</p>
           <FormGroup>
             <Label htmlFor={ids.title}>Title (optional)</Label>
@@ -232,10 +238,24 @@ export function CommentsSection({
               onValueChange={setBody}
             />
             {head && <FormGroup.Help>About v{head} (the current version).</FormGroup.Help>}
+            {images.problem && <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>}
           </FormGroup>
+          {imagesEnabled && (
+            <div ref={images.dropZone}>
+              <CommentImageDrop
+                inputId={ids.image}
+                disabled={post.isPending}
+                onFiles={images.add}
+                onRejected={images.reject}
+              />
+            </div>
+          )}
           <div>
             <Button
-              disabled={post.isPending}
+              disabled={post.isPending || images.uploading}
+              disabledReason={
+                images.uploading ? 'Wait for the image to finish uploading.' : undefined
+              }
               onClick={() => (body.trim() ? post.mutate() : setProblem('Write the comment first.'))}
             >
               {post.isPending ? 'Posting…' : 'Post'}

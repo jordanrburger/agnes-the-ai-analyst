@@ -2,6 +2,7 @@ import { Badge, Button, Link, Select } from '@keboola/design'
 import { useState } from 'react'
 import { AppLink, Timestamp } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { resolveCommentImages } from './commentImages'
 import type { CommentThread } from './api'
 import {
   commentExpandable,
@@ -58,7 +59,15 @@ export function CommentCard({
       {row.status_note && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Note: {row.status_note}</p>
       )}
-      {open && <ProseBlock source={String(row.body ?? '')} />}
+      {open && (
+        <ProseBlock
+          source={
+            row.artifact_id
+              ? resolveCommentImages(String(row.body ?? ''), row.artifact_id, row.id)
+              : String(row.body ?? '')
+          }
+        />
+      )}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         {commentExpandable(row) && (
           <Button

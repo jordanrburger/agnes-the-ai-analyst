@@ -2491,6 +2491,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_asset_bytes",
         "max_asset_bytes_per_artifact",
         "max_assets_per_artifact",
+        "max_comment_image_bytes",
         "max_concurrent_asset_uploads",
         "asset_delete_grace_days",
         "max_sections_per_revision",
@@ -2526,6 +2527,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_asset_bytes": (1048576, 2147483648),
     "max_asset_bytes_per_artifact": (1048576, 1099511627776),
     "max_assets_per_artifact": (1, 100000),
+    "max_comment_image_bytes": (65536, 104857600),
     "max_concurrent_asset_uploads": (1, 64),
     "asset_delete_grace_days": (1, 365),
     "max_sections_per_revision": (1, 20000),
@@ -4895,6 +4897,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
+        "artifacts.limits.max_comment_image_bytes (the largest image attached to a comment) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
@@ -4979,6 +4982,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_asset_bytes"),
         ("limits", "max_asset_bytes_per_artifact"),
         ("limits", "max_assets_per_artifact"),
+        ("limits", "max_comment_image_bytes"),
         ("limits", "max_concurrent_asset_uploads"),
         ("limits", "asset_delete_grace_days"),
         ("limits", "max_sections_per_revision"),
@@ -8185,6 +8189,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5000,
                     "hint": (
                         "Most assets one artifact may hold (1 to 100000). An upload that would pass it is refused. Read per call."
+                    ),
+                },
+                "max_comment_image_bytes": {
+                    "kind": "int",
+                    "default": 10485760,
+                    "hint": (
+                        "Largest image one person may attach to an artifact comment, in bytes (65536 to 104857600). A bigger image is refused. Read per call."
                     ),
                 },
                 "max_concurrent_asset_uploads": {

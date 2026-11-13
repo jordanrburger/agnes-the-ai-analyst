@@ -6692,6 +6692,26 @@ released only when the copy is discarded; `gc_assets` also prunes refs whose cop
 yet. Stored source and stored HTML keep markers, as do `/raw`, `/source`, the Markdown exports and the API source; an
 agent read lists the markers it finds with how to look each one up (`assets` and `assets_note`).
 
+**Comment images.** Someone who may comment (`may_comment`, never an anonymous reader) uploads an image for a comment
+with `POST /api/artifacts/{id}/comment-images`, or `POST /p/<share_id>/comment-images` on the reader host: the raw
+bytes as `application/octet-stream`, PNG, JPEG, GIF or WebP decided from the bytes, capped while streaming by
+`artifacts.limits.max_comment_image_bytes` (default 10 MiB). It is stored as an ordinary asset of the artifact (same
+spool, quotas and dedupe) with a lease held as `comment:<user id>` for a day. The comment body keeps the marker,
+`![alt](agnes-asset:<sha256>)`, never a host-specific URL. When the comment or reply is posted, inside its insert
+transaction, `link_comment` adds a ref with holder kind `comment_thread` or `comment_reply` (migration
+`0546_artifact_comment_asset_refs`) only for hashes the same author holds a live comment lease on; any other marker, an
+Editor's unpublished asset or another person's upload included, stays unresolved, so citing a hash never makes an asset
+visible. Deleting the thread releases the refs of the thread and its replies in the same transaction, and `gc_assets`
+prunes comment refs whose thread or reply is gone; the bytes then follow the normal grace period. The image is served
+by `GET /api/artifacts/{id}/comments/{thread_id}/images/{sha256}` and `GET /p/<share_id>/comments/{thread_id}/images/{sha256}`
+only when the caller can see that thread and a comment ref links the hash to it or one of its replies; every refusal is
+an empty `404`, and the reader-host route also refuses a request whose `Sec-Fetch-Site` is not `same-origin`, so a
+document's own script cannot probe it. Each renderer turns the marker into its own same-origin route (the SPA's
+`resolveCommentImages`, the review page's `resolveImages`); `readable()` and the revision delivery path still accept
+only revision refs. Mention emails and the knowledge bundle show an image as `[image: alt]`. Comment images need
+`artifact_knowledge_spaces`, like every asset route; with it off the upload answers `404
+artifact_knowledge_spaces_disabled`, the composers show no attach control and existing images answer `404`.
+
 Inline media conversion (`src/artifacts/media_conversion.py`, scanners in `src/artifacts/media_scan.py`) is one explicit,
 per-page operation: `POST .../pages/{page}/convert-media`. It publishes one new revision or nothing. The scanners return
 exact value spans of media positions only (Markdown image destinations after the Markdown tokenizer confirms they render

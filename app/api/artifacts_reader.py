@@ -4220,6 +4220,12 @@ def _visible_threads(ctx: ReaderContext) -> list[dict]:
     return _service().list_comments(actor=ctx.service_actor, artifact_id=ctx.artifact_id)["data"]
 
 
+def _comment_images_on(ctx: ReaderContext) -> bool:
+    from src.artifacts import assets as asset_service
+
+    return ctx.actor is not None and asset_service.switch_on()
+
+
 @router.get("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
 def list_comments(
     status: str | None = None,
@@ -4252,6 +4258,7 @@ def list_comments(
             "scope": out["scope"],
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
+            "may_attach_images": bool(out["may_comment"]) and not ctx.read_only and _comment_images_on(ctx),
             "may_moderate": out["may_moderate"],
             "threads": _thread_payload(
                 out["data"],
@@ -4365,6 +4372,61 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     )
     apply_chrome_headers(response)
     return response
+
+
+@router.post("/p/{share_id}/comment-images", dependencies=[Depends(_require_host_scope)])
+async def upload_comment_image(request: Request, ctx: ReaderContext = _READ) -> Response:
+    """Upload one image for a comment or reply: the raw bytes as
+    ``application/octet-stream``, a signed-in reader who may comment only."""
+    from app.artifacts import comment_image_upload
+
+    _require_comment_gate(ctx)
+    row, created, user_id = await comment_image_upload.receive(
+        request, svc=_service(), actor=ctx.service_actor, artifact=ctx.artifact
+    )
+    log_safe(
+        user_id=user_id,
+        action="artifact.comment.image_upload",
+        resource=f"artifact:{ctx.share_id}",
+        params={
+            "sha256": row["sha256"],
+            "size": int(row["size"]),
+            "deduplicated": not created,
+            "surface": "reader_host",
+        },
+    )
+    response = JSONResponse(comment_image_upload.body(row), status_code=201 if created else 200)
+    apply_chrome_headers(response)
+    return response
+
+
+def _reader_comment_image(ctx: ReaderContext, thread_id: str, sha256: str) -> dict | None:
+    from src.artifacts import assets as asset_service
+    from src.artifacts.asset_refs import HASH, assets_repo
+
+    repo = assets_repo()
+    if repo is None or not HASH.fullmatch(sha256) or not asset_service.switch_on():
+        return None
+    try:
+        stored = _service().get_comment(actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id)
+        _require_page_switch(ctx, stored.get("page_id"))
+    except ArtifactError:
+        return None
+    row: dict | None = repo.comment_image(ctx.artifact_id, thread_id, sha256)
+    return row
+
+
+@router.get("/p/{share_id}/comments/{thread_id}/images/{sha256}", dependencies=[Depends(_require_host_scope)])
+async def comment_image(request: Request, thread_id: str, sha256: str, ctx: ReaderContext = _READ) -> Response:
+    """An image attached to a comment thread, for a reader who can see that
+    thread on this host's own pages; every refusal is the same empty 404."""
+    from app.artifacts import asset_delivery, comment_image_upload
+
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if site not in ("", "same-origin", "none"):
+        return asset_delivery.not_found()
+    row = await asyncio.to_thread(_reader_comment_image, ctx, thread_id, sha256)
+    return await comment_image_upload.respond(request, row)
 
 
 @router.post("/p/{share_id}/comments/{thread_id}/replies", dependencies=[Depends(_require_host_scope)])

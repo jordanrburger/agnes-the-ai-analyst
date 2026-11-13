@@ -1248,6 +1248,7 @@ export function useArtifactDetailPage(
               reviewUrl={artifact.review_url}
               liveVersions={liveVersions}
               importedFirst={Boolean(context.imported_first)}
+              imagesEnabled={Boolean(context.knowledge_spaces_enabled)}
               onChanged={refresh}
             />
           ),
