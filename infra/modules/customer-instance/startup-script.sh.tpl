@@ -1502,6 +1502,22 @@ if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
 fi
 
+%{ if caddy_mem_limit != "" ~}
+printf 'services:\n  caddy:\n    mem_limit: %s\n' "${caddy_mem_limit}" > "$APP_DIR/docker-compose.caddy-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.caddy-memory.yml"
+%{ endif ~}
+%{ if postgres_mem_limit != "" ~}
+printf 'services:\n  postgres:\n    mem_limit: %s\n' "${postgres_mem_limit}" > "$APP_DIR/docker-compose.postgres-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.postgres-memory.yml"
+%{ endif ~}
+if command -v agnes_memory_limit_overlays >/dev/null 2>&1; then
+    COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE$(agnes_memory_limit_overlays "$APP_DIR" "$PERSISTED_BACKEND")"
+elif [ -f "$APP_DIR/docker-compose.caddy-memory.yml" ] || [ -f "$APP_DIR/docker-compose.postgres-memory.yml" ]; then
+    echo "WARNING: this image's compose-file resolver predates the memory-limit overlays — postgres_mem_limit / caddy_mem_limit are not applied; move the VM to an image that ships agnes_memory_limit_overlays" >&2
+fi
+
 %{ if dispatcher_enabled ~}
 # --- 4b. Opt-in LLM dispatcher (token-arbitrage PoC) ---
 # Runs as extra compose services (docker-compose.dispatcher.yml below —
