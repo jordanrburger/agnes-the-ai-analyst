@@ -7839,16 +7839,23 @@ per second), a `pub-bridge` hello, the presenter's state
 count the document reports), and `pub-navigate` when the reader clicks (a
 trusted, unmodified primary click) a link to a reader page of this host:
 `/p/{s}`, a version, a Page or a Page version, with no query string, no
-credentials and at most an anchor of the allowed shapes; it sends the ids
-parsed from the link, never the link itself, and keeps the link from
-navigating the frame. Every other link opens in a new tab as before. In the
+credentials, no `target` of the author's other than `_self` and at most an
+anchor of the allowed shapes; it sends the ids parsed from the link, never
+the link itself, and keeps the link from navigating the frame. A repeat of
+the same destination within a second is dropped. The bridge takes over these
+clicks only after the viewer has said it handles them (`pub-nav-ready`); until
+then every link behaves as before. Any other link to the reader host opens in
+a new tab, never inside the frame, and every other link keeps its own
+behaviour (a new tab, as before). In the
 other direction it runs a refresh with the frame's own data token
 (`pub-data-refresh`, at most one per five seconds; the server's cadence and
 token checks decide), asks the live-data helper to re-read `/data`
 (`pub-data-sync`), enters the presenter on a request that carries a request id
 (`pub-present`; with `auto` only when the document does not hide its own
-slides), replays one of seven navigation keys (`pub-present-key`) and leaves
-the presenter (`pub-present-stop`). The presenter in a view frame never starts
+slides), replays one of seven navigation keys (`pub-present-key`) to the
+focused element of the document, and leaves the presenter
+(`pub-present-stop`, always answered with the presenter's actual state, so a
+presenter that could not leave, its slide list open, says so). The presenter in a view frame never starts
 on its own (`data-entry="parent"`: no `start`, no `#present`).
 In **ask
 mode** — `?ask=1` together with a code minted with `purpose: "ask"`; either
