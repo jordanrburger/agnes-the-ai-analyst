@@ -1,27 +1,34 @@
 import { Button } from '@keboola/design'
 import { ChevronDown, ChevronRight, X } from '@keboola/design/icons'
 import { useEffect, useRef, type CSSProperties } from 'react'
-import { BranchItem, BranchList, IconButton, ListRow, StateView } from '../../patterns'
+import { BranchItem, BranchList, IconButton, ListRow, StateView, StatusMark } from '../../patterns'
 import { DisplayMenu } from '../../patterns/DisplayMenu'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
+import { AgentBadge } from './PeopleTable'
+import { AgentLedBadge } from './UnitTreePane'
+import { Mark, accountable, counts, nodeHref, type LinesTreeProps } from './LinesTree'
 import {
-  Mark,
-  Title,
-  accountable,
-  counts,
-  nodeHref,
-  type LinesTreeProps,
-} from './LinesTree'
-import { linesMissing, linesName, personName, personStatusLabel, type LinesNode } from './model'
+  linesMissing,
+  linesName,
+  needsWord,
+  personName,
+  personStatusLabel,
+  type LinesNode,
+} from './model'
 import {
+  CARD_H,
+  CARD_W,
   DEFAULT_LEVELS,
   MAX_LEVELS,
   MIN_LEVELS,
+  FRAME_HEAD_LINES,
   TOP_MORE_ID,
+  initialScroll,
   layoutOrgChart,
   moreId,
+  pathExtent,
   type ChartBox,
   type ChartFrame,
   type OrgChartLayout,
@@ -61,6 +68,20 @@ function chartNote(node: LinesNode, open: boolean): string | undefined {
   return open ? count : `+ ${count}`
 }
 
+function ChartTitle({ node, you }: { node: LinesNode; you: boolean }) {
+  const name = linesName(node)
+  const word =
+    node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
+  return (
+    <span className="org-chart__title">
+      <span className="org-chart__name">{you ? `${name} (you)` : name}</span>
+      {node.kind === 'agent' && <AgentBadge />}
+      {node.agent?.leads_unit && <AgentLedBadge />}
+      {word && <StatusMark quiet tone="needs-you" label={word} />}
+    </span>
+  )
+}
+
 function Card({ node, open, parts }: { node: LinesNode; open: boolean; parts: Parts }) {
   const { props } = parts
   const note = chartNote(node, open)
@@ -74,7 +95,7 @@ function Card({ node, open, parts }: { node: LinesNode; open: boolean; parts: Pa
       href={nodeHref(node)}
       data-lines-id={node.id}
       mark={<Mark node={node} />}
-      title={<Title node={node} you={node.id === props.you} />}
+      title={<ChartTitle node={node} you={node.id === props.you} />}
       sub={sub}
       note={note}
       noteTone={status ? 'warning' : undefined}
@@ -307,18 +328,22 @@ function Frame({ frame, tree }: { frame: ChartFrame; tree: LinesTreeProps['tree'
   const node = tree.nodes.get(frame.id)
   const unit = node?.agent?.leads_unit
   const owner = node ? accountable(node) : null
+  const lead = `led by ${node ? linesName(node) : 'an agent'}${owner ? ` · accountable ${personName(owner)}` : ''}`
   return (
     <div
       className="org-chart__frame"
       aria-hidden
       style={{ left: frame.x, top: frame.y, width: frame.w, height: frame.h }}
     >
-      <div className="org-chart__frame-head" style={{ height: frame.head }}>
-        <b>{unit?.name ?? 'Unit'}</b> · agent-led unit
+      <div
+        className="org-chart__frame-head"
+        style={{ height: frame.head, '--org-chart-head-lines': FRAME_HEAD_LINES } as CSSProperties}
+        title={`${unit?.name ?? 'Unit'} · agent-led unit · ${lead}`}
+      >
         <span>
-          led by {node ? linesName(node) : 'an agent'}
-          {owner ? ` · accountable ${personName(owner)}` : ''}
+          <b>{unit?.name ?? 'Unit'}</b> · agent-led unit
         </span>
+        <span>{lead}</span>
       </div>
     </div>
   )
@@ -333,19 +358,29 @@ export function OrgChart(props: OrgChartProps) {
   const size = tree.roots.length + (extra ? 1 : 0)
   const scroller = useRef<HTMLDivElement>(null)
   const centred = useRef<string | undefined>(undefined)
-  const target = active ? layout.byId.get(active) : undefined
-  const targetX = target ? target.x + target.w / 2 : undefined
-  const targetY = target ? target.y + target.h / 2 : undefined
+  const goal = props.lead && layout.byId.has(props.lead) ? props.lead : active
+  const centre = goal !== undefined && goal === props.lead
+  const target = goal ? layout.byId.get(goal) : undefined
+  const [pathMin, pathMax] = pathExtent(layout, props.path)
+  const targetX = target?.x
+  const targetY = target?.y
   useEffect(() => {
     const box = scroller.current
     if (!box || targetX === undefined || targetY === undefined || centred.current === resetKey)
       return
     centred.current = resetKey
-    box.scrollTo({
-      left: Math.max(0, targetX - box.clientWidth / 2),
-      top: Math.max(0, targetY - box.clientHeight / 2),
-    })
-  }, [resetKey, targetX, targetY])
+    box.scrollTo(
+      initialScroll(
+        {
+          target: { x: targetX, y: targetY, w: CARD_W, h: CARD_H },
+          pathMin,
+          pathMax,
+          centre,
+        },
+        { width: box.clientWidth, height: box.clientHeight },
+      ),
+    )
+  }, [resetKey, targetX, targetY, pathMin, pathMax, centre])
   const topBox = layout.byId.get(TOP_MORE_ID)
   const label = `Show ${formatNumber(more)} more at the top`
   return (
@@ -422,6 +457,27 @@ export function OrgChart(props: OrgChartProps) {
   )
 }
 
+export function OrgChartChip({
+  startLabel,
+  fromTop,
+  onTop,
+}: {
+  startLabel: string
+  fromTop: boolean
+  onTop: () => void
+}) {
+  return (
+    <span className="org-chart__chip">
+      <span>From: {startLabel}</span>
+      {fromTop && (
+        <IconButton variant="invisible" size="icon-sm" label="Back to the top" onClick={onTop}>
+          <X aria-hidden size={14} />
+        </IconButton>
+      )}
+    </span>
+  )
+}
+
 export function OrgChartControls({
   startLabel,
   fromTop,
@@ -449,14 +505,7 @@ export function OrgChartControls({
   })
   return (
     <div className="org-chart__controls">
-      <span className="org-chart__chip">
-        <span>From: {startLabel}</span>
-        {fromTop && (
-          <IconButton variant="invisible" size="icon-sm" label="Back to the top" onClick={onTop}>
-            <X aria-hidden size={14} />
-          </IconButton>
-        )}
-      </span>
+      <OrgChartChip startLabel={startLabel} fromTop={fromTop} onTop={onTop} />
       <Button variant="secondary" size="small" onClick={onExpandAll}>
         Expand all
       </Button>

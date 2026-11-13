@@ -4,12 +4,15 @@ import {
   CARD_H,
   CARD_W,
   FRAME_HEAD,
+  FRAME_HEAD_LINES,
   GAP_X,
   GAP_Y,
   MARGIN,
   TOP_MORE_ID,
   collapseAllState,
   expandAllState,
+  initialScroll,
+  pathExtent,
   layoutOrgChart,
   moreId,
   type ChartBox,
@@ -140,6 +143,8 @@ describe('layoutOrgChart', () => {
       expect(box.y + box.h).toBeLessThanOrEqual((frame?.y ?? 0) + (frame?.h ?? 0))
     }
     expect(inside[0]?.y).toBe((frame?.y ?? 0) + FRAME_HEAD)
+    expect(FRAME_HEAD).toBeGreaterThanOrEqual(FRAME_HEAD_LINES * 16 + 16)
+    expect(frame?.head).toBe(FRAME_HEAD)
     const into = layout.links.find((link) => link.to === 'agent:lead')
     expect(into?.y2).toBe(frame?.y)
     expect(into?.x2).toBe((inside[0]?.x ?? 0) + CARD_W / 2)
@@ -200,5 +205,58 @@ describe('expand and collapse state', () => {
       load: ['person:b'],
     })
     expect(expandAllState(tree, 0).load).toEqual([])
+  })
+})
+
+describe('card size', () => {
+  it('is no taller than its content needs: a row, a line and a note', () => {
+    expect(CARD_H).toBeLessThanOrEqual(80)
+    expect(CARD_H).toBeGreaterThanOrEqual(64)
+  })
+})
+
+describe('initialScroll', () => {
+  const view = { width: 800, height: 500 }
+  const box = (x: number, y: number) => ({ x, y, w: CARD_W, h: CARD_H })
+
+  it('opens at the top with the viewer and the inked path in view', () => {
+    const plan = { target: box(1500, 300), pathMin: 1100, pathMax: 1700, centre: false }
+    const { left, top } = initialScroll(plan, view)
+    expect(top).toBe(0)
+    expect(left).toBeLessThanOrEqual(1100)
+    expect(left + view.width).toBeGreaterThanOrEqual(1700)
+  })
+
+  it('keeps the viewer in view when the path is wider than the screen', () => {
+    const plan = { target: box(3000, 100), pathMin: 0, pathMax: 4000, centre: false }
+    const { left } = initialScroll(plan, view)
+    expect(left).toBeLessThanOrEqual(3000)
+    expect(left + view.width).toBeGreaterThanOrEqual(3000 + CARD_W)
+  })
+
+  it('scrolls down only as far as the viewer needs when the line is deep', () => {
+    const plan = { target: box(100, 900), pathMin: 100, pathMax: 292, centre: false }
+    const { top } = initialScroll(plan, view)
+    expect(top + view.height).toBeGreaterThanOrEqual(900 + CARD_H)
+    expect(top).toBeLessThanOrEqual(900)
+  })
+
+  it('centres the start person from the top when a From is given', () => {
+    const plan = { target: box(2000, 24), pathMin: 0, pathMax: 0, centre: true }
+    const { left, top } = initialScroll(plan, view)
+    expect(top).toBe(0)
+    expect(left).toBe(2000 + CARD_W / 2 - 400)
+  })
+
+  it('never scrolls before the start', () => {
+    const plan = { target: box(24, 24), pathMin: 24, pathMax: 216, centre: false }
+    expect(initialScroll(plan, view)).toEqual({ left: 0, top: 0 })
+  })
+
+  it('reads the extent of the path from its boxes', () => {
+    const tree = treeOf([node('person:a', null, 1), node('person:b', 'person:a', 0)])
+    const layout = layoutOrgChart({ tree, isOpen: () => true, hasMoreAtTop: false })
+    const [min, max] = pathExtent(layout, new Set(['person:a', 'person:b']))
+    expect(max - min).toBe(CARD_W)
   })
 })

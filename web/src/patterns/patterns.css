@@ -11457,7 +11457,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 
 .org-chart__scroll {
   max-width: 100%;
-  max-height: min(72vh, 900px);
+  max-height: min(640px, max(360px, calc(100vh - 340px)));
+  color-scheme: inherit;
   overflow: auto;
   overscroll-behavior: contain;
   border-radius: var(--ds-radius-card);
@@ -11581,12 +11582,53 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding: 0 var(--space-3);
+  padding: var(--space-2) var(--space-3) 0;
   overflow: hidden;
   color: var(--ds-text-secondary);
   font-size: var(--fs-12);
+  line-height: 16px;
+  pointer-events: auto;
+}
+
+.org-chart__frame-head > span {
+  display: block;
+  overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.org-chart__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.org-chart__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-chart__title > :not(.org-chart__name) {
+  flex: none;
+}
+
+.org-chart__node .list-row__main:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.org-chart__node:has(.list-row__main:focus-visible) > :first-child {
+  outline: var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+
+.org-chart__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .org-chart__frame-head b {
@@ -11631,9 +11673,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .org-chart__swatch {
   box-sizing: border-box;
   display: inline-block;
+  flex: none;
   width: 22px;
   height: 14px;
-  border: 1px solid var(--ds-border);
+  border: 1px solid var(--ds-border-strong);
   border-radius: var(--ds-radius-sm);
   background: var(--ds-surface);
 }
@@ -11658,6 +11701,21 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   border-top: 3px solid var(--ds-accent);
   border-radius: 0;
   background: transparent;
+}
+
+@media (max-width: 640px) {
+  .org-chart__legend {
+    flex-wrap: nowrap;
+    gap: var(--space-3);
+    overflow-x: auto;
+    white-space: nowrap;
+    font-size: var(--fs-11);
+  }
+
+  .org-chart__swatch {
+    width: 16px;
+    height: 10px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

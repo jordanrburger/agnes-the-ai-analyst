@@ -10,7 +10,7 @@ import { useNarrow } from '../../patterns/useNarrow'
 import { peopleApi } from './api'
 import { LinesTree } from './LinesTree'
 import { linesName, personHref } from './model'
-import { OrgChart, OrgChartControls, OrgChartLegend } from './OrgChart'
+import { OrgChart, OrgChartChip, OrgChartControls, OrgChartLegend } from './OrgChart'
 import { collapseAllState, expandAllState } from './orgChartLayout'
 import { personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
@@ -168,7 +168,6 @@ export function ReportingTree({
   const top = tree.roots.length === 1 ? tree.nodes.get(tree.roots[0] ?? '') : undefined
   const startName = start ?? top
   const startLabel = startName ? linesName(startName) : 'the top'
-  const title = chart ? 'Reporting lines' : `From: ${startLabel}`
   const anchor = focusId ? tree.nodes.get(focusId) : startName
   const correctionHref =
     anchor?.kind === 'person' && anchor.email ? personHref(anchor.email) : undefined
@@ -203,7 +202,7 @@ export function ReportingTree({
   return (
     <SectionCard
       id="reporting-lines"
-      title={title}
+      title="Reporting lines"
       titleAs="h2"
       description={
         <>
@@ -224,25 +223,25 @@ export function ReportingTree({
         </>
       }
       actions={
-        chart ? (
-          <Button variant="secondary" size="small" onClick={() => onLayout('list')}>
-            Show as list
-          </Button>
-        ) : (
-          <>
-            {(from || focus) && (
-              <Button variant="secondary" size="small" onClick={goTop}>
-                From the top
+        <div className="org-chart__actions">
+          {!chart && (
+            <>
+              <Button variant="secondary" size="small" onClick={expandAll}>
+                Expand all
               </Button>
-            )}
-            <Button variant="secondary" size="small" onClick={collapseAll}>
-              Collapse all
-            </Button>
-            <Button variant="secondary" size="small" onClick={() => onLayout('chart')}>
-              Show as chart
-            </Button>
-          </>
-        )
+              <Button variant="secondary" size="small" onClick={collapseAll}>
+                Collapse all
+              </Button>
+            </>
+          )}
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={() => onLayout(chart ? 'list' : 'chart')}
+          >
+            {chart ? 'Show as list' : 'Show as chart'}
+          </Button>
+        </div>
       }
     >
       <PersonPicker
@@ -259,7 +258,7 @@ export function ReportingTree({
         <>
           <OrgChartControls
             startLabel={startLabel}
-            fromTop={Boolean(from)}
+            fromTop={Boolean(from || focus)}
             show={show}
             levels={levels}
             onTop={goTop}
@@ -272,7 +271,10 @@ export function ReportingTree({
           <OrgChart {...rest} lead={from ? personId(from) : undefined} resetKey={resetKey} />
         </>
       ) : (
-        <LinesTree {...rest} />
+        <>
+          <OrgChartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
+          <LinesTree {...rest} />
+        </>
       )}
       {outside > 0 && !from && (
         <ListRow

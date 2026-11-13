@@ -1,12 +1,13 @@
 import { linesMissing, type LinesNode, type LinesTree } from './model'
 
-export const CARD_W = 208
-export const CARD_H = 112
+export const CARD_W = 192
+export const CARD_H = 76
 export const MORE_H = 56
 export const GAP_X = 20
 export const GAP_Y = 48
 export const FRAME_PAD = 14
-export const FRAME_HEAD = 56
+export const FRAME_HEAD = 60
+export const FRAME_HEAD_LINES = 2
 export const FRAME_MIN_W = 264
 export const MARGIN = 24
 export const EXPAND_LOAD_MAX = 25
@@ -240,4 +241,45 @@ export function expandAllState(tree: LinesTree, limit = EXPAND_LOAD_MAX): Expand
     if (linesMissing(node, tree) > 0 && load.length < limit) load.push(node.id)
   }
   return { open, load }
+}
+
+export interface ScrollTarget {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface ScrollPlan {
+  target: ScrollTarget
+  pathMin: number
+  pathMax: number
+  centre: boolean
+}
+
+export function pathExtent(layout: OrgChartLayout, ids: ReadonlySet<string>): [number, number] {
+  const boxes = layout.boxes.filter((box) => ids.has(box.id))
+  if (boxes.length === 0) return [0, 0]
+  return [Math.min(...boxes.map((box) => box.x)), Math.max(...boxes.map((box) => box.x + box.w))]
+}
+
+export function initialScroll(
+  plan: ScrollPlan,
+  view: { width: number; height: number },
+): { left: number; top: number } {
+  const { target } = plan
+  const middle = target.x + target.w / 2
+  if (plan.centre) return { left: Math.max(0, middle - view.width / 2), top: 0 }
+  const span = plan.pathMax - plan.pathMin
+  let left =
+    span > 0 && span <= view.width
+      ? (plan.pathMin + plan.pathMax) / 2 - view.width / 2
+      : middle - view.width / 2
+  if (target.x < left) left = target.x - MARGIN
+  if (target.x + target.w > left + view.width) left = target.x + target.w + MARGIN - view.width
+  const bottom = target.y + target.h + MARGIN
+  return {
+    left: Math.max(0, left),
+    top: bottom > view.height ? bottom - view.height : 0,
+  }
 }
