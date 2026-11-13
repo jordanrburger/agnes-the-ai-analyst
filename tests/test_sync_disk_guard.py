@@ -105,7 +105,7 @@ def test_unreadable_disk_fails_open(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("source_type", "path", "storage", "last", "output", "scratch", "concurrent"),
     [
-        ("keboola", disk_guard.PATH_EXTENSION, 8 * GIB, 2 * GIB, 8 * GIB, 32 * GIB, False),
+        ("keboola", disk_guard.PATH_EXTENSION, 8 * GIB, 2 * GIB, 8 * GIB, 16 * GIB, False),
         ("keboola", disk_guard.PATH_STORAGE_EXPORT, 0, 4 * GIB, 0, 0, False),
         ("keboola", disk_guard.PATH_STORAGE_EXPORT, None, 4 * GIB, 4 * GIB, 1 * GIB, False),
         ("keboola", disk_guard.PATH_LEGACY_DOWNLOAD, 1 * GIB, None, 1 * GIB, 4 * GIB, True),
@@ -187,7 +187,7 @@ def keboola_extract(monkeypatch, tmp_path):
 
     monkeypatch.setattr(sync_api, "_invoke_keboola_extractor_subprocess", extract)
     monkeypatch.setattr(sync_api, "_resolve_keboola_credentials", lambda _conn_id: ("https://example.invalid", "token"))
-    monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {"in.c-crm.orders": 5 * GIB})
+    monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {"in.c-crm.orders": 6 * GIB})
     return calls
 
 
@@ -229,7 +229,7 @@ def test_a_table_larger_than_the_space_above_the_floor_waits_and_a_failed_probe_
     assert keboola_extract == []
     held = sync_state_repo().get_table_state("orders")
     assert held["status"] == "skipped"
-    assert held["error"].startswith("waiting_for_disk") and "25.0 GiB" in held["error"]
+    assert held["error"].startswith("waiting_for_disk") and "18.0 GiB" in held["error"]
     assert sink["waiting_for_disk"] == ["orders"]
 
     monkeypatch.setattr(size_probe, "table_sizes", lambda _url, _token: {})
