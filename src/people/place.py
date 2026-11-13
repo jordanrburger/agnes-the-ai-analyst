@@ -425,11 +425,18 @@ def apply_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str, ch
     if "parent_agent_id" in values or "unit_path" in values:
         held = place_settings(agent_id)
         merged = {**held, **values}
-        agent_place_repo().set_place(
+        placed = agent_place_repo().set_place(
             agent_id,
             parent_agent_id=merged.get("parent_agent_id") or None,
             unit_path=list(merged.get("unit_path") or []) or None,
+            owner_id=owner_id,
         )
+        if not placed:
+            raise _place_error(
+                "agent_parent_invalid",
+                "parent_cycle",
+                "That agent already sits under this one, directly or further down.",
+            )
         new_parent = merged.get("parent_agent_id") or None
         if new_parent and new_parent != held.get("parent_agent_id"):
             agent_units.tell_lead(new_parent, agent, owner_id, change_id)

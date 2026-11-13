@@ -64,6 +64,31 @@ def detach_on(conn: Connection, agent_id: str) -> dict[str, Any]:
     }
 
 
+def _ancestors_on(conn: Connection, agent_id: str) -> list[str]:
+    rows = conn.execute(
+        sa.text(
+            """WITH RECURSIVE chain(id, depth, seen) AS (
+                 SELECT a.parent_agent_id, 1, ARRAY[a.id::text]
+                 FROM agents a WHERE a.id = :a AND a.parent_agent_id IS NOT NULL
+                 UNION ALL
+                 SELECT p.parent_agent_id, c.depth + 1, c.seen || p.id::text
+                 FROM chain c JOIN agents p ON p.id = c.id
+                 WHERE p.parent_agent_id IS NOT NULL
+                   AND NOT (p.id::text = ANY(c.seen))
+                   AND c.depth < :max_depth
+               )
+               SELECT id FROM chain ORDER BY depth"""
+        ),
+        {"a": agent_id, "max_depth": _MAX_DEPTH},
+    ).all()
+    out: list[str] = []
+    for (value,) in rows:
+        if value in out:
+            break
+        out.append(value)
+    return out
+
+
 class AgentPlacePgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -105,8 +130,14 @@ class AgentPlacePgRepository:
             )
         return children
 
-    def set_place(self, agent_id: str, *, parent_agent_id: str | None, unit_path: list[str] | None) -> None:
+    def set_place(
+        self, agent_id: str, *, parent_agent_id: str | None, unit_path: list[str] | None, owner_id: str | None = None
+    ) -> bool:
         with self._engine.begin() as conn:
+            if owner_id:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"agent_place:{owner_id}"})
+                if parent_agent_id and (parent_agent_id == agent_id or agent_id in _ancestors_on(conn, parent_agent_id)):
+                    return False
             conn.execute(
                 sa.text(
                     "UPDATE agents SET parent_agent_id = :p, unit_path = CAST(:u AS jsonb), updated_at = now() "
@@ -114,6 +145,7 @@ class AgentPlacePgRepository:
                 ),
                 {"a": agent_id, "p": parent_agent_id, "u": json.dumps(unit_path) if unit_path else None},
             )
+        return True
 
     def detach(self, agent_id: str) -> dict[str, Any]:
         with self._engine.begin() as conn:
@@ -139,28 +171,7 @@ class AgentPlacePgRepository:
 
     def ancestors(self, agent_id: str) -> list[str]:
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    """WITH RECURSIVE chain(id, depth, seen) AS (
-                         SELECT a.parent_agent_id, 1, ARRAY[a.id::text]
-                         FROM agents a WHERE a.id = :a AND a.parent_agent_id IS NOT NULL
-                         UNION ALL
-                         SELECT p.parent_agent_id, c.depth + 1, c.seen || p.id::text
-                         FROM chain c JOIN agents p ON p.id = c.id
-                         WHERE p.parent_agent_id IS NOT NULL
-                           AND NOT (p.id::text = ANY(c.seen))
-                           AND c.depth < :max_depth
-                       )
-                       SELECT id FROM chain ORDER BY depth"""
-                ),
-                {"a": agent_id, "max_depth": _MAX_DEPTH},
-            ).all()
-        out: list[str] = []
-        for (value,) in rows:
-            if value in out:
-                break
-            out.append(value)
-        return out
+            return _ancestors_on(conn, agent_id)
 
     def orphans(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

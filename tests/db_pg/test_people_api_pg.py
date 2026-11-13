@@ -926,3 +926,21 @@ class TestCapabilitiesSwitchAndHiddenGroups:
         assert moved_leaf.status_code == 200, moved_leaf.text
         assert moved_leaf.json()["detached_from"] == {"id": child, "name": "Child agent"}
         assert agent_place_repo().places([leaf])[leaf] == {"parent_agent_id": None, "unit_path": None}
+
+
+class TestAgentPlaceCycleGuard:
+    def test_a_parent_that_would_close_a_loop_is_refused_inside_the_write(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agent_place_repo, agents_repo, users_repo
+
+        build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        users_repo().create(id="loop_owner", email="loop@test.com", name="Loop Owner")
+        a, b = str(uuid.uuid4()), str(uuid.uuid4())
+        for agent_id, name in ((a, "Agent a"), (b, "Agent b")):
+            agents_repo().create(
+                id=agent_id, owner_user_id="loop_owner", name=name, slug=name.lower().replace(" ", "-"), status="ready"
+            )
+        repo = agent_place_repo()
+        assert repo.set_place(a, parent_agent_id=b, unit_path=None, owner_id="loop_owner") is True
+        assert repo.set_place(b, parent_agent_id=a, unit_path=None, owner_id="loop_owner") is False
+        assert repo.set_place(b, parent_agent_id=b, unit_path=None, owner_id="loop_owner") is False
+        assert repo.places([b])[b]["parent_agent_id"] is None
