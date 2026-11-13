@@ -426,7 +426,7 @@ async def follow_idp_email(user_id: str, email: str, request: Request) -> None:
     try:
         if await switched_off():
             return
-        person = await run_in_threadpool(check_email_change, user_id, email)
+        person = await run_in_threadpool(check_email_change, user_id, email, source="sso")
         await stop_user_sessions(
             request,
             None,
@@ -487,6 +487,12 @@ def bind_external_identity(
                     "the account holds (subject binding wins; nothing is rewritten)",
                     user["id"],
                 )
+        elif _email_follow(user, email)[0]:
+            follow_to = email
+            logger.info(
+                "sso login for user %s: the file move of an earlier email change is finished after sign-in",
+                user["id"],
+            )
         ids_repo.touch_last_login(user["id"])
         from app.auth.provisioning import ensure_default_agent
 

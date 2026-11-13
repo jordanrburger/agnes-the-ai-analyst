@@ -1995,9 +1995,16 @@ def change_email(
         typer.echo(f"Failed: {error_detail(resp)}", err=True)
         raise typer.Exit(1)
     body = resp.json()
-    verb = "Would change" if body["dry_run"] else "Changed"
-    suffix = " (preview, nothing was changed)" if body["dry_run"] else ""
-    typer.echo(f"{verb} {body['old_email']} -> {body['new_email']}{suffix}")
+    if body.get("replay"):
+        verb = "Would finish" if body["dry_run"] else "Finished"
+        typer.echo(
+            f"{verb} the file move of the earlier change {body['old_email']} -> {body['new_email']}; "
+            "the account already has the new address and no rows were rewritten"
+        )
+    else:
+        verb = "Would change" if body["dry_run"] else "Changed"
+        suffix = " (preview, nothing was changed)" if body["dry_run"] else ""
+        typer.echo(f"{verb} {body['old_email']} -> {body['new_email']}{suffix}")
     for column, counts in sorted(body["rewritten"].items()):
         if counts["before"] or counts["moved"] or counts["kept_conflict"] or counts.get("kept_invalid", 0):
             typer.echo(

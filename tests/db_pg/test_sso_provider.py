@@ -514,6 +514,40 @@ def test_sso_follow_refuses_listed_address(sso_pg, tmp_path, monkeypatch, pg_eng
     assert _email_drift_rows(pg_engine) == [{"user_id": "analyst1", "params": {"reason": "privileged_address"}}]
 
 
+def test_sso_follow_refuses_an_address_with_records_under_it_but_an_admin_may_take_it(sso_pg, pg_engine):
+    import pytest
+
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from src.accounts.email_change import change_account_email
+    from src.accounts.errors import AccountChangeRefused
+    from src.repositories import chat_session_repo, users_repo
+
+    client, admin_token = sso_pg
+    client.app.state.chat_repo = ChatRepository(None)
+    _switch_account_changes(client, admin_token)
+    _link_analyst()
+    chat_session_repo().create_session(user_email=RENAMED, surface=Surface.WEB)
+
+    user, error, follow_to = _bind_full(email=RENAMED)
+
+    assert error is None
+    assert user["id"] == "analyst1"
+    assert follow_to is None
+    assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
+    assert _email_drift_rows(pg_engine) == [{"user_id": "analyst1", "params": {"reason": "address_has_references"}}]
+    with pytest.raises(AccountChangeRefused) as refused:
+        change_account_email("analyst1", RENAMED, actor_id="analyst1", source="sso")
+    assert refused.value.code == "address_has_references"
+    assert users_repo().get_by_id("analyst1")["email"] == "analyst@test.com"
+
+    changed = client.post("/api/users/analyst1/email", json={"email": RENAMED}, headers=_h(admin_token))
+
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["orphans_adopted"] == {"chat_sessions.user_email": 1}
+    assert users_repo().get_by_id("analyst1")["email"] == RENAMED
+
+
 def test_sso_follow_off_when_switch_off(sso_pg, pg_engine):
     _link_analyst()
 

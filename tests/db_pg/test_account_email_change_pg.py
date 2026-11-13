@@ -197,3 +197,37 @@ def test_change_email_refuses_malformed_address(env, address):
     assert refused.status_code == 422, refused.text
     assert refused.json()["detail"]["code"] == "invalid_email"
     assert _email_of("analyst1") == OLD
+
+
+def test_a_rename_whose_file_step_failed_finishes_when_the_same_change_is_repeated(env, monkeypatch):
+    from src.accounts import email_change
+
+    _switch_on(env)
+    _seed_analyst(env)
+    real_move = email_change.move_email_paths
+    monkeypatch.setattr(
+        email_change, "move_email_paths", lambda old, new: (_ for _ in ()).throw(OSError("disk went away"))
+    )
+
+    first = _change(env)
+
+    assert first.status_code == 200, first.text
+    assert first.json()["files"] == {"files": "error:OSError"}
+    assert _email_of("analyst1") == NEW
+    assert (env.data_dir / "users" / OLD / "workspace" / "x.txt").exists()
+    with env.engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT files_status FROM account_email_changes WHERE user_id = 'analyst1'")).one()
+    assert row.files_status == "partial"
+
+    monkeypatch.setattr(email_change, "move_email_paths", real_move)
+    repeated = _change(env)
+
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["replay"] is True
+    assert repeated.json()["old_email"] == OLD
+    assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
+    assert not (env.data_dir / "users" / OLD).exists()
+    with env.engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT files_status FROM account_email_changes WHERE user_id = 'analyst1'")).one()
+    assert row.files_status == "done"
+    assert _change(env).json()["detail"]["code"] == "same_email"

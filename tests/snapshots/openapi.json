@@ -55017,6 +55017,11 @@
             "title": "Relinked",
             "type": "boolean"
           },
+          "replay": {
+            "description": "The address was already changed but its file step had not finished: this call only finished the files step, `files` is what it moved now, `old_email` is the address the files were still under, and no rows were rewritten.",
+            "title": "Replay",
+            "type": "boolean"
+          },
           "rewritten": {
             "additionalProperties": {
               "$ref": "#/components/schemas/ColumnRewrite"
@@ -55039,7 +55044,8 @@
           "files",
           "relinked",
           "linked_identity_warning",
-          "dry_run"
+          "dry_run",
+          "replay"
         ],
         "title": "EmailChangeResponse",
         "type": "object"

@@ -30,6 +30,7 @@ FOLLOW_REFUSAL_REASONS = {
     "privileged_address": "privileged_address",
     "not_a_person": "not_a_person",
     "account_merged": "not_a_person",
+    "address_has_references": "address_has_references",
     "user_not_found": "not_a_person",
 }
 
@@ -46,6 +47,7 @@ class EmailChangeReport:
     relinked: bool
     linked_identity_warning: bool
     dry_run: bool
+    replay: bool = False
 
 
 def pg_engine() -> Engine:
@@ -64,12 +66,25 @@ def account_row(conn: Connection, user_id: str, *, lock: bool) -> dict[str, Any]
     return dict(row) if row else None
 
 
-def _allowed_address(conn: Connection, account: dict[str, Any] | None, new_email: str) -> tuple[dict[str, Any], str]:
+def pending_file_move(user_id: str, address: str) -> dict[str, Any] | None:
+    from src.repositories import account_email_changes_repo
+
+    row = account_email_changes_repo().get(user_id)
+    if row is None or row["files_status"] == "done" or normalize_email(row["new_email"]) != normalize_email(address):
+        return None
+    return row
+
+
+def _allowed_address(
+    conn: Connection, account: dict[str, Any] | None, new_email: str, *, source: Literal["admin", "sso"]
+) -> tuple[dict[str, Any], str]:
     person = require_person(account)
     new = valid_address(new_email)
     old = normalize_email(person["email"])
     if old == new:
-        raise AccountChangeRefused("same_email", "the account already has this address")
+        if pending_file_move(person["id"], new) is None:
+            raise AccountChangeRefused("same_email", "the account already has this address")
+        return person, new
     privileged = privileged_addresses()
     if old in privileged or new in privileged:
         raise AccountChangeRefused(
@@ -86,12 +101,14 @@ def _allowed_address(conn: Connection, account: dict[str, Any] | None, new_email
             "email_taken", "another account holds this address; merge that account into this one instead"
         )
     refuse_workdir_collision(conn, new, (person["id"],))
+    if source == "sso":
+        refuse_referenced_address(conn, new)
     return person, new
 
 
-def check_email_change(user_id: str, new_email: str) -> dict[str, Any]:
+def check_email_change(user_id: str, new_email: str, *, source: Literal["admin", "sso"] = "admin") -> dict[str, Any]:
     with pg_engine().connect() as conn:
-        person, _new = _allowed_address(conn, account_row(conn, user_id, lock=False), new_email)
+        person, _new = _allowed_address(conn, account_row(conn, user_id, lock=False), new_email, source=source)
     return person
 
 
@@ -102,10 +119,12 @@ def follow_refusal_reason(code: str) -> str:
 def email_follow_decision(user: dict[str, Any], asserted_email: str) -> tuple[bool, str | None]:
     from src.accounts import feature_on
 
-    if normalize_email(user.get("email")) == normalize_email(asserted_email) or not feature_on():
+    if not feature_on():
         return False, None
+    if normalize_email(user.get("email")) == normalize_email(asserted_email):
+        return pending_file_move(user["id"], asserted_email) is not None, None
     try:
-        check_email_change(user["id"], asserted_email)
+        check_email_change(user["id"], asserted_email, source="sso")
     except AccountChangeRefused as refused:
         return False, follow_refusal_reason(refused.code)
     return True, None
@@ -141,6 +160,26 @@ def _json_handler_occurrences(conn: Connection, address: str) -> dict[str, int]:
     ).scalars()
     add("source_connections.config", sum(1 for config in configs if connection_owner(config) == address))
     return found
+
+
+def address_references(conn: Connection, address: str) -> dict[str, int]:
+    return {
+        column: count
+        for column, count in {
+            **remaining(conn, email_live_refs(), address),
+            **_json_handler_occurrences(conn, address),
+        }.items()
+        if count
+    }
+
+
+def refuse_referenced_address(conn: Connection, address: str) -> None:
+    if any(address_references(conn, address).values()):
+        raise AccountChangeRefused(
+            "address_has_references",
+            "records already exist under the asserted address (chats, uploads, access lists, workflow people or "
+            "connection owners); an admin changes the email with change-email after reviewing its dry run",
+        )
 
 
 def _relink(conn: Connection, user_id: str) -> bool:
@@ -182,8 +221,51 @@ def _audit(report: EmailChangeReport, *, actor_id: str, source: str, relink_requ
             if WORKFLOW_BINDINGS in report.rewritten
             else 0,
             "files_failed": sum(1 for outcome in report.files.values() if outcome.startswith("error:")),
+            "replay": report.replay,
         },
     )
+
+
+def _finish_files(user_id: str, old: str, new: str) -> dict[str, str]:
+    from src.repositories import account_email_changes_repo
+
+    try:
+        files = move_email_paths(old, new)
+    except Exception as error:
+        logger.exception("email change: the files step of %s failed", user_id)
+        files = {"files": f"error:{type(error).__name__}"}
+    status = "partial" if any(outcome.startswith("error:") for outcome in files.values()) else "done"
+    try:
+        account_email_changes_repo().set_files(user_id, status, files)
+    except Exception as error:
+        logger.exception("email change: could not record the files outcome of %s", user_id)
+        files = {**files, "rename_record": f"error:{type(error).__name__}"}
+    return files
+
+
+def _resume_files(
+    person: dict[str, Any], new: str, *, actor_id: str, source: Literal["admin", "sso"], dry_run: bool
+) -> EmailChangeReport:
+    row = pending_file_move(person["id"], new)
+    if row is None:
+        raise AccountChangeRefused("same_email", "the account already has this address")
+    old = row["old_email"]
+    files = plan_email_paths(old, new) if dry_run else _finish_files(person["id"], old, new)
+    report = EmailChangeReport(
+        user_id=person["id"],
+        old_email=old,
+        new_email=new,
+        rewritten={},
+        orphans_replaced=0,
+        orphans_adopted={},
+        files=files,
+        relinked=False,
+        linked_identity_warning=False,
+        dry_run=dry_run,
+        replay=True,
+    )
+    _audit(report, actor_id=actor_id, source=source, relink_requested=False)
+    return report
 
 
 def change_account_email(
@@ -195,23 +277,27 @@ def change_account_email(
     relink: bool = False,
     dry_run: bool = False,
 ) -> EmailChangeReport:
+    from src.repositories import account_email_changes_repo
+
     engine = pg_engine()
+    with engine.connect() as conn:
+        current = account_row(conn, user_id, lock=False)
+    if current is not None and normalize_email(current["email"]) == normalize_email(new_email):
+        return _resume_files(
+            require_person(current), valid_address(new_email), actor_id=actor_id, source=source, dry_run=dry_run
+        )
     try:
         with engine.connect() as conn, conn.begin() as transaction:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:id))"), {"id": user_id})
-            person, new = _allowed_address(conn, account_row(conn, user_id, lock=True), new_email)
+            person, new = _allowed_address(conn, account_row(conn, user_id, lock=True), new_email, source=source)
             old = person["email"]
             orphans = conn.execute(sa.text("DELETE FROM user_workdirs WHERE user_email = :new"), {"new": new}).rowcount
-            adopted = {
-                column: count
-                for column, count in {
-                    **remaining(conn, email_live_refs(), new),
-                    **_json_handler_occurrences(conn, new),
-                }.items()
-                if count
-            }
+            adopted = address_references(conn, new)
             rewritten = rewrite_email_keys(conn, old, new)
             conn.execute(sa.text("UPDATE users SET email = :new WHERE id = :id"), {"new": new, "id": user_id})
+            files_from = account_email_changes_repo().record_pending(
+                conn, user_id=user_id, old_email=old, new_email=new
+            )
             linked = (
                 conn.execute(
                     sa.text("SELECT 1 FROM user_external_identities WHERE user_id = :id"), {"id": user_id}
@@ -225,11 +311,11 @@ def change_account_email(
         raise_if_address_taken(error)
         raise
     if dry_run:
-        files = plan_email_paths(old, new)
+        files = plan_email_paths(files_from, new)
     else:
         if relink:
             _drop_membership_snapshot(user_id)
-        files = move_email_paths(old, new)
+        files = _finish_files(user_id, files_from, new)
     report = EmailChangeReport(
         user_id=user_id,
         old_email=old,

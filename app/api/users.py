@@ -1105,6 +1105,11 @@ class EmailChangeResponse(BaseModel):
     relinked: bool
     linked_identity_warning: bool
     dry_run: bool
+    replay: bool = Field(
+        description="The address was already changed but its file step had not finished: this call only finished "
+        "the files step, `files` is what it moved now, `old_email` is the address the files were still under, and "
+        "no rows were rewritten."
+    )
 
 
 @router.post("/{user_id}/email", response_model=EmailChangeResponse)

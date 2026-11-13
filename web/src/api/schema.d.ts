@@ -58836,6 +58836,11 @@ export interface components {
             orphans_replaced: number;
             /** Relinked */
             relinked: boolean;
+            /**
+             * Replay
+             * @description The address was already changed but its file step had not finished: this call only finished the files step, `files` is what it moved now, `old_email` is the address the files were still under, and no rows were rewritten.
+             */
+            replay: boolean;
             /** Rewritten */
             rewritten: {
                 [key: string]: components["schemas"]["ColumnRewrite"];
