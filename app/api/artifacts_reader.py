@@ -2629,6 +2629,7 @@ def _keeps_stay(func):
             and isinstance(request, Request)
             and isinstance(ctx, ReaderContext)
             and viewer_links.opened_in_tab(request)
+            and not viewer_links.printing_once(request)
             and _staying(request, ctx.share_id)
         ):
             _keep_stay(response, request, ctx.share_id)
@@ -2658,6 +2659,8 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         raise NotFound("this artifact has no live version")
     forward = _viewer_forward(request, ctx, viewer_links.Place())
     if forward is not None:
+        if ctx.user is not None and request.query_params.get(viewer_links.STAY) != "1":
+            _follow_on_open(ctx, request)
         return forward
     index = _space_index_response(request, ctx)
     if index is not None:
@@ -2685,7 +2688,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
 
 
 def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Place) -> Response | None:
-    if not viewer_links.opened_in_tab(request):
+    if not viewer_links.opened_in_tab(request) or viewer_links.printing_once(request):
         return None
     if request.query_params.get(viewer_links.STAY) == "1":
         stay = RedirectResponse(viewer_links.without_stay(request), status_code=302)
@@ -2701,6 +2704,11 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
     origin = main_origin()
     if not origin or ctx.read_only or password_active(ctx.artifact) or not get_artifact_viewer_enabled():
         return None
+    place = replace(
+        place,
+        tags=viewer_links.tags_from(request.query_params),
+        space=viewer_links.space_from(request.query_params),
+    )
     if ctx.user is not None:
         from app.artifacts.access import effective_level
 
@@ -2711,8 +2719,7 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
         if not member or not viewer_links.opened_in_tab(request, strict=True):
             return None
-        tags = viewer_links.tags_from(request.query_params)
-        target = viewer_links.probe_url(origin, ctx.share_id, replace(place, tags=tags))
+        target = viewer_links.probe_url(origin, ctx.share_id, place)
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
@@ -2809,7 +2816,12 @@ def _guest_reader(
     page_id: str | None = None,
     page_version: int | None = None,
 ) -> Response | None:
-    if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request, strict=True):
+    if (
+        ctx.user is not None
+        or ctx.read_only
+        or viewer_links.printing_once(request)
+        or not viewer_links.opened_in_tab(request, strict=True)
+    ):
         return None
     from app.instance_config import (
         artifacts_config,
