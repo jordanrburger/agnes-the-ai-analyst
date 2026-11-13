@@ -94,31 +94,43 @@ function unlistedRow(glob: string, stops: ShareStop[], cleared: ShareStop[]) {
   )
 }
 
-function unlistedRows(data: SharesResponse) {
+type ShareItem =
+  | { kind: 'share'; key: string; share: Share }
+  | { kind: 'unlisted'; key: string; glob: string; stops: ShareStop[]; cleared: ShareStop[] }
+
+function shareItems(data: SharesResponse): ShareItem[] {
   const listed = new Set(data.shares.map((share) => share.glob))
   const stops = data.stops_not_listed ?? []
   const cleared = (data.cleared_stops ?? []).filter((stop) => !listed.has(stop.glob))
   const globs = [
     ...new Set([...stops.map((stop) => stop.glob), ...cleared.map((stop) => stop.glob)]),
   ]
-  return globs.map((glob) =>
-    unlistedRow(
+  return [
+    ...data.shares.map((share): ShareItem => ({ kind: 'share', key: share.glob, share })),
+    ...globs.map((glob): ShareItem => ({
+      kind: 'unlisted',
+      key: `unlisted-${glob}`,
       glob,
-      stops.filter((stop) => stop.glob === glob),
-      cleared.filter((stop) => stop.glob === glob),
-    ),
-  )
+      stops: stops.filter((stop) => stop.glob === glob),
+      cleared: cleared.filter((stop) => stop.glob === glob),
+    })),
+  ]
+}
+
+function itemText(item: ShareItem): string[] {
+  if (item.kind === 'share') return [item.share.glob, ...item.share.principals.map(principalText)]
+  return [
+    item.glob,
+    ...[...item.stops, ...item.cleared].map((stop) => stop.principal ?? 'everyone'),
+  ]
 }
 
 function sharesBody(shares: Loaded<SharesResponse>, onStop: (share: Share) => void) {
   if (shares.isPending) return <StateView state="loading" message="Loading what you share" />
   if (shares.isError || !shares.data) return retry(shares, 'What you share')
   const data = shares.data
-  const unlisted = unlistedRows(data)
-  if ((!data.federation_enabled || data.shares.length === 0) && unlisted.length > 0) {
-    return <div className="tw:flex tw:flex-col tw:gap-2">{unlisted}</div>
-  }
-  if (!data.federation_enabled || data.shares.length === 0) {
+  const items = shareItems(data)
+  if (items.length === 0) {
     return (
       <StateView
         state="empty"
@@ -128,20 +140,21 @@ function sharesBody(shares: Loaded<SharesResponse>, onStop: (share: Share) => vo
   }
   return (
     <LongList
-      rows={data.shares}
+      rows={items}
       noun={{ one: 'share', other: 'shares' }}
       searchFrom={QUICK_FILTER_THRESHOLD}
-      matches={(share, term) =>
-        matchesAllTerms([share.glob, ...share.principals.map(principalText)], term)
-      }
+      matches={(item, term) => matchesAllTerms(itemText(item), term)}
     >
       {(visible, state) =>
         state === 'nothing_found' ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
           <div className="tw:flex tw:flex-col tw:gap-2">
-            {visible.map((s) => shareRow(s, data.cleared_stops ?? [], onStop))}
-            {unlisted}
+            {visible.map((item) =>
+              item.kind === 'share'
+                ? shareRow(item.share, data.cleared_stops ?? [], onStop)
+                : unlistedRow(item.glob, item.stops, item.cleared),
+            )}
           </div>
         )
       }
