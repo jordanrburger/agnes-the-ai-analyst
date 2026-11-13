@@ -11368,6 +11368,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
             ),
         },
+        "session_projection_reattribution": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_reattribution", False),
+            "hint": (
+                "When a marketplace change (a curated plugin added, a store entity approved, hidden or archived) "
+                "changes how invocations are attributed, update the attribution of each live session's usage events "
+                "in place on its next projection instead of projecting the whole session again. Same usage rows. "
+                "Needs incremental projection. OFF by default. Takes effect on the next job."
+            ),
+        },
+        "session_projection_merged_incremental": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_merged_incremental", False),
+            "hint": (
+                "Project a live session incrementally after its uploaded transcript was merged into its telemetry, "
+                "instead of projecting the whole session on every batch. Same usage rows. Needs incremental "
+                "projection. OFF by default. Takes effect on the next job."
+            ),
+        },
         "usage_visible_to_everyone": {
             "kind": "bool",
             "default": _flag_default("features", "usage_visible_to_everyone", False),
