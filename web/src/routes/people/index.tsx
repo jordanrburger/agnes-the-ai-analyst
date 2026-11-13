@@ -8,7 +8,7 @@ import {
 } from '../../features/people/PeopleTabs'
 import { ReportingTree } from '../../features/people/ReportingTree'
 import { personHref } from '../../features/people/model'
-import { DEFAULT_LEVELS, clampLevels } from '../../features/people/orgChartLayout'
+import { DEFAULT_LEVELS, clampLevels } from '../../features/people/chartLevels'
 
 type ReportingLinesSearch = {
   from?: string

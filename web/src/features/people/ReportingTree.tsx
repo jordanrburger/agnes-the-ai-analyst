@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { AppLink, ListRow, StateView } from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { SectionCard } from '../../patterns/SectionCard'
@@ -10,8 +11,10 @@ import { useNarrow } from '../../patterns/useNarrow'
 import { peopleApi } from './api'
 import { LinesTree } from './LinesTree'
 import { linesMissing, linesName, personHref, type LinesNode } from './model'
-import { OrgChart, OrgChartChip, OrgChartControls, OrgChartLegend } from './OrgChart'
-import { collapseAllState, expandAllState, stubPlan } from './orgChartLayout'
+import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
+import { collapseAllState, expandAllState, stubPlan } from '../../patterns/orgChartLayout'
+import { toChartTree } from './orgChartNodes'
+import { ReportingChartControls, ReportingChartLegend, StartChip } from './ReportingChartControls'
 import { personId, useReportingLines } from './useReportingLines'
 import { emptyAdminAction } from './PeopleIndex'
 import { NOT_IN_DIRECTORY_PARAM } from './UnitTreePane'
@@ -20,6 +23,7 @@ export type ReportingLinesShow = 'people' | 'agents'
 export type ReportingLinesLayout = 'chart' | 'list'
 
 const FIND_LIMIT = 8
+const RETRY_LABEL = 'These people could not be loaded. Press Enter to try again.'
 const OUTSIDE_HREF = `/people/units?unit=${encodeURIComponent(NOT_IN_DIRECTORY_PARAM)}`
 
 function missingParam(error: unknown): string | undefined {
@@ -28,6 +32,10 @@ function missingParam(error: unknown): string | undefined {
   return detail && typeof detail === 'object' && 'param' in detail
     ? String((detail as { param: unknown }).param)
     : undefined
+}
+
+function failedMessage(error: unknown): string {
+  return `These people could not be loaded. ${humanError(error)}`
 }
 
 function status(error: unknown): number | undefined {
@@ -102,14 +110,18 @@ export function ReportingTree({
   })
   useEffect(() => {
     if (!focus || !focusId) return
-    const row = document.querySelector<HTMLElement>(`[data-lines-id="${CSS.escape(focusId)}"]`)
+    const row = document.querySelector<HTMLElement>(
+      `[data-lines-id="${CSS.escape(focusId)}"], [data-chart-id="${CSS.escape(focusId)}"]`,
+    )
     row?.scrollIntoView({ block: 'center', inline: 'center' })
     row?.focus({ preventScroll: true })
   }, [focus, focusId])
   const scrolled = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (chart || focus || !you || focusId !== you || scrolled.current === resetKey) return
-    const row = document.querySelector<HTMLElement>(`[data-lines-id="${CSS.escape(you)}"]`)
+    const row = document.querySelector<HTMLElement>(
+      `[data-lines-id="${CSS.escape(you)}"], [data-chart-id="${CSS.escape(you)}"]`,
+    )
     if (!row) return
     scrolled.current = resetKey
     const box = row.getBoundingClientRect()
@@ -177,6 +189,7 @@ export function ReportingTree({
     anchor?.kind === 'person' && anchor.email ? personHref(anchor.email) : undefined
   const rootsTotal = from ? tree.roots.length : first.data.roots_total
   const rootsMissing = from ? 0 : Math.max(0, rootsTotal - tree.roots.length)
+  const chartTree = toChartTree(tree, you, isOpen)
   const goTop = () => {
     onFocus(undefined)
     onFrom(undefined)
@@ -184,20 +197,31 @@ export function ReportingTree({
   const collapseAll = () => {
     setFull(false)
     setSiblings([])
-    setToggled(collapseAllState(tree, path))
+    setToggled(collapseAllState(chartTree, path))
   }
   const expandAll = () => {
     setFull(true)
-    const next = expandAllState(tree)
+    const next = expandAllState(chartTree)
     setToggled(next.open)
     next.load.forEach((id) => request({ id }))
   }
   const stubs =
-    chart && !full && path.size > 1 ? stubPlan(tree, [...path], new Set(siblings)) : undefined
+    chart && !full && path.size > 1 ? stubPlan(chartTree, [...path], new Set(siblings)) : undefined
   const openStub = (node: LinesNode) => {
     setSiblings((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]))
     if (linesMissing(node, tree) > 0) request(node)
   }
+  const moreAtTop = Math.min(rootsMissing, 50)
+  const topMore: OrgChartTop | undefined =
+    lastPage?.isPending || lastPage?.isError || moreAtTop > 0
+      ? {
+          moreLabel: `Show ${formatNumber(moreAtTop)} more at the top`,
+          loadingLabel: 'Loading more people at the top',
+          busy: Boolean(lastPage?.isPending),
+          error: lastPage?.isError ? failedMessage(lastPage.error) : undefined,
+          onMore: moreRoots,
+        }
+      : undefined
   const rest = {
     tree,
     isOpen,
@@ -271,7 +295,7 @@ export function ReportingTree({
       />
       {chart ? (
         <>
-          <OrgChartControls
+          <ReportingChartControls
             startLabel={startLabel}
             fromTop={Boolean(from || focus)}
             show={show}
@@ -282,19 +306,35 @@ export function ReportingTree({
             onShow={onShow}
             onLevels={onLevels}
           />
-          <OrgChartLegend />
+          <ReportingChartLegend />
           <OrgChart
-            {...rest}
-            stubs={stubs}
-            onStub={openStub}
-            lead={from ? personId(from) : undefined}
+            label="Reporting lines"
+            tree={chartTree}
+            isOpen={isOpen}
+            onToggle={(id, open) => {
+              const node = tree.nodes.get(id)
+              if (node) toggle(node, open)
+            }}
+            onLoadMore={(id) => request({ id })}
+            loading={loading}
+            failed={new Map([...failed].map(([id, error]) => [id, failedMessage(error)]))}
+            retryLabel={RETRY_LABEL}
+            path={path}
+            active={rest.active}
+            start={from ? personId(from) : undefined}
             resetKey={resetKey}
+            stubs={stubs}
+            onStub={(id) => {
+              const node = tree.nodes.get(id)
+              if (node) openStub(node)
+            }}
+            top={topMore}
           />
         </>
       ) : (
         <>
           <div className="org-chart__start">
-            <OrgChartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
+            <StartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
           </div>
           <LinesTree {...rest} />
         </>

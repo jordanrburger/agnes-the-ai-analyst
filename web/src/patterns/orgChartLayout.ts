@@ -1,4 +1,49 @@
-import { linesMissing, type LinesNode, type LinesTree } from './model'
+import type { ReactNode } from 'react'
+
+export type OrgChartKind = 'card' | 'accent'
+
+export interface OrgChartGroup {
+  title: string
+  caption?: string
+  detail?: string
+}
+
+export interface OrgChartNode {
+  id: string
+  kind?: OrgChartKind
+  title: string
+  badges?: ReactNode
+  avatar?: ReactNode
+  subtitle?: string
+  note?: string
+  noteTone?: 'warning' | 'danger'
+  tooltip?: string
+  href?: string
+  onOpen?: () => void
+  current?: boolean
+  group?: OrgChartGroup
+  childCount: number
+  missing: number
+  toggleLabel: string
+  groupLabel: string
+  loadingLabel: string
+  moreLabel: string
+  stubLabel?: string
+}
+
+export interface OrgChartTree {
+  nodes: ReadonlyMap<string, OrgChartNode>
+  children: ReadonlyMap<string, readonly string[]>
+  roots: readonly string[]
+}
+
+type LayoutNode = Pick<OrgChartNode, 'childCount' | 'missing' | 'group'>
+
+export interface LayoutTree {
+  nodes: ReadonlyMap<string, LayoutNode>
+  children: ReadonlyMap<string, readonly string[]>
+  roots: readonly string[]
+}
 
 export const CARD_W = 208
 export const CARD_H = 76
@@ -11,16 +56,6 @@ export const FRAME_HEAD_LINES = 2
 export const FRAME_MIN_W = 264
 export const MARGIN = 24
 export const EXPAND_LOAD_MAX = 25
-export const DEFAULT_LEVELS = 3
-export const MIN_LEVELS = 2
-export const MAX_LEVELS = 5
-
-export function clampLevels(value: number): number {
-  return Number.isFinite(value)
-    ? Math.min(MAX_LEVELS, Math.max(MIN_LEVELS, Math.round(value)))
-    : DEFAULT_LEVELS
-}
-
 export type ChartBoxKind = 'card' | 'more'
 
 export interface ChartBox {
@@ -61,7 +96,7 @@ export interface OrgChartLayout {
 }
 
 export interface OrgChartInput {
-  tree: LinesTree
+  tree: LayoutTree
   isOpen: (id: string) => boolean
   hasMoreAtTop: boolean
   stubs?: ReadonlyMap<string, string>
@@ -86,12 +121,12 @@ export function stubId(id: string): string {
   return `stub:${id}`
 }
 
-export function stubCount(node: Pick<LinesNode, 'children_count'>): number {
-  return Math.max(0, node.children_count - 1)
+export function stubCount(node: Pick<LayoutNode, 'childCount'>): number {
+  return Math.max(0, node.childCount - 1)
 }
 
 export function stubPlan(
-  tree: LinesTree,
+  tree: LayoutTree,
   chain: readonly string[],
   expanded: ReadonlySet<string>,
 ): Map<string, string> {
@@ -99,13 +134,13 @@ export function stubPlan(
   chain.slice(0, -1).forEach((id, index) => {
     const node = tree.nodes.get(id)
     const next = chain[index + 1]
-    if (node && next && node.children_count > 1 && !expanded.has(id)) plan.set(id, next)
+    if (node && next && node.childCount > 1 && !expanded.has(id)) plan.set(id, next)
   })
   return plan
 }
 
-export function leadsUnit(node: LinesNode): boolean {
-  return node.kind === 'agent' && Boolean(node.agent?.leads_unit)
+export function leadsGroup(node: LayoutNode): boolean {
+  return node.group !== undefined
 }
 
 function shift(sub: Sub, dx: number, dy: number): void {
@@ -148,7 +183,7 @@ function place(id: string, parentId: string | null, input: OrgChartInput): Sub |
   const node = tree.nodes.get(id)
   if (!node) return null
   const card = leaf({ id, kind: 'card', parentId, w: CARD_W, h: CARD_H })
-  const open = node.children_count > 0 && isOpen(id)
+  const open = node.childCount > 0 && isOpen(id)
   const kept = input.stubs?.get(id)
   const stubbed = open && kept !== undefined
   const shown = !open
@@ -165,7 +200,7 @@ function place(id: string, parentId: string | null, input: OrgChartInput): Sub |
   }
   if (stubbed)
     children.push(leaf({ id: stubId(id), kind: 'more', parentId: id, w: CARD_W, h: MORE_H }))
-  else if (open && linesMissing(node, tree) > 0)
+  else if (open && node.missing > 0)
     children.push(leaf({ id: moreId(id), kind: 'more', parentId: id, w: CARD_W, h: MORE_H }))
   let sub: Sub = card
   if (children.length > 0) {
@@ -213,7 +248,7 @@ function place(id: string, parentId: string | null, input: OrgChartInput): Sub |
       links,
     }
   }
-  if (!leadsUnit(node)) return sub
+  if (!leadsGroup(node)) return sub
   const width = Math.max(sub.w + 2 * FRAME_PAD, FRAME_MIN_W)
   const inset = (width - sub.w) / 2
   shift(sub, inset, FRAME_HEAD)
@@ -262,13 +297,13 @@ export function layoutOrgChart(input: OrgChartInput): OrgChartLayout {
 }
 
 export function collapseAllState(
-  tree: LinesTree,
+  tree: LayoutTree,
   keep: ReadonlySet<string>,
 ): Record<string, boolean> {
   return Object.fromEntries(
-    [...tree.nodes.values()]
-      .filter((node) => node.children_count > 0 && !keep.has(node.id))
-      .map((node) => [node.id, false]),
+    [...tree.nodes]
+      .filter(([id, node]) => node.childCount > 0 && !keep.has(id))
+      .map(([id]) => [id, false]),
   )
 }
 
@@ -277,13 +312,13 @@ export interface ExpandAllState {
   load: string[]
 }
 
-export function expandAllState(tree: LinesTree, limit = EXPAND_LOAD_MAX): ExpandAllState {
+export function expandAllState(tree: LayoutTree, limit = EXPAND_LOAD_MAX): ExpandAllState {
   const open: Record<string, boolean> = {}
   const load: string[] = []
-  for (const node of tree.nodes.values()) {
-    if (node.children_count === 0) continue
-    open[node.id] = true
-    if (linesMissing(node, tree) > 0 && load.length < limit) load.push(node.id)
+  for (const [id, node] of tree.nodes) {
+    if (node.childCount === 0) continue
+    open[id] = true
+    if (node.missing > 0 && load.length < limit) load.push(id)
   }
   return { open, load }
 }

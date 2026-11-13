@@ -1,46 +1,56 @@
 import { Button } from '@keboola/design'
 import { ChevronDown, ChevronRight, X } from '@keboola/design/icons'
-import { useEffect, useRef, type CSSProperties } from 'react'
-import { BranchItem, BranchList, IconButton, ListRow, StateView, StatusMark } from '../../patterns'
-import { DisplayMenu } from '../../patterns/DisplayMenu'
-import { formatNumber } from '../../patterns/numberFormat'
-import { pluralize } from '../../patterns/pluralize'
-import { humanError } from '../../api/errorMessages'
-import { AgentBadge } from './PeopleTable'
-import { Mark, accountable, nodeHref, type LinesTreeProps } from './LinesTree'
-import {
-  linesMissing,
-  linesName,
-  needsWord,
-  personName,
-  personStatusLabel,
-  type LinesNode,
-} from './model'
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { BranchItem, BranchList } from './BranchList'
+import { IconButton } from './IconButton'
+import { ListRow } from './ListRow'
+import { StateView } from './StateView'
 import {
   CARD_H,
   CARD_W,
-  DEFAULT_LEVELS,
-  MAX_LEVELS,
-  MIN_LEVELS,
   FRAME_HEAD_LINES,
   TOP_MORE_ID,
   initialScroll,
   layoutOrgChart,
   moreId,
   pathExtent,
-  stubReach,
   stubCount,
   stubId,
+  stubReach,
   type ChartBox,
   type ChartFrame,
   type OrgChartLayout,
+  type OrgChartNode,
+  type OrgChartTree,
 } from './orgChartLayout'
+import './OrgChart.css'
 
-export interface OrgChartProps extends LinesTreeProps {
-  stubs?: ReadonlyMap<string, string>
-  onStub: (node: LinesNode) => void
-  lead?: string
+export type { OrgChartGroup, OrgChartKind, OrgChartNode, OrgChartTree } from './orgChartLayout'
+
+export interface OrgChartTop {
+  moreLabel: string
+  loadingLabel: string
+  busy: boolean
+  error?: string
+  onMore: () => void
+}
+
+export interface OrgChartProps {
+  label: string
+  tree: OrgChartTree
+  isOpen: (id: string) => boolean
+  onToggle: (id: string, open: boolean) => void
+  onLoadMore: (id: string) => void
+  loading: ReadonlySet<string>
+  failed: ReadonlyMap<string, string>
+  retryLabel: string
+  path: ReadonlySet<string>
+  active?: string
+  start?: string
   resetKey: string
+  stubs?: ReadonlyMap<string, string>
+  onStub?: (id: string) => void
+  top?: OrgChartTop
 }
 
 interface Parts {
@@ -55,73 +65,37 @@ const boxStyle = (box: ChartBox): CSSProperties => ({
   height: box.h,
 })
 
-function chartSub(node: LinesNode): string | undefined {
-  if (node.kind === 'agent') {
-    const owner = accountable(node)
-    const answers = owner ? `answers: ${personName(owner)}` : (node.title ?? undefined)
-    return node.agent?.leads_unit ? ['Agent-led', answers].filter(Boolean).join(' · ') : answers
+function Card({ node }: { node: OrgChartNode }) {
+  const shared = {
+    card: true as const,
+    size: 'large' as const,
+    clamp: 1,
+    'data-chart-id': node.id,
+    mark: node.avatar,
+    title: (
+      <span className="org-chart__title">
+        <span className="org-chart__name">{node.title}</span>
+        {node.badges}
+      </span>
+    ),
+    sub: node.subtitle,
+    note: node.note,
+    noteTone: node.noteTone,
+    tooltip: node.tooltip,
   }
-  const parts = [node.title, node.unit].filter((part): part is string => Boolean(part))
-  return parts.length > 0 ? parts.join(' · ') : undefined
+  if (node.href !== undefined) return <ListRow {...shared} href={node.href} />
+  return <ListRow {...shared} onClick={node.onOpen} />
 }
 
-function chartCounts(node: LinesNode): string | null {
-  if (node.children_count === 0) return null
-  const direct = pluralize(
-    node.children_count,
-    node.kind === 'agent' ? 'agent' : 'report',
-    node.kind === 'agent' ? 'agents' : 'reports',
-  )
-  return node.descendants_count > node.children_count
-    ? `${direct} · ${formatNumber(node.descendants_count)} in all`
-    : direct
-}
-
-function chartNote(node: LinesNode, open: boolean): string | undefined {
-  const status = personStatusLabel(node)
-  if (status) return status
-  const count = chartCounts(node)
-  if (!count) return undefined
-  return open ? count : `+ ${count}`
-}
-
-function ChartTitle({ node, you }: { node: LinesNode; you: boolean }) {
-  const name = linesName(node)
-  const word =
-    node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
-  return (
-    <span className="org-chart__title">
-      <span className="org-chart__name">{you ? `${name} (you)` : name}</span>
-      {node.kind === 'agent' && !node.agent?.leads_unit && <AgentBadge />}
-      {word && <StatusMark quiet tone="needs-you" label={word} />}
-    </span>
-  )
-}
-
-function Card({ node, open, parts }: { node: LinesNode; open: boolean; parts: Parts }) {
-  const { props } = parts
-  const note = chartNote(node, open)
-  const status = personStatusLabel(node)
-  const sub = chartSub(node)
-  return (
-    <ListRow
-      card
-      size="large"
-      clamp={1}
-      href={nodeHref(node)}
-      data-lines-id={node.id}
-      mark={<Mark node={node} />}
-      title={<ChartTitle node={node} you={node.id === props.you} />}
-      sub={sub}
-      note={note}
-      noteTone={status ? 'warning' : undefined}
-      tooltip={[linesName(node), sub, note].filter(Boolean).join(' · ')}
-    />
-  )
-}
-
-function Toggle({ node, open, props }: { node: LinesNode; open: boolean; props: OrgChartProps }) {
-  const name = linesName(node)
+function Toggle({
+  node,
+  open,
+  props,
+}: {
+  node: OrgChartNode
+  open: boolean
+  props: OrgChartProps
+}) {
   return (
     <div className="org-chart__toggle">
       <IconButton
@@ -129,7 +103,7 @@ function Toggle({ node, open, props }: { node: LinesNode; open: boolean; props: 
         size="icon-sm"
         tabIndex={-1}
         aria-hidden
-        label={`Who is under ${name}`}
+        label={node.toggleLabel}
         onMouseDown={(event) => {
           event.preventDefault()
           event.currentTarget
@@ -137,7 +111,7 @@ function Toggle({ node, open, props }: { node: LinesNode; open: boolean; props: 
             ?.querySelector<HTMLElement>('[role="treeitem"]')
             ?.focus({ preventScroll: true })
         }}
-        onClick={() => props.onToggle(node, !open)}
+        onClick={() => props.onToggle(node.id, !open)}
       >
         {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
       </IconButton>
@@ -151,8 +125,9 @@ function StateItem({
   level,
   setSize,
   posInSet,
-  loadingMessage,
+  loadingLabel,
   error,
+  retryLabel,
   onRetry,
 }: {
   itemKey: string
@@ -160,8 +135,9 @@ function StateItem({
   level: number
   setSize: number
   posInSet: number
-  loadingMessage: string
-  error?: unknown
+  loadingLabel: string
+  error?: string
+  retryLabel: string
   onRetry: () => void
 }) {
   const failed = error !== undefined
@@ -173,9 +149,7 @@ function StateItem({
         level,
         setSize,
         posInSet,
-        label: failed
-          ? 'These people could not be loaded. Press Enter to try again.'
-          : loadingMessage,
+        label: failed ? retryLabel : loadingLabel,
         busy: !failed,
         onActivate: failed ? onRetry : undefined,
       }}
@@ -184,7 +158,7 @@ function StateItem({
         {failed ? (
           <StateView
             state="failed"
-            message={`These people could not be loaded. ${humanError(error)}`}
+            message={error}
             action={
               <Button variant="secondary" size="small" tabIndex={-1} onClick={onRetry}>
                 Try again
@@ -192,7 +166,7 @@ function StateItem({
             }
           />
         ) : (
-          <StateView state="loading" message={loadingMessage} />
+          <StateView state="loading" message={loadingLabel} />
         )}
       </div>
     </BranchItem>
@@ -228,13 +202,11 @@ function MoreItem({
 function Rest({
   node,
   shown,
-  missing,
   level,
   parts,
 }: {
-  node: LinesNode
+  node: OrgChartNode
   shown: number
-  missing: number
   level: number
   parts: Parts
 }) {
@@ -249,16 +221,12 @@ function Rest({
         level={level}
         setSize={shown + 1}
         posInSet={shown + 1}
-        loadingMessage={`Loading who is under ${linesName(node)}`}
-        error={props.failed.has(node.id) ? props.failed.get(node.id) : undefined}
-        onRetry={() => props.onLoadAll(node)}
+        loadingLabel={node.loadingLabel}
+        error={props.failed.get(node.id)}
+        retryLabel={props.retryLabel}
+        onRetry={() => props.onLoadMore(node.id)}
       />
     )
-  const word = node.kind === 'agent' ? 'agent' : 'direct report'
-  const title =
-    shown > 0
-      ? `Show ${formatNumber(missing)} more`
-      : `Show ${pluralize(missing, word, `${word}s`)}`
   return (
     <MoreItem
       itemKey={key}
@@ -266,8 +234,8 @@ function Rest({
       level={level}
       setSize={shown + 1}
       posInSet={shown + 1}
-      title={title}
-      onClick={() => props.onLoadAll(node)}
+      title={node.moreLabel}
+      onClick={() => props.onLoadMore(node.id)}
     />
   )
 }
@@ -289,12 +257,12 @@ function Branch({
   const node = props.tree.nodes.get(id)
   const box = layout.byId.get(id)
   if (!node || !box) return null
-  const open = node.children_count > 0 && props.isOpen(id)
+  const open = node.childCount > 0 && props.isOpen(id)
   const kept = props.stubs?.get(id)
   const stubbed = open && kept !== undefined
   const loaded = props.tree.children.get(id) ?? []
   const shown = stubbed ? (props.tree.nodes.has(kept) ? [kept] : []) : loaded
-  const missing = stubbed ? 0 : linesMissing(node, props.tree)
+  const missing = stubbed ? 0 : node.missing
   const extra = stubbed || missing > 0 ? 1 : 0
   return (
     <BranchItem
@@ -304,21 +272,21 @@ function Branch({
         level,
         setSize,
         posInSet,
-        expanded: node.children_count > 0 ? open : undefined,
+        expanded: node.childCount > 0 ? open : undefined,
       }}
     >
       <div
         className="org-chart__node"
         style={boxStyle(box)}
-        data-kind={node.kind}
-        data-lead={id === props.lead || undefined}
-        data-you={id === props.you || undefined}
+        data-kind={node.kind ?? 'card'}
+        data-lead={id === props.start || undefined}
+        data-you={node.current || undefined}
       >
-        <Card node={node} open={open} parts={parts} />
-        {node.children_count > 0 && <Toggle node={node} open={open} props={props} />}
+        <Card node={node} />
+        {node.childCount > 0 && <Toggle node={node} open={open} props={props} />}
       </div>
       {open && (
-        <BranchList label={`Under ${linesName(node)}`} tree="group">
+        <BranchList label={node.groupLabel} tree="group">
           {shown.map((child, index) => (
             <Branch
               key={child}
@@ -336,30 +304,19 @@ function Branch({
               level={level + 1}
               setSize={shown.length + 1}
               posInSet={shown.length + 1}
-              title={`+ ${formatNumber(stubCount(node))} more here`}
-              onClick={() => props.onStub(node)}
+              title={node.stubLabel ?? `+ ${stubCount(node)} more here`}
+              onClick={() => props.onStub?.(id)}
             />
           )}
-          {missing > 0 && (
-            <Rest
-              node={node}
-              shown={shown.length}
-              missing={missing}
-              level={level + 1}
-              parts={parts}
-            />
-          )}
+          {missing > 0 && <Rest node={node} shown={shown.length} level={level + 1} parts={parts} />}
         </BranchList>
       )}
     </BranchItem>
   )
 }
 
-function Frame({ frame, tree }: { frame: ChartFrame; tree: LinesTreeProps['tree'] }) {
-  const node = tree.nodes.get(frame.id)
-  const unit = node?.agent?.leads_unit
-  const owner = node ? accountable(node) : null
-  const lead = `led by ${node ? linesName(node) : 'an agent'}${owner ? ` · accountable ${personName(owner)}` : ''}`
+function Frame({ frame, node }: { frame: ChartFrame; node: OrgChartNode | undefined }) {
+  const group = node?.group
   return (
     <div
       className="org-chart__frame"
@@ -369,33 +326,32 @@ function Frame({ frame, tree }: { frame: ChartFrame; tree: LinesTreeProps['tree'
       <div
         className="org-chart__frame-head"
         style={{ height: frame.head, '--org-chart-head-lines': FRAME_HEAD_LINES } as CSSProperties}
-        title={`${unit?.name ?? 'Unit'} · agent-led unit · ${lead}`}
+        title={[group?.title, group?.caption, group?.detail].filter(Boolean).join(' · ')}
       >
         <span>
-          <b>{unit?.name ?? 'Unit'}</b> · agent-led unit
+          <b>{group?.title}</b>
+          {group?.caption ? ` · ${group.caption}` : ''}
         </span>
-        <span>{lead}</span>
+        {group?.detail !== undefined && <span>{group.detail}</span>}
       </div>
     </div>
   )
 }
 
 export function OrgChart(props: OrgChartProps) {
-  const { tree, rootsMissing, rootsLoading, rootsError, active, resetKey } = props
-  const more = Math.min(rootsMissing, 50)
-  const extra = rootsLoading || rootsError !== undefined || more > 0
+  const { tree, active, resetKey, top } = props
   const layout = layoutOrgChart({
     tree,
     isOpen: props.isOpen,
-    hasMoreAtTop: extra,
+    hasMoreAtTop: top !== undefined,
     stubs: props.stubs,
   })
   const parts: Parts = { props, layout }
-  const size = tree.roots.length + (extra ? 1 : 0)
+  const size = tree.roots.length + (top ? 1 : 0)
   const scroller = useRef<HTMLDivElement>(null)
   const centred = useRef<string | undefined>(undefined)
-  const goal = props.lead && layout.byId.has(props.lead) ? props.lead : active
-  const centre = goal !== undefined && goal === props.lead
+  const goal = props.start && layout.byId.has(props.start) ? props.start : active
+  const centre = goal !== undefined && goal === props.start
   const target = goal ? layout.byId.get(goal) : undefined
   const above = target?.parentId ? layout.byId.get(target.parentId) : undefined
   const parentX = above?.x
@@ -433,7 +389,6 @@ export function OrgChart(props: OrgChartProps) {
     )
   }, [resetKey, targetX, targetY, parentX, parentY, pathMin, pathMax, reachMax, centre])
   const topBox = layout.byId.get(TOP_MORE_ID)
-  const label = `Show ${formatNumber(more)} more at the top`
   return (
     <div className="org-chart">
       <div ref={scroller} className="org-chart__scroll" tabIndex={-1}>
@@ -457,17 +412,14 @@ export function OrgChart(props: OrgChartProps) {
             })}
           </svg>
           {layout.frames.map((frame) => (
-            <Frame key={frame.id} frame={frame} tree={tree} />
+            <Frame key={frame.id} frame={frame} node={tree.nodes.get(frame.id)} />
           ))}
           <BranchList
             tree="root"
-            label="Reporting lines"
+            label={props.label}
             className="org-chart__tree"
             active={active}
-            onExpand={(key, open) => {
-              const node = tree.nodes.get(key)
-              if (node) props.onToggle(node, open)
-            }}
+            onExpand={(key, open) => props.onToggle(key, open)}
           >
             {tree.roots.map((id, index) => (
               <Branch
@@ -479,26 +431,27 @@ export function OrgChart(props: OrgChartProps) {
                 parts={parts}
               />
             ))}
-            {rootsLoading || rootsError !== undefined ? (
+            {top?.busy || top?.error !== undefined ? (
               <StateItem
                 itemKey={TOP_MORE_ID}
                 box={topBox}
                 level={1}
                 setSize={size}
                 posInSet={size}
-                loadingMessage="Loading more people at the top"
-                error={rootsLoading ? undefined : rootsError}
-                onRetry={props.onMoreRoots}
+                loadingLabel={top.loadingLabel}
+                error={top.busy ? undefined : top.error}
+                retryLabel={props.retryLabel}
+                onRetry={top.onMore}
               />
-            ) : more > 0 ? (
+            ) : top ? (
               <MoreItem
                 itemKey={TOP_MORE_ID}
                 box={topBox}
                 level={1}
                 setSize={size}
                 posInSet={size}
-                title={label}
-                onClick={props.onMoreRoots}
+                title={top.moreLabel}
+                onClick={top.onMore}
               />
             ) : null}
           </BranchList>
@@ -509,19 +462,19 @@ export function OrgChart(props: OrgChartProps) {
 }
 
 export function OrgChartChip({
-  startLabel,
-  fromTop,
-  onTop,
+  label,
+  clearLabel,
+  onClear,
 }: {
-  startLabel: string
-  fromTop: boolean
-  onTop: () => void
+  label: string
+  clearLabel: string
+  onClear?: () => void
 }) {
   return (
     <span className="org-chart__chip">
-      <span>From: {startLabel}</span>
-      {fromTop && (
-        <IconButton variant="invisible" size="icon-sm" label="Back to the top" onClick={onTop}>
+      <span>{label}</span>
+      {onClear && (
+        <IconButton variant="invisible" size="icon-sm" label={clearLabel} onClick={onClear}>
           <X aria-hidden size={14} />
         </IconButton>
       )}
@@ -530,76 +483,42 @@ export function OrgChartChip({
 }
 
 export function OrgChartControls({
-  startLabel,
-  fromTop,
-  show,
-  levels,
-  onTop,
+  chip,
   onExpandAll,
   onCollapseAll,
-  onShow,
-  onLevels,
+  display,
 }: {
-  startLabel: string
-  fromTop: boolean
-  show: 'people' | 'agents'
-  levels: number
-  onTop: () => void
+  chip: ReactNode
   onExpandAll: () => void
   onCollapseAll: () => void
-  onShow: (show: 'people' | 'agents') => void
-  onLevels: (levels: number) => void
+  display?: ReactNode
 }) {
-  const choices = Array.from({ length: MAX_LEVELS - MIN_LEVELS + 1 }, (_, index) => {
-    const value = MIN_LEVELS + index
-    return { value: String(value), label: `${value} levels` }
-  })
   return (
     <div className="org-chart__controls">
-      <OrgChartChip startLabel={startLabel} fromTop={fromTop} onTop={onTop} />
+      {chip}
       <Button variant="secondary" size="small" onClick={onExpandAll}>
         Expand all
       </Button>
       <Button variant="secondary" size="small" onClick={onCollapseAll}>
         Collapse all
       </Button>
-      <DisplayMenu
-        fields={{
-          label: 'Show',
-          items: [{ key: 'agents', label: 'Agents' }],
-          shown: show === 'agents' ? ['agents'] : [],
-          onChange: (shown) => onShow(shown.includes('agents') ? 'agents' : 'people'),
-        }}
-        grouping={{
-          label: 'Levels shown',
-          items: choices,
-          value: String(levels),
-          onChange: (value) => onLevels(Number(value)),
-        }}
-        changed={show === 'agents' || levels !== DEFAULT_LEVELS}
-        onReset={() => {
-          onShow('people')
-          onLevels(DEFAULT_LEVELS)
-        }}
-      />
+      {display}
     </div>
   )
 }
 
-const LEGEND: readonly { kind: string; label: string }[] = [
-  { kind: 'person', label: 'Person' },
-  { kind: 'agent', label: 'Agent' },
-  { kind: 'unit', label: 'Agent-led unit' },
-  { kind: 'lead', label: 'Start of this line' },
-  { kind: 'path', label: 'Your line' },
-]
+export type OrgChartSwatch = 'card' | 'accent' | 'group' | 'highlight' | 'path'
 
-export function OrgChartLegend() {
+export function OrgChartLegend({
+  items,
+}: {
+  items: readonly { swatch: OrgChartSwatch; label: string }[]
+}) {
   return (
     <ul className="org-chart__legend" aria-label="Legend">
-      {LEGEND.map((item) => (
-        <li key={item.kind}>
-          <span className="org-chart__swatch" data-kind={item.kind} aria-hidden />
+      {items.map((item) => (
+        <li key={item.swatch}>
+          <span className="org-chart__swatch" data-kind={item.swatch} aria-hidden />
           {item.label}
         </li>
       ))}

@@ -1,0 +1,122 @@
+import { StatusMark } from '../../patterns'
+import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
+import { stubCount } from '../../patterns/orgChartLayout'
+import { formatNumber } from '../../patterns/numberFormat'
+import { pluralize } from '../../patterns/pluralize'
+import { Mark, accountable, nodeHref } from './LinesTree'
+import {
+  linesMissing,
+  linesName,
+  needsWord,
+  personName,
+  personStatusLabel,
+  type LinesNode,
+  type LinesTree,
+} from './model'
+import { AgentBadge } from './PeopleTable'
+
+export function chartSub(node: LinesNode): string | undefined {
+  if (node.kind === 'agent') {
+    const owner = accountable(node)
+    const answers = owner ? `answers: ${personName(owner)}` : (node.title ?? undefined)
+    return node.agent?.leads_unit ? ['Agent-led', answers].filter(Boolean).join(' · ') : answers
+  }
+  const parts = [node.title, node.unit].filter((part): part is string => Boolean(part))
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
+export function chartCounts(node: LinesNode): string | null {
+  if (node.children_count === 0) return null
+  const direct = pluralize(
+    node.children_count,
+    node.kind === 'agent' ? 'agent' : 'report',
+    node.kind === 'agent' ? 'agents' : 'reports',
+  )
+  return node.descendants_count > node.children_count
+    ? `${direct} · ${formatNumber(node.descendants_count)} in all`
+    : direct
+}
+
+export function chartNote(node: LinesNode, open: boolean): string | undefined {
+  const status = personStatusLabel(node)
+  if (status) return status
+  const count = chartCounts(node)
+  if (!count) return undefined
+  return open ? count : `+ ${count}`
+}
+
+function moreLabel(node: LinesNode, shown: number, missing: number): string {
+  const word = node.kind === 'agent' ? 'agent' : 'direct report'
+  return shown > 0
+    ? `Show ${formatNumber(missing)} more`
+    : `Show ${pluralize(missing, word, `${word}s`)}`
+}
+
+function chartNode(
+  node: LinesNode,
+  tree: LinesTree,
+  you: string | undefined,
+  open: boolean,
+): OrgChartNode {
+  const name = linesName(node)
+  const owner = accountable(node)
+  const unit = node.agent?.leads_unit
+  const word =
+    node.kind === 'agent' ? needsWord(node.agent?.needs ?? null, accountable(node)) : null
+  const sub = chartSub(node)
+  const note = chartNote(node, open)
+  const missing = linesMissing(node, tree)
+  const shown = tree.children.get(node.id)?.length ?? 0
+  const base = {
+    childCount: node.children_count,
+    missing,
+  }
+  return {
+    id: node.id,
+    kind: node.kind === 'agent' ? 'accent' : 'card',
+    title: node.id === you ? `${name} (you)` : name,
+    badges: (
+      <>
+        {node.kind === 'agent' && !unit && <AgentBadge />}
+        {word && <StatusMark quiet tone="needs-you" label={word} />}
+      </>
+    ),
+    avatar: <Mark node={node} />,
+    subtitle: sub,
+    note,
+    noteTone: personStatusLabel(node) ? 'warning' : undefined,
+    tooltip: [name, sub, note].filter(Boolean).join(' · '),
+    href: nodeHref(node),
+    current: node.id === you,
+    group: unit
+      ? {
+          title: unit.name,
+          caption: 'agent-led unit',
+          detail: `led by ${name}${owner ? ` · accountable ${personName(owner)}` : ''}`,
+        }
+      : undefined,
+    ...base,
+    toggleLabel: `Who is under ${name}`,
+    groupLabel: `Under ${name}`,
+    loadingLabel: `Loading who is under ${name}`,
+    moreLabel: moreLabel(node, shown, missing),
+    stubLabel: `+ ${formatNumber(stubCount({ childCount: node.children_count }))} more here`,
+  }
+}
+
+export function toChartTree(
+  tree: LinesTree,
+  you: string | undefined,
+  isOpen: (id: string) => boolean,
+): OrgChartTree {
+  return {
+    nodes: new Map(
+      [...tree.nodes].map(([id, node]) => [
+        id,
+        chartNode(node, tree, you, node.children_count > 0 && isOpen(id)),
+      ]),
+    ),
+    children: tree.children,
+    roots: tree.roots,
+  }
+}

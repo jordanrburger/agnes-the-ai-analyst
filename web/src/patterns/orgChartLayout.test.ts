@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { linesChain, mergeLines, type LinesNode } from './model'
 import {
   CARD_H,
   CARD_W,
@@ -19,52 +18,57 @@ import {
   stubId,
   stubPlan,
   type ChartBox,
+  type LayoutTree,
+  type OrgChartGroup,
   type OrgChartLayout,
 } from './orgChartLayout'
+
+interface Spec {
+  id: string
+  parent: string | null
+  children: number
+  included: boolean
+  group?: OrgChartGroup
+}
 
 function node(
   id: string,
   parent: string | null,
   children: number,
   included = true,
-  extra: Partial<LinesNode> = {},
-): LinesNode {
+  extra: { group?: OrgChartGroup } = {},
+): Spec {
+  return { id, parent, children, included, ...extra }
+}
+
+function treeOf(specs: Spec[]): LayoutTree {
+  const children = new Map<string, string[]>()
+  const roots: string[] = []
+  for (const spec of specs) {
+    if (spec.parent === null) roots.push(spec.id)
+    else children.set(spec.parent, [...(children.get(spec.parent) ?? []), spec.id])
+  }
   return {
-    id,
-    kind: id.startsWith('agent:') ? 'agent' : 'person',
-    name: id,
-    email: null,
-    user_id: null,
-    title: null,
-    unit: null,
-    unit_path: null,
-    parent_id: parent,
-    root_reason: parent ? null : 'no_manager',
-    level: 0,
-    children_count: children,
-    descendants_count: children,
-    children_included: included,
-    agent: null,
-    ...extra,
+    nodes: new Map(
+      specs.map((spec) => [
+        spec.id,
+        {
+          childCount: spec.children,
+          missing: spec.included ? 0 : spec.children - (children.get(spec.id)?.length ?? 0),
+          group: spec.group,
+        },
+      ]),
+    ),
+    children,
+    roots,
   }
 }
 
-function treeOf(nodes: LinesNode[]) {
-  return mergeLines([
-    {
-      answer: {
-        nodes,
-        root_ids: [],
-        roots_total: nodes.length,
-        focus_id: null,
-        total: nodes.length,
-        outside_directory_count: 0,
-        directory_empty: false,
-        viewer_outside_directory: false,
-      },
-      at: 1,
-    },
-  ])
+function linesChain(tree: LayoutTree, id: string): string[] {
+  const parent = new Map([...tree.children].flatMap(([from, list]) => list.map((c) => [c, from])))
+  const chain = [id]
+  for (let at = parent.get(id); at; at = parent.get(at)) chain.unshift(at)
+  return chain
 }
 
 const overlap = (a: ChartBox, b: ChartBox) =>
@@ -124,12 +128,7 @@ describe('layoutOrgChart', () => {
   })
 
   it('frames an agent-led unit around its agent and the agents under it', () => {
-    const lead = node('agent:lead', 'person:a', 2, true, {
-      agent: {
-        status: 'ready',
-        leads_unit: { id: 'u1', name: 'Reporting', agent_count: 3 },
-      } as LinesNode['agent'],
-    })
+    const lead = node('agent:lead', 'person:a', 2, true, { group: { title: 'Reporting' } })
     const tree = treeOf([
       node('person:a', null, 1),
       lead,
@@ -374,7 +373,7 @@ describe('path view', () => {
       ['person:root', 'person:c0'],
       ['person:c0', 'person:v0'],
     ])
-    expect(stubCount(tree.nodes.get('person:root') as LinesNode)).toBe(7)
+    expect(stubCount(tree.nodes.get('person:root') as { childCount: number })).toBe(7)
     const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
     expect(layout.byId.get(stubId('person:root'))?.kind).toBe('more')
     expect(layout.boxes.filter((box) => box.kind === 'more')).toHaveLength(2)
