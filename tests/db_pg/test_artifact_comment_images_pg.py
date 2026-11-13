@@ -120,6 +120,13 @@ def test_a_non_image_a_wrong_content_type_and_an_oversized_image_are_refused(
     monkeypatch.setattr(instance_config, "artifacts_limits", lambda: {**real(), "max_comment_image_bytes": 100})
     big = _upload(c, aid, who, _png(7))
     assert big.status_code == 413 and big.json()["detail"]["error"] == "image_too_large"
+    monkeypatch.setattr(
+        instance_config,
+        "artifacts_limits",
+        lambda: {**real(), "max_comment_image_bytes": 10485760, "max_asset_bytes": 100},
+    )
+    capped = _upload(c, aid, who, _png(8))
+    assert capped.status_code == 413 and capped.json()["detail"]["error"] == "image_too_large"
     assert _sql("SELECT sha256 FROM artifact_assets WHERE artifact_id = :a", a=aid) == []
 
 
@@ -190,7 +197,7 @@ def test_deleting_a_thread_removes_the_links_of_its_comment_and_replies(
     assert len(unused) == 2 and all(row["unused_since"] is not None for row in unused)
 
 
-def test_comment_image_uploads_spend_the_hourly_comment_budget(state_backend, seeded_app_both, monkeypatch, store):
+def test_comment_image_uploads_have_their_own_hourly_budget(state_backend, seeded_app_both, monkeypatch, store):
     from app import instance_config
 
     c, aid, _owner, people = _setup(state_backend, seeded_app_both, monkeypatch)
@@ -203,3 +210,5 @@ def test_comment_image_uploads_spend_the_hourly_comment_budget(state_backend, se
         _sql("SELECT sha256 FROM artifact_assets WHERE artifact_id = :a AND sha256 = :s", a=aid, s=_sha(_png(14))) == []
     )
     assert _upload(c, aid, people["commenter2"], _png(15)).status_code == 201
+    marker = f"agnes-asset:{_sha(_png(13))}"
+    _comment(c, aid, people["commenter1"], f"![chart]({marker})")

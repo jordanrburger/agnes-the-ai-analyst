@@ -12,8 +12,69 @@ const MARKER_IN_IMAGE = /(!\[[^\]\n]{0,300}\]\(\s*<?)agnes-asset:([0-9a-f]{64})/
 
 const IMAGE_MARKUP = /!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:[0-9a-f]{64}>?(?:\s+"[^"\n]*")?\s*\)/g
 
+type Range = [number, number]
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+
+const inside = (ranges: Range[], at: number) =>
+  ranges.some(([start, end]) => start <= at && at < end)
+
+export function codeRanges(text: string): Range[] {
+  const fences: Range[] = []
+  let fence: string | null = null
+  let opened = 0
+  let offset = 0
+  for (const line of text.split(/(?<=\n)/)) {
+    const found = FENCE.exec(line)
+    const run = found?.[1]
+    if (fence === null) {
+      if (run) {
+        fence = run
+        opened = offset
+      }
+    } else if (
+      run &&
+      run[0] === fence[0] &&
+      run.length >= fence.length &&
+      line.slice(found[0].length).trim() === ''
+    ) {
+      fences.push([opened, offset + line.length])
+      fence = null
+    }
+    offset += line.length
+  }
+  if (fence !== null) fences.push([opened, text.length])
+  const runs: Range[] = []
+  for (const tick of text.matchAll(/`+/g)) {
+    const start = tick.index ?? 0
+    if (!inside(fences, start)) runs.push([start, start + tick[0].length])
+  }
+  const spans: Range[] = []
+  let index = 0
+  while (index < runs.length) {
+    const [start, end] = runs[index] as Range
+    let closing = -1
+    for (let later = index + 1; later < runs.length; later += 1) {
+      const [laterStart, laterEnd] = runs[later] as Range
+      if (laterEnd - laterStart === end - start) {
+        closing = later
+        break
+      }
+    }
+    if (closing === -1) {
+      index += 1
+      continue
+    }
+    spans.push([start, (runs[closing] as Range)[1]])
+    index = closing + 1
+  }
+  return [...fences, ...spans]
+}
+
 export function plainCommentImages(source: string): string {
-  return source.replace(IMAGE_MARKUP, (_match, alt: string) => {
+  const code = codeRanges(source)
+  return source.replace(IMAGE_MARKUP, (match: string, alt: string, offset: number) => {
+    if (inside(code, offset)) return match
     const label = alt.split(/\s+/).filter(Boolean).join(' ')
     return label ? `[image: ${label}]` : '[image]'
   })
@@ -24,14 +85,18 @@ export function commentImageUrl(artifactId: string, threadId: string, sha256: st
 }
 
 export function resolveCommentImages(source: string, artifactId: string, threadId: string): string {
+  const code = codeRanges(source)
   return source.replace(
     MARKER_IN_IMAGE,
-    (_match, lead: string, sha: string) => `${lead}${commentImageUrl(artifactId, threadId, sha)}`,
+    (match: string, lead: string, sha: string, offset: number) =>
+      inside(code, offset) ? match : `${lead}${commentImageUrl(artifactId, threadId, sha)}`,
   )
 }
 
 export function hasCommentImages(source: string | null | undefined): boolean {
-  return new RegExp(MARKER_IN_IMAGE.source).test(source ?? '')
+  const text = source ?? ''
+  const code = codeRanges(text)
+  return [...text.matchAll(MARKER_IN_IMAGE)].some((found) => !inside(code, found.index ?? 0))
 }
 
 export function pickImages(onFiles: (files: File[]) => void): void {

@@ -3413,7 +3413,13 @@ class ArtifactsService:
         return user_id
 
     def charge_comment_image(self, *, actor: Any, artifact_id: str) -> None:
-        self._charge_comment(artifact_id, actor)
+        limit = self.limits["max_comments_per_hour"]
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(
+                conn, "comment_images", f"{artifact_id}:{self._actor_key(actor)}", _utc_hour()
+            )
+            if used > limit:
+                raise QuotaExceeded(f"hourly comment image limit ({limit}) reached for this artifact")
 
     def get_comment(self, *, actor: Any, artifact_id: str, thread_id: str) -> dict:
         """One thread, when the caller may see it — else ``404`` (someone

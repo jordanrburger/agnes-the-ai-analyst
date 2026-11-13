@@ -6695,9 +6695,11 @@ agent read lists the markers it finds with how to look each one up (`assets` and
 **Comment images.** Someone who may comment (`may_comment`, never an anonymous reader) uploads an image for a comment
 with `POST /api/artifacts/{id}/comment-images`, or `POST /p/<share_id>/comment-images` on the reader host: the raw
 bytes as `application/octet-stream`, PNG, JPEG, GIF or WebP decided from the bytes, capped while streaming by
-`artifacts.limits.max_comment_image_bytes` (default 10 MiB). Each upload spends one unit of the person's hourly
-comment budget on the artifact (`max_comments_per_hour`, `429 quota_exceeded`) before it takes an upload slot, and one
-person runs at most two uploads at once (`429 too_many_uploads`). It is stored as an ordinary asset of the artifact (same
+`artifacts.limits.max_comment_image_bytes` (default 10 MiB), never more than `max_asset_bytes`. Uploads have their own
+hourly counter per person and artifact (scope `comment_images`) with the same limit as comments,
+`max_comments_per_hour` (`429 quota_exceeded`), so uploading never spends the slot of the comment itself; one person runs
+at most two uploads at once (`429 too_many_uploads`), and that slot is taken before the counter is charged. A marker
+inside a code span or a fenced code block is literal text: it is not linked, rendered or turned into `[image]`. It is stored as an ordinary asset of the artifact (same
 spool, quotas and dedupe) with a lease held as `comment:<user id>` for a day. The comment body keeps the marker,
 `![alt](agnes-asset:<sha256>)`, never a host-specific URL. When the comment or reply is posted, inside its insert
 transaction, `link_comment` adds a ref with holder kind `comment_thread` or `comment_reply` (migration

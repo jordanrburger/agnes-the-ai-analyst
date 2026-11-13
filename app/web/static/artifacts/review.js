@@ -134,10 +134,56 @@
   var COMMENT_IMAGE = /(!\[[^\]\n]{0,300}\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g;
   var IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
+  function insideRanges(ranges, at) {
+    return ranges.some(function (range) { return range[0] <= at && at < range[1]; });
+  }
+
+  function codeRanges(text) {
+    var fences = [];
+    var fence = null;
+    var opened = 0;
+    var offset = 0;
+    text.split(/(?<=\n)/).forEach(function (line) {
+      var found = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      var run = found ? found[1] : "";
+      if (fence === null) {
+        if (run) { fence = run; opened = offset; }
+      } else if (run && run.charAt(0) === fence.charAt(0) && run.length >= fence.length &&
+        line.slice(found[0].length).trim() === "") {
+        fences.push([opened, offset + line.length]);
+        fence = null;
+      }
+      offset += line.length;
+    });
+    if (fence !== null) { fences.push([opened, text.length]); }
+    var runs = [];
+    var ticks = /`+/g;
+    var tick;
+    while ((tick = ticks.exec(text)) !== null) {
+      if (!insideRanges(fences, tick.index)) { runs.push([tick.index, tick.index + tick[0].length]); }
+    }
+    var spans = [];
+    var index = 0;
+    while (index < runs.length) {
+      var width = runs[index][1] - runs[index][0];
+      var closing = -1;
+      for (var later = index + 1; later < runs.length; later += 1) {
+        if (runs[later][1] - runs[later][0] === width) { closing = later; break; }
+      }
+      if (closing === -1) { index += 1; continue; }
+      spans.push([runs[index][0], runs[closing][1]]);
+      index = closing + 1;
+    }
+    return fences.concat(spans);
+  }
+
   function resolveImages(source, threadId) {
     if (!threadId) { return source; }
     var base = PATH + "/comments/" + encodeURIComponent(threadId) + "/images/";
-    return source.replace(COMMENT_IMAGE, function (match, lead, sha) { return lead + base + sha; });
+    var code = codeRanges(source);
+    return source.replace(COMMENT_IMAGE, function (match, lead, sha, at) {
+      return insideRanges(code, at) ? match : lead + base + sha;
+    });
   }
 
   function markdownBody(text, threadId) {

@@ -16,27 +16,84 @@ MAX_IMAGES_PER_COMMENT = 50
 _IMAGE = re.compile(r"!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:([0-9a-f]{64})>?(?:\s+\"[^\"\n]*\")?\s*\)")
 
 
+_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+_TICKS = re.compile(r"`+")
+
+
+def _inside(ranges: list[tuple[int, int]], at: int) -> bool:
+    return any(start <= at < end for start, end in ranges)
+
+
+def code_ranges(text: str) -> list[tuple[int, int]]:
+    fences: list[tuple[int, int]] = []
+    fence: str | None = None
+    opened = 0
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        found = _FENCE.match(line)
+        if fence is None:
+            if found:
+                fence, opened = found.group(1), offset
+        elif (
+            found
+            and found.group(1)[0] == fence[0]
+            and len(found.group(1)) >= len(fence)
+            and not line[found.end() :].strip()
+        ):
+            fences.append((opened, offset + len(line)))
+            fence = None
+        offset += len(line)
+    if fence is not None:
+        fences.append((opened, len(text)))
+    runs = [(m.start(), m.end()) for m in _TICKS.finditer(text) if not _inside(fences, m.start())]
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(runs):
+        start, end = runs[index]
+        closing = next(
+            (later for later in range(index + 1, len(runs)) if runs[later][1] - runs[later][0] == end - start),
+            None,
+        )
+        if closing is None:
+            index += 1
+            continue
+        spans.append((start, runs[closing][1]))
+        index = closing + 1
+    return fences + spans
+
+
+def _images(text: str) -> list[re.Match[str]]:
+    code = code_ranges(text)
+    return [match for match in _IMAGE.finditer(text) if not _inside(code, match.start())]
+
+
 def lease_holder(user_id: str) -> str:
     return f"comment:{user_id}"
 
 
 def hashes(body: str | None) -> list[str]:
-    found = dict.fromkeys(match.group(2) for match in _IMAGE.finditer(body or ""))
+    found = dict.fromkeys(match.group(2) for match in _images(body or ""))
     return list(found)[:MAX_IMAGES_PER_COMMENT]
 
 
 def plain(body: str | None) -> str:
-    def label(match: re.Match[str]) -> str:
+    text = body or ""
+    out: list[str] = []
+    last = 0
+    for match in _images(text):
         alt = " ".join(match.group(1).split())
-        return f"[image: {alt}]" if alt else "[image]"
-
-    return _IMAGE.sub(label, body or "")
+        out.append(text[last : match.start()])
+        out.append(f"[image: {alt}]" if alt else "[image]")
+        last = match.end()
+    out.append(text[last:])
+    return "".join(out)
 
 
 def max_bytes() -> int:
     from app.instance_config import artifacts_limits
 
-    return int(artifacts_limits()["max_comment_image_bytes"])
+    limits = artifacts_limits()
+    return min(int(limits["max_comment_image_bytes"]), int(limits["max_asset_bytes"]))
 
 
 def require_upload_content_type(raw: str | None) -> None:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { plainCommentImages, resolveCommentImages } from './commentImages'
+import { hasCommentImages, plainCommentImages, resolveCommentImages } from './commentImages'
 
 const SHA = 'a'.repeat(64)
 
@@ -9,6 +9,13 @@ describe('comment image markers', () => {
     expect(resolveCommentImages(source, 'art 1', 'pct_1')).toBe(
       `![chart](/api/artifacts/art%201/comments/pct_1/images/${SHA}) [file](agnes-asset:${SHA}) \`agnes-asset:${SHA}\``,
     )
+  })
+
+  it('leaves a marker inside a code span or a fenced block as literal text', () => {
+    const source = `\`![a](agnes-asset:${SHA})\`\n\n\`\`\`\n![b](agnes-asset:${SHA})\n\`\`\`\n`
+    expect(resolveCommentImages(source, 'art', 'pct_1')).toBe(source)
+    expect(plainCommentImages(source)).toBe(source)
+    expect(hasCommentImages(source)).toBe(false)
   })
 
   it('shows an image as its alt text in a plain preview', () => {
