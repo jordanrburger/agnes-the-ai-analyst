@@ -35,7 +35,7 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **The chat settings**, one row per day: the chat engine and provider, the daily spend
   cap per person, the hourly message limit and whether the Copilot engine is on. These
   are the values configured on the instance; a setting changed since the gateway last
-  started shows here before it applies.
+  started can show here before it applies.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
