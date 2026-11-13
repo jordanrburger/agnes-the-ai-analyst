@@ -24,19 +24,26 @@ provider or an admin's correction), else their email.
 ## Reporting lines, People and Units
 
 Three tabs sit under the page title. **Reporting lines** is what opening
-People shows: who reports to whom as a tree of cards from the top. The tree
+People shows: who reports to whom as a chart from the top, cards joined by lines, with **Show as list** for the same people as a list of cards (a phone opens the list; **Show as chart** switches back). The tree
 holds the people in the directory; a line under it says how many people have an
 account but are not in the directory and opens their list under Units. It opens
 on the top of the company and your own line: the people above you, the
 colleagues who share your manager and the people who report to you, with the
 path down to your card drawn in colour and your card marked **(you)**. If you
-are not in the directory yet, it opens from the top and says so. A closed card
+are not in the directory yet, it opens from the top and says so. The chart scrolls sideways inside its frame when the company is
+wide, and opens with your own card in view. Above it, **From:** names where the
+chart starts (× goes back to the top), **Expand all** opens every branch it holds
+and loads up to 25 more at a time, **Collapse all** closes them, **Display**
+shows or hides agents and sets how many levels open (2 to 5, 3 by default), and
+a legend names the cards: a person, an agent, a dashed frame for an agent-led
+unit with who leads it and who answers for it, the start of the line and your
+line. A closed card
 says how many report to it directly and how many sit under it in all; opening it
 loads them, and **Show N more direct reports** under a card loads the rest of a
 branch you only see part of, so a company of any size opens at once. A large
 top of the company comes fifty cards at a time, the biggest branches first, with
 **Show N more at the top**. **Find a person** opens that person's line the same
-way, and Back returns to where you were. The tree is one stop for the Tab key:
+way, and Back returns to where you were. The chart and the list are each one stop for the Tab key:
 the arrow keys move between cards, Right opens a card or moves into it, Left
 closes it or goes to the card above, Home and End jump to the first and last
 card, and typing a letter jumps to the next name starting with it. Someone at
