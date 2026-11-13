@@ -1,7 +1,7 @@
 """graph_match_keys: durable entity-resolution keys and keep-apart pairs for the Knowledge Graph
 
-Revision ID: 0546_graph_match_keys
-Revises: 0545_jobs_finished_idx
+Revision ID: 0547_graph_match_keys
+Revises: 0546_support_pull_state
 Create Date: 2026-11-11
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0546_graph_match_keys"
-down_revision: str | Sequence[str] | None = "0545_jobs_finished_idx"
+revision: str = "0547_graph_match_keys"
+down_revision: str | Sequence[str] | None = "0546_support_pull_state"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

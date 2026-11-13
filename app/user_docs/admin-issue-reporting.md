@@ -107,7 +107,7 @@ which you want off, if any.
 | **Waiting on reporter**: mark a report as waiting on its reporter | **Mark issue reports as waiting on the reporter** (`issue_awaiting_reporter`) | Only the support team sets a report to waiting. | For teams: team queues |
 | **Failure reports**: file a report on its own when the same error or tool keeps failing | **File recurring tool failures as issue reports** (`session_analysis_failure_issues`), under [Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled) | Only people file reports. | Session analysis on |
 
-With the support team, your operator also turns on three more switches once
+With the support team, your operator also turns on four more switches once
 the support team's side handles them; they are not a decision for you:
 
 - **Withdraw issue reports from the support tracker** (`issue_withdraw`):
@@ -119,6 +119,11 @@ the support team's side handles them; they are not a decision for you:
 - **Open a follow-up ticket on a reply to a closed report**
   (`issue_reply_follow_up`): a reporter can reply after the support team
   closed a report for good.
+- **Pull changes from the support tracker** (`support_pull_inbound`): for an
+  instance the support team's tracker cannot reach, such as one only open
+  through your VPN, {{ brand }} pulls the support team's replies and status
+  changes every few minutes instead of waiting for them. The **Support
+  mirror** card then shows when it last pulled them and the last error.
 
 **Failure reports.** {{ brand }} files a report from
 `system:session-analysis` when the same one of {{ brand }}'s own errors (an

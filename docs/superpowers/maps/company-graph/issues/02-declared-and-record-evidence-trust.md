@@ -133,6 +133,12 @@ names. Two lists were tried, wordfreq 3.1.1 and the Leipzig Corpora Collection n
 downloadable corpora are CC BY, but the same page calls its data in general CC BY-NC. Legal has to confirm that a word list derived
 from either can ship on-prem before either is built in.
 
+**Ruling (Jordan, 13 Nov): the common-word gate, not the curated list.** Artifact mentions of organisations match against the whole
+CRM account table through the gate, so there's no hand-built list and no filtered table. `graph.organisation_list_table` names the
+account table itself. Vendor and tool links stay: they're labelled as mentions, and an artifact that names a vendor does mention it.
+The word list is wordfreq, as recommended. It can't be built in until legal clears its licence. Leipzig is the fallback only if legal
+clears it and not wordfreq. The larger review list, mostly the instance's own company and duplicate vendor rows, is part of the cost.
+
 Every figure here is one reader's judgement, read-only, with no LLM call and nothing written to the instance.
 
 Some connections need no declaring. An artifact's data queries already name the tables it
