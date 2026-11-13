@@ -1,5 +1,5 @@
 ---
-paths: ["src/ops_export/**", "connectors/internal/access.py", "app/user_docs/ops-export.md"]
+paths: ["src/ops_export/**", "migrations/versions/**", "connectors/internal/access.py", "app/user_docs/ops-export.md"]
 ---
 
 # Telemetry export: ask before a column or table is exported
