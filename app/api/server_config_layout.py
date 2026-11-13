@@ -884,6 +884,25 @@ FIELDS: dict[str, _Field] = {
         "help": "How long each person's own history of opened artifacts is kept, 1 to 3650 days. A person "
         "can choose a shorter time for their own history.",
     },
+    "features.jobs_retention": {
+        "label": "Background job retention",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "An hourly cleanup deletes finished background jobs older than the window below. Off: finished "
+        "jobs are kept forever.",
+        "control": "toggle",
+    },
+    "retention.jobs_days": {
+        "label": "Keep finished background jobs for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep finished background jobs in the job list before the hourly cleanup "
+        "deletes them, once the Background job retention switch is on. Queued and running jobs and "
+        "agent runs stay. 0 keeps them forever.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -2781,6 +2800,23 @@ FIELDS: dict[str, _Field] = {
         "help": "Records, for each extracted document, the table rows and the amounts, ids and "
         "names no kept fact holds, as positions only, and counts them in the run report.",
         "control": "toggle",
+    },
+    "extraction.facts.coverage_second_pass_enabled": {
+        "label": "Coverage second pass",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Makes one more model call for each document, over only the table rows and amounts its "
+        "first pass left unheld, and merges what it finds. Needs a second pass spend cap.",
+        "control": "toggle",
+    },
+    "extraction.facts.coverage_second_pass_max_usd": {
+        "label": "Second pass spend cap",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "Most the coverage second pass may spend in one extraction pass. 0 runs no second pass.",
     },
     "extraction.facts.table_part_rows": {
         "label": "Rows per table part",

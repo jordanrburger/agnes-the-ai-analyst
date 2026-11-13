@@ -854,6 +854,20 @@ The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
 
+The worker takes the jobs someone is waiting for first: an artifact's
+security check, then a reader's filtered run, a chat file conversion or a
+call result, then a refresh, import or workflow run a person started. Scheduled
+maintenance comes after those, and session telemetry processing comes last, so
+the usage pages fall behind while the worker is busy and catch up when
+it is not.
+
+With the **Background job retention** switch on, an hourly cleanup deletes
+finished jobs (done or failed) after 30 days, so the job list, and views that
+look back further such as the memory pipeline's 90-day range, cover only that
+long. Change the window in **Retention** → **Keep finished background jobs
+for**; 0 keeps them forever. Queued and running jobs and agent runs are never
+deleted.
+
 The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
 Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
 [Instance settings](/admin/server-config) and kept only in the secrets vault;

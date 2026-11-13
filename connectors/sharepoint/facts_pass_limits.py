@@ -12,7 +12,7 @@ from connectors.sharepoint.document_dates import now_iso as _now_iso
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_DOCUMENTS_PER_PASS = 1000
-FACTS_SPEND_PURPOSES = ("facts_extraction", "facts_retry", "facts_batch")
+FACTS_SPEND_PURPOSES = ("facts_extraction", "facts_retry", "facts_batch", "facts_second_pass")
 FACTS_COST_HISTORY_DAYS = 30
 _SPEND_CHECK_INTERVAL_S = 5.0
 FACTS_PASS_SKIPPED_KEY = "facts_pass_skipped"
