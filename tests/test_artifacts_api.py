@@ -45,6 +45,9 @@ class _FakeEngine:
     def begin(self):
         return _FakeTxn()
 
+    def connect(self):
+        return _FakeTxn()
+
 
 class _FakeTxn:
     def __enter__(self) -> _FakeConn:
@@ -192,7 +195,9 @@ class FakeArtifactsRepo:
         ]
         return decorated[offset : offset + limit], len(decorated)
 
-    def get_in(self, conn, artifact_id: str, *, for_update: bool = False) -> dict | None:
+    def get_in(
+        self, conn, artifact_id: str, *, for_update: bool = False, include_import: bool = False
+    ) -> dict | None:
         """:meth:`get`, in the caller's (fake) transaction — no real locking,
         an in-memory stand-in has nothing else to race with."""
         return self.get(artifact_id)
