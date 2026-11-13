@@ -366,7 +366,11 @@ def _last_scratch_peak(state_row: dict | None) -> int | None:
 def _record_scratch_peak(
     state, sync_key: str, table: str, path: str | None, peak: int, output_bytes: int | None
 ) -> None:
-    state.set_scratch_peak(sync_key, peak)
+    try:
+        state.set_scratch_peak(sync_key, peak)
+    except Exception:
+        logger.exception("could not record the scratch peak of %s", table)
+        return
     logger.info(
         "Scratch peak %s: path=%s output_bytes=%s scratch_peak_bytes=%d", table, path or "unknown", output_bytes, peak
     )

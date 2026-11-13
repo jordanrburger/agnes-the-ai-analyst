@@ -2047,12 +2047,7 @@ def _extract_full_refresh_via_export(
 
 
 def _legacy_worker(tc_pq, keboola_url: str, keboola_token: str):
-    """Module-level wrapper for ProcessPoolExecutor — must be picklable.
-
-    Returns `(tc, pq_path, error_str_or_None, scratch_peak_bytes_or_None)` so
-    the main process can aggregate results and update _meta serially on its
-    DuckDB connection.
-    """
+    """Module-level wrapper for ProcessPoolExecutor — must be picklable."""
     tc_, pq_ = tc_pq
     with measure_scratch() as scratch:
         try:
