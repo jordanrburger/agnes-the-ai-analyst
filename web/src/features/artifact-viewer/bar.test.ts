@@ -80,7 +80,9 @@ describe('edit entry for a Sheet', () => {
 describe('workbook download', () => {
   const sheet = { ...artifact, content_kind: 'sheet' } as ArtifactView
   const download = (items: ReturnType<typeof viewerMenu>) =>
-    items.flatMap((i) => ('items' in i && i.items ? i.items : [i])).find((i) => i.label === 'Download xlsx')
+    items
+      .flatMap((i) => ('items' in i && i.items ? i.items : [i]))
+      .find((i) => i.label === 'Download xlsx')
 
   it('offers the workbook of the version on screen', () => {
     expect(download(viewerMenu(sheet, null, handlers()))?.href).toBe(`${artifact.url}/sheet.xlsx`)
