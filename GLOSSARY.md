@@ -2186,11 +2186,15 @@ _Avoid_: Macro, recording (the saved steps before they become a skill), record a
 
 ## Support Mirror
 
-An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back.
+An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back, or, for an instance it cannot reach, hands them over when the instance pulls.
 
 **Follow-up Ticket**:
 The ticket an issue report moves to when someone replies after support closed its ticket for good. The same report keeps its number and thread; the closed ticket stays linked to the new one, and the report shows the keys it moved through ("follows AGNES-17"). A ticket that is only resolved, not closed, takes the reply itself.
 _Avoid_: Reopened ticket (the closed ticket stays closed), new report (the report is the same), rebind (the contract operation's name, not a word for users)
+
+**Support Pull**:
+How an instance the support tracker cannot reach gets its tickets' changes: it asks the tracker for them every few minutes with its own outbound credentials, and applies them exactly as a push. The alternative to the tracker pushing them, which stays the default.
+_Avoid_: Pull alone (`agnes pull` syncs data), poll (the mechanism, not the mode), sync (the outbound retry job is support-sync)
 
 **Ignored Change**:
 A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
