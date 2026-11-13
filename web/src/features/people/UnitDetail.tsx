@@ -269,9 +269,9 @@ function PeopleUnitDetail({ api, param, node, display, onDisplay, backHref }: Un
       title: 'People',
       frame: false,
       body:
-        found.members.length > 0 ? (
+        found.direct_members.length > 0 ? (
           <>
-            {found.members.map((member) => (
+            {found.direct_members.map((member) => (
               <ListRow
                 key={member.email}
                 href={personHref(member.email)}

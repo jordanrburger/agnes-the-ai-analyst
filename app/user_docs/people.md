@@ -107,7 +107,9 @@ the directory last changed them, and the backup for their agents.
 correction**, in the header of every card, sends the admins a wrong manager,
 unit or title, or for someone whose account has no name a wrong name, with
 the value you think is right; you hear back in your Inbox when they apply or
-decline it. You can send ten reports a day. A card with no Job Description says
+decline it. A manager is given by email address. Reporting the same thing again
+while your first report is still open does not make a second one. You can send
+ten reports a day. A card with no Job Description says
 so under **Answers for**.
 
 ## Your Job Description
@@ -217,7 +219,8 @@ count.
 A **Capability** is one kind of work a person or an agent can be asked for,
 declared by its holder and confirmed by the people who received that work. A
 person's page lists them as **Confirmed by N people**, **Declared, not yet
-confirmed by anyone** or **Stale**.
+confirmed by anyone** or **Stale**. The holder's own agreement is separate from
+that: a Capability can be agreed by its holder and still be confirmed by nobody.
 
 On your own page choose **Declare a capability**, give it a name and a line on
 what it covers, and **Edit** or **Retire** it later from its menu. An agent's
@@ -279,10 +282,15 @@ agnes capabilities confirm KEY
 ```
 
 The MCP tools are `directory_search`, `directory_units`, `directory_person`,
-`directory_unit`, `directory_job_description`, `directory_job_description_set`,
+`directory_unit` (pass the unit's name or path as `unit`), `directory_job_description`, `directory_job_description_set`,
 `directory_correction_report`, `record_help`, `help_records_list`,
 `help_record_decide`, `find_capability`, `capabilities_list`,
-`capability_declare` and `capability_confirm`. An agent reads the directory as the person it runs for,
+`capability_declare` and `capability_confirm`. Use `directory_search` to look
+someone up by name, title or unit, or to find who answers for an area, and
+`find_capability` to find who can be asked for a kind of work. Admins also have
+`admin_directory_corrections`, `admin_directory_correction_decide` and
+`admin_directory_orphans`, which do what Review and the orphaned agents list do
+here, and decide a report only when the admin tells the agent to. An agent reads the directory as the person it runs for,
 so it sees exactly what that person would see here.
 
 ## For admins: corrections and orphaned agents

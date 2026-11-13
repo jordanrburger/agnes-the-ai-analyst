@@ -233,8 +233,18 @@ class TestPeopleSearchAndJobDescription:
         r = client.get(path, headers=_auth(analyst))
         assert (r.status_code, r.json()["detail"]["error"]) == (409, "people_disabled")
         card = client.get("/api/directory/person", headers=_auth(analyst)).json()
-        assert card["job_description"] is None
-        assert (card["agents"], card["escalation"], card["is_self"]) == ([], [], False)
+        assert not set(card) & {
+            "job_description",
+            "responsibilities",
+            "agents",
+            "helped_count",
+            "capabilities",
+            "escalation",
+            "is_self",
+            "field_sources",
+        }
+        assert "field_sources" not in (card["manager"] or {})
+        assert all("field_sources" not in report for report in card["reports"])
 
 
 class TestReportingLines:
@@ -691,7 +701,12 @@ class TestHelpRecords:
         again = client.post(f"{HELP}/{record_id}/decide", json={"decision": "decline"}, headers=_auth(analyst))
         assert again.status_code == 409 and again.json()["detail"]["error"] == "help_record_decided"
 
-        assert client.get(HELP, headers=_auth(third)).json() == {"data": [], "has_more": False, "next_cursor": None, "total": 0}
+        assert client.get(HELP, headers=_auth(third)).json() == {
+            "data": [],
+            "has_more": False,
+            "next_cursor": None,
+            "total": 0,
+        }
         mine = client.get(HELP, params={"as": "helper"}, headers=_auth(owner)).json()
         assert [(i["id"], i["you_are"]) for i in mine["data"]] == [(record_id, "helper")]
 
@@ -732,9 +747,10 @@ class TestCorrectionsAndOrphans:
             "hr",
             "carol@test.com",
         )
-        for _ in range(9):
-            extra = {"about_email": "dan@test.com", "field": "title", "proposed": "Lead"}
+        for i in range(9):
+            extra = {"about_email": "dan@test.com", "field": "title", "proposed": f"Lead {i}"}
             assert client.post("/api/directory/corrections", json=extra, headers=_auth(ann)).status_code == 201
+        extra = {"about_email": "dan@test.com", "field": "title", "proposed": "Lead 9"}
         r = client.post("/api/directory/corrections", json=extra, headers=_auth(ann))
         assert r.status_code == 429
         assert r.json()["detail"]["error"] == "correction_rate_limited"
@@ -789,6 +805,58 @@ class TestCorrectionsAndOrphans:
         )
         assert r.status_code == 409
         assert r.json()["detail"]["error"] == "correction_not_applicable"
+
+    def test_a_repeated_report_returns_the_open_one_and_a_manager_must_be_an_email(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import directory_corrections_repo, users_repo
+
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        _set_people_switches(tmp_path)
+        users_repo().create(id="dan1", email="dan@test.com", name="Dan")
+        assert _import(client, admin_token, [{"email": "dan@test.com", "unit": "Data"}]).status_code == 200
+        ann = _auth(create_access_token("analyst1", "analyst@test.com"))
+        body = {"about_email": "dan@test.com", "field": "title", "proposed": "Lead"}
+
+        first = client.post("/api/directory/corrections", json=body, headers=ann)
+        again = client.post("/api/directory/corrections", json=body, headers=ann)
+        assert (first.status_code, again.status_code) == (201, 200)
+        assert again.json()["id"] == first.json()["id"]
+        assert directory_corrections_repo().list(None)[1] == 1
+
+        other = client.post("/api/directory/corrections", json={**body, "proposed": "Staff"}, headers=ann)
+        assert other.status_code == 201
+        assert client.post("/api/directory/corrections", json=body, headers=_auth(admin_token)).status_code == 201
+
+        bad = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "dan@test.com", "field": "manager", "proposed": "not-an-email"},
+            headers=ann,
+        )
+        assert (bad.status_code, bad.json()["detail"]["error"]) == (422, "correction_manager_not_email")
+        assert bad.json()["detail"]["message"]
+        assert directory_corrections_repo().list(None)[1] == 3
+
+    def test_every_refusal_carries_a_message(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        admin = _auth(admin_token)
+        refused = [
+            client.get("/api/directory/person", params={"email": "nobody@test.com"}, headers=analyst),
+            client.get("/api/directory/unit", params={"name": "Nowhere"}, headers=analyst),
+            client.get("/api/directory/reporting-lines", params={"root": "person:nobody@test.com"}, headers=analyst),
+            client.post(
+                "/api/directory/corrections",
+                json={"about_email": "nobody@test.com", "field": "title", "proposed": "x"},
+                headers=analyst,
+            ),
+            client.post("/api/admin/directory/corrections/missing/decide", json={"decision": "apply"}, headers=admin),
+        ]
+        for r in refused:
+            detail = r.json()["detail"]
+            assert r.status_code in (404, 409, 422), r.text
+            assert detail["error"] and detail["message"], detail
 
     def test_a_deactivated_owners_agent_is_listed_with_its_backup_and_the_owners_manager(
         self, tmp_path, monkeypatch, pg_engine

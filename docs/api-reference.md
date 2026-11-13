@@ -5145,8 +5145,8 @@ orphaned agents are Needs-you items in the admin queue. An import named `admin` 
 `422 directory_source_reserved`. Audited as `directory.corrections_read`,
 `directory.correction_decide` and `directory.orphans_read`. CLI: `agnes admin directory corrections
 [--all] [--limit N] [--cursor C]` (it says which reports of how many it shows), `agnes admin directory decide CORRECTION_ID apply|decline`, `agnes admin directory orphans`
-(it prints the `agnes admin agents transfer` command for each candidate). No MCP tool: the directory's
-admin queue stays admin-only.
+(it prints the `agnes admin agents transfer` command for each candidate). MCP: `admin_directory_corrections`,
+`admin_directory_correction_decide` and `admin_directory_orphans`, hidden while `people` is off and refused for anyone who is not an admin.
 
 - /api/admin/directory/corrections
 - /api/admin/directory/corrections/{correction_id}/decide
@@ -5182,6 +5182,14 @@ sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `adm
 
 ### `/api/directory` — Where people sit
 
+**Refusal envelope (People, Directory, Capabilities and Help Records routes).** A refusal is
+`{"detail": {"error": "<code>", "message": "<one sentence a person can read>", ...}}`: `error` is the stable
+code to branch on and `message` is the text the CLI and the MCP tools show as it is, so every refusal
+carries both, plus extra keys (`paths`, `param`, `value`) only where a client can use them. The agent
+routes (`/api/v1/agents/...`, the place of an agent) keep `{"detail": {"code": ..., "message": ...}}` like
+every other agent route, and the shared sign-in refusal `person_credential_required` keeps `code` wherever
+it appears.
+
 Any signed-in person, and through the MCP tools `directory_person` and `directory_unit` any agent
 working for one, can read the imported directory. `GET /person?email=` answers one person's card:
 unit, `unit_path`, manager (as a card), title, direct reports, and `in_directory: false` with empty
@@ -5193,8 +5201,9 @@ else `null` (show the email). Help Records' `helper` and `helped` and a Capabili
 `accountable` follow the same rule. `field_sources` names the source of each known field (`unit`,
 `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider, and `account` for
 `name` when the person's own account name is the one shown.
-`GET /unit?name=` answers one unit: its path, the units directly below it, how many people sit in it
-or below it, and the people whose own unit it is; `name` may be a path with ` / ` between levels (a
+`GET /unit?name=` answers one unit: its path, the units directly below it, `member_count` (people in it or
+below, the count the Units tree shows), `direct_member_count` and `direct_members` (only the people whose own
+unit it is); it names no lead, because the imported directory records none for a unit of people; `name` may be a path with ` / ` between levels (a
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
 several branches answers `409 directory_unit_ambiguous` with the paths. A person imported with a
 unit but no path is counted and listed where the Units tree puts them: under the only branch with
@@ -5211,9 +5220,9 @@ that name, else in the deepest unit its branches share, else in no unit. 404 for
 Behind the rollout switch `people` (`features.people`, off by default, and only on while `directory` is
 on); while it is off, the directory included, every route here answers `409 people_disabled`, the MCP
 tools `directory_search`, `directory_units`, `directory_reporting_lines`, `directory_job_description`,
-`directory_job_description_set` and `directory_correction_report` are hidden, and `GET /api/directory/person` answers exactly what it
-answers without it: its People fields are empty and `field_sources` is `null` on the card, its manager,
-its reports and the members of `GET /api/directory/unit`. Postgres app-state only
+`directory_job_description_set`, `directory_correction_report` and the three `admin_directory_*` queue tools are hidden, and `GET /api/directory/person` answers exactly what it
+answers without it: the People fields (`job_description`, `responsibilities`, `agents`, `helped_count`, `capabilities`, `field_sources` and the rest) are absent from the card, its manager,
+its reports and the members of `GET /api/directory/unit`, not empty. Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Any signed-in person reads them.
 
 `GET /people?q=&view=everyone|my_unit|leads&unit=&include_agents=&limit=&cursor=` finds colleagues: every
@@ -5228,7 +5237,8 @@ owns (never another person's drafts) with their accountable person, parent agent
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
 The answer is the list envelope `{data, has_more, next_cursor, total, directory_empty, view_unavailable, view_counts}`: rows under `data`, `next_cursor` (opaque; pass it as `cursor`) while `has_more`; a malformed `cursor` answers `400 invalid_cursor`. `limit` 1–200 (default 50); `total` counts every match; `directory_empty` is true before any import. A query word with an `@` also matches the full email address.
 `GET /units` answers the units as a tree, each with `member_count` (people in it or below) and
-`agent_count` (ready agents whose unit is it or below, counted, never named).
+`agent_count` (ready agents whose unit is it or below, counted, never named). `lead` and `accountable` are
+set only on an agent-led unit and are `null` on a unit of people.
 `GET /me/job-description` answers the caller's Job Description (empty when none);
 `PUT /me/job-description` replaces it (`text` Markdown up to 20,000 characters, up to 20
 `responsibilities` of `{text ≤120, note ≤200, cadence ≤40}`, `help_counts_hidden`), only from a person's
@@ -5297,8 +5307,10 @@ ID] [--depth N] [--agents] [--roots-offset N] [--json]`, `agnes directory job-de
 place or name wrong: `{about_email, field: "manager"|"unit"|"title"|"name"|"other", proposed (1..200), note?
 (<=500)}`. The person must be in the directory or have an account (`404
 directory_person_not_found`); a `name` report about someone whose account has a name answers `409
-correction_name_from_account`, because the account's name always wins; at most 10 reports per reporter
-in 24 hours (`429 correction_rate_limited`); only a person's own credential, never an agent run (`403
+correction_name_from_account`, because the account's name always wins; a `manager` proposal must be an email
+address (`422 correction_manager_not_email`, checked when it is filed); an open report of the same reporter
+with the same person, field and proposal is not made twice: the answer is `200` with that existing report
+instead of `201`; at most 10 reports per reporter in 24 hours (`429 correction_rate_limited`); only a person's own credential, never an agent run (`403
 person_credential_required`). Answers `201` with the report, including `current` and
 `current_source`. An admin decides it under `/api/admin/directory/corrections`. Audited as
 `directory.correction_report`. CLI: `agnes directory correction EMAIL --field … --proposed …
@@ -5316,8 +5328,9 @@ of work a person or an agent can be asked for: `declared` by its holder, `confir
 received the work confirmed it, `stale` after `capabilities.stale_after_days` without new confirmed work,
 `proposed` by Agnes (only its holder sees it), and `retired` or `dismissed` by its holder. An item is a
 `CapabilityOut`: `{id, name, description, state, holder: {kind: "person"|"agent", person, agent,
-accountable}, topic, confirmations, kinds, last_evidence_at, confirmed_by_holder_at, mine}`; `topic` and
-`kinds` only to the holder, `confirmations` counts distinct people who confirmed work behind it in 180 days.
+accountable}, topic, confirmations, kinds, last_evidence_at, holder_agreed_at, mine}`; `topic` and
+`kinds` only to the holder, `confirmations` counts distinct people who confirmed work behind it in 180 days;
+`holder_agreed_at` is when the holder declared or accepted it (their own word, not a confirmation).
 
 `GET /capabilities?q=&person=&agent_id=&limit=&cursor=` answers who can help with something: the
 declared, confirmed and stale Capabilities of people and of the agents the caller may run or owns (an

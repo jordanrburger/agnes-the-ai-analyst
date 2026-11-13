@@ -79,7 +79,8 @@ class TestDirectoryImport:
         unit = client.get("/api/directory/unit", params={"name": "Platform"}, headers=_auth(analyst_token)).json()
         assert unit["sub_units"] == ["Data Platform"]
         assert unit["member_count"] == 2
-        assert [m["email"] for m in unit["members"]] == ["admin@test.com"]
+        assert unit["direct_member_count"] == 1
+        assert [m["email"] for m in unit["direct_members"]] == ["admin@test.com"]
 
         r = _import(client, admin_token, [{"email": "admin@test.com", "unit": "Leadership"}])
         assert r.status_code == 200, r.text
@@ -103,7 +104,7 @@ class TestDirectoryImport:
         blank = client.get("/api/directory/person", params={"email": "blank@test.com"}, headers=_auth(analyst_token))
         assert blank.json()["name"] is None
         unit = client.get("/api/directory/unit", params={"name": "Data"}, headers=_auth(analyst_token)).json()
-        assert [(m["email"], m["name"]) for m in unit["members"]] == [
+        assert [(m["email"], m["name"]) for m in unit["direct_members"]] == [
             ("analyst@test.com", "Analyst"),
             ("blank@test.com", None),
             ("nobody@test.com", "Zoë Nováková"),
@@ -143,7 +144,7 @@ class TestDirectoryImport:
         assert r.json()["detail"]["paths"] == [["Engineering", "Operations"], ["Sales", "Operations"]]
         r = client.get("/api/directory/unit", params={"name": "Sales / Operations"}, headers=_auth(analyst_token))
         assert r.status_code == 200
-        assert [m["email"] for m in r.json()["members"]] == ["analyst@test.com"]
+        assert [m["email"] for m in r.json()["direct_members"]] == ["analyst@test.com"]
 
         r = _import(
             client,

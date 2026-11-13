@@ -188,7 +188,9 @@ setup is one source for the whole company.
   and how many do not), then the directory sync of each identity provider, or
   **Not connected**. Admins only.
 - `agnes directory unit "Data Platform"` shows one unit: its place in the
-  tree, its sub-units and its people. When the same name exists in more than
+  tree, its sub-units, how many people are in it or below it and the people
+  whose own unit it is (those of its sub-units are not listed). The directory
+  records no lead for a unit of people, so none is shown. When the same name exists in more than
   one branch, the command lists the paths, and you name the unit by its path:
   `agnes directory unit "Engineering / Platform / Data Platform"`.
 - `agnes directory person ana@example.com` shows a person's card: unit,
@@ -301,7 +303,9 @@ provider that is not connected says to connect its group source in Admin >
 Settings > Access.
 
 The admin MCP tools are `admin_directory_sync_status` and
-`admin_directory_sync_run`.
+`admin_directory_sync_run`, and for the correction reports and orphaned agents
+`admin_directory_corrections`, `admin_directory_correction_decide` and
+`admin_directory_orphans`.
 
 ## Technical details
 

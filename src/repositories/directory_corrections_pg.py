@@ -40,6 +40,22 @@ class DirectoryCorrectionsPgRepository:
             )
         return dict(created)
 
+    def find_open(self, reporter_user_id: str, about_email: str, field: str, proposed: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM directory_corrections "
+                        "WHERE state = 'open' AND reporter_user_id = :reporter AND about_email = :about "
+                        "AND field = :field AND proposed = :proposed ORDER BY created_at, id LIMIT 1"
+                    ),
+                    {"reporter": reporter_user_id, "about": about_email, "field": field, "proposed": proposed},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row is not None else None
+
     def count_since(self, reporter_user_id: str, since: datetime) -> int:
         with self._engine.connect() as conn:
             return int(

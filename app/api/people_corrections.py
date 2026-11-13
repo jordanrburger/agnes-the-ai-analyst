@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.people_gate import require_people
@@ -48,28 +48,58 @@ class CorrectionOut(BaseModel):
     created_at: datetime
 
 
-@router.post("/corrections", response_model=CorrectionOut, status_code=201)
+@router.post(
+    "/corrections",
+    response_model=CorrectionOut,
+    status_code=201,
+    responses={
+        200: {
+            "model": CorrectionOut,
+            "description": "You already had an identical open report; it is returned and no second one is made.",
+        }
+    },
+)
 @refreshes_admin_queue
 def report_directory_correction(
     body: CorrectionIn,
+    response: Response,
     user: dict = Depends(require_person_credential),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
+    """Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). An open report of yours with the same person, field and proposal answers `200` with that report and makes no second one. A `manager` proposal must be an email address (`422 correction_manager_not_email`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
     email = normalize_email(body.about_email)
     if not email or not corrections.known_person(email):
-        raise HTTPException(status_code=404, detail={"error": "directory_person_not_found"})
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_person_not_found",
+                "message": "Nobody with that email is in the directory or has an account.",
+            },
+        )
     if body.field == "name" and corrections.account_name(email):
         raise HTTPException(
             status_code=409,
             detail={
                 "error": "correction_name_from_account",
-                "message": "their name comes from their own account, so a correction would never show",
+                "message": f"The name of {email} comes from their account, so a correction would never show. The account's owner can change it in their profile.",
+            },
+        )
+    if body.field == "manager" and not corrections.is_email_address(body.proposed):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "correction_manager_not_email",
+                "message": "A manager is proposed by email address, for example name@example.com.",
             },
         )
     repo = directory_corrections_repo()
+    reporter_id = str(user["id"])
+    existing = repo.find_open(reporter_id, email, body.field, body.proposed)
+    if existing is not None:
+        response.status_code = 200
+        return corrections.with_names([corrections.correction_out(existing, directory_repo().get(email))])[0]
     since = corrections.report_window_start(datetime.now(UTC))
-    if repo.count_since(str(user["id"]), since) >= corrections.REPORTS_PER_DAY:
+    if repo.count_since(reporter_id, since) >= corrections.REPORTS_PER_DAY:
         raise HTTPException(
             status_code=429,
             detail={

@@ -53,7 +53,7 @@ function UnitsRoute() {
         title: 'Units',
         count: units ? flattenUnits(units).length : undefined,
         subtitle:
-          'The company as the directory knows it. A unit is led by a person, or by an agent whose accountable person sits above it; an agent-led unit holds only agents.',
+          'The company as the directory knows it. A unit of people comes from the imported directory and names no lead. An agent-led unit is led by an agent, with the person who answers for it, and holds only agents.',
       }}
       tabs={<PeopleTabs active="units" />}
       list={

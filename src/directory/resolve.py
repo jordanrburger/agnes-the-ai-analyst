@@ -120,7 +120,8 @@ def _unit_view(leaf: str, parents: list[str], rows: list[_Row]) -> dict[str, Any
         "unit_path": [*parents, leaf],
         "sub_units": sub_units,
         "member_count": len(rows),
-        "members": [_person_view(m["email"], m, _account(m["email"])) for m in direct],
+        "direct_member_count": len(direct),
+        "direct_members": [_person_view(m["email"], m, _account(m["email"])) for m in direct],
     }
 
 

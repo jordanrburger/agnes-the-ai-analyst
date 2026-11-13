@@ -130,7 +130,11 @@ def _normalized_rows(rows: list[DirectoryRowIn]) -> list[dict]:
     if inconsistent:
         raise HTTPException(
             status_code=422,
-            detail={"error": "directory_rows_inconsistent", "emails": sorted(inconsistent)[:50]},
+            detail={
+                "error": "directory_rows_inconsistent",
+                "message": "For some rows `unit` is not the last level of `unit_path`; fix those rows and import again.",
+                "emails": sorted(inconsistent)[:50],
+            },
         )
     return normalized
 

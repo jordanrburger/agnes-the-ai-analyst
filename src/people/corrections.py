@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -12,6 +13,7 @@ from src.user_identity import normalize_email
 
 REPORTS_PER_DAY = 10
 REPORT_WINDOW = timedelta(hours=24)
+EMAIL_ADDRESS = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)+")
 FIELDS = ("manager", "unit", "title", "name", "other")
 
 
@@ -107,6 +109,10 @@ def account_name(email: str) -> str | None:
     return display_name(account.get("name"), None) if account else None
 
 
+def is_email_address(value: str) -> bool:
+    return EMAIL_ADDRESS.fullmatch(normalize_email(value)) is not None
+
+
 def known_person(email: str) -> bool:
     return directory_repo().get(email) is not None or users_repo().get_by_email_ci(email) is not None
 
@@ -128,7 +134,7 @@ def applied_attributes(field: str, proposed: str, attrs: dict[str, Any] | None) 
     }
     if field == "manager":
         manager = normalize_email(proposed)
-        if "@" not in manager:
+        if not is_email_address(manager):
             raise CorrectionNotApplicable("the proposed manager is not an email address")
         values["manager_email"] = manager
     elif field == "title":

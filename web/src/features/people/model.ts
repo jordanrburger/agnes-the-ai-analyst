@@ -659,7 +659,7 @@ export interface CapabilityOut {
   confirmations: number
   kinds: string[]
   last_evidence_at: string | null
-  confirmed_by_holder_at: string | null
+  holder_agreed_at: string | null
   mine: boolean
 }
 

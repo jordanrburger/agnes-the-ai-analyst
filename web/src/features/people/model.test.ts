@@ -138,7 +138,7 @@ describe('search row chips', () => {
       confirmations: 3,
       kinds: [],
       last_evidence_at: null,
-      confirmed_by_holder_at: null,
+      holder_agreed_at: null,
       mine: false,
     }
     const row: PeopleSearchRow = {

@@ -180,7 +180,7 @@ class TestCapabilities:
         assert declared.status_code == 201, declared.text
         body = declared.json()
         assert (body["state"], body["mine"], body["name"]) == ("declared", True, "Stripe reconciliation")
-        assert body["confirmed_by_holder_at"] is not None
+        assert body["holder_agreed_at"] is not None
 
         def refused(response, status, code):
             assert response.status_code == status, response.text

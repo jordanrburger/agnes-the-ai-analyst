@@ -21902,7 +21902,7 @@ export interface paths {
         put?: never;
         /**
          * Report Directory Correction
-         * @description Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
+         * @description Report that the directory has someone's manager, unit, title or name wrong. An admin sees the report in the admin queue and either applies it, which stores your proposal as an admin edit that later imports do not overwrite, or declines it; either way you get an Inbox update. The person must be in the directory or have an account (`404 directory_person_not_found`). A `name` correction is only for someone whose account has no name, since an account's own name always wins (`409 correction_name_from_account`). An open report of yours with the same person, field and proposal answers `200` with that report and makes no second one. A `manager` proposal must be an email address (`422 correction_manager_not_email`). At most 10 reports per person in 24 hours (`429 correction_rate_limited`). Only a person can report, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
          */
         post: operations["report_directory_correction_api_directory_corrections_post"];
         delete?: never;
@@ -22012,7 +22012,7 @@ export interface paths {
         };
         /**
          * Get Directory Person
-         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are absent from the answer, not empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_person_api_directory_person_get"];
         put?: never;
@@ -22052,7 +22052,7 @@ export interface paths {
         };
         /**
          * Get Directory Unit
-         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `members`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). It names no lead: a unit's people are placed by the imported directory, which records no lead for a unit of people. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_unit_api_directory_unit_get"];
         put?: never;
@@ -50113,11 +50113,14 @@ export interface components {
              * @default 0
              */
             confirmations: number;
-            /** Confirmed By Holder At */
-            confirmed_by_holder_at?: string | null;
             /** Description */
             description?: string | null;
             holder: components["schemas"]["CapabilityHolder"];
+            /**
+             * Holder Agreed At
+             * @description When the holder declared or accepted it. This is the holder's own word, not a confirmation; `confirmations` counts the people who received the work.
+             */
+            holder_agreed_at?: string | null;
             /** Id */
             id: string;
             /**
@@ -58744,7 +58747,7 @@ export interface components {
             escalation?: components["schemas"]["EscalationStepOut"][];
             /**
              * Field Sources
-             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Absent while the People section is off.
              */
             field_sources?: {
                 [key: string]: string;
@@ -58817,7 +58820,7 @@ export interface components {
             email: string;
             /**
              * Field Sources
-             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Null while the People section is off.
+             * @description Which source each known field came from (`unit`, `manager_email`, `title`, `name`): an import's name, `admin` or a `sync:` provider; `name` is `account` when the person's own account name is the one shown. Absent while the People section is off.
              */
             field_sources?: {
                 [key: string]: string;
@@ -59062,15 +59065,20 @@ export interface components {
         /** DirectoryUnit */
         DirectoryUnit: {
             /**
+             * Direct Member Count
+             * @description The people whose own unit this is, as many as `direct_members` lists.
+             */
+            direct_member_count: number;
+            /**
+             * Direct Members
+             * @description The people whose own unit this is; the people of the sub-units are not listed.
+             */
+            direct_members: components["schemas"]["DirectoryPersonCard"][];
+            /**
              * Member Count
-             * @description Everyone in this unit or below it.
+             * @description Everyone in this unit or below it, the same count the Units tree shows.
              */
             member_count: number;
-            /**
-             * Members
-             * @description The people whose own unit this is.
-             */
-            members: components["schemas"]["DirectoryPersonCard"][];
             /**
              * Sub Units
              * @description The units directly below this one, from the paths of its members.
@@ -88983,7 +88991,7 @@ export interface components {
         };
         /** UnitNode */
         UnitNode: {
-            /** @description The person who answers for an Agent-led Unit: its lead agent's owner. */
+            /** @description The person who answers for an Agent-led Unit: its lead agent's owner; null on a unit of people. */
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             /**
              * Agent Count
@@ -88999,7 +89007,7 @@ export interface components {
              * @enum {string}
              */
             kind: "people" | "agent_led";
-            /** @description An Agent-led Unit's lead agent; null on an Agent-led Unit whose lead is an agent you may not see. */
+            /** @description An Agent-led Unit's lead agent; null on a unit of people, which has no lead, and on an Agent-led Unit whose lead is an agent you may not see. */
             lead?: components["schemas"]["AgentRefOut"] | null;
             /**
              * Member Count
@@ -139525,6 +139533,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description You already had an identical open report; it is returned and no second one is made. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionOut"];
+                };
+            };
             /** @description Successful Response */
             201: {
                 headers: {

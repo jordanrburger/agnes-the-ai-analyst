@@ -153,7 +153,7 @@ def outputs(rows: list[dict[str, Any]], caller_id: str) -> list[dict[str, Any]]:
                 "confirmations": int(found.get("confirmations") or 0),
                 "kinds": list(found.get("kinds") or []) if mine else [],
                 "last_evidence_at": r.get("last_evidence_at"),
-                "confirmed_by_holder_at": r.get("confirmed_by_holder_at"),
+                "holder_agreed_at": r.get("confirmed_by_holder_at"),
                 "mine": mine,
             }
         )

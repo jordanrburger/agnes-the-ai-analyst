@@ -120,10 +120,11 @@ class UnitNode(BaseModel):
     unit_id: str | None = Field(default=None, description="The Agent-led Unit's id; null for a people unit.")
     lead: AgentRefOut | None = Field(
         default=None,
-        description="An Agent-led Unit's lead agent; null on an Agent-led Unit whose lead is an agent you may not see.",
+        description="An Agent-led Unit's lead agent; null on a unit of people, which has no lead, and on an Agent-led Unit whose lead is an agent you may not see.",
     )
     accountable: PersonRefOut | None = Field(
-        default=None, description="The person who answers for an Agent-led Unit: its lead agent's owner."
+        default=None,
+        description="The person who answers for an Agent-led Unit: its lead agent's owner; null on a unit of people.",
     )
 
 
@@ -254,7 +255,10 @@ class CapabilityOut(BaseModel):
         default_factory=list, description="The evidence kinds behind the confirmations; only its holder sees them."
     )
     last_evidence_at: datetime | None = None
-    confirmed_by_holder_at: datetime | None = None
+    holder_agreed_at: datetime | None = Field(
+        default=None,
+        description="When the holder declared or accepted it. This is the holder's own word, not a confirmation; `confirmations` counts the people who received the work.",
+    )
     mine: bool = Field(default=False, description="You hold it, or you own the agent that does.")
 
 

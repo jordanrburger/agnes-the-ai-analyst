@@ -130,10 +130,21 @@ def get_reporting_lines(
     except people_tree.TreeNodeNotFound as exc:
         raise HTTPException(
             status_code=404,
-            detail={"error": "reporting_lines_node_not_found", "param": exc.param, "value": exc.value},
+            detail={
+                "error": "reporting_lines_node_not_found",
+                "message": f"Nobody in the reporting lines matches {exc.param} {exc.value!r}; find them with a directory search.",
+                "param": exc.param,
+                "value": exc.value,
+            },
         ) from exc
     except people_tree.FocusOutsideRoot as exc:
-        raise HTTPException(status_code=422, detail={"error": "reporting_lines_focus_outside_root"}) from exc
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "reporting_lines_focus_outside_root",
+                "message": "The focus is not under that root; leave out root to open their line from the top.",
+            },
+        ) from exc
 
 
 @router.get("/me/job-description", response_model=JobDescriptionOut)

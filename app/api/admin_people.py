@@ -69,7 +69,10 @@ class OrphanList(BaseModel):
 
 
 def _not_found() -> HTTPException:
-    return HTTPException(status_code=404, detail={"error": "directory_correction_not_found"})
+    return HTTPException(
+        status_code=404,
+        detail={"error": "directory_correction_not_found", "message": "There is no correction report with that id."},
+    )
 
 
 def _decided() -> HTTPException:
