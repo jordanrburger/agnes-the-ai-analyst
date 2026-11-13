@@ -19,7 +19,8 @@
     "0541_computer_logins",
     "0542_computer_teach",
     "0543_ops_turn_outcome_usage",
-    "0544_semantic_dataset_links"
+    "0544_semantic_dataset_links",
+    "0545_jobs_finished_idx"
   ],
-  "stamp": "0546_graph_match_key_sources"
+  "stamp": "0547_graph_match_key_sources"
 }

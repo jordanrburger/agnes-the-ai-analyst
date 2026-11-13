@@ -7570,6 +7570,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Read fresh on every request."
             ),
         },
+        "jobs_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "How many days to keep finished background jobs (done or failed) before the hourly "
+                "jobs-prune job deletes them, while the jobs_retention switch is on. Queued and running "
+                "jobs and agent runs are never deleted. 0 = keep forever. Read fresh on every run, so a "
+                "save applies at the next run without a restart."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,

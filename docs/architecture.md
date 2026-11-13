@@ -1788,9 +1788,20 @@ one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
 Each lane slot repeats `claim_next()` (highest `priority` first, then the
-oldest `created_at`; most kinds enqueue at 0, background continuations at -1,
-SharePoint permission path refreshes and memory check requests at 10, and an
-artifact's security check, which a reader is waiting for, at 20) → runs the kind's
+oldest `created_at`; the levels are named in `src/job_priority.py`: 20 for an
+artifact's security check, which a reader is waiting for; 15 when a person or a
+live chat waits now (`artifacts-filtered-run`, `chat-upload-pdf-convert`,
+`artifacts-import-finalize`, `agent-job-deliveries` woken by a finished
+background run, `workflow-phone-call-result`, `voice-call-post`); 10 when a person
+started a run that may be long (`artifacts-refresh`, `artifacts-import`,
+`workflow-run` started, resumed or cancelled by a person, SharePoint permission
+path refreshes, memory check requests); 0 for everything else, scheduled sweeps
+included; -1 for background work (`client-session-projection`, continuations);
+-2 for the `client-session-reprojection` backfill, below live projections. An
+enqueue deduped onto a queued job with a lower priority raises that job to the
+caller's priority, never lowers it. Priority orders the queue and never
+preempts, so a job at 15 with nothing at 15 or 20 queued ahead of it waits at
+most for the first running job to finish; a level-0 job is starved only while higher levels alone fill the lane) → runs the kind's
 handler on the worker's own thread pool (`agnes-worker-*` threads, one per
 slot, never the event loop's default executor that lease renewal and health
 probes share) while a heartbeat extends the lease →

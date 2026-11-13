@@ -414,6 +414,7 @@ SWEEP: dict[str, SweptFlag] = {
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
+    "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
