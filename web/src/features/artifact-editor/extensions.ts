@@ -7,7 +7,7 @@ import { Markdown } from '@tiptap/markdown'
 import { StarterKit } from '@tiptap/starter-kit'
 import { assistantExtensions } from './assistantSlot'
 import { EditorStyle } from './editorStyle'
-import { QuoteHighlight } from './highlight'
+import { CommentMarks, QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
 import { MathBlock, MathInline, type FormulaTarget } from './mathNodes'
 import { OpaqueBlock } from './opaqueBlock'
@@ -83,6 +83,7 @@ export function editorExtensions({
     MathInline.configure({ onEdit: onEditFormula }),
     MathBlock.configure({ onEdit: onEditFormula }),
     QuoteHighlight,
+    CommentMarks,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),
     pageLinkTitles(getLinkTargets ?? (() => [])),
     ...assistantExtensions(),

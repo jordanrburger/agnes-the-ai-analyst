@@ -586,51 +586,21 @@ def run_bq_query_to_arrow_stream(
     return result, job_info
 
 
-def _vault_credentials():
-    """Return google-auth Credentials from the vault SA JSON, or None if absent.
-
-    Mirrors the same vault path used by ``connectors.bigquery.auth._fetch_vault_sa_token``
-    so the Python ``bigquery.Client`` path honours vault keys the same way as the
-    DuckDB BQ extension path.  Returns None silently when the vault entry is missing.
-    """
-    try:
-        from google.auth.transport.requests import Request as _GAuthRequest  # type: ignore
-        from google.oauth2 import service_account  # type: ignore
-
-        from app.datasource_secrets import datasource_secret
-
-        sa_json = datasource_secret("BIGQUERY_SERVICE_ACCOUNT_JSON")
-        if not sa_json:
-            return None
-        import json as _json
-
-        info = _json.loads(sa_json)
-        creds = service_account.Credentials.from_service_account_info(
-            info,
-            scopes=["https://www.googleapis.com/auth/cloud-platform"],
-        )
-        creds.refresh(_GAuthRequest())
-        return creds
-    except Exception:
-        return None
+def _auth_failed(message: str) -> BqAccessError:
+    return BqAccessError(
+        "auth_failed",
+        message,
+        details={
+            "hint": (
+                "Run `gcloud auth application-default login` for local dev, set "
+                "GOOGLE_APPLICATION_CREDENTIALS to a service-account key, or paste "
+                "a service-account JSON via Admin → Datasource Credentials."
+            ),
+        },
+    )
 
 
 def _default_client_factory(projects: BqProjects):
-    """Real BigQuery client construction. Raises BqAccessError on import / auth / config issues.
-
-    Resolution order matches ``connectors.bigquery.auth.get_metadata_token``:
-    1. ``GOOGLE_APPLICATION_CREDENTIALS`` / ADC — resolved by ``bigquery.Client()`` default.
-    2. Vault ``BIGQUERY_SERVICE_ACCOUNT_JSON`` — tried when ADC fails, so operators who
-       store a SA JSON via the admin UI get full Python-client coverage (discover_tables,
-       test-connection) in addition to the DuckDB-extension path.
-
-    ``bigquery.Client(...)`` resolves Application Default Credentials at construction
-    time; in environments without ADC (CI without service-account key, dev laptop
-    that hasn't run `gcloud auth application-default login`) it raises
-    ``google.auth.exceptions.DefaultCredentialsError`` synchronously. Translate to
-    typed ``BqAccessError(auth_failed)`` so endpoints surface a structured 502 with
-    a helpful hint instead of a raw stack trace.
-    """
     try:
         from google.api_core.client_options import ClientOptions  # type: ignore
         from google.cloud import bigquery  # type: ignore
@@ -641,42 +611,23 @@ def _default_client_factory(projects: BqProjects):
             details={"original": str(e)},
         )
 
+    from google.auth.exceptions import GoogleAuthError  # type: ignore
+
+    from connectors.bigquery.auth import BQMetadataAuthError, resolve_credentials
+
     try:
-        from google.auth import exceptions as gauth_exc  # type: ignore
+        credentials = resolve_credentials()
+    except BQMetadataAuthError as e:
+        raise _auth_failed(f"GCP credentials unavailable: {e}")
 
-        auth_error_types: tuple = (gauth_exc.DefaultCredentialsError,)
-    except ImportError:
-        auth_error_types = ()
-
-    client_opts = ClientOptions(quota_project_id=projects.billing)
     try:
         return bigquery.Client(
             project=projects.billing,
-            client_options=client_opts,
+            credentials=credentials,
+            client_options=ClientOptions(quota_project_id=projects.billing),
         )
-    except auth_error_types:
-        pass  # ADC unavailable — try vault next
-
-    vault_creds = _vault_credentials()
-    if vault_creds is not None:
-        logger.info("BQ Python client: using vault BIGQUERY_SERVICE_ACCOUNT_JSON")
-        return bigquery.Client(
-            project=projects.billing,
-            credentials=vault_creds,
-            client_options=client_opts,
-        )
-
-    raise BqAccessError(
-        "auth_failed",
-        "GCP credentials unavailable: no ADC and no vault BIGQUERY_SERVICE_ACCOUNT_JSON",
-        details={
-            "hint": (
-                "Run `gcloud auth application-default login` for local dev, set "
-                "GOOGLE_APPLICATION_CREDENTIALS to a service-account key, or paste "
-                "a service-account JSON via Admin → Datasource Credentials."
-            ),
-        },
-    )
+    except (GoogleAuthError, ValueError) as e:
+        raise _auth_failed(f"GCP credentials unusable: {e}")
 
 
 def _default_pool_size() -> int:

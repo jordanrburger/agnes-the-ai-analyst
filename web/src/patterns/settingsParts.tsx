@@ -837,7 +837,7 @@ export interface RowProps {
   onUndo: () => void
 }
 
-export function SettingRow({
+export function ConfigRow({
   item,
   entry,
   value,

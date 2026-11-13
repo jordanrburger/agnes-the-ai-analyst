@@ -4732,6 +4732,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_viewer",
+        purpose="rollout",
+        issue=5318,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_viewer"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The artifact viewer: /artifacts/{id} becomes a full-page viewer (a slim bar, the artifact on the whole "
+            "canvas, a toggled side panel, Present), Share opens one dialog for groups, people and who can open the "
+            "link, and the Artifacts list offers Quick look (Space) and a one-question Watch. A card opens the "
+            "artifact's page instead of a new tab. Off: the artifact page and list behave as before."
+        ),
+    ),
+    Switch(
         name="artifact_comment_flow",
         purpose="rollout",
         issue=2982,
