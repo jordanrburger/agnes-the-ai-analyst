@@ -129,6 +129,8 @@ def _design(args: argparse.Namespace, lock: Lock) -> Design:
 def _reported_name(metric: str, labelled: bool) -> str:
     if metric == "fact":
         return "fact_within_ontology" if labelled else COVERAGE_METRIC
+    if metric == "entity":
+        return "entity_recall"
     return metric
 
 

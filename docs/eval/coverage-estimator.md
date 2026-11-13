@@ -67,6 +67,13 @@ A fact stated in two documents counts twice. On Test B that statement recall is 
    - `attr` and `edge` are within the ontology too, and `ontology_gap` is the share of stated facts the ontology cannot
      hold.
 
+   Entities are reported two ways too:
+   - **`entity_recall`** counts the entities a document states something about, and how many the graph holds for that
+     document. This is the entity figure to quote, and its ground truth is the same as the facts'.
+   - **`passing_mention_coverage`** is a diagnostic, not recall. It counts entities the labeller names with nothing
+     stated about them, and how many the graph holds anyway. It keeps passing mentions visible, but out of a recall
+     figure whose truth has no facts for them. Whether the graph should hold such mentions is a product question.
+
    With `--truth-scope`, only label statements and unrepresentable entries that name a truth fact count, so the
    estimate can be checked against truth on the same sample.
 
@@ -243,10 +250,18 @@ The label column is `fact_coverage`. For every reader it agrees with truth to wi
   category edges for price-list products, and a material's variant only inside its name. `fact_coverage` there is
   depressed further by the first prompt's filler entries on 300 documents. On a real corpus every document needs the
   current prompt before that number means anything.
-- Entities the labeller names without stating a fact about them count for entity recall too. Over every label
-  statement that adds 1,198 mentions for the admin, 1,160 of them teams named in the generator's filler sentences, of
-  which the graph holds 5%; entity mention recall reads 0.63 with them and 0.94 without. Within truth's scope it is
-  0.994 either way.
+- **`entity_recall`** reads 0.940 for the admin over every label statement and **0.994 [0.991, 0.997]** within
+  truth's scope.
+- **`passing_mention_coverage`** reads 0.052 for the admin: 1,198 entities named with nothing stated, of which the
+  graph holds 60. 1,160 of them are teams. The generator writes a random team into each document's `Owner:` line
+  and into filler sentences ("Two people will shadow the Merchandising team next month"), and truth records neither.
+  - The graph keeps the owner as the document's `owner_team` attribute, since the extractor never emits document
+    nodes.
+  - It keeps teams named only in filler 9 times in 729.
+  - Where a fact exists it keeps them: 180 of 181 team nodes in staff profiles carry a `member_of_team` edge.
+  - The label prompt now asks for the owner as the document's `owner_team` attribute, not as a team entity. The
+    existing labels were not rerun: their owner-only mentions are factless, so they fall into this diagnostic
+    anyway.
 - `--truth-scope` judges each statement on its own. It first kept a whole label fact when any part matched truth, which
   carried a matched cost's `supplies` edge and `fiscal_year` into scope.
 

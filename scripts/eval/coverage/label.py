@@ -56,6 +56,10 @@ List:
    because no type, attribute or relationship fits it. These matter as much as the rest: list each one, never force
    it into a type that does not fit. Leave out remarks, plans and chatter that state no such fact.
 
+The document's own header (its date, owner and status) describes the document: state each as an attribute of the
+document with the ontology's attribute for it, such as owner_team for the owning team, and do not list the owner as
+an entity of its own.
+
 A long document may come in parts. A part repeats the document's title and the table header; label only the
 rows and text that part holds.
 

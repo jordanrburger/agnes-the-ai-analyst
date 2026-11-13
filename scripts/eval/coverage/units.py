@@ -12,8 +12,9 @@ RECALL_METRICS = ("fact", "attr", "edge", "entity", "entity_exists")
 SPLIT_METRIC = "split"
 GAP_METRIC = "ontology_gap"
 COVERAGE_METRIC = "fact_coverage"
+PASSING_METRIC = "passing_mention_coverage"
 METRICS = (*RECALL_METRICS, SPLIT_METRIC)
-LABEL_METRICS = (*METRICS, COVERAGE_METRIC, GAP_METRIC)
+LABEL_METRICS = (*METRICS, COVERAGE_METRIC, GAP_METRIC, PASSING_METRIC)
 
 Readable = Callable[[str], bool]
 ALIAS_MIN_HITS = 10
@@ -158,6 +159,10 @@ def build_units(
                 if (doc, entity) in seen:
                     continue
                 seen.add((doc, entity))
+                if fact.get(MENTION_ONLY):
+                    counts[doc][PASSING_METRIC][0] += 1
+                    counts[doc][PASSING_METRIC][1] += (doc, entity) in found_mentions
+                    continue
                 counts[doc]["entity"][0] += 1
                 counts[doc]["entity"][1] += (doc, entity) in found_mentions
                 counts[doc]["entity_exists"][0] += 1
