@@ -748,6 +748,7 @@ class ArtifactRead(_Out):
     artifact_id: str | None = None
     version_number: int | None = None
     user_id: str | None = None
+    guest_id: str | None = None
     anonymous: bool | None = None
     source: str | None = None
     read_at: Stamp | None = None
@@ -756,6 +757,7 @@ class ArtifactRead(_Out):
 
 class ArtifactReader(_Out):
     user_id: str | None = None
+    guest_id: str | None = None
     anonymous: bool
     opens: int
     last_read_at: Stamp | None = None

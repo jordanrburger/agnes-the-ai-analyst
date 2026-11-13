@@ -96,8 +96,8 @@ _PAGE_VERSION_COLUMNS = (
 )
 _THREAD_COLUMNS = (
     "id, page_id, version_number, selector, title, body, origin, status, addressed_in_version, status_note, status_by, "
-    "status_at, author_user_id, created_at, imported_author_name, imported_created_at, imported_original_id, "
-    "imported_status_by_name"
+    "status_at, author_user_id, author_guest_id, created_at, imported_author_name, imported_created_at, "
+    "imported_original_id, imported_status_by_name"
 )
 _DECISION_COLUMNS = (
     "id, title, statement, rationale, outcome, decided_by_name, decided_by_user_id, decided_at, page_id, version_number, "
@@ -183,6 +183,19 @@ def _names(conn: Any, table: str, ids: set[str]) -> dict[str, str | None]:
         return {}
     rows = conn.execute(sa.text(f"SELECT id, name FROM {table} WHERE id = ANY(:ids)"), {"ids": sorted(ids)}).all()
     return {r[0]: clean_name(r[1]) for r in rows}
+
+
+def _guest_names(conn: Any, ids: set[str]) -> dict[str, str | None]:
+    if not ids:
+        return {}
+    rows = conn.execute(
+        sa.text("SELECT id, display_name FROM artifact_guests WHERE id = ANY(:ids)"), {"ids": sorted(ids)}
+    ).all()
+    out: dict[str, str | None] = {}
+    for guest_id, display_name in rows:
+        name = clean_name(display_name)
+        out[guest_id] = f"{name} (guest)" if name else None
+    return out
 
 
 def snapshot(
@@ -279,7 +292,8 @@ def snapshot(
                 "replies": _rows(
                     conn,
                     budget,
-                    "SELECT r.id, r.thread_id, r.body, r.author_user_id, r.created_at, r.imported_author_name, "
+                    "SELECT r.id, r.thread_id, r.body, r.author_user_id, r.author_guest_id, r.created_at, "
+                    "r.imported_author_name, "
                     "r.imported_created_at, r.imported_original_id FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
                     "WHERE t.artifact_id = :id ORDER BY r.created_at, r.id",
                     id=artifact_id,
@@ -316,7 +330,14 @@ def snapshot(
                 user_ids.update((row.get("decided_by_user_id"), row.get("recorded_by")))
             snap["user_names"] = _names(conn, "users", {i for i in user_ids if i})
             snap["agent_names"] = _names(conn, "agents", {i for i in agent_ids if i})
-            for name in (*snap["user_names"].values(), *snap["agent_names"].values()):
+            snap["guest_names"] = _guest_names(
+                conn, {row.get("author_guest_id") for row in (*snap["threads"], *snap["replies"])} - {None}
+            )
+            for name in (
+                *snap["user_names"].values(),
+                *snap["agent_names"].values(),
+                *snap["guest_names"].values(),
+            ):
                 budget.add({"name": name})
             for link in snap["related"]:
                 budget.add(link)
@@ -436,10 +457,17 @@ class _Resolver:
     def __init__(self, snap: dict[str, Any]) -> None:
         self.users: dict[str, str | None] = snap["user_names"]
         self.agents: dict[str, str | None] = snap["agent_names"]
+        self.guests: dict[str, str | None] = snap.get("guest_names") or {}
         self.omissions: list[str] = []
 
     def user(self, user_id: str | None) -> str | None:
         return self.users.get(user_id) if user_id else None
+
+    def commenter(self, row: dict[str, Any]) -> str | None:
+        if row.get("author_user_id"):
+            return self.user(row.get("author_user_id"))
+        guest_id = row.get("author_guest_id")
+        return self.guests.get(guest_id) if guest_id else None
 
     def author(self, user_id: str | None, agent_id: str | None) -> str | None:
         if agent_id:
@@ -833,7 +861,7 @@ def _build_manifest(
             ReplyEntry(
                 id=reply["id"],
                 body=plain_comment(reply["body"]),
-                author_name=_attributed(reply, "imported_author_name", res.user(reply.get("author_user_id"))),
+                author_name=_attributed(reply, "imported_author_name", res.commenter(reply)),
                 created_at=_claimed_time(reply, "created_at"),
                 provenance=_provenance(reply),
             )
@@ -872,7 +900,7 @@ def _build_manifest(
                 status_note=t.get("status_note"),
                 status_by_name=_attributed(t, "imported_status_by_name", res.user(t.get("status_by"))),
                 status_at=_iso(t.get("status_at")),
-                author_name=_attributed(t, "imported_author_name", res.user(t.get("author_user_id"))),
+                author_name=_attributed(t, "imported_author_name", res.commenter(t)),
                 created_at=_claimed_time(t, "created_at"),
                 provenance=_provenance(t),
                 replies=replies.get(t["id"], []),

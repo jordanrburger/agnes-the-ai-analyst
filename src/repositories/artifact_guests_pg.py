@@ -379,6 +379,42 @@ class ArtifactGuestsPgRepository:
                 )
             )
 
+    @staticmethod
+    def lock_live(conn: Connection, *, guest_id: str, artifact_id: str, generation: int, epoch: int) -> str | None:
+        eligible = conn.execute(
+            sa.text(
+                "SELECT 1 FROM artifacts WHERE id = :a AND status <> 'trashed' "
+                "AND COALESCE(data_mode, 'none') = 'none' FOR SHARE"
+            ),
+            {"a": artifact_id},
+        ).first()
+        if eligible is None:
+            return None
+        level = conn.execute(
+            sa.text(
+                "SELECT g.level FROM artifact_guests g "
+                "WHERE g.id = :g AND g.artifact_id = :a AND g.revoked_at IS NULL AND g.expires_at > now() "
+                "AND g.generation = :gen FOR SHARE"
+            ),
+            {"g": guest_id, "a": artifact_id, "gen": int(generation)},
+        ).scalar()
+        if level is None:
+            return None
+        current = conn.execute(
+            sa.text("SELECT 1 FROM artifact_guest_epoch WHERE id = 1 AND epoch = :ep AND observed_on FOR SHARE"),
+            {"ep": int(epoch)},
+        ).first()
+        return str(level) if current is not None else None
+
+    def display_names(self, guest_ids: list[str]) -> dict[str, str]:
+        if not guest_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, display_name FROM artifact_guests WHERE id = ANY(:ids)"), {"ids": list(guest_ids)}
+            ).all()
+        return {str(row[0]): str(row[1]) for row in rows}
+
     def _settle(
         self,
         conn: Connection,

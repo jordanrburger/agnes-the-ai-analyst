@@ -52,6 +52,7 @@ def _filters(
     origin: str | None = None,
     page_id: str | None = None,
     exclude_page_ids: Collection[str] = (),
+    author_guest_id: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     where = ["artifact_id = :pid"]
     params: dict[str, Any] = {"pid": artifact_id}
@@ -78,6 +79,9 @@ def _filters(
     if author_user_id is not None:
         where.append("author_user_id = :uid")
         params["uid"] = author_user_id
+    if author_guest_id is not None:
+        where.append("author_user_id IS NULL AND author_guest_id = :gid")
+        params["gid"] = author_guest_id
     return " AND ".join(where), params
 
 
@@ -104,6 +108,7 @@ class ArtifactCommentsPgRepository:
         origin: str = "comment",
         events: list[dict[str, Any]] | None = None,
         before_insert: Callable[[Connection], None] | None = None,
+        author_guest_id: str | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
         link_assets: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
@@ -117,8 +122,9 @@ class ArtifactCommentsPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_comment_threads
-                          (id, artifact_id, page_id, version_number, selector, title, body, author_user_id, origin)
-                        VALUES (:id, :pid, :page, :n, CAST(:sel AS jsonb), :title, :body, :uid, :origin)
+                          (id, artifact_id, page_id, version_number, selector, title, body, author_user_id,
+                           author_guest_id, origin)
+                        VALUES (:id, :pid, :page, :n, CAST(:sel AS jsonb), :title, :body, :uid, :gid, :origin)
                         RETURNING *
                         """
                     ),
@@ -131,6 +137,7 @@ class ArtifactCommentsPgRepository:
                         "title": title,
                         "body": body,
                         "uid": author_user_id,
+                        "gid": author_guest_id,
                         "origin": origin,
                     },
                 )
@@ -247,6 +254,7 @@ class ArtifactCommentsPgRepository:
         origin: str | None = None,
         page_id: str | None = None,
         exclude_page_ids: Collection[str] = (),
+        author_guest_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Threads with their replies embedded, oldest first.
 
@@ -265,6 +273,7 @@ class ArtifactCommentsPgRepository:
             origin=origin,
             page_id=page_id,
             exclude_page_ids=exclude_page_ids,
+            author_guest_id=author_guest_id,
         )
         with self._engine.connect() as conn:
             rows = (
@@ -289,10 +298,15 @@ class ArtifactCommentsPgRepository:
         author_user_id: str | None = None,
         page_id: str | None = None,
         exclude_page_ids: Collection[str] = (),
+        author_guest_id: str | None = None,
     ) -> dict[str, int]:
         """``{"open": n, "addressed": n, "dismissed": n}`` — the list's filter."""
         where, params = _filters(
-            artifact_id, author_user_id=author_user_id, page_id=page_id, exclude_page_ids=exclude_page_ids
+            artifact_id,
+            author_user_id=author_user_id,
+            page_id=page_id,
+            exclude_page_ids=exclude_page_ids,
+            author_guest_id=author_guest_id,
         )
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -421,9 +435,13 @@ class ArtifactCommentsPgRepository:
         events: list[dict[str, Any]] | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
         link_assets: Callable[[Connection, str], None] | None = None,
+        author_guest_id: str | None = None,
+        before_insert: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         reply_id = f"pcr_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
+            if before_insert is not None:
+                before_insert(conn)
             exists = conn.execute(
                 sa.text("SELECT 1 FROM artifact_comment_threads WHERE id = :id"), {"id": thread_id}
             ).scalar()
@@ -434,8 +452,8 @@ class ArtifactCommentsPgRepository:
                     sa.text(
                         """
                         INSERT INTO artifact_comment_replies
-                          (id, thread_id, body, author_user_id)
-                        VALUES (:id, :tid, :body, :uid)
+                          (id, thread_id, body, author_user_id, author_guest_id)
+                        VALUES (:id, :tid, :body, :uid, :gid)
                         RETURNING *
                         """
                     ),
@@ -444,6 +462,7 @@ class ArtifactCommentsPgRepository:
                         "tid": thread_id,
                         "body": body,
                         "uid": author_user_id,
+                        "gid": author_guest_id,
                     },
                 )
                 .mappings()
