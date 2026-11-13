@@ -275,6 +275,12 @@ class TestTheSecretEndpoint:
         assert client.delete(f"/api/admin/semantic-sources/{source_id}", headers=_auth(token)).status_code == 204
         assert system_secrets_repo().has(secret_name(source_id)) is False
 
+    def test_an_ssh_source_cannot_hold_a_token(self, seeded_app, vault):
+        client, token = seeded_app["client"], seeded_app["admin_token"]
+        source_id = self._create(client, token, repo_url="git@github.com:org/models.git")
+        r = client.put(f"/api/admin/semantic-sources/{source_id}/secret", json={"value": "tok"}, headers=_auth(token))
+        assert r.status_code == 400
+
     def test_a_host_change_drops_the_token(self, seeded_app, vault):
         client, token = seeded_app["client"], seeded_app["admin_token"]
         source_id = self._create(client, token)

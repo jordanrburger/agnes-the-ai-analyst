@@ -1444,11 +1444,17 @@ async def update_semantic_source(source_id: str, body: SemanticSourceUpdate, use
     _assert_no_provenance_override(fields.get("config"))
     if fields.get("config") is not None:
         _assert_git_config_is_safe(existing.get("kind") or "", fields["config"])
-        if existing.get("kind") == "git" and _repo_host(existing.get("config")) != _repo_host(fields["config"]):
-            from src.semantic.git_token import clear_token
+    host_changed = (
+        fields.get("config") is not None
+        and existing.get("kind") == "git"
+        and _repo_host(existing.get("config")) != _repo_host(fields["config"])
+    )
+    updated = repo.update(source_id, **fields)
+    if host_changed:
+        from src.semantic.git_token import clear_token
 
-            clear_token(source_id)
-    return _annotated([repo.update(source_id, **fields)])[0]
+        clear_token(source_id)
+    return _annotated([updated])[0]
 
 
 @router.delete("/api/admin/semantic-sources/{source_id}", status_code=204)
@@ -1516,6 +1522,12 @@ async def set_semantic_source_secret(
     from src.semantic.git_token import store_token
     from src.semantic.transports import validate_git_config
 
+    from urllib.parse import urlparse
+
+    from src.semantic.git_token import clear_token
+
+    if urlparse(str((row.get("config") or {}).get("repo_url") or "").strip()).scheme not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="a stored token is used only for http(s) repository URLs")
     try:
         validate_git_config(row.get("config") or {}, vault_token=True)
     except ValueError as exc:
@@ -1527,6 +1539,12 @@ async def set_semantic_source_secret(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
+    current = semantic_source_repo().get(source_id)
+    if current is None or _repo_host(current.get("config")) != _repo_host(row.get("config")):
+        clear_token(source_id)
+        raise HTTPException(
+            status_code=409, detail="the repository changed while the token was being stored; set it again"
+        )
     return Response(status_code=204)
 
 
