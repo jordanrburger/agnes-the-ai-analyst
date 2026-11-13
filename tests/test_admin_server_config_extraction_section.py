@@ -174,6 +174,7 @@ def _nest(dotted, value):
     [
         pytest.param("schedule", ["whenever"], id="schedule"),
         pytest.param("timeout_s", [59, 86401], id="timeout_s_out_of_range"),
+        pytest.param("folder_reindex_timeout_s", [59, 86401, "900", True], id="folder_reindex_timeout_s_refused"),
         pytest.param("stall_after_s", [59, 86401], id="stall_after_s_out_of_range"),
         pytest.param("crawl_overdue_alert_hours", [0, 721, "24", True], id="crawl_overdue_alert_hours_refused"),
         pytest.param("webhook_min_interval_s", [-1, 86401], id="webhook_min_interval_s_out_of_range"),
@@ -223,6 +224,7 @@ def test_run_knobs_out_of_range_or_wrong_type_are_refused(seeded_app, monkeypatc
         pytest.param("schedule", [""], id="schedule_empty_is_off"),
         pytest.param("schedule", ["cron 0 5 7 * *"], id="schedule_cron"),
         pytest.param("timeout_s", [60, 86400], id="timeout_s_boundaries"),
+        pytest.param("folder_reindex_timeout_s", [60, 86400], id="folder_reindex_timeout_s_boundaries"),
         pytest.param("stall_after_s", [60, 86400], id="stall_after_s_boundaries"),
         pytest.param("crawl_overdue_alert_hours", [1, 720], id="crawl_overdue_alert_hours_boundaries"),
         pytest.param("webhook_min_interval_s", [0, 86400], id="webhook_min_interval_s_boundaries"),

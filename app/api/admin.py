@@ -4557,6 +4557,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
+    folder_reindex_timeout_s = patch.get("folder_reindex_timeout_s")
+    if folder_reindex_timeout_s is not None:
+        if not isinstance(folder_reindex_timeout_s, int) or isinstance(folder_reindex_timeout_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.folder_reindex_timeout_s must be an integer")
+        if not (_EXTRACTION_TIMEOUT_MIN <= folder_reindex_timeout_s <= _EXTRACTION_TIMEOUT_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.folder_reindex_timeout_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
+                    f"{_EXTRACTION_TIMEOUT_MAX} (got {folder_reindex_timeout_s})"
+                ),
+            )
+
     stall_after_s = patch.get("stall_after_s")
     if stall_after_s is not None:
         if not isinstance(stall_after_s, int) or isinstance(stall_after_s, bool):
@@ -9665,6 +9678,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stops between files/pages, persists its state and the job fails; the next "
                 "run resumes from the persisted deltaLinks/cTags. Must be "
                 "between 60 and 86400 (24h)."
+            ),
+        },
+        "folder_reindex_timeout_s": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Hard ceiling on one folder reindex, in seconds. At expiry the reindex stops and "
+                "reports a timeout; files it already indexed stay indexed. Must be between 60 and "
+                "86400 (24h). Read on every reindex."
             ),
         },
         "stall_after_s": {

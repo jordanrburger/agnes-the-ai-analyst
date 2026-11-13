@@ -600,7 +600,9 @@ works while the connection's crawl is running, queued or hung.
   `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
   clicks share one job. A Library page opened while a reindex of that exact
   folder is queued or running gets its job id and follows it, so a reload
-  keeps the progress. The job times out after 15 minutes. Above 5,000 and
+  keeps the progress. The job stops after `extraction.folder_reindex_timeout_s`
+  (default 900 seconds, 60 to 86400, admin-editable in `/admin/server-config`),
+  not the crawl's `extraction.timeout_s`. Above 5,000 and
   50,000 indexed files under the folder, the request is refused with
   `409 folder_is_large` until it carries `confirm_large: true`: the Library
   asks the person when they click the button, the CLI needs `--yes`, and the
