@@ -6588,13 +6588,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Address of the computers runner sidecar.",
     },
-    "computers.setup_script": {
-        "label": "Setup script for a new computer",
-        "area": "computers",
-        "group": "Each computer",
-        "tier": "advanced",
-        "help": "Script run once inside a new computer.",
-    },
     "chat.tool_search_always_load": {
         "label": "Tools that stay loaded",
         "area": "chat",

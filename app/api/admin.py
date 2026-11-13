@@ -6825,11 +6825,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "http://computers-runner:8791",
             "hint": "Address of the computers runner sidecar. Read on every call.",
         },
-        "setup_script": {
-            "kind": "string",
-            "default": "",
-            "hint": "Script run once inside a new computer. Read on every call.",
-        },
     },
     "agent_handoffs": {
         "max_open": {

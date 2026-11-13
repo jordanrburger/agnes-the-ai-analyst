@@ -156,7 +156,7 @@ def test_owner_runs_the_lifecycle(world):
 
 
 def test_create_maps_service_errors_to_their_code(world):
-    for _ in range(world.cfg.max_per_owner):
+    for _ in range(world.cfg.max_per_owner - 1):
         assert world.http.post("/api/v1/computers", json={"name": "n"}, headers=world.owner).status_code == 201
     response = world.http.post("/api/v1/computers", json={"name": "n"}, headers=world.owner)
     assert (response.status_code, response.json()["detail"]) == (409, "computer_limit_per_owner")

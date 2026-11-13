@@ -155,7 +155,10 @@ def ensure_default(owner_user_id: str) -> dict:
 
 def create(owner_user_id: str, name: str, kind: str | None = None) -> dict:
     _require_enabled()
-    if len(computers_repo().list_for_owner(owner_user_id)) >= settings().max_per_owner:
+    taken = len(computers_repo().list_for_owner(owner_user_id))
+    if computers_repo().get_default(owner_user_id) is None:
+        taken += 1
+    if taken >= settings().max_per_owner:
         raise ComputerError(
             409,
             "computer_limit_per_owner",
@@ -201,9 +204,9 @@ def _spec(computer: dict, image: str) -> dict:
     }
 
 
-def _check_capacity(own_id: str | None = None) -> None:
+def _check_capacity() -> None:
     s = settings()
-    active = [c for c in computers_repo().list_all() if c["status"] in ("starting", "running") and c["id"] != own_id]
+    active = [c for c in computers_repo().list_all() if c["status"] in ("starting", "running")]
     if len(active) >= s.max_running:
         raise ComputerError(
             409,
@@ -213,16 +216,30 @@ def _check_capacity(own_id: str | None = None) -> None:
         )
 
 
+def _admit(computer_id: str) -> dict:
+    s = settings()
+    row = computers_repo().admit_start(computer_id, s.max_running)
+    if row is None:
+        raise ComputerError(
+            409,
+            "computer_capacity",
+            f"All {s.max_running} computers are running; one starts again when another has been idle "
+            f"for {s.idle_stop_minutes} minutes.",
+        )
+    return row
+
+
 def start(computer: dict) -> dict:
     _require_enabled()
     computer = computers_repo().get(computer["id"]) or computer
-    if computer["status"] not in ("starting", "running"):
-        _check_capacity(computer["id"])
     client = runner_client()
     image = _image(client, computer["kind"])
     spec = _spec(computer, image)
     previous = computer["status"]
-    row = _update(computer["id"], status="starting")
+    if previous in ("starting", "running"):
+        row = _update(computer["id"], status="starting")
+    else:
+        row = _admit(computer["id"])
     try:
         with _runner_errors():
             result = client.up(row["incus_name"], spec)
@@ -361,10 +378,10 @@ def reset(computer: dict) -> dict:
     _require_enabled()
     client = runner_client()
     _refuse_if_busy(computer, client)
-    if computer["status"] not in ("starting", "running"):
-        _check_capacity()
     image = _image(client, computer["kind"])
     spec = _spec(computer, image)
+    if computer["status"] not in ("starting", "running"):
+        _admit(computer["id"])
     with _runner_errors(computer, mark_error=True):
         client.rm(computer["incus_name"], True)
     try:

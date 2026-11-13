@@ -88,3 +88,14 @@ def test_idle_since_filters_by_last_used_and_status(repo, pg_engine_at_head):
     repo.touch(fresh["id"])
     ids = {r["id"] for r in repo.idle_since(60)}
     assert ids == {old["id"], never["id"]}
+
+
+def test_admit_start_holds_the_running_limit(repo):
+    a = _make(repo)
+    b = _make(repo)
+    assert repo.admit_start(a["id"], 1)["status"] == "starting"
+    assert repo.admit_start(b["id"], 1) is None
+    assert repo.get(b["id"])["status"] == "stopped"
+    assert repo.admit_start(a["id"], 1) is not None
+    with pytest.raises(KeyError):
+        repo.admit_start("0" * 32, 5)

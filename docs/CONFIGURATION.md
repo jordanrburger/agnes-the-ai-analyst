@@ -714,7 +714,6 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
 | `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
 | `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
-| `computers.setup_script` | empty | Script run once inside a new machine. |
 
 ### AI model routing
 

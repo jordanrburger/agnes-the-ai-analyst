@@ -34,6 +34,7 @@ _UPDATABLE = frozenset(
         "hand_requested_at",
     }
 )
+_CAPACITY_LOCK = "computers:capacity"
 _ASSIGNMENT_COLUMNS = "agent_id, computer_id, assigned_by, created_at"
 
 
@@ -136,6 +137,25 @@ class ComputersPgRepository:
         with self._engine.begin() as conn:
             r = conn.execute(
                 sa.text(f"UPDATE computers SET {', '.join(sets)} WHERE id = :i RETURNING {_COLUMNS}"), params
+            ).first()
+        if r is None:
+            raise KeyError(computer_id)
+        return _row(r)
+
+    def admit_start(self, computer_id: str, max_running: int) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _CAPACITY_LOCK})
+            holding = conn.execute(
+                sa.text("SELECT count(*) FROM computers WHERE status IN ('starting', 'running') AND id <> :i"),
+                {"i": computer_id},
+            ).scalar_one()
+            if holding >= max_running:
+                return None
+            r = conn.execute(
+                sa.text(
+                    f"UPDATE computers SET status = 'starting', updated_at = now() WHERE id = :i RETURNING {_COLUMNS}"
+                ),
+                {"i": computer_id},
             ).first()
         if r is None:
             raise KeyError(computer_id)

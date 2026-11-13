@@ -22,7 +22,6 @@ class ComputerSettings:
     idle_stop_minutes: int
     terminate_idle_days: int
     runner_url: str
-    setup_script: str
 
 
 def enabled() -> bool:
@@ -68,5 +67,4 @@ def settings() -> ComputerSettings:
         idle_stop_minutes=int(get("idle_stop_minutes", 60)),
         terminate_idle_days=int(get("terminate_idle_days", 0)),
         runner_url=str(get("runner_url", "http://computers-runner:8791")),
-        setup_script=str(get("setup_script", "")),
     )

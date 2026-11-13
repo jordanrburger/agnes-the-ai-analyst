@@ -32,7 +32,6 @@ def make_settings(**over) -> ComputerSettings:
         "idle_stop_minutes": 60,
         "terminate_idle_days": 0,
         "runner_url": "http://runner:8791",
-        "setup_script": "",
     }
     base.update(over)
     return ComputerSettings(**base)
@@ -84,6 +83,12 @@ class FakeRepo:
             raise KeyError(computer_id)
         self.rows[computer_id].update(fields)
         return dict(self.rows[computer_id])
+
+    def admit_start(self, computer_id, max_running):
+        holding = [r for r in self.rows.values() if r["status"] in ("starting", "running") and r["id"] != computer_id]
+        if len(holding) >= max_running:
+            return None
+        return self.update(computer_id, status="starting")
 
     def touch(self, computer_id):
         self.rows[computer_id]["last_used_at"] = datetime.now(UTC).isoformat()
@@ -436,6 +441,14 @@ def test_create_refuses_past_per_owner_limit(world):
     with pytest.raises(ComputerError) as err:
         service.create("alice", "third", None)
     assert err.value.code == "computer_limit_per_owner"
+
+
+def test_create_reserves_the_default_slot(world):
+    row(world, "alice")
+    with pytest.raises(ComputerError) as err:
+        service.create("alice", "second", None)
+    assert err.value.code == "computer_limit_per_owner"
+    assert service.ensure_default("alice")["is_default"]
 
 
 def test_kind_resolution(world):
