@@ -97,3 +97,14 @@ export function stayOnReader(url: string): string {
   const joiner = base.includes('?') ? '&' : '?'
   return `${base}${joiner}reader=1${hash ? `#${hash}` : ''}`
 }
+
+const UTM_PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const
+const UTM_UNSAFE = /[\p{Cc}\p{Cs}\p{Cf}\p{Zl}\p{Zp}]/u
+
+export function utmTags(search: string): [string, string][] {
+  const params = new URLSearchParams(search)
+  return UTM_PARAMS.flatMap((name): [string, string][] => {
+    const value = params.get(name)
+    return value && value.length <= 100 && !UTM_UNSAFE.test(value) ? [[name, value]] : []
+  })
+}

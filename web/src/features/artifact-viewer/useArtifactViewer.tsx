@@ -59,6 +59,7 @@ import {
   hasArrival,
   readArrival,
   stayOnReader,
+  utmTags,
   withVersion,
   withoutArrival,
 } from './arrival'
@@ -254,6 +255,7 @@ export function useArtifactViewer(
 
   const head = data?.head_version ?? null
   const arrival = useRef(readArrival(window.location))
+  const [campaign] = useState(() => utmTags(window.location.search))
   const pendingPick = useRef<number | null>(null)
   const [arriving, setArriving] = useState(() => arrival.current.version !== null)
   const [picked, setPicked] = useState<number | null>(null)
@@ -1351,6 +1353,7 @@ export function useArtifactViewer(
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
                 pageId: viewedPage.id,
                 reading: true,
+                utm: campaign,
                 hash: documentHash(window.location.hash),
               })
             }
@@ -1437,6 +1440,7 @@ export function useArtifactViewer(
               highlight && showing === head ? (changes?.compare?.from ?? null) : null,
               {
                 reading: true,
+                utm: campaign,
                 hash: documentHash(window.location.hash),
                 onTicket: (value) => setTicket({ key: `${showing}`, value }),
               },

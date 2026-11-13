@@ -10,6 +10,7 @@ export async function embedSrc(
     pageId?: string
     hash?: string
     onTicket?: (ticket: string | null) => void
+    utm?: readonly (readonly [string, string])[]
   } = {},
 ): Promise<string | null> {
   if (!artifact.url) return null
@@ -29,6 +30,7 @@ export async function embedSrc(
   const params = new URLSearchParams({ c: code })
   const base = String(artifact.url).replace(/\/+$/, '')
   if (opts.reading) params.set('view', '1')
+  if (opts.reading) for (const [name, value] of opts.utm ?? []) params.set(name, value)
   const hash = opts.hash ?? ''
   if (opts.pageId)
     return `${base}/pages/${encodeURIComponent(opts.pageId)}/v/${version}/embed?${params.toString()}${hash}`
