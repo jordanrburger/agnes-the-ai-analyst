@@ -59,14 +59,16 @@
 
   function present() {
     if (!frame || !frame.contentWindow) { return; }
-    var start = function () { frame.contentWindow.postMessage({ type: "guest-present" }, "*"); };
+    var start = function () {
+      frame.focus();
+      frame.contentWindow.postMessage({ type: "guest-present" }, "*");
+    };
     if (frame.requestFullscreen) { frame.requestFullscreen().then(start, start); } else { start(); }
   }
 
   function aiText() {
-    var base = copyUrl.split("?")[0].split("#")[0];
-    return "Read this document: " + title + "\n" + copyUrl + "\n\nPlain text for assistants: " + base +
-      "/context\nHow to read Agnes documents: " + window.location.origin + "/llms.txt";
+    return "Read this document: " + title + "\n" + copyUrl + "\n\nHow to read it: " + window.location.origin +
+      "/context\nAbout these links: " + window.location.origin + "/llms.txt";
   }
 
   root.addEventListener("click", function (event) {
@@ -79,25 +81,41 @@
     if (action === "menu") { setMenu(menu.hidden); return; }
     setMenu(false);
     if (action === "present") { present(); }
-    else if (action === "comments") { setPanel(panel ? panel.hidden : false); }
+    else if (action === "comments") { root.classList.remove("gr-show-contents"); setPanel(panel ? panel.hidden : false); }
+    else if (action === "contents") { setPanel(false); root.classList.toggle("gr-show-contents"); }
     else if (action === "copy-link") { copy(copyUrl, "Link copied"); }
-    else if (action === "copy-ai") { copy(aiText(), "Copied with reading instructions"); }
+    else if (action === "copy-ai") { copy(aiText(), "Copied the link and instructions for your AI assistant"); }
   });
 
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape") { return; }
     if (menu && !menu.hidden) { setMenu(false); if (menuButton) { menuButton.focus(); } }
     else if (panel && !panel.hidden) { setPanel(false); }
+    else if (root.classList.contains("gr-show-contents")) { root.classList.remove("gr-show-contents"); }
+  });
+
+  document.addEventListener("fullscreenchange", function () {
+    if (!document.fullscreenElement && frame && frame.contentWindow) {
+      frame.contentWindow.postMessage({ type: "guest-present-stop" }, "*");
+    }
   });
 
   window.addEventListener("message", function (event) {
     if (!frame || event.source !== frame.contentWindow) { return; }
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
+    if (data.type === "guest-present-ended" && document.fullscreenElement === frame && document.exitFullscreen) {
+      document.exitFullscreen().catch(function () {});
+      return;
+    }
     if (data.type === "guest-open" && typeof data.path === "string") {
+      var url;
+      try { url = new URL(data.path, window.location.origin); } catch (e) { return; }
       var prefix = "/p/" + encodeURIComponent(share);
-      if (data.path === prefix || data.path.indexOf(prefix + "/pages/") === 0 || data.path.indexOf(prefix + "/v/") === 0) {
-        window.location.assign(data.path);
+      var path = url.pathname;
+      if (url.origin === window.location.origin &&
+          (path === prefix || path.indexOf(prefix + "/pages/") === 0 || path.indexOf(prefix + "/v/") === 0)) {
+        window.location.assign(path + url.search);
       }
     }
   });

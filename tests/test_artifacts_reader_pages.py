@@ -698,7 +698,7 @@ def test_present_toolbar_auto_hides_and_reappears_on_activity():
     assert idle["chromeHidden"] is True
     assert moved["chromeHidden"] is False
     assert list_idle["chromeHidden"] is False
-    assert tabbed["focused"] == "Prev"
+    assert tabbed["focused"] == "\u2039"
     assert focus_idle["chromeHidden"] is False
 
 
@@ -706,7 +706,7 @@ def test_present_keydown_shows_toolbar_before_the_tab_trap_runs():
     _, idle, tabbed = _present(_slides("s1", "s2"), steps=[("timers",), ("key", "Tab")], hash="#present")
     assert idle["chromeHidden"] is True
     assert tabbed["chromeHidden"] is False
-    assert tabbed["focused"] == "Prev"
+    assert tabbed["focused"] == "\u2039"
 
 
 def test_status_bar_static_file_registered():

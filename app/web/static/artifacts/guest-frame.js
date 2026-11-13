@@ -9,8 +9,21 @@
     var data = event.data;
     if (data && data.type === "guest-present") {
       document.dispatchEvent(new CustomEvent("agnes:present", { detail: {} }));
+    } else if (data && data.type === "guest-present-stop" && presenting()) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     }
   });
+
+  function presenting() {
+    return document.documentElement.classList.contains("agnes-presenting");
+  }
+
+  var was = presenting();
+  new MutationObserver(function () {
+    var now = presenting();
+    if (was && !now) { window.parent.postMessage({ type: "guest-present-ended" }, "*"); }
+    was = now;
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
 
   document.addEventListener("click", function (event) {
     if (!share || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) { return; }

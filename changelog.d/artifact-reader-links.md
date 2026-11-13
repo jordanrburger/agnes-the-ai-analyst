@@ -25,5 +25,16 @@
   Sign in, and ⋯ with Copy link, Download as Markdown and Copy for ChatGPT or Claude), the expiry notice,
   Contents for documents with Pages, and the author's document in a frame below the bar
   (`/p/<share>/guest/frame`, framed by the reader host only) instead of a floating menu button over it.
-  The author's For readers choices still hide Present, Markdown, Copy link and Copy for AI. Present
+  The author's For readers choices still hide Present, Markdown and Copy for AI. Present
   goes full screen. Frames, agents, scripts and signed-in readers keep today's document.
+- **The status mark in the artifact viewer is the Draft/Final control (with the `artifact_viewer` switch on).**
+  For people who can manage the artifact, the Draft or Final mark in the bar opens a menu: Draft or Mark as
+  final (Reopen as draft when Final), each saying what readers see, and Set a review date, which opens
+  that setting. Readers still see a plain mark.
+- **Open in new tab opens the viewer on its own.** In the viewer's ⋯ menu, Open in new tab opens
+  `/artifacts/<id>?standalone=1`: the same viewer, with everything the person can do there, without the
+  Agnes sidebar and footer. Back to Artifacts opens the full app.
+
+### Changed
+- **Present's controls match Agnes.** The presentation toolbar is a compact floating bar with arrow
+  buttons, the slide count, Slides, Full screen and Exit, in Agnes colours for light and dark.

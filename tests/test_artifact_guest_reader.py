@@ -100,3 +100,25 @@ def test_guest_frame_is_the_document_framed_by_the_reader_host_only(guest):
 @pytest.mark.parametrize("name", ["guest-reader.js", "guest-reader.css", "guest-frame.js"])
 def test_guest_assets_are_served(guest, name):
     assert guest.get(f"/_static/{name}").status_code == 200
+
+
+def test_a_script_sending_html_accept_without_fetch_metadata_gets_the_document(guest):
+    assert 'class="gr-bar"' not in guest.get(f"/p/{SHARE}", headers={"Accept": "text/html"}).text
+
+
+def test_guest_frame_keeps_the_reads_are_recorded_notice(guest, reader_state):
+    reader_state["artifact"]["readership_enabled"] = True
+    body = guest.get(f"/p/{SHARE}/guest/frame", headers={**TAB, "Sec-Fetch-Dest": "iframe"}).text
+    assert "read-notice.js" in body
+
+
+def test_guest_frame_allows_downloads_but_never_same_origin(guest):
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert 'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"' in body
+    assert "allow-same-origin" not in body
+
+
+def test_sign_in_starts_the_handoff_for_a_stranger(guest):
+    response = guest.get(f"/p/{SHARE}/signin", headers=TAB, follow_redirects=False)
+    assert response.status_code == 401
+    assert "/artifacts/handoff?share=" in response.text

@@ -55,6 +55,7 @@ import {
   withVersion,
   withoutArrival,
 } from './arrival'
+import { useArtifactSave } from './settings/autosave'
 
 function storage(): Storage | null {
   try {
@@ -69,6 +70,10 @@ const RETURN_RE = /^\/artifacts(?:[?#]|$)/
 function backHref(): string {
   const target = new URLSearchParams(window.location.search).get('return')
   return target && RETURN_RE.test(target) ? target : '/artifacts'
+}
+
+function standalone(): boolean {
+  return document.documentElement.hasAttribute('data-standalone')
 }
 
 function editParam(): boolean {
@@ -367,6 +372,7 @@ export function useArtifactViewer(
       mutateEditor(search.page && search.page !== 'home' ? search.page : undefined)
   }
   const reopenToEdit = () => setSettings('lifecycle')
+  const saveStatus = useArtifactSave(api, id)
   const [editAsked] = useState(editParam)
   const editHandled = useRef(false)
   useEffect(() => {
@@ -727,7 +733,9 @@ export function useArtifactViewer(
     presenting,
     onPresentingChange: setPresenting,
     bar: (a) => ({
-      back: { href: backHref(), label: 'Back to Artifacts' },
+      back: standalone()
+        ? { onClick: () => window.location.assign(backHref()), label: 'Back to Artifacts' }
+        : { href: backHref(), label: 'Back to Artifacts' },
       crumbs: trail.pending
         ? undefined
         : onPage
@@ -760,6 +768,20 @@ export function useArtifactViewer(
             reader={!at(a.viewer?.level, 'manage')}
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
+            status={
+              at(a.viewer?.level, 'manage') && !trashed
+                ? {
+                    setStatus: (next) =>
+                      void saveStatus({ status: next }).catch((e: unknown) =>
+                        toast.error(
+                          e instanceof Error ? e.message : 'The status couldn’t be saved.',
+                        ),
+                      ),
+                    openReviewDate: () => setSettings('lifecycle'),
+                    validUntil: a.expires_at ? validUntilDate(a.expires_at) : null,
+                  }
+                : undefined
+            }
           />
         </>
       ),

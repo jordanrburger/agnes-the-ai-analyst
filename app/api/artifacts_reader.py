@@ -42,7 +42,7 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -2683,9 +2683,33 @@ def _guest_owner_name(ctx: ReaderContext) -> str:
     return "the owner"
 
 
+def _guest_expiry(value: Any, warning_days: Any) -> str | None:
+    iso = _iso_expiry(value)
+    if not iso:
+        return None
+    try:
+        moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        days = int(warning_days)
+    except (TypeError, ValueError):
+        return iso
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return iso if moment - datetime.now(UTC) <= timedelta(days=days) else None
+
+
 def _guest_contents(ctx: ReaderContext, page_id: str | None) -> list[dict]:
     from src.artifacts import page_tree
-    from src.repositories import RequiresPostgresBackend, artifact_pages_repo
+    from src.repositories import RequiresPostgresBackend, artifact_pages_repo, artifact_spaces_repo
+
+    if not space_reader_enabled():
+        return []
+    try:
+        space = artifact_spaces_repo().get(ctx.artifact_id)
+    except RequiresPostgresBackend:
+        return []
+    navigation = space.get("navigation_enabled", True) if space else ctx.artifact.get("reader_menu")
+    if not navigation:
+        return []
 
     try:
         listed = artifact_pages_repo().list(ctx.artifact_id)
@@ -2719,9 +2743,9 @@ def _guest_reader(
     page_id: str | None = None,
     page_version: int | None = None,
 ) -> Response | None:
-    if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request):
+    if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request, strict=True):
         return None
-    from app.instance_config import get_artifact_viewer_enabled, get_instance_name
+    from app.instance_config import artifacts_config, get_artifact_viewer_enabled, get_instance_name
     from src.artifacts.reader_menu import READER_MENU_ITEMS
 
     pub = ctx.artifact
@@ -2734,7 +2758,6 @@ def _guest_reader(
     shown = number or int(head)
     markdown_url = f"/p/{share}/export/markdown?v={shown}"
     copy_path = f"/p/{share}"
-    place = viewer_links.Place(version=number)
     if page_id:
         _page, row = _reader_page(ctx, page_id, page_version)
         page_title = str(row["title"])
@@ -2744,7 +2767,6 @@ def _guest_reader(
             frame_query["page_version"] = str(page_version)
         markdown_url = _page_path(ctx, page_id) + "/export/markdown?" + urlencode({"version": row["number"]})
         copy_path = _page_path(ctx, page_id)
-        place = viewer_links.Place(page_id=page_id, page_version=page_version)
     elif number:
         frame_query["v"] = str(number)
         copy_path = f"/p/{share}/v/{number}"
@@ -2754,18 +2776,16 @@ def _guest_reader(
     hidden = {key for key in stored_hidden if isinstance(key, str) and key in READER_MENU_ITEMS}
     if not pub.get("reader_menu"):
         hidden |= {"present", "markdown", "copy_for_ai"}
-    presentable = str(pub.get("presentation") or "available") != "off" and not page_id
-    origin = main_origin()
-    sign_in_url = (
-        f"{origin}/login?next=" + quote(viewer_links.probe_url("", ctx.share_id, place), safe="") if origin else ""
-    )
+    presentable = str(pub.get("presentation") or "available") != "off"
+    sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
     page = pages.guest_reader_page(
         share_id=ctx.share_id,
         title=str(pub.get("title") or "Untitled"),
         page_title=page_title,
         version=shown,
+        latest_version=None if page_id else int(head),
         status=str(pub.get("status") or ""),
-        expires_at=_iso_expiry(pub.get("expires_at")),
+        expires_at=_guest_expiry(pub.get("expires_at"), artifacts_config().get("status_bars_expiry_warning_days", 14)),
         owner_name=_guest_owner_name(ctx),
         updated_at=pub.get("updated_at"),
         contents=_guest_contents(ctx, page_id),
@@ -3183,8 +3203,9 @@ def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext
         forward = _viewer_forward(request, ctx, viewer_links.Place(page_id=page_id))
         if forward is not None:
             return forward
-        if not resolve_page(ctx.artifact_id, page_id).is_home:
-            guest = _guest_reader(request, ctx, page_id=page_id)
+        ref = resolve_page(ctx.artifact_id, page_id)
+        if not ref.is_home:
+            guest = _guest_reader(request, ctx, page_id=ref.canonical_id)
             if guest is not None:
                 return guest
     return _page_response(request, ctx, page_id, None, bool(raw))
@@ -3199,8 +3220,9 @@ def reader_page_version(
         forward = _viewer_forward(request, ctx, viewer_links.Place(page_id=page_id, page_version=number))
         if forward is not None:
             return forward
-        if not resolve_page(ctx.artifact_id, page_id).is_home:
-            guest = _guest_reader(request, ctx, page_id=page_id, page_version=number)
+        ref = resolve_page(ctx.artifact_id, page_id)
+        if not ref.is_home:
+            guest = _guest_reader(request, ctx, page_id=ref.canonical_id, page_version=number)
             if guest is not None:
                 return guest
     return _page_response(request, ctx, page_id, number, bool(raw))
@@ -4168,6 +4190,26 @@ def diff(spec: str, format: str = "unified", ctx: ReaderContext = _READ) -> Resp
 # ---------------------------------------------------------------------------
 
 
+@router.get("/p/{share_id}/signin", dependencies=[Depends(_require_host_scope)])
+def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ) -> Response:
+    from app.artifacts.reader_auth import sign_in_challenge
+
+    from app.artifacts.access import effective_level
+    from app.instance_config import get_artifact_viewer_enabled
+
+    if ctx.actor is None:
+        raise sign_in_challenge(ctx.share_id)
+    page_id = page if page and viewer_links.valid_id(page) else None
+    target = _page_path(ctx, page_id) if page_id else "/p/" + quote(ctx.share_id, safe="")
+    origin = main_origin()
+    if origin and ctx.user is not None and get_artifact_viewer_enabled() and effective_level(ctx.user, ctx.artifact):
+        target = viewer_links.viewer_url(origin, str(ctx.artifact["id"]), viewer_links.Place(page_id=page_id))
+    response = RedirectResponse(target, status_code=302)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "no-store"
+    return response
+
+
 @router.get("/p/{share_id}/guest/frame", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def guest_frame(
@@ -4178,12 +4220,13 @@ def guest_frame(
     ctx: ReaderContext = _READ,
 ) -> Response:
     pub = ctx.artifact
-    helper = ("\n" + pages.guest_frame_script_tag()).encode("utf-8")
+    notice = pages.read_notice_script_tag(named=_measured_by_name(ctx)) if pub.get("readership_enabled") else ""
+    helper = ("\n" + pages.guest_frame_script_tag() + ("\n" + notice if notice else "")).encode("utf-8")
     plan = _embed_plan(request, pub, mode=embed_support.FRAMED, parent_origin=_host_origin())
     if page and viewer_links.valid_id(page):
         ref = resolve_page(ctx.artifact_id, page)
         if not ref.is_home:
-            _page, row = _reader_page(ctx, page, page_version)
+            _page, row = _reader_page(ctx, ref.canonical_id, page_version)
             page_number = int(row["number"])
             stream = _delivered(
                 _linked(_page_stream(ctx, row, source="page"), pub, row.get("source_type", "markdown")),

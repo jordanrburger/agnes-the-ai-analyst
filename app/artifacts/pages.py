@@ -2372,7 +2372,7 @@ __all__ = [
 ]
 
 
-GUEST_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms"
+GUEST_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads"
 
 _GUEST_STATUS = {"final": ("Final", "final"), "draft": ("Draft", "draft"), "review": ("In review", "draft")}
 
@@ -2394,12 +2394,47 @@ def _guest_contents(items: list[dict]) -> str:
     )
 
 
+def _guest_brand_mark() -> str:
+    from app.instance_config import get_instance_logo_mark_svg, get_instance_logo_svg
+    from app.web.rail_model import _logo_image_uri
+
+    uri = _logo_image_uri(get_instance_logo_mark_svg()) if get_instance_logo_svg() else None
+    uri = uri or _data_uri(_STATIC_ROOT / "img" / "agnes-orb.webp")
+    return f'<img class="gr-mark" src="{html.escape(uri, quote=True)}" alt="" width="24" height="24">' if uri else ""
+
+
+_GUEST_ICONS = {
+    "present": '<path d="M7 5l12 7-12 7z"/>',
+    "comments": '<path d="M4 5h16v11H9l-5 4z"/>',
+    "warn": '<path d="M12 3l9 17H3z"/><path d="M12 10v4M12 17v.5"/>',
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>',
+}
+
+
+def _guest_icon(name: str) -> str:
+    return f'<svg class="gr-svg" viewBox="0 0 24 24" aria-hidden="true">{_GUEST_ICONS[name]}</svg>'
+
+
+def _guest_date(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return html.escape(value)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    moment = moment.astimezone(UTC)
+    return f"{moment.strftime('%b')} {moment.day}, {moment.year}"
+
+
 def guest_reader_page(
     *,
     share_id: str,
     title: str,
     page_title: str | None,
     version: int | None,
+    latest_version: int | None,
     status: str,
     expires_at: str | None,
     owner_name: str,
@@ -2414,9 +2449,12 @@ def guest_reader_page(
     copy_url: str,
     head_prefix: str = "",
 ) -> str:
-    shown = page_title or title
+    shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
-    version_chip = f'<span class="gr-chip">Version {int(version)}</span>' if version else ""
+    older = bool(version and latest_version and version < latest_version)
+    version_chip = (
+        f'<span class="gr-chip{" gr-chip--older" if older else ""}">Version {int(version)}</span>' if version else ""
+    )
     status_chip = f'<span class="gr-status gr-status--{tone}">{html.escape(label)}</span>' if status else ""
     updated = _when(updated_at)
     byline = (
@@ -2424,27 +2462,40 @@ def guest_reader_page(
         + (f" · updated {updated}" if updated else "")
         + "</span>"
     )
-    notice = (
-        f'<div class="gr-notice" role="note"><strong>Available until {_when(expires_at)}.</strong> '
-        "After that this link may stop working.</div>"
-        if expires_at
-        else ""
-    )
+    notices = []
+    if older:
+        latest = "/p/" + quote(share_id, safe="")
+        notices.append(
+            f'<div class="gr-notice gr-notice--info" role="note">{_guest_icon("info")}<span><strong>'
+            f"You're reading Version {int(version or 0)}.</strong> The latest is Version {int(latest_version or 0)}. "
+            f'<a href="{html.escape(latest, quote=True)}">Read the latest</a></span></div>'
+        )
+    elif expires_at:
+        notices.append(
+            f'<div class="gr-notice" role="note">{_guest_icon("warn")}<span><strong>'
+            f"Available until {_guest_date(expires_at)}.</strong> After that this link may stop working.</span></div>"
+        )
+    show_present = presentable and "present" not in hidden
+    show_comments = "comment" not in hidden
     present = (
-        '<button type="button" class="gr-btn gr-wide" data-gr="present">Present</button>'
-        if presentable and "present" not in hidden
+        f'<button type="button" class="gr-btn gr-wide" data-gr="present">{_guest_icon("present")}Present</button>'
+        if show_present
         else ""
     )
     comments = (
         '<button type="button" class="gr-btn gr-wide" data-gr="comments" aria-expanded="false"'
-        ' aria-controls="gr-panel">Comments</button>'
-        if "comment" not in hidden
+        f' aria-controls="gr-panel">{_guest_icon("comments")}Comments</button>'
+        if show_comments
         else ""
     )
     menu_items = []
-    if presentable and "present" not in hidden:
+    if len(contents) > 1:
+        menu_items.append(
+            '<button type="button" role="menuitem" class="gr-narrow" data-gr="contents">Contents</button>'
+        )
+    if show_present:
         menu_items.append('<button type="button" role="menuitem" class="gr-narrow" data-gr="present">Present</button>')
-    if "comment" not in hidden:
+    if show_comments:
         menu_items.append(
             '<button type="button" role="menuitem" class="gr-narrow" data-gr="comments">Comments</button>'
         )
@@ -2470,14 +2521,14 @@ def guest_reader_page(
         '<div class="gr-panel-head"><strong>Comments</strong>'
         '<button type="button" class="gr-icon" data-gr="comments" aria-label="Close comments">&times;</button></div>'
         '<div class="gr-panel-body"><p class="gr-panel-title">Sign in to see comments</p>'
-        f"<p>Comments are visible to people at {html.escape(instance_name)} with access.</p>"
+        f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
         f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a></div></aside>'
     )
     body = f"""<div class="gr" data-share="{html.escape(share_id, quote=True)}"
- data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(shown, quote=True)}">
+ data-copy-url="{html.escape(copy_url, quote=True)}" data-title="{html.escape(page_title or title, quote=True)}">
 <header class="gr-bar">
 <div class="gr-left">
-<span class="gr-mark" aria-hidden="true"></span>
+{_guest_brand_mark()}
 <h1 class="gr-title">{html.escape(shown)}</h1>
 {version_chip}{status_chip}{byline}
 </div>
@@ -2487,7 +2538,7 @@ def guest_reader_page(
 {menu}
 </div>
 </header>
-{notice}
+{"".join(notices)}
 <div class="gr-body">
 {contents_html}
 <iframe class="gr-frame" id="gr-frame" title="{html.escape(shown, quote=True)}"
@@ -2505,7 +2556,6 @@ def guest_reader_page(
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{html.escape(shown)}</title>\n"
-        f"{favicon_link()}"
         '<link rel="stylesheet" href="/_static/guest-reader.css">\n'
         "</head>\n<body>\n"
         f"{body}\n"

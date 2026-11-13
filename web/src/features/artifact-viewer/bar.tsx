@@ -1,5 +1,5 @@
 import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
-import { ChevronDown, Globe, Lock, Pencil, Users } from '@keboola/design/icons'
+import { Check, ChevronDown, Globe, Lock, Pencil, Users } from '@keboola/design/icons'
 import {
   AccessCell,
   AppLink,
@@ -27,12 +27,71 @@ export function readerHides(
   return new Set(artifact.reader_menu_hidden ?? [])
 }
 
+export interface StatusActions {
+  setStatus: (status: 'draft' | 'final') => void
+  openReviewDate: () => void
+  validUntil: string | null
+}
+
+export function StatusControl({
+  artifact,
+  actions,
+}: {
+  artifact: ArtifactView
+  actions: StatusActions
+}) {
+  const final = artifact.status === 'final'
+  const label = final ? 'Final' : 'Draft'
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          aria-label={`Status: ${label}. Change status`}
+        >
+          <StatusMark tone={final ? 'ready' : 'draft'} label={label} />
+          <ChevronDown aria-hidden size={14} />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="start">
+        <DropdownMenu.Item onSelect={() => final && actions.setStatus('draft')}>
+          <span className="tw:flex tw:flex-col">
+            <span>{final ? 'Reopen as draft' : 'Draft'}</span>
+            <span className="tw:text-xs tw:text-neutral-500">
+              Work in progress. Readers see a Draft tag.
+            </span>
+          </span>
+          {!final && <Check aria-hidden size={14} />}
+        </DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={() => !final && actions.setStatus('final')}>
+          <span className="tw:flex tw:flex-col">
+            <span>{final ? 'Final' : 'Mark as final'}</span>
+            <span className="tw:text-xs tw:text-neutral-500">
+              The agreed version. Readers see a Final badge.
+            </span>
+          </span>
+          {final && <Check aria-hidden size={14} />}
+        </DropdownMenu.Item>
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item onSelect={actions.openReviewDate}>
+          {final && actions.validUntil
+            ? `Valid until ${actions.validUntil}…`
+            : 'Set a review date…'}
+        </DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  )
+}
+
 export function Marks({
   artifact,
   sharing,
   publicLinks,
   instanceName,
   reader = false,
+  status,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -40,13 +99,20 @@ export function Marks({
   instanceName: string
   /** Someone who can't change the artifact: they see only the marks that tell them something. */
   reader?: boolean
+  status?: StatusActions
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
   return (
     <>
-      {artifact.status === 'draft' && !reader && <StatusMark tone="draft" />}
-      {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
+      {status && !reader ? (
+        <StatusControl artifact={artifact} actions={status} />
+      ) : (
+        <>
+          {artifact.status === 'draft' && !reader && <StatusMark tone="draft" />}
+          {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
+        </>
+      )}
       {live && (
         <TooltipProvider>
           <Tooltip
@@ -312,7 +378,11 @@ export function viewerMenu(
   const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
   const links: OverflowMenuItem[] = []
   if (live) {
-    links.push({ label: 'Open in new tab', href: stayOnReader(artifact.url!), external: true })
+    links.push({
+      label: 'Open in new tab',
+      href: `/artifacts/${encodeURIComponent(artifact.id)}?standalone=1`,
+      external: true,
+    })
     links.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {

@@ -24,7 +24,7 @@ export interface ViewerLeading {
 }
 
 export interface ViewerBar {
-  back?: { href: string; label: string }
+  back?: { href: string; label: string } | { onClick: () => void; label: string }
   crumbs?: { label: string; href: string }[]
   lead?: ReactNode
   title: string
