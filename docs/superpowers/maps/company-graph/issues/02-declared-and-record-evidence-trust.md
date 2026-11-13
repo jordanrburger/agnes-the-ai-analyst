@@ -168,7 +168,7 @@ in at least 10% of those uses.
   linking every capitalised one-word name. How little text is too little isn't measured. This instance has 819 artifacts and 121
   skill and memory items.
 
-This is evidence, not a ruling. The 13 Nov ruling still names wordfreq.
+Having seen this, Jordan kept wordfreq (13 Nov), so the licence check stays a precondition for building the gate.
 
 Every figure here is one reader's judgement, read-only, with no LLM call and nothing written to the instance.
 
