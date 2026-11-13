@@ -6,44 +6,31 @@
   src: url(/_static/fonts/inter/inter-normal-400-800-latin.woff2) format('woff2');
 }
 
-:root {
-  color-scheme: light dark;
-  --gr-bg: #ffffff;
-  --gr-rail: #f6f7fa;
-  --gr-ink: #0e1020;
-  --gr-muted: #5d6577;
-  --gr-faint: #8a91a2;
-  --gr-line: #eaecf0;
-  --gr-hover: #f0f2f6;
-  --gr-accent: #4f5bd5;
-  --gr-accent-soft: #eceefc;
-  --gr-accent-ink: #ffffff;
-  --gr-good: #0f7a4f;
-  --gr-warn: #a15c07;
-  --gr-warn-soft: #fdf3e2;
-  --gr-info-soft: #eceefc;
-  --gr-shadow: 0 8px 28px rgba(14, 16, 32, 0.12);
-  --gr-font: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url(/_static/fonts/manrope/manrope-normal-400-800-latin.woff2) format('woff2');
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --gr-bg: #181a26;
-    --gr-rail: #11121b;
-    --gr-ink: #e9ebf2;
-    --gr-muted: #a3a9b8;
-    --gr-faint: #7d8496;
-    --gr-line: #2a2e40;
-    --gr-hover: #21243a;
-    --gr-accent: #8b94f5;
-    --gr-accent-soft: #262a4d;
-    --gr-accent-ink: #0e1020;
-    --gr-good: #4cc38a;
-    --gr-warn: #f0b04a;
-    --gr-warn-soft: #3a2a12;
-    --gr-info-soft: #262a4d;
-    --gr-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-  }
+:root {
+  --gr-bg: var(--ds-surface);
+  --gr-rail: var(--shell-canvas, var(--ds-surface-dim));
+  --gr-ink: var(--ds-text);
+  --gr-muted: var(--ds-muted);
+  --gr-faint: var(--ds-text-disabled);
+  --gr-line: var(--ds-border);
+  --gr-hover: var(--ds-state-hover);
+  --gr-accent: var(--ds-action);
+  --gr-accent-soft: var(--ds-action-soft);
+  --gr-accent-ink: var(--ds-action-ink);
+  --gr-good: var(--ds-status-success-ink);
+  --gr-warn: var(--ds-status-warn-ink);
+  --gr-warn-soft: var(--ds-status-warn-bg);
+  --gr-info-soft: var(--ds-accent-soft);
+  --gr-shadow: var(--ds-shadow-lg);
+  --gr-font: var(--ds-font, 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif);
 }
 
 * { box-sizing: border-box; }

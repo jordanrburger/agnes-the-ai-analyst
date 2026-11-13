@@ -8,4 +8,4 @@
   `artifacts.limits.max_comment_image_bytes` (default 10 MiB). New routes
   `POST /api/artifacts/{id}/comment-images` and
   `GET /api/artifacts/{id}/comments/{thread_id}/images/{sha256}`, with reader-host
-  twins; migration `0547_artifact_comment_asset_refs`.
+  twins; migration `0548_artifact_comment_asset_refs`.
