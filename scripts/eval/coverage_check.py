@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import hashlib
 import json
 import re
+import sys
 import threading
+import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -718,6 +721,14 @@ class StoredReader:
                 chosen[fact] = key
         return {fact: key[1] for fact, key in chosen.items()}
 
+    def ledger(self) -> dict[str, str]:
+        rows = self.rows(
+            "SELECT e.key AS file_id, e.value ->> 'status' AS status FROM sharepoint_connection_state s, "
+            "jsonb_each(s.payload -> 'docs') e WHERE s.kind LIKE 'facts%' AND jsonb_typeof(s.payload -> 'docs') = 'object'",
+            {},
+        )
+        return {str(row["file_id"]): str(row["status"] or "") for row in rows}
+
     def ontology_models(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for row in self.rows("SELECT slug, name, document_json FROM semantic_models ORDER BY name", {}):
@@ -741,19 +752,36 @@ class ReplaySetup:
 
 
 def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
+    from connectors.sharepoint import facts_prompt
+    from connectors.sharepoint.facts_extraction import build_system_prompt
     from connectors.sharepoint.facts_ontology import render_ontology
-    from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, build_system_prompt
 
     if args.lock:
         inputs = load_inputs(args.lock, table_relationships=args.table_relationships)
         models, system, model = inputs.models, inputs.system_prompt, inputs.model
     else:
         models = reader.ontology_models()
-        system = build_system_prompt(
-            DEFAULT_EXTRACTION_PROMPT, render_ontology(models), table_relationships=args.table_relationships
+        prompt, relationships = facts_prompt.DEFAULT_EXTRACTION_PROMPT, bool(args.table_relationships)
+        if args.dsn == "app":
+            enabled = getattr(facts_prompt, "table_relationships_enabled", None)
+            prompt, relationships = (
+                facts_prompt.resolve_extraction_prompt()[0],
+                relationships or bool(enabled and enabled()),
+            )
+        ontology = render_ontology(models)
+        system = (
+            build_system_prompt(prompt, ontology, table_relationships=True)
+            if relationships
+            else build_system_prompt(prompt, ontology)
         )
         model = args.model
-    return ReplaySetup(model, system, models, args.max_doc_chars, args.max_prompt_tokens)
+    max_doc_chars, max_prompt_tokens = args.max_doc_chars, args.max_prompt_tokens
+    if args.dsn == "app":
+        from connectors.sharepoint.facts_extraction import _max_doc_chars, _max_prompt_tokens
+
+        max_doc_chars = max_doc_chars or _max_doc_chars()
+        max_prompt_tokens = max_prompt_tokens or _max_prompt_tokens()
+    return ReplaySetup(model, system, models, max_doc_chars or 120_000, max_prompt_tokens or 150_000)
 
 
 def replay_document(
@@ -891,17 +919,25 @@ def replay_command(args: argparse.Namespace) -> int:
     documents = reader.documents(args.collection)
     if args.limit:
         documents = documents[: args.limit]
-    args.out.mkdir(parents=True, exist_ok=True)
+    ledger = reader.ledger()
+    to_stdout = str(args.out) == "-"
+    if not to_stdout:
+        args.out.mkdir(parents=True, exist_ok=True)
     records: list[dict[str, Any]] = []
     usages: list[dict[str, Any]] = []
-    without_claims = 0
+    without_claims: Counter[str] = Counter()
     without_text = 0
     offsets = args.offsets or bool(args.compare_lock)
-    with (args.out / REPLAY_DOCUMENTS_FILE).open("w", encoding="utf-8") as handle:
+    with contextlib.ExitStack() as stack:
+        handle = (
+            None if to_stdout else stack.enter_context((args.out / REPLAY_DOCUMENTS_FILE).open("w", encoding="utf-8"))
+        )
         for start in range(0, len(documents), args.batch):
+            if start and args.pause_ms:
+                time.sleep(args.pause_ms / 1000)
             for stored in reader.batch(documents[start : start + args.batch]):
                 if not stored.claims:
-                    without_claims += 1
+                    without_claims[ledger.get(stored.file_id, "not_in_ledger")] += 1
                     continue
                 if not stored.chunks:
                     without_text += 1
@@ -912,11 +948,19 @@ def replay_command(args: argparse.Namespace) -> int:
                 records.append(record)
                 if usage is not None:
                     usages.append(usage)
-                handle.write(json.dumps(record, sort_keys=True) + "\n")
+                if handle is not None:
+                    handle.write(json.dumps(record, sort_keys=True) + "\n")
+    replayed = {str(r["file_id"]) for r in records}
     summary: dict[str, Any] = {
         "files": len(documents),
-        "files_without_claims": without_claims,
+        "files_without_claims": sum(without_claims.values()),
+        "files_without_claims_by_ledger_status": dict(sorted(without_claims.items())),
         "files_without_text": without_text,
+        "ledger_by_status": dict(sorted(Counter(ledger.values()).items())),
+        "replayed_by_ledger_status": dict(
+            sorted(Counter(ledger.get(file_id, "not_in_ledger") for file_id in replayed).items())
+        ),
+        "limits": {"max_doc_chars": setup.max_doc_chars, "max_prompt_tokens": setup.max_prompt_tokens},
         "system_prompt_fingerprint": hashlib.sha256(setup.system_prompt.encode()).hexdigest()[:16],
         "ontology_models": len(setup.models),
         "statements": reader.statements,
@@ -928,9 +972,36 @@ def replay_command(args: argparse.Namespace) -> int:
     if args.compare_lock:
         reference = extraction_time_manifests(args.compare_lock, {str(r["doc_id"]) for r in records})
         summary["compare"] = compare_replay(records, reference)
+    if to_stdout:
+        print(json.dumps(summary, indent=2, sort_keys=True))
+        return 0
     (args.out / REPLAY_SUMMARY_FILE).write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     shown = {k: v for k, v in summary.items() if k != "by_collection"}
     print(json.dumps(shown, indent=2, sort_keys=True))
+    return 0
+
+
+BUNDLED = (
+    "connectors/sharepoint/facts_coverage.py",
+    "connectors/sharepoint/facts_second_pass.py",
+    "scripts/eval/coverage_check.py",
+)
+RUNNER = """import importlib, sys, types
+for name, source in {sources!r}:
+    module = types.ModuleType(name)
+    module.__file__ = "<bundled " + name + ">"
+    sys.modules[name] = module
+    exec(compile(source, module.__file__, "exec"), module.__dict__)
+    parent, _, child = name.rpartition(".")
+    setattr(importlib.import_module(parent), child, module)
+raise SystemExit(sys.modules["scripts.eval.coverage_check"].main(sys.argv[1:]))
+"""
+
+
+def runner_command() -> int:
+    root = Path(__file__).resolve().parents[2]
+    sources = [(path[: -len(".py")].replace("/", "."), (root / path).read_text(encoding="utf-8")) for path in BUNDLED]
+    sys.stdout.write(RUNNER.format(sources=sources))
     return 0
 
 
@@ -961,15 +1032,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     replay.add_argument("--batch", type=int, default=50)
     replay.add_argument("--statement-timeout-ms", type=int, default=5000)
     replay.add_argument("--max-scan-rows", type=int, default=100_000)
-    replay.add_argument("--max-doc-chars", type=int, default=120_000)
-    replay.add_argument("--max-prompt-tokens", type=int, default=150_000)
+    replay.add_argument("--max-doc-chars", type=int, default=0)
+    replay.add_argument("--max-prompt-tokens", type=int, default=0)
+    replay.add_argument("--pause-ms", type=int, default=0)
     replay.add_argument("--model", default=REPLAY_MODEL)
     replay.add_argument("--lock", type=Path)
     replay.add_argument("--compare-lock", type=Path)
     replay.add_argument("--table-relationships", action="store_true")
     replay.add_argument("--no-second-pass", action="store_true")
     replay.add_argument("--offsets", action="store_true")
+    commands.add_parser("runner", help="print a self-contained replay script to pipe into an app container")
     args = parser.parse_args(argv)
+    if args.command == "runner":
+        return runner_command()
     if args.command == "replay":
         return replay_command(args)
     if not args.dry_run and args.provider != PROVIDER_SCRIPTED and args.max_usd <= 0:
