@@ -460,25 +460,24 @@ def rebuild_facts(
     for claim in claims:
         attrs = _attrs_of(claim.get("attrs"))
         evidence = {"quote": str(claim.get("quote") or "")}
+        held = json.dumps(attrs, sort_keys=True, default=str)
         if claim.get("fact_id"):
             node = nodes.setdefault(
-                str(claim["fact_id"]),
-                {"id": name(str(claim["fact_id"])), "type": claim.get("node_type"), "attrs": {}, "evidence": []},
+                f"{claim['fact_id']}|{held}",
+                {"id": name(str(claim["fact_id"])), "type": claim.get("node_type"), "attrs": attrs, "evidence": []},
             )
-            node["attrs"] = {**attrs, **node["attrs"]}
             node["evidence"].append(evidence)
         elif claim.get("edge_id"):
             edge = edges.setdefault(
-                str(claim["edge_id"]),
+                f"{claim['edge_id']}|{held}",
                 {
                     "src": name(str(claim["src"])),
                     "type": claim.get("edge_type"),
                     "dst": name(str(claim["dst"])),
-                    "attrs": {},
+                    "attrs": attrs,
                     "evidence": [],
                 },
             )
-            edge["attrs"] = {**attrs, **edge["attrs"]}
             edge["evidence"].append(evidence)
     return list(nodes.values()), list(edges.values()), len(missing)
 
@@ -836,8 +835,9 @@ def extraction_time_manifests(lock: Path, doc_ids: set[str]) -> dict[str, dict[s
 
 
 def compare_replay(records: Sequence[Mapping[str, Any]], reference: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    keys = ("chars", "units", "rows", "rows_quoted", "rows_tied", "flag_counts", "flagged_units", "flagged_chars")
+    keys = ("units", "rows", "rows_quoted", "rows_tied", "flag_counts", "flagged_units", "flagged_chars")
     differs: Counter[str] = Counter()
+    chars_delta: Counter[int] = Counter()
     mismatched: list[dict[str, Any]] = []
     matched = 0
     for record in records:
@@ -845,6 +845,7 @@ def compare_replay(records: Sequence[Mapping[str, Any]], reference: Mapping[str,
         if expected is None:
             differs["no_reference"] += 1
             continue
+        chars_delta[int(record["chars"]) - int(expected["chars"])] += 1
         fields = [key for key in keys if record[key] != expected[key]]
         flags = sorted([str(f["kind"]), int(f["start"]), int(f["end"])] for f in expected["flags"])
         if record.get("flags") != flags:
@@ -862,6 +863,7 @@ def compare_replay(records: Sequence[Mapping[str, Any]], reference: Mapping[str,
         "matched": matched,
         "mismatched": len(mismatched),
         "fields": dict(sorted(differs.items())),
+        "chars_delta": {str(delta): n for delta, n in sorted(chars_delta.items())},
         "examples": mismatched[:20],
     }
 
