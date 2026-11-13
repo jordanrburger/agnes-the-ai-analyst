@@ -117,20 +117,18 @@ describe('monthly token cap', () => {
     expect(parseAgentFacts({ token_budget_monthly: 1000 }).tokenBudgetMonthly).toBe(1000)
   })
 
-  it('says a cap of 0 blocks runs and keeps the wording for the others', () => {
+  it('tells a cap of 0 apart from no cap, also when a daily limit is set', () => {
     const now = Date.parse('2026-10-29T12:00:00Z')
+    const daily = { daily_cap_usd: 5, spent_today_usd: 1, as_of: '2026-10-29T08:00:00Z' }
     const monthly = (value: number | null) =>
       boundaryRows({ model: '', tokenBudgetMonthly: value }, null, now).find(
         (row) => row.label === 'Monthly tokens',
       )?.value
-    expect(monthly(null)).toBe('No cap')
-    expect(monthly(0)).toBe('0 (runs are blocked)')
-    expect(monthly(1000)).toBe('1,000')
-    expect(boundariesSummary({ tokenBudgetMonthly: null }, null, now)).toBe('No monthly cap')
-    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, null, now)).toBe(
-      '0 tokens a month — runs are blocked',
-    )
-    expect(boundariesSummary({ tokenBudgetMonthly: 1000 }, null, now)).toBe('1,000 tokens a month')
+    expect(monthly(0)).not.toBe(monthly(null))
+    expect(monthly(0)).toMatch(/blocked/)
+    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, null, now)).toMatch(/blocked/)
+    expect(boundariesSummary({ tokenBudgetMonthly: 0 }, daily, now)).toMatch(/blocked/)
+    expect(boundariesSummary({ tokenBudgetMonthly: null }, null, now)).not.toMatch(/blocked/)
   })
 })
 

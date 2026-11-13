@@ -144,6 +144,10 @@ def test_a_raise_from_a_stored_zero_cap_waits_for_the_owner(settings_world):
     assert raised.status_code == 201, raised.text
     assert raised.json()["status"] == "pending" and raised.json()["critical"] is True
     assert _agent(world)["token_budget_monthly"] == 0
+    agents_repo().update(world.agent_id, token_budget_monthly=None)
+    stale = world.client.post(f"{PATH}/{raised.json()['id']}/confirm", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "changed_since"
+    assert _agent(world)["token_budget_monthly"] is None
 
 
 def test_a_first_run_limit_applies_at_once_and_a_raise_waits_for_the_owner(settings_world):

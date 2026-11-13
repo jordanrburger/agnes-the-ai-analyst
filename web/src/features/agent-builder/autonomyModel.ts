@@ -682,6 +682,7 @@ export function boundariesSummary(
   limits: DailyLimit | null | undefined,
   now: number,
 ): string {
+  if (facts.tokenBudgetMonthly === 0) return '0 tokens a month — runs are blocked'
   const cap = dailyCap(limits)
   if (cap) {
     const today = todaySpend(limits, now)
@@ -689,7 +690,6 @@ export function boundariesSummary(
     if (today.spent == null) return `${usd(cap)} a day`
     return `${usd(today.spent)} of ${usd(cap)} today`
   }
-  if (facts.tokenBudgetMonthly === 0) return '0 tokens a month — runs are blocked'
   if (facts.tokenBudgetMonthly != null) return `${tokens(facts.tokenBudgetMonthly)} tokens a month`
   return limits ? 'No daily or monthly cap' : 'No monthly cap'
 }
