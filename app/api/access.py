@@ -79,7 +79,6 @@ from src.grant_scopes import (
     grants_reaching_user,
     takes_everyone_scope,
 )
-from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import audience_id as audience_of_grant
 from src.grant_scopes import normalize as normalize_scope
 from src.grant_sources import ACCESS_PAGE, resolve_source
@@ -1788,8 +1787,6 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
     # gets a 409 instead of a row whose `group_id` is their own guess.
     if scope is not None and carrier_group_id() is None:
         raise HTTPException(status_code=409, detail="everyone_carrier_group_missing")
-    if scope is None and rt == ResourceType.MCP_SOURCE and payload.group_id == carrier_group_id():
-        return rt, SCOPE_EVERYONE
     return rt, scope
 
 

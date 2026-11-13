@@ -22,6 +22,7 @@ logger = logging.getLogger("alembic.runtime.migration")
 
 EVERYONE_GROUP_NAME = "Everyone"
 SCOPE_EVERYONE = "everyone"
+MCP_WRITERS = ("mcp_member_access", "mcp_source_default")
 
 
 def upgrade() -> None:
@@ -31,17 +32,11 @@ def upgrade() -> None:
     ).scalar()
     if everyone_id is None:
         return
-    purchased = sa.inspect(conn).has_table("purchased_access")
-    not_purchased = (
-        "AND NOT EXISTS (SELECT 1 FROM purchased_access pa WHERE pa.mcp_source_id = rg.resource_id)"
-        if purchased
-        else ""
-    )
     converted = conn.execute(
         sa.text(
             "UPDATE resource_grants rg SET scope = :s "
             "WHERE rg.resource_type = 'mcp_source' AND rg.group_id = :g AND rg.scope IS NULL "
-            f"{not_purchased}"
+            "AND NOT EXISTS (SELECT 1 FROM purchased_access pa WHERE pa.mcp_source_id = rg.resource_id)"
         ),
         {"s": SCOPE_EVERYONE, "g": everyone_id},
     ).rowcount
@@ -68,4 +63,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    pass
+    conn = op.get_bind()
+    conn.execute(
+        sa.text(
+            "UPDATE resource_grants SET scope = NULL "
+            "WHERE resource_type = 'mcp_source' AND scope = :s AND source IN :writers "
+            "AND group_id = (SELECT id FROM user_groups WHERE name = :n)"
+        ).bindparams(sa.bindparam("writers", expanding=True)),
+        {"s": SCOPE_EVERYONE, "n": EVERYONE_GROUP_NAME, "writers": list(MCP_WRITERS)},
+    )

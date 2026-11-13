@@ -189,16 +189,25 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     return is_person(row)
 
 
-def tool_grant_group_ids(user_id: str) -> set[str]:
+def everyone_tool_group_id() -> str | None:
     from src.repositories import use_pg
 
-    groups = set(_user_group_ids(user_id))
-    if not use_pg() or not _reaches_everyone_scope(user_id):
-        return groups
+    if not use_pg():
+        return None
     from src.grant_scopes import carrier_group_id
 
-    carrier = carrier_group_id()
-    return groups | {carrier} if carrier else groups
+    return carrier_group_id()
+
+
+def tool_grant_group_ids(user_id: str) -> set[str]:
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    groups = set(_user_group_ids(user_id))
+    carrier = everyone_tool_group_id()
+    if carrier is None or not memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id)):
+        return groups
+    return groups | {carrier} if _reaches_everyone_scope(user_id) else groups
 
 
 def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:

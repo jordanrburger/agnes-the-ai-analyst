@@ -102,18 +102,12 @@ def _require_source(source_id: str) -> dict[str, Any]:
     return src
 
 
-def _everyone_group_id() -> str | None:
-    from src.grant_scopes import carrier_group_id
-
-    return carrier_group_id()
-
-
 def _named_group(group_id: str) -> str:
-    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.grant_scopes import EVERYONE_TARGET_ID, carrier_group_id
 
     if group_id.lower() != EVERYONE_TARGET_ID:
         return group_id
-    return _everyone_group_id() or group_id
+    return carrier_group_id() or group_id
 
 
 def resolve_groups(group_ids: Iterable[str]) -> list[str]:
@@ -130,11 +124,9 @@ def resolve_groups(group_ids: Iterable[str]) -> list[str]:
 
 
 def _replace_source_grants(source_id: str, group_ids: list[str], actor_id: str) -> list[str]:
-    from src.grant_scopes import EVERYONE
     from src.repositories import resource_grants_repo
 
     repo = resource_grants_repo()
-    everyone = _everyone_group_id()
     rtype = ResourceType.MCP_SOURCE.value
     current = [r for r in repo.list_all(resource_type=rtype) if r["resource_id"] == source_id]
     previous = sorted({r["group_id"] for r in current})
@@ -148,7 +140,6 @@ def _replace_source_grants(source_id: str, group_ids: list[str], actor_id: str) 
             resource_id=source_id,
             assigned_by=actor_id,
             source=GRANT_SOURCE,
-            scope=EVERYONE if group_id == everyone else None,
         )
     return previous
 
@@ -237,12 +228,13 @@ def set_member_access(
 
 
 def share_new_source(source_id: str, *, group_ids: list[str] | None, actor_id: str) -> list[str] | None:
+    from src.grant_scopes import carrier_group_id
     from src.wallet.access_classify import is_purchased_source
 
     if is_purchased_source(source_id):
         return None
     if group_ids is None:
-        everyone = _everyone_group_id()
+        everyone = carrier_group_id()
         if everyone is None:
             return None
         group_ids = [everyone]

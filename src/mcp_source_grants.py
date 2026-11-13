@@ -37,7 +37,6 @@ import logging
 from typing import Optional
 
 from app.resource_types import ResourceType
-from src.grant_scopes import EVERYONE
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "mcp_source_default"
@@ -85,7 +84,6 @@ def ensure_default_mcp_source_grant(source_id: str) -> None:
         resource_type=ResourceType.MCP_SOURCE.value,
         resource_id=source_id,
         source=GRANT_SOURCE,
-        scope=EVERYONE,
     )
     logger.info("mcp_source RBAC seed: granted Everyone -> mcp_source:%s", source_id)
 
@@ -124,7 +122,6 @@ def seed_default_mcp_source_grants() -> None:
             resource_type=ResourceType.MCP_SOURCE.value,
             resource_id=src["id"],
             source=GRANT_SOURCE,
-            scope=EVERYONE,
         )
         seeded += 1
     if seeded:

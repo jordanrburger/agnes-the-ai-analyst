@@ -96,4 +96,9 @@ def test_mcp_source_grants_on_everyone_reach_every_person(pg_engine, group_holds
     assert before - after == set()
     assert not any(user == "svc" for user, _, _ in after)
     command.downgrade(cfg, _PREV)
+    with pg_engine.connect() as conn:
+        restored = conn.execute(
+            sa.text("SELECT scope FROM resource_grants WHERE resource_id = 'src_everyone'")
+        ).scalar()
+    assert restored is None
     command.upgrade(cfg, _THIS)

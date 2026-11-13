@@ -89,6 +89,14 @@ class ResourceGrantsPgRepository:
         return carrier_group_id() or group_id
 
     @staticmethod
+    def _mcp_source_scope(resource_type: str, group_id: str, scope: Optional[str]) -> Optional[str]:
+        if scope is not None or resource_type != "mcp_source":
+            return scope
+        from src.grant_scopes import carrier_group_id
+
+        return SCOPE_EVERYONE if group_id == carrier_group_id() else None
+
+    @staticmethod
     def _audience_clause(
         group_ids: List[str],
         params: Dict[str, Any],
@@ -313,7 +321,7 @@ class ResourceGrantsPgRepository:
         if requirement is not None and requirement not in ("available", "required"):
             raise ValueError(f"requirement must be 'available' or 'required', got {requirement!r}")
         access_level = validate_access_level(resource_type, access_level)
-        scope = normalize_scope(scope)
+        scope = self._mcp_source_scope(resource_type, group_id, normalize_scope(scope))
         group_id = self._carrier_or(group_id, scope)
         refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
@@ -431,7 +439,7 @@ class ResourceGrantsPgRepository:
         then propagates: swallowing it would leave the caller's transaction
         aborted behind a ``True``.
         """
-        scope = normalize_scope(scope)
+        scope = self._mcp_source_scope(resource_type, group_id, normalize_scope(scope))
         group_id = self._carrier_or(group_id, scope)
         refuse_service_account_right(group_id, resource_type=resource_type, scope=scope, conn=conn)
         grant_id = str(uuid4())
