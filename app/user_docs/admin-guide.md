@@ -60,8 +60,9 @@ Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
 
-When you edit a Keboola table on [Tables](/admin/tables), the **Connection**
-field says which Keboola project the table is read from. It opens on the
+With the `Choose a table's connection` setting on [Instance settings](/admin/server-config)
+turned on, the **Connection** field in the Edit panel of a Keboola table on
+[Tables](/admin/tables) says which Keboola project the table is read from. It opens on the
 table's own connection; a table registered without one shows **Default Keboola
 connection**, the project its sync reads. Pick another connection and save to
 move the table to that project on the next sync; pick the default to return to
@@ -71,9 +72,10 @@ only the default choice checks the instance-wide token.
 
 The connection of a registered table can be changed outside the page too:
 `agnes admin update-table <table> --connection-id <id>` (`--connection-id=`
-with no value returns it to the default) and the `admin_update_table` MCP tool.
-`agnes admin register-table --connection-id` and the `admin_register_table` MCP
-tool register a table from a named connection; leave it out for the default.
+with no value returns it to the default) and, with the same setting on, the
+`admin_update_table` MCP tool. `agnes admin register-table --connection-id` and,
+with the setting on, the `connection_id` argument of the `admin_register_table`
+MCP tool register a table from a named connection; leave it out for the default.
 
 A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
 

@@ -1962,6 +1962,18 @@ CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+def _table_connection_edit_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("table_connection_edit"))
+
+
+_TABLE_CONNECTION_EDIT_OFF_MESSAGE = (
+    "Choosing a table's connection over MCP is switched off. An admin turns on "
+    "'Choose a table's connection' in /admin/server-config (features.table_connection_edit)."
+)
+
+
 ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "activity",
@@ -2607,6 +2619,12 @@ def feature_hidden_tool_names() -> frozenset[str]:
         cant_answer_on = False
     if not cant_answer_on:
         hidden.update(CANT_ANSWER_TOOL_NAMES)
+    try:
+        connection_edit_on = _table_connection_edit_on()
+    except Exception:  # noqa: BLE001
+        connection_edit_on = False
+    if not connection_edit_on:
+        hidden.add("admin_update_table")
     try:
         from src.session_telemetry.health import enabled as telemetry_health_enabled
 
@@ -8865,7 +8883,8 @@ def register_foundation_tools(
                 ``passthrough`` (read as each user's own Google credential).
             connection_id: Pin the table to a named source connection (an ``id`` from
                 ``admin_source_connections_list``). Omit to use the default connection for
-                ``source_type``; required to reach a non-default Keboola project.
+                ``source_type``; required to reach a non-default Keboola project. Needs the
+                ``table_connection_edit`` switch.
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
         Requires an admin PAT.
@@ -8893,6 +8912,8 @@ def register_foundation_tools(
         if enforcement_mode:
             payload["enforcement_mode"] = enforcement_mode
         if connection_id:
+            if not _table_connection_edit_on():
+                raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
             payload["connection_id"] = connection_id
         path = "/api/admin/register-table/precheck" if dry_run else "/api/admin/register-table"
         async with _self_call_client() as c:
@@ -8962,8 +8983,10 @@ def register_foundation_tools(
             confirm_widen: Apply even when BigQuery tables would stop reading as each person.
 
         Mirrors ``PUT /api/admin/registry/{table_id}`` and ``agnes admin update-table``.
-        Requires an admin PAT.
+        Requires an admin PAT and the ``table_connection_edit`` switch.
         """
+        if not _table_connection_edit_on():
+            raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
         payload: dict[str, Any] = {}
         passthrough = {
             "name": name,

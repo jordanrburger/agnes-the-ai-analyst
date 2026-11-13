@@ -215,14 +215,18 @@ function connectionOptions(row: RegistryRow, connections: SourceConnection[]) {
   return options
 }
 
-function kbFields(row: RegistryRow, connections: SourceConnection[]): FormField[] {
+function kbFields(
+  row: RegistryRow,
+  connections: SourceConnection[],
+  connectionEditEnabled: boolean,
+): FormField[] {
   const mode = (v: FormValues) => val(v, 'mode')
   const synced = (v: FormValues) => mode(v) !== 'remote'
   const direct = (v: FormValues) => mode(v) === 'direct'
   const strategy = (v: FormValues) => val(v, 'strategy')
   return [
     ...idFields(row),
-    ...(connections.length > 0 || row.connection_id
+    ...(connectionEditEnabled && (connections.length > 0 || row.connection_id)
       ? [
           {
             kind: 'select' as const,
@@ -405,7 +409,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
   const connections = useQuery({
     queryKey: ['admin-tables', 'edit-connections', 'keboola'],
     queryFn: () => client.connections('keboola'),
-    enabled: kind === 'keboola',
+    enabled: kind === 'keboola' && context.data?.connectionEditEnabled === true,
   })
 
   const widen = useMutation({
@@ -504,7 +508,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
       kind === 'bigquery'
         ? bqFields(row, client, useAsBase)
         : kind === 'keboola'
-          ? kbFields(row, connections.data ?? [])
+          ? kbFields(row, connections.data ?? [], context.data?.connectionEditEnabled === true)
           : genericFields(row),
     values: editInitialValues(row),
     submitLabel: 'Save changes',
@@ -525,6 +529,8 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
     context.data !== undefined &&
     !context.data.connectedSources.includes('keboola')
   const packages = context.data?.packages ?? []
+  const connectionsLoading = connections.isPending && connections.fetchStatus !== 'idle'
+  const formReady = kind !== 'keboola' || (!context.isPending && !connectionsLoading)
 
   return (
     <>
@@ -547,7 +553,11 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
             Keboola is not connected, so Test connection will fail.
           </Note>
         ) : null}
-        {forms.body(section, row.id)}
+        {formReady ? (
+          forms.body(section, row.id)
+        ) : (
+          <StateView state="loading" message="Loading table…" />
+        )}
         {context.data?.retirementEnabled && row.source_type !== 'internal'
           ? forms.body(retireSection, row.id)
           : null}

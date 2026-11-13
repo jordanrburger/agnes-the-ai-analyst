@@ -18,6 +18,7 @@ export interface EditContext {
   packages: TablePackage[]
   connectedSources: string[]
   retirementEnabled: boolean
+  connectionEditEnabled: boolean
 }
 
 export interface ConnectionTest {
@@ -118,6 +119,7 @@ export function editApi(api: ApiClient) {
         })),
         connectedSources: overview.connected_sources,
         retirementEnabled: overview.table_retirement_enabled === true,
+        connectionEditEnabled: overview.table_connection_edit_enabled === true,
       }
     },
     removeFromPackage: (pkg_id: string, table_id: string) =>
