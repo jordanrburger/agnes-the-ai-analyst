@@ -26,9 +26,8 @@ import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifa
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
-import { OfferBanner } from '../ownership-transfer/OfferBanner'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
-import { Banners } from './banners'
+import { NoticeSlot, bannerItems } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
 import { CompareView } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
@@ -69,16 +68,20 @@ import {
   frameMessage,
   navigateRequest,
   openHref,
-  postToReader,
+  postToFrame as sendToFrame,
   requestId,
   slideOf,
+  SECTION_RE,
   spaceTrailFor,
   userActivation,
   type NavigateRequest,
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
-import { DataMark, Notes, heldItems, liveItems, useLiveData } from './liveDataView'
-import { CursorChoice, ReadingNow, usePresence } from './presence'
+import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
+import { useOfferDecision, settledText } from '../ownership-transfer/useOfferDecision'
+import { personName } from '../ownership-transfer/api'
+import type { NoteItem } from '../../patterns'
+import { ReadingNow, cursorItems, usePresence } from './presence'
 
 function storage(): Storage | null {
   try {
@@ -292,9 +295,6 @@ export function useArtifactViewer(
   const [embedsOn] = useState(() => artifactEmbedsOn())
   const player = useEmbedPlayer({ enabled: embedsOn, readerOrigin: readerOrigin(data?.url) })
   const { frameRef: playerFrame } = player
-  const origin = readerOrigin(data?.url)
-  const originRef = useRef(origin)
-  originRef.current = origin
   const frameGen = useRef(0)
   const watched = useRef(new WeakSet<HTMLIFrameElement>())
   const onFrameLoad = useRef<(node: HTMLIFrameElement) => void>(() => undefined)
@@ -319,8 +319,7 @@ export function useArtifactViewer(
   const revealOnAnchor = useRef<string | null>(null)
   const anchored = useRef<Set<string>>(new Set())
   const mayComment = useRef<boolean | undefined>(undefined)
-  const postToFrame = (message: Record<string, unknown>) =>
-    postToReader(frameRef.current, originRef.current, message)
+  const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
   const showing = picked ?? current
   const [panel, setPanel] = useState<string | null>(
     () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
@@ -712,7 +711,7 @@ export function useArtifactViewer(
   }, [showing, setPassage])
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      const msg = frameMessage(event, frameRef.current, originRef.current)
+      const msg = frameMessage(event, frameRef.current)
       if (!msg) return
       if (bridgeRef.current(msg)) return
       if (
@@ -874,9 +873,13 @@ export function useArtifactViewer(
   const navAt = useRef(0)
   const followLink = (request: NavigateRequest) => {
     if (!data) return
-    const thread = request.anchor?.startsWith('rv-thread-')
-      ? request.anchor.slice('rv-thread-'.length)
+    const anchor = request.anchor
+    const thread = anchor?.startsWith('rv-thread-') ? anchor.slice('rv-thread-'.length) : null
+    const slide = anchor?.startsWith('present')
+      ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
       : null
+    const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
+    if (presentingRef.current && !slide) leavePresenting()
     if (request.share !== data.share_id) {
       const path = trail.pending ? [] : trail.steps.map((step) => step.shareId)
       const spaces = spaceTrailFor(
@@ -892,12 +895,25 @@ export function useArtifactViewer(
       setActive(thread)
       setPanel('comments')
     }
-    const slide = request.anchor?.startsWith('present')
-      ? (slideOf(Number(request.anchor.split('=')[1] ?? '1')) ?? 1)
-      : null
+    const inPlace = () => {
+      if (slide) askPresent({ auto: true, slide })
+      else if (section) postToFrame({ type: 'pub-anchor', anchor: section })
+    }
+    const keepSection = () => {
+      if (!section) return
+      const { pathname, search: query } = window.location
+      window.history.replaceState(window.history.state, '', `${pathname}${query}#${section}`)
+    }
     if (request.page) {
-      if (shownPageRef.current === request.page && !request.pageVersion) {
-        if (slide) askPresent({ auto: true, slide })
+      const listed = (pageList.data ?? []).find((p) => p.id === request.page)
+      const wanted = request.pageVersion ?? listed?.head_version ?? null
+      if (
+        onPage &&
+        shownPageRef.current === request.page &&
+        wanted !== null &&
+        wanted === pageVersion
+      ) {
+        inPlace()
         return
       }
       if (slide) autoPresent.current = { slide }
@@ -910,21 +926,25 @@ export function useArtifactViewer(
             page: request.page,
             page_version: request.pageVersion ?? undefined,
           }),
+          ...(section ? { hash: section } : {}),
         } as never)
         .finally(() => setNavigating(false))
       return
     }
-    const target = request.version && request.version !== head ? request.version : null
-    if (!onPage && target === picked) {
-      if (slide) askPresent({ auto: true, slide })
+    const wanted = request.version ?? head
+    if (!onPage && wanted === showing) {
+      inPlace()
       return
     }
     if (slide) autoPresent.current = { slide }
-    pick(target)
+    keepSection()
+    pick(request.version && request.version !== head ? request.version : null)
     setComparing(null)
     if (onPage) {
       setNavigating(true)
-      void router.navigate({ href: homeHref() }).finally(() => setNavigating(false))
+      void router
+        .navigate({ href: `${homeHref()}${section ? `#${section}` : ''}` })
+        .finally(() => setNavigating(false))
     }
   }
   const onNavigate = (msg: Record<string, unknown>) => {
@@ -944,7 +964,7 @@ export function useArtifactViewer(
     bridgeSeen.current = false
     clearPending()
     if (presentingRef.current) setPresenting(false)
-    postToReader(node, originRef.current, { type: 'pub-nav-ready' })
+    sendToFrame(node, { type: 'pub-nav-ready' })
     liveRef.current?.frameLoaded()
   }
   const bridgeRef = useRef<(msg: Record<string, unknown> & { type: string }) => boolean>(
@@ -981,9 +1001,64 @@ export function useArtifactViewer(
     const base = String(a.url ?? '').replace(/\/+$/, '')
     if (onPage && viewedPage)
       return `${pageUrl(a, viewedPage.id)}${search.page_version && pageVersion ? `/v/${pageVersion}` : ''}`
-    return picked !== null ? `${base}/v/${picked}` : base
+    return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
   }
-  const liveActions = { brand, onReload: reloadFrame, onRetry: () => void live.controller?.read() }
+  const offerDecision = useOfferDecision(api, id)
+  const offerItems = (a: ArtifactView): NoteItem[] => {
+    const offer = a.ownership_transfer
+    if (offerDecision.settled)
+      return [{ id: 'offer', tone: 'neutral', title: settledText(offerDecision.settled) }]
+    if (at(a.viewer?.level, 'owner') || !offer || offer.status !== 'pending') return []
+    const act = (kind: 'accept' | 'decline') => {
+      if (!offerDecision.pending) offerDecision.decide(offer.id, kind)
+    }
+    const busy = (kind: 'accept' | 'decline') =>
+      offerDecision.pending && offerDecision.decision === kind
+    const items: NoteItem[] = [
+      {
+        id: 'offer',
+        tone: 'neutral',
+        title: `${personName(offer.from_user)} offers you ownership of this artifact`,
+        detail: (
+          <>
+            {offer.message ? (
+              <span className="tw:whitespace-pre-wrap">{offer.message} </span>
+            ) : null}
+            You take the artifact as it is when you accept. The current owner stays on as an Editor.
+          </>
+        ),
+        action: { label: busy('accept') ? 'Accepting…' : 'Accept', onClick: () => act('accept') },
+        secondary: {
+          label: busy('decline') ? 'Declining…' : 'Decline',
+          onClick: () => act('decline'),
+        },
+      },
+    ]
+    if (offerDecision.error)
+      items.push({ id: 'offer-error', tone: 'danger', title: offerDecision.error })
+    return items
+  }
+  const stopItems: NoteItem[] = stopStuck
+    ? [
+        {
+          id: 'present-stop',
+          tone: 'warn',
+          title: 'The document may still be showing slides.',
+          action: {
+            label: 'Stop slides',
+            onClick: () => {
+              setStopStuck(false)
+              sendStop()
+            },
+          },
+        },
+      ]
+    : []
+  const liveActions = {
+    brand,
+    onReload: reloadFrame,
+    supportHref: bootstrap.instance.support?.find((part) => part.href)?.href ?? null,
+  }
   const versionsCtx = {
     api,
     id,
@@ -1078,7 +1153,7 @@ export function useArtifactViewer(
       else leavePresenting()
     },
     onPresentKey: (key: string) => postToFrame({ type: 'pub-present-key', key }),
-    presentNotes: () => <Notes items={heldItems(live.state, liveActions)} />,
+    presentNotes: () => <NoticeSlot items={heldItems(live.state, liveActions)} />,
     bar: (a) => ({
       back: standalone()
         ? { onClick: () => window.location.assign(backHref()), label: 'Back to Artifacts' }
@@ -1117,7 +1192,13 @@ export function useArtifactViewer(
             reader={!at(a.viewer?.level, 'manage')}
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
-            data={<DataMark state={live.state} onRefresh={() => void live.controller?.refresh()} />}
+            data={
+              <DataMark
+                state={live.state}
+                onRefresh={() => void live.controller?.refresh()}
+                onRetry={() => void live.controller?.read()}
+              />
+            }
             status={
               at(a.viewer?.level, 'manage') && !trashed
                 ? {
@@ -1219,80 +1300,59 @@ export function useArtifactViewer(
     }),
     banners: (a) =>
       comparing ? null : (
-        <>
-          {!at(a.viewer?.level, 'owner') && a.ownership_transfer?.status === 'pending' && (
-            <OfferBanner api={api} artifactId={a.id} offer={a.ownership_transfer} />
-          )}
-          <Banners
-            draftBar={
-              !at(a.viewer?.level, 'manage') &&
-              a.status === 'draft' &&
-              a.viewer?.status_bars?.draft_mode === 'full'
-                ? `Draft · by ${a.viewer.owner_name || 'its author'}`
-                : null
-            }
-            trashed={trashed}
-            showing={onPage ? head : showing}
-            head={head}
-            showingNote={onPage ? undefined : showingRow?.note}
-            onBackToCurrent={() => pick(null)}
-            published={
-              onPage || published === null ? null : { version: published, onShow: () => pick(null) }
-            }
-            onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
-            changes={changesShut || onPage ? null : changes}
-            highlight={highlight}
-            onHighlight={setHighlight}
-            onDismissChanges={() => setChangesShut(true)}
-            onOpenComments={() => setPanel('comments')}
-            onCompare={(from, to) => setComparing({ from, to })}
-            requests={requests.data ?? []}
-            onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
-            draftSavedAt={
-              !trashed && !onPage && a.viewer?.edit?.state === 'edit'
-                ? a.viewer.edit.draft_saved_at
-                : null
-            }
-            pageDraft={
-              !trashed && viewedPage && isChanged(viewedPage.id)
-                ? { title: viewedPage.title || 'this page', onContinue: startEdit }
-                : null
-            }
-            onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
-            checks={redesigned ? (spaceContext.data?.reach?.checks ?? []) : []}
-            validUntil={
-              spaceContext.isPending
+        <NoticeSlot
+          items={[
+            ...offerItems(a),
+            ...bannerItems({
+              draftBar:
+                !at(a.viewer?.level, 'manage') &&
+                a.status === 'draft' &&
+                a.viewer?.status_bars?.draft_mode === 'full'
+                  ? `Draft · by ${a.viewer.owner_name || 'its author'}`
+                  : null,
+              trashed: trashed,
+              showing: onPage ? head : showing,
+              head: head,
+              showingNote: onPage ? undefined : showingRow?.note,
+              onBackToCurrent: () => pick(null),
+              published:
+                onPage || published === null
+                  ? null
+                  : { version: published, onShow: () => pick(null) },
+              onCompareOlder: (n) => head !== null && setComparing({ from: n, to: head }),
+              changes: changesShut || onPage ? null : changes,
+              highlight: highlight,
+              onHighlight: setHighlight,
+              onDismissChanges: () => setChangesShut(true),
+              onOpenComments: () => setPanel('comments'),
+              onCompare: (from, to) => setComparing({ from, to }),
+              requests: requests.data ?? [],
+              onDecide: (rid, decision) => decide.mutate({ id: rid, decision }),
+              draftSavedAt:
+                !trashed && !onPage && a.viewer?.edit?.state === 'edit'
+                  ? a.viewer.edit.draft_saved_at
+                  : null,
+              pageDraft:
+                !trashed && viewedPage && isChanged(viewedPage.id)
+                  ? { title: viewedPage.title || 'this page', onContinue: startEdit }
+                  : null,
+              onDiscardDraft: () => setDialog({ kind: 'confirm', action: 'discard' }),
+              checks: redesigned ? (spaceContext.data?.reach?.checks ?? []) : [],
+              validUntil: spaceContext.isPending
                 ? null
-                : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days)
-            }
-            onReviewData={at(a.viewer?.level, 'manage') ? () => setSettings('pd-data') : undefined}
-            onReviewValidity={
-              at(a.viewer?.level, 'manage') ? () => setSettings('lifecycle') : undefined
-            }
-          />
-          <Notes
-            items={[
-              ...liveItems(live.state, liveActions),
-              ...(stopStuck
-                ? [
-                    {
-                      id: 'present-stop',
-                      tone: 'neutral' as const,
-                      title: 'The document may still be showing slides.',
-                      action: {
-                        label: 'Stop slides',
-                        onClick: () => {
-                          setStopStuck(false)
-                          sendStop()
-                        },
-                      },
-                    },
-                  ]
-                : []),
-            ]}
-          />
-          <CursorChoice presence={presence} />
-        </>
+                : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
+              onReviewData: at(a.viewer?.level, 'manage')
+                ? () => setSettings('pd-data')
+                : undefined,
+              onReviewValidity: at(a.viewer?.level, 'manage')
+                ? () => setSettings('lifecycle')
+                : undefined,
+            }),
+            ...liveItems(live.state, liveActions),
+            ...stopItems,
+            ...cursorItems(presence),
+          ]}
+        />
       ),
     canvas: (a) =>
       navigating ? (

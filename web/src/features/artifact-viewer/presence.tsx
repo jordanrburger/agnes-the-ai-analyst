@@ -5,7 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { humanError } from '../../api/errorMessages'
-import { Note, PersonAvatar } from '../../patterns'
+import { PersonAvatar, type NoteItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 
 export type Roster = components['schemas']['ArtifactPresenceRoster']
@@ -80,7 +80,7 @@ export function usePresence(
       if (error || !response.ok) throw new ApiError('live cursors', response.status)
       return visibility
     },
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: (visibility) => {
       queryClient.setQueryData<Roster>(key, (prev) => (prev ? { ...prev, visibility } : prev))
       void queryClient.invalidateQueries({ queryKey: key })
@@ -107,13 +107,9 @@ export function ReadingNow({ presence }: { presence: PresenceState }) {
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <Button type="button" variant="invisible" size="small" aria-label={label}>
-          {shown.length > 0 && (
-            <span className="tw:flex tw:-space-x-1.5" aria-hidden>
-              {shown.map((p) => (
-                <PersonAvatar key={p.u} user={{ name: p.name, email: p.u }} size={20} />
-              ))}
-            </span>
-          )}
+          {shown.map((p) => (
+            <PersonAvatar key={p.u} user={{ name: p.name, email: p.u }} size={20} aria-hidden />
+          ))}
           <span className="record-bar__label">{label}</span>
         </Button>
       </DropdownMenu.Trigger>
@@ -135,18 +131,16 @@ export function ReadingNow({ presence }: { presence: PresenceState }) {
   )
 }
 
-export function CursorChoice({ presence }: { presence: PresenceState }) {
-  if (presence.roster?.visibility !== 'unset') return null
-  return (
-    <Note
-      tone="neutral"
-      heading="Show your cursor and name to others reading the same page?"
-      actions={[
-        { label: 'Show my cursor', onClick: () => presence.choose('visible') },
-        { label: 'Hide my cursor', onClick: () => presence.choose('hidden') },
-      ]}
-    >
-      This applies to every artifact you open.
-    </Note>
-  )
+export function cursorItems(presence: PresenceState): NoteItem[] {
+  if (presence.roster?.visibility !== 'unset') return []
+  return [
+    {
+      id: 'cursor-choice',
+      tone: 'neutral',
+      title: 'Show your cursor and name to others reading the same page?',
+      detail: 'This applies to every artifact you open.',
+      action: { label: 'Show my cursor', onClick: () => presence.choose('visible') },
+      secondary: { label: 'Hide my cursor', onClick: () => presence.choose('hidden') },
+    },
+  ]
 }

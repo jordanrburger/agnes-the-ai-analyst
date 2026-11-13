@@ -206,7 +206,7 @@ export function useComments(ctx: CommentsContext) {
 export type CommentsState = ReturnType<typeof useComments>
 
 export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: CommentsState }) {
-  const { query, counts, filter, setFilter } = state
+  const { query, counts, filter, setFilter, remove } = state
   const data = query.data
   const scopeOwn = data?.scope === 'own'
   return (
@@ -272,9 +272,9 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
           title="Delete this comment?"
           body="This is permanent."
           confirmLabel="Delete"
-          busy={state.remove.isPending}
+          busy={remove.isPending}
           onCancel={() => state.setPending(null)}
-          onConfirm={() => state.pending && state.remove.mutate(state.pending.thread)}
+          onConfirm={() => state.pending && remove.mutate(state.pending.thread)}
         />
       )}
       {state.pending && state.pending.kind !== 'address' && state.pending.kind !== 'delete' && (

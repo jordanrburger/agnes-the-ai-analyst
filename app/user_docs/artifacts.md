@@ -1880,11 +1880,12 @@ password.
 
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
-refresh may run when the author limits how often it refreshes. Notes under the
-bar say when a source needs connecting (**Connect …** opens Settings →
-Connections in a new tab), when you have no access to a source, when the daily
-limit was reached, when numbers may be incomplete, older or cut at a row
-limit, and when a refresh did not start or failed. While a version's live data
+refresh may run when the author limits how often it refreshes, how a refresh
+is going, and whether numbers may be incomplete, older or cut at a row limit.
+The notice under the bar says when a source needs connecting (**Connect …**
+opens Settings → Connections in a new tab), when you have no access to a
+source, when the daily limit was reached, and when a refresh did not start or
+failed. While a version's live data
 is held for a check, a note says so with **Contact the author**, and it stays
 on screen while presenting. **Present** shows the same page full screen: the
 arrow keys move between slides and Escape leaves; an artifact the author set

@@ -12,7 +12,8 @@
   a presentation or a `#present=N` link, works on Pages, and keeps the held-data
   note on screen. The bar shows who is reading now, and asks once whether to
   show your cursor. Links inside the document to the same or another artifact
-  open in the viewer on your click (asking first where the browser can't tell).
+  open in the viewer on your click, at the section they point to (asking first
+  where the browser can't tell).
   A comment's author and an Editor can delete it, and **Copy link** copies a
   link to the thread. The **⋯** menu gains **Print…**, **Open in chat** for
   readers and **About artifacts**; **Copy link** copies the Page and version

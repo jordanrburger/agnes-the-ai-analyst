@@ -1,14 +1,7 @@
 import { Button, DropdownMenu } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import {
-  Note,
-  byUrgency,
-  dayAndClock,
-  relativeAgo,
-  type NoteAction,
-  type NoteItem,
-} from '../../patterns'
+import { dayAndClock, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'
 import {
   LiveData,
   connectHref,
@@ -88,9 +81,55 @@ function cadence(until: string | null): string {
     : 'The author limits how often this data is refreshed.'
 }
 
-export function DataMark({ state, onRefresh }: { state: LiveDataState; onRefresh: () => void }) {
+function facts(state: LiveDataState): string[] {
   const s = state.status
-  if (!s || s.mode === 'none') return null
+  const out: string[] = []
+  if (s && !s.held) {
+    if (s.incomplete) out.push('Numbers may be incomplete.')
+    if (s.stale) out.push('Some numbers are from an earlier refresh.')
+    if (s.truncated) out.push('A result hit its row limit and is truncated.')
+  }
+  const progress = state.progress ? progressText(state.progress) : null
+  if (progress) out.push(progress)
+  if (state.refresh === 'cadence') out.push(cadence(state.cadenceUntil))
+  else if (state.refresh === 'waiting' || state.refresh === 'confirming')
+    out.push('Refreshing data… Waiting for confirmation.')
+  else if (state.refresh === 'running') out.push('Refreshing data…')
+  else if (state.refresh === 'unconfirmed')
+    out.push('The refresh isn’t confirmed yet. The numbers update when it finishes.')
+  else if (s && !s.held && !s.can_refresh && s.next_allowed_at && s.reader === 'self')
+    out.push(cadence(s.next_allowed_at))
+  return out
+}
+
+export function DataMark({
+  state,
+  onRefresh,
+  onRetry,
+}: {
+  state: LiveDataState
+  onRefresh: () => void
+  onRetry: () => void
+}) {
+  const s = state.status
+  if (!s) {
+    if (state.failure !== 'unavailable') return null
+    return (
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <Button type="button" variant="invisible" size="small">
+            Data status unavailable
+            <ChevronDown aria-hidden size={14} />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start">
+          <DropdownMenu.Label>Live data status couldn’t be checked.</DropdownMenu.Label>
+          <DropdownMenu.Item onSelect={onRetry}>Try again</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+    )
+  }
+  if (s.mode === 'none') return null
   const fresh = freshnessText(state)
   const busy = ['checking', 'waiting', 'running', 'confirming'].includes(state.refresh)
   const self = s.mode !== 'viewer' || s.reader === 'self'
@@ -119,13 +158,13 @@ export function DataMark({ state, onRefresh }: { state: LiveDataState; onRefresh
         {s.reader === 'view_as' && (
           <DropdownMenu.Label>Viewing as another person · read-only</DropdownMenu.Label>
         )}
+        {facts(state).map((fact) => (
+          <DropdownMenu.Label key={fact}>{fact}</DropdownMenu.Label>
+        ))}
         {!s.held && self && (
-          <DropdownMenu.Item disabled={busy} onSelect={onRefresh}>
+          <DropdownMenu.Item disabled={busy || !s.can_refresh} onSelect={onRefresh}>
             {busy ? 'Refreshing data…' : 'Refresh data'}
           </DropdownMenu.Item>
-        )}
-        {!s.held && self && !s.can_refresh && s.next_allowed_at && (
-          <DropdownMenu.Label>{cadence(s.next_allowed_at)}</DropdownMenu.Label>
         )}
       </DropdownMenu.Content>
     </DropdownMenu>
@@ -135,7 +174,7 @@ export function DataMark({ state, onRefresh }: { state: LiveDataState; onRefresh
 export interface LiveNoteActions {
   brand: string
   onReload: () => void
-  onRetry: () => void
+  supportHref: string | null
 }
 
 export function heldItems(state: LiveDataState, on: LiveNoteActions): NoteItem[] {
@@ -145,7 +184,8 @@ export function heldItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
     const mail = contactHref(s.contact?.owner_email)
     const actions: NoteAction[] = []
     if (mail) actions.push({ label: 'Contact the author', href: mail })
-    if (s.contact?.support) actions.push({ label: `${on.brand} support`, href: '/' })
+    if (s.contact?.support && on.supportHref)
+      actions.push({ label: `${on.brand} support`, href: on.supportHref })
     items.push({
       id: 'data-held',
       tone: 'warn',
@@ -179,13 +219,6 @@ export function liveItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
           : 'You no longer have access to this data.',
       action: { label: 'Reload', onClick: () => window.location.reload() },
     })
-  if (state.failure === 'unavailable')
-    items.push({
-      id: 'data-unavailable',
-      tone: 'neutral',
-      title: 'Live data status couldn’t be checked.',
-      action: { label: 'Try again', onClick: on.onRetry },
-    })
   const s = state.status
   if (s && !s.held) {
     for (const [index, refusal] of (s.refusals ?? []).entries()) {
@@ -212,18 +245,8 @@ export function liveItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
           ? `Last refresh of ${s.last_error.query} reported: ${s.last_error.message}`
           : `Last refresh reported: ${s.last_error.message}`,
       })
-    const notes = [
-      s.incomplete ? 'Numbers may be incomplete.' : null,
-      s.stale ? 'Some numbers are from an earlier refresh.' : null,
-      s.truncated ? 'A result hit its row limit and is truncated.' : null,
-    ].filter((x): x is string => x !== null)
-    if (notes.length) items.push({ id: 'data-quality', tone: 'neutral', title: notes.join(' ') })
   }
-  const progress = state.progress ? progressText(state.progress) : null
-  if (progress) items.push({ id: 'data-progress', tone: 'neutral', title: progress })
-  if (state.refresh === 'cadence')
-    items.push({ id: 'data-refresh', tone: 'neutral', title: cadence(state.cadenceUntil) })
-  else if (state.refresh === 'not_started')
+  if (state.refresh === 'not_started')
     items.push({
       id: 'data-refresh',
       tone: 'warn',
@@ -233,38 +256,5 @@ export function liveItems(state: LiveDataState, on: LiveNoteActions): NoteItem[]
     })
   else if (state.refresh === 'failed')
     items.push({ id: 'data-refresh', tone: 'warn', title: 'The refresh failed.' })
-  else if (state.refresh === 'confirming' || state.refresh === 'waiting')
-    items.push({
-      id: 'data-refresh',
-      tone: 'neutral',
-      title: 'Refreshing data…',
-      detail: 'Waiting for confirmation.',
-    })
-  else if (state.refresh === 'unconfirmed')
-    items.push({
-      id: 'data-refresh',
-      tone: 'neutral',
-      title: 'The refresh isn’t confirmed yet.',
-      detail: 'The numbers update when it finishes.',
-    })
   return items
-}
-
-export function Notes({ items }: { items: NoteItem[] }) {
-  if (items.length === 0) return null
-  if (items.length === 1) {
-    const only = items[0]!
-    const actions = [only.action, only.secondary].filter((a): a is NoteAction => !!a)
-    return (
-      <Note
-        tone={only.tone}
-        role="status"
-        heading={typeof only.title === 'string' ? only.title : undefined}
-        actions={actions}
-      >
-        {only.detail ?? ''}
-      </Note>
-    )
-  }
-  return <Note items={byUrgency(items)} role="status" />
 }

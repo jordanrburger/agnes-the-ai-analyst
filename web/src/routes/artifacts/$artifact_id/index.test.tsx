@@ -737,10 +737,10 @@ describe('artifact viewer reading', () => {
 describe('artifact viewer parity with the reader', () => {
   const READER = 'https://artifacts.example.com'
 
-  function fromFrame(frame: HTMLIFrameElement | Window | null, data: unknown) {
+  function fromFrame(frame: HTMLIFrameElement | Window | null, data: unknown, origin = 'null') {
     const source = frame instanceof HTMLIFrameElement ? frame.contentWindow : frame
     act(() => {
-      window.dispatchEvent(new MessageEvent('message', { data, source, origin: READER }))
+      window.dispatchEvent(new MessageEvent('message', { data, source, origin }))
     })
   }
 
@@ -815,7 +815,7 @@ describe('artifact viewer parity with the reader', () => {
       'href',
       'mailto:dana@example.com',
     )
-    expect(screen.getByRole('link', { name: 'Agnes support' })).toHaveAttribute('href', '/')
+    expect(screen.queryByRole('link', { name: 'Agnes support' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Readers see version 1/)).not.toBeInTheDocument()
     cleanup()
     handlers.set(`GET /api/artifacts/${ID}/data-status`, () =>
@@ -841,9 +841,9 @@ describe('artifact viewer parity with the reader', () => {
     expect(await screen.findByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
     expect(document.querySelectorAll('iframe')).toHaveLength(1)
     expect(document.querySelector('iframe')).toBe(frame)
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present' }), READER)
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present' }), '*')
     await user.keyboard('{ArrowRight}')
-    expect(send).toHaveBeenCalledWith({ type: 'pub-present-key', key: 'ArrowRight' }, READER)
+    expect(send).toHaveBeenCalledWith({ type: 'pub-present-key', key: 'ArrowRight' }, '*')
     await user.click(screen.getByRole('button', { name: 'Leave presentation' }))
     expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
     expect(document.querySelector('iframe')).toBe(frame)
@@ -864,6 +864,7 @@ describe('artifact viewer parity with the reader', () => {
       .find((m) => m.type === 'pub-present')
     expect(asked).toMatchObject({ type: 'pub-present', auto: true })
     fromFrame(window, { type: 'pub-present-state', active: true, req: asked!.req })
+    fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req }, READER)
     fromFrame(frame, { type: 'pub-present-state', active: true, req: 'someone-else' })
     expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
     fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req })
@@ -879,7 +880,7 @@ describe('artifact viewer parity with the reader', () => {
     await settled()
     const toFirst = vi.spyOn(first.contentWindow!, 'postMessage')
     first.dispatchEvent(new Event('load'))
-    expect(toFirst).toHaveBeenCalledWith({ type: 'pub-nav-ready' }, READER)
+    expect(toFirst).toHaveBeenCalledWith({ type: 'pub-nav-ready' }, '*')
     handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact('read', { head_version: 3 })))
     await act(() => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ID] }))
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Show it' }))
@@ -890,7 +891,7 @@ describe('artifact viewer parity with the reader', () => {
     first.dispatchEvent(new Event('load'))
     second.dispatchEvent(new Event('load'))
     expect(toFirst).not.toHaveBeenCalled()
-    expect(toSecond).toHaveBeenCalledWith({ type: 'pub-nav-ready' }, READER)
+    expect(toSecond).toHaveBeenCalledWith({ type: 'pub-nav-ready' }, '*')
   })
 
   function withPages() {
@@ -922,6 +923,31 @@ describe('artifact viewer parity with the reader', () => {
     expect(await screen.findByRole('heading', { name: 'EMEA detail' })).toBeInTheDocument()
   })
 
+  it('scrolls the document already shown to a section it links to', async () => {
+    mount('read', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+    activation(true)
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', version: 2, anchor: 'totals' })
+    expect(send).toHaveBeenCalledWith({ type: 'pub-anchor', anchor: 'totals' }, '*')
+    expect(document.querySelector('iframe')).toBe(frame)
+  })
+
+  it('prints and copies the version on screen when it is not the current one', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '?version=1')
+    mount('read', {}, `/artifacts/${ID}?version=1`)
+    await waitFor(() =>
+      expect(document.querySelector('iframe')?.getAttribute('src')).toContain('c=c1'),
+    )
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    expect(await screen.findByRole('menuitem', { name: /^Print…/ })).toHaveAttribute(
+      'href',
+      'https://artifacts.example.com/p/a1/v/1?reader=once',
+    )
+  })
+
   it('asks before following a link where the browser cannot tell a click', async () => {
     withPages()
     const user = userEvent.setup()
@@ -931,7 +957,9 @@ describe('artifact viewer parity with the reader', () => {
     activation(null)
     fromFrame(frame, { type: 'pub-navigate', share: 'a1', page: 'p1' })
     const dialog = await screen.findByRole('dialog', { name: 'Open this link?' })
-    expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Q3 revenue review', hidden: true }),
+    ).toBeInTheDocument()
     await user.click(within(dialog).getByRole('button', { name: 'Open' }))
     expect(await screen.findByRole('heading', { name: 'EMEA detail' })).toBeInTheDocument()
   })
