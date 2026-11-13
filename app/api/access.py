@@ -1601,8 +1601,9 @@ def _missing_resource_type(exc: Exception) -> str | None:
 
 _RESOURCE_NOT_FOUND_MESSAGES = {
     "marketplace_plugin": (
-        "No marketplace has the id {marketplace!r}. resource_id takes '<marketplace>/<plugin>'. "
-        "The marketplace must be registered; the plugin may arrive with its next sync."
+        "{resource_id!r} is not a plugin of a registered marketplace. resource_id takes "
+        "'<marketplace>/<plugin>' with a registered marketplace and a valid plugin name; "
+        "the plugin itself may arrive with the marketplace's next sync."
     ),
     "data_app": "No data app has the slug {resource_id!r}.",
     "slack_channel": (
@@ -1615,7 +1616,7 @@ _RESOURCE_NOT_FOUND_MESSAGES = {
 def _resource_not_found(resource_type: str, resource_id: str) -> HTTPException:
     template = _RESOURCE_NOT_FOUND_MESSAGES.get(resource_type)
     if template is not None:
-        message = template.format(resource_id=resource_id, marketplace=resource_id.partition("/")[0])
+        message = template.format(resource_id=resource_id)
     else:
         message = (
             f"No {resource_type} has the id {resource_id!r}. "
@@ -1637,10 +1638,11 @@ def _grantable_corpus_file(resource_id: str) -> dict | None:
 
 
 def _registered_marketplace(resource_id: str) -> dict | None:
+    from src.marketplace import is_safe_plugin_name
     from src.repositories import marketplace_registry_repo
 
     marketplace, _, plugin = resource_id.partition("/")
-    if not marketplace or not plugin:
+    if not marketplace or not is_safe_plugin_name(plugin):
         return None
     return marketplace_registry_repo().get(marketplace)
 

@@ -116,6 +116,7 @@ def _data_app() -> str:
     [
         ("marketplace_plugin", lambda: f"nope-{uuid.uuid4().hex[:8]}/alpha", 404),
         ("marketplace_plugin", lambda: _marketplace(), 404),
+        ("marketplace_plugin", lambda: f"{_marketplace()}//alpha", 404),
         ("marketplace_plugin", lambda: f"{_marketplace()}/unsynced", 201),
         ("data_app", lambda: "no-such-app", 404),
         ("data_app", lambda: _data_app(), 201),
@@ -143,6 +144,12 @@ def test_batch_with_unknown_marketplace_data_app_and_slack_channel_writes_nothin
         {"op": "create", "group_id": gid, "resource_type": "marketplace_plugin", "resource_id": "nope/alpha"},
         {"op": "create", "group_id": gid, "resource_type": "data_app", "resource_id": "no-such-app"},
         {"op": "create", "group_id": gid, "resource_type": "slack_channel", "resource_id": "#sales"},
+        {
+            "op": "create",
+            "group_id": gid,
+            "resource_type": "marketplace_plugin",
+            "resource_id": f"{_marketplace()}//alpha",
+        },
     ]
 
     r = _post(seeded_app, items)
@@ -154,5 +161,6 @@ def test_batch_with_unknown_marketplace_data_app_and_slack_channel_writes_nothin
         (0, 404, "resource_not_found"),
         (1, 404, "resource_not_found"),
         (2, 404, "resource_not_found"),
+        (3, 404, "resource_not_found"),
     ]
     assert resource_grants_repo().list_all(group_id=gid) == []

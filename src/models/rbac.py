@@ -167,9 +167,8 @@ class ResourceGrant(Base):
     Why ``marketplace_plugin`` (and future/unknown types) stay application-validated:
 
     ``marketplace_plugin`` ``resource_id`` is a composite ``"<slug>/<plugin_name>"``
-    path. The ``marketplace_plugins`` table's PK is ``(marketplace_id, name)``
-    where ``marketplace_id`` is the marketplace slug.  There
-    is no single surrogate column to FK against without denormalising
+    path. The ``marketplace_plugins`` table's PK is ``(marketplace_id, name)``.
+    There is no single surrogate column to FK against without denormalising
     one of the two tables, so this type remains polymorphic: all five
     per-type columns are NULL for ``marketplace_plugin`` rows.  Any
     resource_type not in the 5 typed set also falls through to the
