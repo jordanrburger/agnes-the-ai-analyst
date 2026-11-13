@@ -70958,6 +70958,24 @@
         "title": "InviteBody",
         "type": "object"
       },
+      "InvokeImage": {
+        "properties": {
+          "data": {
+            "title": "Data",
+            "type": "string"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mime_type",
+          "data"
+        ],
+        "title": "InvokeImage",
+        "type": "object"
+      },
       "InvokeRequest": {
         "properties": {
           "arguments": {
@@ -70985,6 +71003,13 @@
               }
             ],
             "title": "Data"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/InvokeImage"
+            },
+            "title": "Images",
+            "type": "array"
           },
           "is_error": {
             "title": "Is Error",
