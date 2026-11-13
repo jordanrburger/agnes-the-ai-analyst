@@ -39,9 +39,7 @@ export interface PersonActions {
 }
 
 export function leadsCount(person: DirectoryPerson): number {
-  return (
-    person.agents.filter((agent) => agent.status === 'ready').length + person.private_agent_count
-  )
+  return person.agents.filter((agent) => agent.status === 'ready').length
 }
 
 export function personMeta(person: DirectoryPerson): string {
@@ -134,7 +132,7 @@ function agentSub(agent: PersonAgent, names: ReadonlyMap<string, string>): strin
   return [agent.role, agent.trust, under ? `under ${under}` : null].filter(Boolean).join(' · ')
 }
 
-function AgentRows({ person }: { person: DirectoryPerson }) {
+export function AgentRows({ person }: { person: DirectoryPerson }) {
   const names = new Map(person.agents.map((agent) => [agent.id, agent.name]))
   const owner = { email: person.email, user_id: person.user_id, name: person.name }
   return (
