@@ -604,6 +604,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/access-policies/{table_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write Access Policy
+         * @description Replace a table's access policy from a job run, with the same checks as an admin's edit.
+         */
+        put: operations["write_access_policy_api_access_policies__table_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/access-overview": {
         parameters: {
             query?: never;
@@ -41208,6 +41228,26 @@ export interface components {
             /** Resources */
             resources: components["schemas"]["AccessOverviewResource"][];
         };
+        /** AccessPolicyWrite */
+        AccessPolicyWrite: {
+            /**
+             * Note
+             * @description Shown to admins next to the policy.
+             */
+            note: string;
+            /**
+             * Sql
+             * @description The table's whole access policy, as an admin would write it.
+             */
+            sql: string;
+        };
+        /** AccessPolicyWriteResult */
+        AccessPolicyWriteResult: {
+            /** Table Id */
+            table_id: string;
+            /** Updated */
+            updated: boolean;
+        };
         /** AccessReadiness */
         AccessReadiness: {
             /** Drives Fresh */
@@ -54775,7 +54815,7 @@ export interface components {
             create_group?: boolean | null;
             /**
              * Job Scopes
-             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users), `write:service-problems` (report service problems to admins) and `write:access-policies` (write the access policy of tables an admin allowed). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
              */
             job_scopes?: string[] | null;
             /** Name */
@@ -88076,7 +88116,7 @@ export interface components {
             active?: boolean | null;
             /**
              * Job Scopes
-             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
+             * @description What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users), `write:service-problems` (report service problems to admins) and `write:access-policies` (write the access policy of tables an admin allowed). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.
              */
             job_scopes?: string[] | null;
             /** Owner Group Id */
@@ -92050,6 +92090,57 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
+                };
+            };
+        };
+    };
+    write_access_policy_api_access_policies__table_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyWriteResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

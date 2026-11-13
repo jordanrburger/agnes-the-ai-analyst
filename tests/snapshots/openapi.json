@@ -1118,6 +1118,45 @@
         "title": "AccessOverviewResponse",
         "type": "object"
       },
+      "AccessPolicyWrite": {
+        "properties": {
+          "note": {
+            "description": "Shown to admins next to the policy.",
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          },
+          "sql": {
+            "description": "The table's whole access policy, as an admin would write it.",
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql",
+          "note"
+        ],
+        "title": "AccessPolicyWrite",
+        "type": "object"
+      },
+      "AccessPolicyWriteResult": {
+        "properties": {
+          "table_id": {
+            "title": "Table Id",
+            "type": "string"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "table_id",
+          "updated"
+        ],
+        "title": "AccessPolicyWriteResult",
+        "type": "object"
+      },
       "AccessReadiness": {
         "properties": {
           "drives_fresh": {
@@ -42909,7 +42948,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users), `write:service-problems` (report service problems to admins) and `write:access-policies` (write the access policy of tables an admin allowed). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
             "title": "Job Scopes"
           },
           "name": {
@@ -139610,7 +139649,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` (report service problems to admins). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
+            "description": "What the jobs of the apps bound to this account may do beyond reading data: `write:own-groups` (manage its own groups), `read:user-lookup` (find users), `write:service-problems` (report service problems to admins) and `write:access-policies` (write the access policy of tables an admin allowed). Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
             "title": "Job Scopes"
           },
           "owner_group_id": {
@@ -150244,6 +150283,81 @@
         "summary": "Admin Workspace Prompt Page",
         "tags": [
           "web"
+        ]
+      }
+    },
+    "/api/access-policies/{table_id}": {
+      "put": {
+        "description": "Replace a table's access policy from a job run, with the same checks as an admin's edit.",
+        "operationId": "write_access_policy_api_access_policies__table_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "table_id",
+            "required": true,
+            "schema": {
+              "title": "Table Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessPolicyWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPolicyWriteResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write Access Policy",
+        "tags": [
+          "access-policies"
         ]
       }
     },
