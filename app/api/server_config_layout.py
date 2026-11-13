@@ -2710,8 +2710,17 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "unit": "seconds",
-        "help": "The longest one crawl may run, 60 to 86400 seconds. It then stops, saves "
-        "progress and the next run resumes.",
+        "help": "The longest one background crawl may run, 60 to 86400 seconds. It then stops, saves "
+        "progress and the next run resumes. A folder reindex has its own limit.",
+    },
+    "extraction.folder_reindex_timeout_s": {
+        "label": "Folder reindex time limit",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "The longest one folder reindex may run, 60 to 86400 seconds. Two reindexes run at a time, "
+        "so a long limit can keep other people's reindexes waiting.",
     },
     "extraction.stall_after_s": {
         "label": "Report a run stalled after",
@@ -2737,6 +2746,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "files",
         "help": "How many files one crawl processes at once, 1 to 64. Higher is faster but uses more worker memory.",
+    },
+    "extraction.crawler.max_file_mb": {
+        "label": "Largest file to index",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "Files larger than this are skipped and listed as oversize in the run report, 0 to 10240. "
+        "0 means no limit.",
+    },
+    "extraction.crawler.item_timeout_s": {
+        "label": "Per-file conversion time",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "Base time one file may take to convert, 0 to 1800. Each file gets this plus 20 seconds "
+        "per MB, up to 30 minutes, then counts as failed. 0 turns the limit off.",
     },
     "extraction.crawler.convert_child_memory_limit_mb": {
         "label": "Converter memory headroom",

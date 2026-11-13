@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -29,6 +30,7 @@ def wired(manager, monkeypatch):  # noqa: F811
         def get_by_email(self, email):
             return {"id": "u1", "email": email}
 
+    importlib.import_module("app.main")
     monkeypatch.setattr("src.repositories.users_repo", lambda: Users())
     audits = []
     monkeypatch.setattr("app.chat.manager.write_audit", lambda **kw: audits.append(kw))
