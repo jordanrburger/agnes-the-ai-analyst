@@ -5361,6 +5361,16 @@ _EXEMPT: dict[str, str] = {
         "the interactive web surface, so a CLI or MCP caller never holds one to copy; "
         "the full chat itself is what `agnes chat` and the MCP session tools already reach"
     ),
+    "/api/artifacts/{artifact_id}/comment-images": (
+        "web comment composers only: a person pastes, drops or picks an image while writing a comment, and the "
+        "browser streams the raw bytes. A CLI or MCP caller writes the comment text through artifact comment / "
+        "artifact_comment; image upload from those surfaces is out of scope (TEAG-1935)"
+    ),
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": (
+        "web comment views only: a browser image request for an image shown inside a comment, which an agent or "
+        "script has no use for; the comment text itself, with its `agnes-asset:` marker, is what artifact comment "
+        "show / artifact_comment_get return"
+    ),
     "/api/artifacts/{artifact_id}/assets/{sha256}/preview": (
         "web editor only: streams a stored asset to the editor's own page so a pasted image shows before it is "
         "published, a browser image request an agent or script has no use for. Their reading path is "

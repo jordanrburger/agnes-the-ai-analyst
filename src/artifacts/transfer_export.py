@@ -21,6 +21,7 @@ from urllib.parse import quote
 import sqlalchemy as sa
 
 from src.artifacts import asset_refs, page_tree, transfer
+from src.artifacts.comment_images import plain as plain_comment
 from src.artifacts.errors import InvalidContent, NotFound, TooLarge
 from src.artifacts.pages import home_page_id
 from src.artifacts.properties import as_map
@@ -831,7 +832,7 @@ def _build_manifest(
         replies.setdefault(reply["thread_id"], []).append(
             ReplyEntry(
                 id=reply["id"],
-                body=reply["body"],
+                body=plain_comment(reply["body"]),
                 author_name=_attributed(reply, "imported_author_name", res.user(reply.get("author_user_id"))),
                 created_at=_claimed_time(reply, "created_at"),
                 provenance=_provenance(reply),
@@ -862,7 +863,7 @@ def _build_manifest(
                     selector=t.get("selector"),
                 ),
                 title=t.get("title"),
-                body=t["body"],
+                body=plain_comment(t["body"]),
                 origin=t.get("origin") or "comment",
                 status=t["status"],
                 addressed_in_revision=res.keep(

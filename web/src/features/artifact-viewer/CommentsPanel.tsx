@@ -9,7 +9,8 @@ import {
 } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type ReactNode } from 'react'
+import { useRouteContext } from '@tanstack/react-router'
+import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
@@ -21,11 +22,12 @@ import {
   StateView,
   relativeAgo,
 } from '../../patterns'
-import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { humanError, placeErrors } from '../../api/errorMessages'
 import { originallyLabel } from '../artifact-detail/comments'
+import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
+import { CommentText } from '../artifact-detail/CommentText'
 
 type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
@@ -116,6 +118,19 @@ export interface CommentsContext {
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
   pages?: Readonly<Record<string, string>>
+  imagesEnabled?: boolean
+}
+
+const UPLOAD_WAIT = 'Wait for the image to finish uploading.'
+
+function useComposerImages(
+  artifactId: string,
+  fieldId: string,
+  setBody: Dispatch<SetStateAction<string>>,
+  busy: string | null,
+) {
+  const csrfToken = useRouteContext({ from: '__root__' }).bootstrap.csrf_token
+  return useCommentImages({ artifactId, csrfToken, fieldId, setBody, busy })
 }
 
 type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' } | null
@@ -272,9 +287,20 @@ function bodyOf(t: Thread): string {
   return t.kind === 'document' && t.title ? `**${t.title}**\n\n${body}` : body
 }
 
-function ReplyBox({ t, state, onDone }: { t: Thread; state: CommentsState; onDone: () => void }) {
+function ReplyBox({
+  t,
+  ctx,
+  state,
+  onDone,
+}: {
+  t: Thread
+  ctx: CommentsContext
+  state: CommentsState
+  onDone: () => void
+}) {
   const id = useId()
   const [text, setText] = useState('')
+  const withImages = ctx.imagesEnabled === true
   const send = useMutation({
     mutationFn: () => state.client.reply(t.id, text.trim()),
     meta: { errorShownInline: true },
@@ -285,8 +311,14 @@ function ReplyBox({ t, state, onDone }: { t: Thread; state: CommentsState; onDon
       void state.refresh()
     },
   })
+  const images = useComposerImages(
+    ctx.id,
+    id,
+    setText,
+    send.isPending ? 'Wait until the reply is posted, then add the image.' : null,
+  )
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
+    <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
       <Label htmlFor={id} className="tw:sr-only">
         Reply to {t.author_name || 'this comment'}
       </Label>
@@ -298,23 +330,38 @@ function ReplyBox({ t, state, onDone }: { t: Thread; state: CommentsState; onDon
         placeholder="Reply…"
         onValueChange={setText}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && text.trim())
+          if (
+            event.key === 'Enter' &&
+            (event.metaKey || event.ctrlKey) &&
+            text.trim() &&
+            !images.uploading
+          )
             send.mutate()
         }}
       />
+      {withImages && images.problem && <Note tone="danger">{images.problem}</Note>}
       {send.error && (
         <Note tone="danger">
           {send.error instanceof Error ? humanError(send.error) : 'The reply couldn’t be posted.'}
         </Note>
       )}
       <div className="tw:flex tw:justify-end tw:gap-2">
+        {withImages && (
+          <AddImageButton
+            size="small"
+            disabledReason={send.isPending ? 'Sending the reply.' : undefined}
+            onFiles={images.add}
+          />
+        )}
         <Button variant="invisible" size="small" disabled={send.isPending} onClick={onDone}>
           Cancel
         </Button>
         <Button
           size="small"
           disabled={send.isPending}
-          disabledReason={text.trim() ? undefined : 'Write a reply first.'}
+          disabledReason={
+            images.uploading ? UPLOAD_WAIT : text.trim() ? undefined : 'Write a reply first.'
+          }
           onClick={() => send.mutate()}
         >
           {send.isPending ? 'Sending…' : 'Reply'}
@@ -395,12 +442,12 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
             ? () => ctx.onShowPassage?.(t)
             : undefined
       }
-      body={<ProseInline source={bodyOf(t)} />}
+      body={<CommentText source={bodyOf(t)} artifactId={ctx.id} threadId={t.id} />}
       replies={(t.replies ?? []).map((r) => ({
         id: r.id,
         author: { name: r.author_name || 'A reader' },
         when: r.created_at ? relativeAgo(String(r.created_at)) : undefined,
-        body: <ProseInline source={(r.body ?? '').trim()} />,
+        body: <CommentText source={(r.body ?? '').trim()} artifactId={ctx.id} threadId={t.id} />,
       }))}
       status={
         [statusText(t), t.status_note?.trim() || null].filter(Boolean).join(': ') || undefined
@@ -413,7 +460,9 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
       }}
       menu={items}
       composer={
-        replying ? <ReplyBox t={t} state={state} onDone={() => setReplying(false)} /> : undefined
+        replying ? (
+          <ReplyBox t={t} ctx={ctx} state={state} onDone={() => setReplying(false)} />
+        ) : undefined
       }
       actions={
         replying ||
@@ -506,17 +555,22 @@ export function CommentComposer({
   showing,
   trashed,
   page,
+  artifactId,
+  imagesEnabled = false,
 }: {
   state: CommentsState
   head: number | null
   showing: number | null
   trashed: boolean
   page?: { id: string; title: string } | null
+  artifactId?: string
+  imagesEnabled?: boolean
 }) {
   const titleId = useId()
   const bodyId = useId()
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
+  const withImages = imagesEnabled && !!artifactId
   const [open, setOpen] = useState(false)
   const passage = state.passage
   const post = useMutation({
@@ -541,6 +595,12 @@ export function CommentComposer({
       void state.refresh()
     },
   })
+  const images = useComposerImages(
+    artifactId ?? '',
+    bodyId,
+    setBody,
+    post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
+  )
   const server = placeErrors(post.error, { title: [], body: [] })
   if (trashed)
     return <StateView state="empty" message="It’s in the trash and takes no new comments." />
@@ -550,7 +610,7 @@ export function CommentComposer({
   const whole = page ? `Comment on ${page.title || 'this page'}` : 'Comment on the whole page'
   const label = passage ? 'Comment on the selected passage' : whole
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
+    <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
       {passage && (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
@@ -594,10 +654,20 @@ export function CommentComposer({
           </FormGroup.Help>
         )}
         {server.at('body') && <FormGroup.Error role="alert">{server.at('body')}</FormGroup.Error>}
+        {withImages && images.problem && (
+          <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>
+        )}
       </FormGroup>
       {server.rest && <Note tone="danger">{server.rest}</Note>}
       {expanded && (
         <div className="tw:flex tw:justify-end tw:gap-2">
+          {withImages && (
+            <AddImageButton
+              size="small"
+              disabledReason={post.isPending ? 'Posting the comment.' : undefined}
+              onFiles={images.add}
+            />
+          )}
           <Button
             variant="invisible"
             size="small"
@@ -615,7 +685,9 @@ export function CommentComposer({
           <Button
             size="small"
             disabled={post.isPending}
-            disabledReason={body.trim() ? undefined : 'Write a comment first.'}
+            disabledReason={
+              images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
+            }
             onClick={() => post.mutate()}
           >
             {post.isPending ? 'Posting…' : 'Post'}
