@@ -1,7 +1,8 @@
 {
   "apply": [
     "0543_ops_turn_outcome_usage",
-    "0544_semantic_dataset_links"
+    "0544_semantic_dataset_links",
+    "0545_jobs_finished_idx"
   ],
-  "stamp": "0545_session_classification"
+  "stamp": "0546_session_classification"
 }

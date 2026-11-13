@@ -1296,7 +1296,7 @@ def trash_app(
 ):
     """Move a data app to trash.
 
-    The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+    The app is moved to trash. A hosted app is stopped and keeps its source code in the background, a linked app is only hidden. The slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. A hosted app's drafts are deleted. You can restore it from the trash.
     """
     resp = api_post(f"/api/data-apps/{slug}/trash")
     if resp.status_code == 404 and _detail(resp, ()) == "Data app not found.":
@@ -1307,8 +1307,8 @@ def trash_app(
         typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
         return
     typer.echo(
-        f"Moved to trash: {slug}. Its container is stopped, its source code stays in the background"
-        f" and its slug stays reserved. Its drafts are deleted. Restore it with: agnes app restore {slug}"
+        f"Moved to trash: {slug}. A hosted app is stopped and keeps its source code, a linked app is only hidden."
+        f" Its slug stays reserved. Restore it with: agnes app restore {slug}"
     )
 
 
@@ -1319,7 +1319,8 @@ def restore_app(
 ):
     """Restore a data app from trash.
 
-    It comes back stopped, with its code, settings, collaborators and sharing.
+    It comes back as it was, with its code, settings, collaborators and sharing. A hosted
+    app that was running stays stopped until you deploy it.
     """
     resp = api_post(f"/api/data-apps/{slug}/restore")
     if resp.status_code == 404:
@@ -1329,7 +1330,7 @@ def restore_app(
     if json:
         typer.echo(json_lib.dumps(resp.json(), indent=2, default=str))
         return
-    typer.echo(f"Restored: {slug}. It is stopped until you deploy it.")
+    typer.echo(f"Restored: {slug}. A hosted app that was running stays stopped until you deploy it.")
 
 
 # ---------------------------------------------------------------------------
@@ -2975,7 +2976,9 @@ def alerts_show(
 @alerts_app.command("set")
 def alerts_set(
     slug: str = typer.Argument(..., help="App slug"),
-    events: str = typer.Option("", "--events", help="Comma-separated: deploy_succeeded, deploy_failed, app_error; none turns every event off"),
+    events: str = typer.Option(
+        "", "--events", help="Comma-separated: deploy_succeeded, deploy_failed, app_error; none turns every event off"
+    ),
     bell: bool | None = typer.Option(None, "--bell/--no-bell", help="Send to the Agnes bell"),
     telegram: bool | None = typer.Option(None, "--telegram/--no-telegram", help="Send to the owner's Telegram chat"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),

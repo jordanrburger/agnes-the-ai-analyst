@@ -1027,7 +1027,8 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
 - The `extraction_facts_spend_cap` switch and
   `extraction.facts.daily_spend_cap_usd` cap one UTC day across the instance.
   The figure is `llm_calls` for workload `extraction`, purposes
-  `facts_extraction`, `facts_retry` and `facts_batch`, checked at most every 5
+  `facts_extraction`, `facts_retry`, `facts_batch` and `facts_second_pass`,
+  checked at most every 5
   seconds. At the cap in-flight calls finish, the pass completes with
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
@@ -1212,6 +1213,94 @@ the cases need, at about 83% precision against an incomplete truth file.
 On a real corpus, tables that merge cells, have no header or spill across
 pages will tie rows less well. The manifest finds only what is missing,
 never a wrong value.
+
+### Coverage second pass
+
+The coverage manifest says where a first pass left something unkept; the
+`extraction_facts_coverage_second_pass` switch (off by default,
+`extraction.facts.coverage_second_pass_enabled`) acts on it. After a
+document's first pass, every retry and table part included, the manifest is
+computed on its kept claims. When it flags table rows or amounts, the pass
+makes one more model call for the document, with the same system prompt and
+ontology. The call carries:
+
+- the document's opening, up to 1,500 characters;
+- for each flagged table row, the table's header row and the row itself;
+- each sentence holding a flagged amount;
+- the claims already kept for those lines (the claims quoting them, and the
+  nodes their cells name), without their evidence, so the model reuses their
+  ids and adds rather than repeats.
+
+A document's units go in calls, in document order, and a document gets at
+most 10 calls. A call takes units until their estimated output would pass
+three quarters of the reply allowance (12,000 of 16,000 tokens, so about 31
+table rows), and never more than 40. Each call carries the same system prompt and
+opening, the header of each table its rows come from, and the claims kept for
+its own units. Id and person-name flags are not sent.
+
+Routing an amount: the unit's entity types are those of the kept nodes that
+quote it or whose name it contains. When it has such types and none of them
+can hold the amount, no call can store it. A type holds an amount through an
+attribute whose name or description fits (a currency amount needs a price,
+cost, budget, sales or value attribute; a percentage a share or rate; "x out
+of y" a rating or score; any other number a count or measure), or through a
+relationship whose description says it carries such an attribute, as
+`supplies` carries a yearly cost. The amount is recorded as an **ontology-gap
+candidate** for ontology review instead. An amount on a unit with no such
+types is sent.
+
+The reply passes the same quote check as the first pass: the deterministic
+quote repair runs, and whatever is still not verbatim is dropped and counted.
+There is no corrective retry. Kept facts merge with the document's by
+identity, as table parts do, so a node repeated with a new attribute gains
+it. The merged claims then go through the usual fold: off-ontology types are
+dropped, citations are set and the facts are shipped to ingest. The stored
+coverage manifest is computed on the merged claims, so it shows what is
+still missing after the second pass.
+
+The call is synchronous on both transports. On the sync transport it runs in
+the worker that extracted the document; on the batch transport it runs as the
+document's batch result is accepted. Second-pass replies are not cached.
+
+**Spend.** The second pass runs only while
+`extraction.facts.coverage_second_pass_max_usd` is above 0. It is the most
+one pass may spend on second-pass calls, read at the start of every pass.
+The cap holds on actual spend: before each call starts, the pass reserves the
+most that call could cost, its input counted at one token a character (the
+dense-table rate) plus the full output allowance, and once
+the call returns the reservation is replaced by the cost its usage records. A
+document whose reservation would take spend past the cap is skipped
+(`skipped_cap`). The reported estimate prices output by unit kind, about 180
+tokens a call plus 380 a table row and 90 per other unit, measured on Test B
+where an answered price-list row ran about 380 tokens. Calls are recorded in `llm_calls`
+as purpose `facts_second_pass`, priced through `src/llm_pricing.py`, and
+count toward the daily spend cap (`extraction_facts_spend_cap`) like every
+other extraction call.
+
+**State.** Each document's second pass is recorded in its state entry and,
+when the coverage manifest is on, in the manifest row's `second_pass`
+column: status (`not_needed`, `done` when at least one call returned,
+otherwise the first call's `skipped_cap`, `skipped_deadline` or `failed`),
+calls planned and done, units sent as offsets, every unit not sent as offsets
+with its reason (`call_limit`, `skipped_cap`, `skipped_deadline`, `failed`,
+or `truncated` for a unit no fact quotes in a reply cut off at the output
+allowance, whose complete lines are still gated and kept), cost, nodes and edges added, facts given new attributes, quotes
+dropped, and the ontology-gap candidates as offsets plus the quoting node
+types. No document text is stored. A failed call keeps
+the first pass's facts, never fails the document and is counted in
+`failed_calls`; with no usage returned it charges nothing to the cap. The run report gains a
+`coverage_second_pass` block with the cap, spend, documents by status and
+the same totals, including the units not sent and the failed calls; it is `null` when the switch
+is off.
+
+On Test B (5,000 synthetic documents) the 828 flagged documents become 671
+calls over 1,345 units, two long price lists taking two calls each (the
+largest call is estimated at 11,960 output tokens), and 387
+amount flags become ontology-gap candidates, 385 of them store sales and
+ratings the `store` type cannot hold. The free estimate is about $0.44 a run
+synchronously on Haiku 5.5; two paid runs cost $0.21 each.
+`python -m scripts.eval.coverage_check second-pass --dry-run` rebuilds those
+requests from a pinned build and prints the estimate.
 
 ### Parallel passes (TCRD-296 gap #67)
 

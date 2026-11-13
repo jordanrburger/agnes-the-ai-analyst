@@ -1,0 +1,8 @@
+from __future__ import annotations
+
+SECURITY_CHECK = 20
+PERSON_WAITING = 15
+PERSON_STARTED = 10
+DEFAULT = 0
+BACKGROUND = -1
+BACKFILL = -2
