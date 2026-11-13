@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -64,6 +65,15 @@ class AccountMergesPgRepository:
                 ).first()
                 is not None
             )
+
+    def last_merged_into(self, user_ids: list[str]) -> datetime | None:
+        if not user_ids:
+            return None
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT max(merged_at) FROM account_merges WHERE survivor_user_id = ANY(:ids)"),
+                {"ids": list(user_ids)},
+            ).scalar()
 
     def merged_into_many(self, user_ids: list[str]) -> dict[str, str]:
         if not user_ids:

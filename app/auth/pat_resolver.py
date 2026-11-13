@@ -782,6 +782,8 @@ def resolve_token_to_user(
                 return None, "invalid_token"
             if not bool(caller.get("active", True)):
                 return None, "deactivated"
+            if _minted_before_merge(payload, [owner["id"], caller["id"]]):
+                return None, "invalid_token"
             agent_principal = AgentPrincipal(
                 session_id=co_session_id,
                 agent_id=agent_id,
@@ -1002,6 +1004,21 @@ def _merge_survivor(merged: dict, payload: Mapping[str, Any], token: str) -> dic
     if holder != survivor_id:
         return None
     return users_repo().get_by_id(survivor_id)
+
+
+def _minted_before_merge(payload: Mapping[str, Any], user_ids: list[str]) -> bool:
+    from src.repositories import RequiresPostgresBackend, account_merges_repo
+
+    try:
+        merged_at = account_merges_repo().last_merged_into(user_ids)
+    except RequiresPostgresBackend:
+        return False
+    if merged_at is None:
+        return False
+    issued = payload.get("iat")
+    if isinstance(issued, bool) or not isinstance(issued, (int, float)):
+        return True
+    return issued < merged_at.timestamp()
 
 
 def _oauth_token_holder(token: str) -> str | None:

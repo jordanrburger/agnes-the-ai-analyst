@@ -544,6 +544,29 @@ def _agent(user_id: str, **modes) -> None:
     agents_repo().create(id="agent-dup", owner_user_id=user_id, name="Helper", slug="helper", **modes)
 
 
+def test_agent_session_token_minted_before_a_merge_stays_refused(env):
+    import time
+
+    from app.auth.access import mint_agent_session_jwt
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    _switch_on(env)
+    _agent("dup1")
+    before = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.API, agent_id="agent-dup")
+    stale = mint_agent_session_jwt(before.id)
+    assert _api_merge(env).status_code == 200
+    time.sleep(1.1)
+    after = chat_session_repo().create_session(user_email=ORIGINAL, surface=Surface.API, agent_id="agent-dup")
+    fresh = mint_agent_session_jwt(after.id)
+
+    assert resolve_token_to_user(None, stale) == (None, "invalid_token")
+    principal, reason = resolve_token_to_user(None, fresh)
+    assert reason is None
+    assert (principal.owner_user_id, principal.caller_user_id) == ("analyst1", "analyst1")
+
+
 def _agent_pat(env) -> str:
     from app.auth.jwt import create_access_token
 
