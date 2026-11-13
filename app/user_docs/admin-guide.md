@@ -391,10 +391,10 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   without a connection check, because it answers only to a signed-in account.
   It is shared with **Everyone** as soon as it is registered: every person on
   the instance, whatever groups they are in, sees it under Settings › Connections,
-  can sign in with their own account, and gets its tools
-  as they are added, except tools that change data, which stay off until you
-  allow them. Service accounts are not included in Everyone. Pick groups before saving to share it with those groups
-  instead, or change them later on its edit page. **Register and sign in**
+  can sign in with their own account, and gets its tools as they are added,
+  except tools that change data, which stay off until you allow them. Service
+  accounts are not included in Everyone. Pick groups before saving to share it
+  with those groups instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
   you to the service's sign-in page. When you come back, Agnes lists its
   tools and gives them to those groups; tools that change data stay off until
