@@ -910,12 +910,12 @@ def _followed_review(client, page):
     return review, frame
 
 
-def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(client, doc, monkeypatch):
+def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(state_backend, client, doc, monkeypatch):
     from app import switches
     from src.artifacts.pages import ArtifactPagesService
-    from src.repositories.artifact_assets_pg import ArtifactAssetsPgRepository
-    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
-    from src.repositories.artifact_spaces_pg import ArtifactSpacesPgRepository
+
+    if state_backend != "pg":
+        pytest.skip("Artifact pages are Postgres-only (A3 ratchet)")
 
     current = switches.switch_value
     spaces = {"artifact_knowledge_spaces", "artifact_space_reader"}
@@ -930,14 +930,7 @@ def test_the_guest_chrome_points_comments_at_the_page_or_version_being_read(clie
         title=None,
         design_system_ref=None,
     )
-    pages_repo = ArtifactPagesPgRepository(doc["engine"])
-    spaces_repo = ArtifactSpacesPgRepository(doc["engine"])
-    assets_repo = ArtifactAssetsPgRepository(doc["engine"])
-    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: pages_repo)
-    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: pages_repo)
-    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces_repo)
-    monkeypatch.setattr("src.repositories.artifact_assets_repo", lambda: assets_repo)
-    pages_svc = ArtifactPagesService(svc, pages_repo)
+    pages_svc = ArtifactPagesService(svc)
     page_id = pages_svc.create(actor=owner, artifact_id=artifact_id, title="Notes", markdown="Notes first revision")[
         "id"
     ]
