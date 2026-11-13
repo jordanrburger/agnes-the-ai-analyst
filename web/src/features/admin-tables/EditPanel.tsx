@@ -553,7 +553,17 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
             Keboola is not connected, so Test connection will fail.
           </Note>
         ) : null}
-        {formReady ? (
+        {connections.isError ? (
+          <StateView
+            state="failed"
+            message="Couldn't load the source connections, so the table's connection can't be changed right now."
+            action={
+              <Button variant="secondary" onClick={() => void connections.refetch()}>
+                Try again
+              </Button>
+            }
+          />
+        ) : formReady ? (
           forms.body(section, row.id)
         ) : (
           <StateView state="loading" message="Loading table…" />

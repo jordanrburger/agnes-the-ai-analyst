@@ -8962,7 +8962,8 @@ def register_foundation_tools(
             bucket: New bucket (Keboola), dataset (BigQuery) or schema (Databricks/Snowflake).
             source_table: New raw table/view name in that bucket.
             query_mode: ``local`` | ``remote`` | ``materialized``.
-            source_query: New SQL (or Keboola JSON filter spec) for a materialized table.
+            source_query: New SQL (or Keboola JSON filter spec) for a materialized table;
+                a non-empty value needs ``query_mode="materialized"`` in the same call.
             description: New description; pass "" to clear.
             sync_schedule: ``on_change`` (Keboola), ``manual``, or a schedule such as
                 ``every 6h`` / ``daily 03:00`` / ``cron 0 */4 * * *``.
