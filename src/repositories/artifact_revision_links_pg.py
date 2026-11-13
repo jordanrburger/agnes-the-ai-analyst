@@ -149,7 +149,7 @@ class ArtifactRevisionLinksPgRepository:
                     sa.text(
                         "SELECT "
                         "count(*) FILTER (WHERE s.page_id IS NULL) AS unscanned, "
-                        "count(*) FILTER (WHERE s.truncation IS NOT NULL) AS cut "
+                        "count(*) FILTER (WHERE s.truncation IS NOT NULL OR s.unreadable) AS cut "
                         "FROM ("
                         "  SELECT a.home_page_id AS page_id, a.head_version AS revision FROM artifacts a "
                         "  WHERE a.id = :artifact AND a.head_version IS NOT NULL "
