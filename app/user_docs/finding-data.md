@@ -190,6 +190,13 @@ It takes one value per thing per period. A value stated in two documents counts 
 - **unparsed**: the value isn't a plain number, such as `$90,000`.
 - **no value**: there's no value for that attribute in that period.
 
+If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
+
+- In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, and each piece of evidence you can read carries its document's status.
+- An exact answer leaves provisional values out and counts them next to the number as **provisional**. Add `--include-provisional` to count them; the answer then says so, and marks each provisional row.
+
+The status comes from the source when it reports one for the file. Otherwise it comes from the document itself: the status the graph read off it, a `Status:` line near the top, a status word in its first heading such as "(draft)", or one in its file name. A sentence in the body that mentions a draft doesn't count. A draft that says so nowhere in those places still goes unmarked. An admin sets which statuses count as provisional, and can turn off a place that marks final documents by mistake, such as file names on an instance with a `proposal-template` folder; each extraction pass reports how many documents each place marked.
+
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
 ### The knowledge map
@@ -202,7 +209,7 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 

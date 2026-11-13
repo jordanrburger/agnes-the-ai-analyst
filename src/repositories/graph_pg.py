@@ -57,12 +57,12 @@ from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Seque
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src import source_anchors as source_records, url_safety
+from src import graph_document_status, source_anchors as source_records, url_safety
 from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.repositories import graph_resolution_pg as graph_resolution
-from src.sharepoint_access import acl_facets, fact_counts, graph_aggregate
+from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate
 from src.sharepoint_access.scope import (
     ReadScope,
     Sql,
@@ -990,6 +990,7 @@ class GraphPgRepository:
         attrs: Optional[dict] = None,
         document_date: Optional[date] = None,
         audience: Optional[str] = None,
+        document_status: Optional[str] = None,
         conn: Optional[Connection] = None,
     ) -> Optional[str]:
         """``conn`` — see :meth:`_write_conn`: pass an already-open
@@ -1044,6 +1045,10 @@ class GraphPgRepository:
             columns += ", audience"
             placeholders += ", :audience"
             params["audience"] = audience
+        if document_status is not None:
+            columns += ", document_status"
+            placeholders += ", :document_status"
+            params["document_status"] = document_status
         with self._write_conn(conn) as c:
             source_records.refuse_row_text(c, corpus_id, corpus_file_id, edge_id, quote, attrs)
             result = c.execute(
@@ -2002,7 +2007,7 @@ class GraphPgRepository:
         return {r["subject_id"]: dict(r) for r in rows}
 
     @staticmethod
-    def _projection_cte_sql(*, with_aliases: bool, alias_readable: Sql) -> str:
+    def _projection_cte_sql(*, with_aliases: bool, alias_readable: Sql, with_status: bool = False) -> str:
         """The per-key latest-document_date-wins attrs projection (spec
         §12), factored out of ``search()`` so ``neighbors()`` can serve
         the SAME projected shape on its nodes/edges without duplicating
@@ -2032,48 +2037,7 @@ class GraphPgRepository:
         whose ``corpus_id`` the caller can read — same bypass as attrs: a
         ``revealed`` subject (``target_ids.revealed``) serves every alias
         it carries regardless of grants (spec §4)."""
-        parts = [
-            """attr_kv AS (
-                SELECT cc.subject_id, kv.key, kv.value, cc.document_date
-                FROM counted_claims cc
-                CROSS JOIN LATERAL jsonb_each(cc.attrs) AS kv(key, value)
-            )""",
-            """key_maxdate AS (
-                SELECT subject_id, key, MAX(document_date) AS max_dated
-                FROM attr_kv
-                WHERE document_date IS NOT NULL
-                GROUP BY subject_id, key
-            )""",
-            """winning AS (
-                SELECT ak.subject_id, ak.key, ak.value, ak.document_date
-                FROM attr_kv ak
-                LEFT JOIN key_maxdate kmd ON kmd.subject_id = ak.subject_id AND kmd.key = ak.key
-                WHERE (kmd.max_dated IS NOT NULL AND ak.document_date = kmd.max_dated)
-                   OR (kmd.max_dated IS NULL)
-            )""",
-            """attr_proj AS (
-                SELECT subject_id, key,
-                       COUNT(DISTINCT value) AS n_distinct,
-                       MAX(document_date) AS rep_date,
-                       jsonb_agg(DISTINCT value) AS values_agg,
-                       (array_agg(value))[1] AS single_value
-                FROM winning
-                GROUP BY subject_id, key
-            )""",
-            """attr_value_json AS (
-                SELECT subject_id, key,
-                    CASE WHEN n_distinct = 1
-                        THEN jsonb_build_object('value', single_value, 'document_date', to_jsonb(rep_date))
-                        ELSE jsonb_build_object('conflicted', true, 'values', values_agg)
-                    END AS proj
-                FROM attr_proj
-            )""",
-            """subject_attrs AS (
-                SELECT subject_id, jsonb_object_agg(key, proj) AS attrs
-                FROM attr_value_json
-                GROUP BY subject_id
-            )""",
-        ]
+        parts = attr_projection.attr_ctes(with_status=with_status)
         if with_aliases:
             parts.append(
                 f"""aliases AS (
@@ -2124,6 +2088,9 @@ class GraphPgRepository:
         best_variant = scope.best_variant("c")
         revealed_or = scope.revealed_or("t.revealed", "c")
         alias_readable = scope.alias_visible("fa", "t.revealed")
+        status = graph_document_status.provisional_sql("c")
+        with_status = graph_document_status.enabled()
+        status_select = f", {status} AS provisional" if with_status else ""
         alias_select = ", COALESCE(al.aliases, '[]'::jsonb) AS aliases" if with_aliases else ""
         alias_join = "LEFT JOIN aliases al ON al.subject_id = t.subject_id" if with_aliases else ""
         sql = sa.text(
@@ -2132,12 +2099,12 @@ class GraphPgRepository:
                 SELECT * FROM unnest(CAST(:ids AS text[]), CAST(:revealed AS bool[])) AS t(subject_id, revealed)
             ),
             counted_claims AS (
-                SELECT c.id AS claim_id, c.{kind_column} AS subject_id, c.attrs, c.document_date
+                SELECT c.id AS claim_id, c.{kind_column} AS subject_id, c.attrs, c.document_date{status_select}
                 FROM claims c
                 JOIN target_ids t ON t.subject_id = c.{kind_column}
                 WHERE {revealed_or} OR (({vis}) AND {best_variant})
             ),
-            {self._projection_cte_sql(with_aliases=with_aliases, alias_readable=alias_readable)}
+            {self._projection_cte_sql(with_aliases=with_aliases, alias_readable=alias_readable, with_status=with_status)}
             SELECT t.subject_id,
                    COALESCE(cnt.claim_count, 0) AS claim_count{alias_select},
                    COALESCE(satt.attrs, '{{}}'::jsonb) AS attrs
@@ -2150,7 +2117,7 @@ class GraphPgRepository:
         params: Dict[str, Any] = {
             "ids": ids,
             "revealed": revealed_flags,
-            **merge_params(vis, best_variant, alias_readable),
+            **merge_params(vis, best_variant, alias_readable, status),
         }
         rows = conn.execute(sql, params).mappings().all()
         out: Dict[str, Dict[str, Any]] = {}
@@ -2364,6 +2331,10 @@ class GraphPgRepository:
                 {page_sql}
             )"""
 
+        status = graph_document_status.provisional_sql("c")
+        with_status = graph_document_status.enabled()
+        status_select = f", {status} AS provisional" if with_status else ""
+        params.update(status.params)
         sql = sa.text(
             f"""
             WITH revealed_ids AS (
@@ -2371,7 +2342,7 @@ class GraphPgRepository:
             ),
             {candidates_sql},
             counted_claims AS (
-                SELECT c.id AS claim_id, c.fact_id AS subject_id, c.attrs, c.document_date
+                SELECT c.id AS claim_id, c.fact_id AS subject_id, c.attrs, c.document_date{status_select}
                 FROM claims c
                 JOIN candidates cand ON cand.subject_id = c.fact_id
                 WHERE {revealed_or} OR (({vis}) AND {best_variant})
@@ -2425,7 +2396,7 @@ class GraphPgRepository:
             target_ids AS (
                 SELECT subject_id, is_revealed AS revealed FROM visible
             ),
-            {self._projection_cte_sql(with_aliases=True, alias_readable=projection_alias_readable)},
+            {self._projection_cte_sql(with_aliases=True, alias_readable=projection_alias_readable, with_status=with_status)},
             results AS (
                 SELECT v.subject_id, v.subject_type, v.is_revealed, v.match_tier, v.alias_len,
                        COALESCE(cnt.claim_count, 0) AS claim_count,
@@ -2841,7 +2812,7 @@ class GraphPgRepository:
             sql = sa.text(
                 f"""
                 SELECT c.id, c.fact_id, c.edge_id, c.corpus_id, c.corpus_file_id, c.audience,
-                       c.quote, c.attrs, c.document_date,
+                       c.quote, c.attrs, c.document_date, c.document_status,
                        cf.filename, cf.path, cf.sp_origin, cfs.source_url
                 FROM claims c
                 JOIN corpus_files cf ON cf.id = c.corpus_file_id
@@ -2901,6 +2872,7 @@ class GraphPgRepository:
             "quote": quote,
             "attrs": _decode_jsonb(r["attrs"]) or {},
             "document_date": r["document_date"].isoformat() if r["document_date"] else None,
+            **graph_document_status.claim_fields(r.get("document_status") if document is not None else None),
             **source_records.citation_field(r["corpus_id"], r.get("source_url"), readable=document is not None),
         }
         if quote_max is not None and len(quote) > quote_max:
@@ -2952,7 +2924,7 @@ class GraphPgRepository:
             ranked AS (
                 SELECT t.subject_id, t.revealed,
                        c.id, c.fact_id, c.edge_id, c.corpus_id, c.corpus_file_id, c.audience,
-                       c.quote, c.attrs, c.document_date,
+                       c.quote, c.attrs, c.document_date, c.document_status,
                        cf.filename, cf.path, cf.sp_origin, cfs.source_url,
                        ROW_NUMBER() OVER (
                            PARTITION BY t.subject_id ORDER BY c.document_date DESC NULLS LAST, c.id
@@ -5679,6 +5651,8 @@ class GraphPgRepository:
                 chunk_cache[file_id] = [c["text"] for c in chunks_repo.list_for_file(file_id) if c.get("text")]
             return chunk_cache[file_id]
 
+        statuses = graph_document_status.FileStatuses(documents, nodes, doc_declared_pairs)
+
         joined_cache: Dict[str, str] = {}
 
         def _joined_text(file_id: str) -> str:
@@ -5892,6 +5866,9 @@ class GraphPgRepository:
                     # have been refused with a 422; this stores
                     # whatever survived that gate, verbatim.
                     audience=ev.get("audience"),
+                    document_status=statuses.status(
+                        doc_id, file_id, frow["corpus_id"], texts[:1], frow.get("filename")
+                    ),
                     conn=conn,
                 )
                 for alias_type, alias_natural_key in alias_targets or []:
@@ -6174,6 +6151,17 @@ class GraphPgRepository:
                     }
                 )
 
+        settled = statuses.settled()
+        if settled:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE claims SET document_status = :status "
+                        "WHERE corpus_file_id = :file_id AND document_status IS DISTINCT FROM :status"
+                    ),
+                    settled,
+                )
+
         # C.12 (see `run_orphan_sweep`'s docstring above): a multi-batch
         # caller opts OUT of this per-batch sweep and runs its own single
         # end-of-pass sweep instead. `sweep_skipped: False` here is honest
@@ -6213,6 +6201,7 @@ class GraphPgRepository:
             # not the fact, and an identity-grounded quote grounds even
             # less).
             "claims_accepted_via_identity": claims_accepted_via_identity,
+            "document_status_routes": statuses.route_counts(),
             "claims_rejected": claims_rejected,
             "source_urls_rejected": source_urls_rejected,
             "deferred": deferred,

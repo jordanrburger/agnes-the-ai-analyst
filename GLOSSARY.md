@@ -63,6 +63,14 @@ _Avoid_: Aggregate query, total (unqualified), true number
 The value of an Attribute on a Claim that says which time the Claim's other values are for, such as a fiscal year, named by the caller of an Exact Answer and matched exactly. It isn't the document date.
 _Avoid_: As-of date, document date
 
+**Document Status**:
+Where a Document stands, such as draft, proposed, superseded or final, kept on every Claim from it. It comes from the status the source reports for the file, else from the Document's own Node, else from the Document's own opening: a `Status:` line, its first heading or its file name. It says nothing about who may read the Document.
+_Avoid_: Doc status, approval state, Artifact status (an Artifact's Draft or Final)
+
+**Provisional Claim**:
+A Claim whose Document Status is one the instance counts as provisional, by default draft, proposed or superseded. Reads mark it, a value from a Claim that isn't provisional wins over it, and an Exact Answer leaves it out and counts it unless the caller asks to include it.
+_Avoid_: Draft fact, unapproved claim, tentative value
+
 **Claim**:
 One Document or Source Record asserting one thing about one Entity or Relationship, carried with the Quote that says it and the date. The unit of evidence everything else in the graph is derived from.
 _Avoid_: Statement, fact, evidence
@@ -202,6 +210,10 @@ _Avoid_: Override, patch, local edit, annotation (alone)
 **Semantic Drafter**:
 The system identity the semantic auto-draft sweep runs as, and the `Semantic drafter` system group whose only member it is. It reads only tables in Data Packages granted to that group; its drafts wait for review like anyone's.
 _Avoid_: Drafter bot, auto-drafter, semantic agent
+
+**Dataset Link**:
+An admin's link from one dataset of a semantic model to a registered table, set when the automatic match finds none. It is kept apart from the model's document, so it survives every sync, and a dataset with neither a link nor a match is shown as unmapped with its reason.
+_Avoid_: Dataset mapping, source mapping, binding
 
 **Effective Document**:
 A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.
@@ -463,8 +475,12 @@ The standard `utm_*` parameters on a public Artifact link, naming the channel it
 _Avoid_: Tracking link, personal link, recipient
 
 **Current version**:
-The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version.
+The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version. With per-reader data, readers may see the Reader version until the current version passes its security check.
 _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI keep `head_version`)
+
+**Reader version**:
+With per-reader data, the version Readers, Commenters and public-link visitors are shown while the Current version has not passed its security check: the newest version at or below the current one that passed. Its queries are the ones live data runs. Editors see the current version and a line such as "Readers see version 4 until this version passes the security check"; the Version history marks it "readers see this version". The API and CLI call it `reader_version`.
+_Avoid_: Last good version, approved head, reader head
 
 **Artifact comment**:
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.
@@ -1667,7 +1683,7 @@ A change to an agent's schedules that the agent writes down for its owner after 
 _Avoid_: Draft schedule (a draft is an agent still being written), pending schedule, request (a request is an access request or an Agent Question), suggestion
 
 **Settings Change**:
-A change to one agent's settings asked for in a chat: its name, role, instructions, tone, greeting, knowledge, plugins, connections, where it answers, sign-ins, allowed actions, routines or what it checks with the person before acting, recorded with the values before and after. When the owner asks for it in their own live turn it is made at once and the chat shows it with an Undo; when an agent decides it on its own or a scheduled, triggered or delegated run asks for it, and always for a change that lets the agent do more, it waits on a card until the owner applies or declines it. Only the agent's owner can apply or undo one.
+A change to one agent's settings asked for in a chat: its name, role, instructions, tone, greeting, knowledge, plugins, connections, where it answers, sign-ins, allowed actions, routines, what it checks with the person before acting or the computer it works on, recorded with the values before and after. When the owner asks for it in their own live turn it is made at once and the chat shows it with an Undo; when an agent decides it on its own or a scheduled, triggered or delegated run asks for it, and always for a change that lets the agent do more, it waits on a card until the owner applies or declines it. Only the agent's owner can apply or undo one.
 _Avoid_: Proposal on its own (a Schedule Proposal changes schedules only), edit, patch, update request
 
 **Pause (agent)**:
@@ -2057,7 +2073,7 @@ An estimate of what one kind of AI work would have cost on another model, from t
 _Avoid_: cost forecast, cost simulation, projection
 
 **Main Provider**:
-The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat does not use it: chat's Claude calls go to the provider the Chat area names, with the chat key.
+The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat uses it only when an admin chooses **Use the main provider** (`chat.llm.provider: main`, an Anthropic or Vertex main provider only): chat's Claude calls then go here with the same key or Google Cloud project. Otherwise they go to chat's own provider, with the chat key.
 _Avoid_: default provider, primary provider
 
 **Named Provider**:
@@ -2123,6 +2139,38 @@ _Avoid_: Release, version, issue
 **Availability**:
 Whether a capability can be used on this instance by the person looking: on, off and an admin can turn it on, off and the operator sets it, or not available on this instance because a prerequisite such as Postgres is missing. Separate from the capability's editorial status (Available, Admin turns on, Experimental).
 _Avoid_: Status (that word is the editorial label), enabled, entitlement
+
+## Computers
+
+A person's own persistent machine that their agents work in.
+
+**Computer**:
+A person's own persistent machine their agents work in, with its own files, browser and Docker. Every agent has its own computer by default, created on its first run and named after it; several agents share one only when their owner assigns them to it, and **My computer** is the owner's own, used by conversations without an agent. Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
+_Avoid_: Desk, sandbox, VM (as the user-facing name), Hibernated (the API's word for Asleep), Delete (for Remove)
+
+**Take control**:
+The owner of a Computer taking over its screen; while they hold it, their agents' browser waits. **Hand back** ends it and lets the agent that asked carry on. An agent asks for it with a **hand request**, which reaches the owner's Inbox and phone.
+_Avoid_: Hold (the API's word), take over (for the button), handover, lock
+
+**Allowed sites**:
+The sites a Computer's browser may open, set by the computer's owner; an empty list means any site. They limit the browser only, not the agent's other tools or Docker inside the computer.
+_Avoid_: Allowlist, allowed origins (the stored form), whitelist
+
+**Saved login**:
+A username and password the owner of a Computer saves for a site on it. Agents on that Computer ask for it to be filled into a page and never see the password; the owner sees the site, label and username, never the password again. It is filled only into a page of its own site that the Computer's allowed sites cover.
+_Avoid_: Credential (that word is an agent's own tokens and keys), vault entry, account
+
+**Login store**:
+The cookies and local storage of the sites the owner of a Computer signed in to on their own screen, kept in the vault and captured when the owner hands the Computer back. Each agent's browser on that Computer starts with them, so an agent does not sign in again. The owner sees only the list of sites and can clear it; no one reads a value.
+_Avoid_: Cookie jar, session store, saved logins (those are a username and password the owner saves for a site)
+
+**Screen**:
+The desktop of a Computer as the owner watches it. With screens for each agent on, the owner has a screen of their own and every agent with a browser open has one too; the Computer's page picks which to watch, and Take control holds only the owner's.
+_Avoid_: Display (the technical word inside the Computer), monitor
+
+**Teach a task**:
+The owner of a Computer records a task in its browser while holding the screen, and Agnes saves it as a private draft skill in their Library. The steps (pages opened, clicks, typed text, never a password or a screenshot) and the sites and sign-ins the task needs travel with the skill; the owner tests it in the Computer and publishes it like any skill.
+_Avoid_: Macro, recording (the saved steps before they become a skill), record and replay
 
 ## Support Mirror
 

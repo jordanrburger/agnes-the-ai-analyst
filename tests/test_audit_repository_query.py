@@ -158,6 +158,18 @@ def test_query_full_text_q(conn):
     assert len(rows) == 1
 
 
+def test_query_q_also_matches_action_and_resource(conn):
+    repo = AuditRepository(conn)
+    _seed(conn, [
+        {"action": "agent.create", "resource": "agent:a1", "params": {"name": "Biller"}},
+        {"action": "table.update", "resource": "table:orders", "params": {"name": "other"}},
+    ])
+    rows, _ = repo.query(q="agent.create")
+    assert [r["action"] for r in rows] == ["agent.create"]
+    rows, _ = repo.query(q="table:orders")
+    assert [r["action"] for r in rows] == ["table.update"]
+
+
 def test_query_cursor_pagination(conn):
     repo = AuditRepository(conn)
     now = datetime(2026, 5, 11, 12, 0, 0, tzinfo=timezone.utc)

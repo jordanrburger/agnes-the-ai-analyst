@@ -264,6 +264,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
 - Uses:
   - → `dataApp` Hosted data app — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
   - → `appsRunner` apps-runner — Data-app container control [HTTP]
+  - → `computersRunner` computers-runner — Computer lifecycle, files, services and the screen relay [HTTP]
   - → `appState` App state — Reads and writes app state through the repository factory [SQL]
   - → `analytics` Analytics plane — Answers read-only queries; some requests rebuild one source [DuckDB]
   - → `extracts` Extracts tree — Serves the parquet downloads Caddy does not; writes Jira, collection, MCP-materialized and data-app table extracts [File]
@@ -279,6 +280,10 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - ← `sandbox` Chat sandbox — Docker provider: Agnes API and MCP calls over the internal network; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
   - ← `kaiAgent` kai-agent engine — Session-scoped broker tickets and the workspace tarball [HTTP]
+  - ← `computer` Computer — The saved-logins filler in the agent's browser waits for a fill request and redeems a signed single-use grant for one login [HTTP, per-computer credential]
+  - ← `computer` Computer — The recorder in the agent's browser sends the steps of a taught task and replays test steps Agnes hands it [HTTP, per-computer credential]
+  - ← `computer` Computer — The helper in the owner's browser sends the sites the owner signed in to after a hand back, and the helper in each agent's browser receives them [HTTP, per-computer credential]
+  - ← `computer` Computer — The agent's browser checks whether its owner holds the screen; the agent asks for its owner's hand [HTTP via the session relay]
   - ← `hostCollector` Host telemetry collector — Scrapes /metrics and probes readyz and /api/health [HTTP]
 
 #### Platform
@@ -323,6 +328,8 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiIdentityApi` Users, groups and tokens API — SSO client secret, Okta key and Entra client secret [in-process]
   - ← `apiRepositories` App-state repositories — Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]
   - ← `apiSourceConnections` Source connections — Vault-encrypted connection and user credentials [in-process]
+  - ← `apiSemanticApi` Semantic layer API — Stores or removes a git source's access token in the vault [in-process]
+  - ← `apiSemanticEngine` Semantic layer engine — A source's vault-stored access token, read on each clone while its switch is on [in-process]
   - ← `apiAgentsApi` Agent profiles API — Agent credentials and encrypted trigger secrets [in-process]
   - ← `apiMcpSources` MCP sources — Per-user source secrets and OAuth tokens [in-process]
   - ← `apiArtifactsBlobStore` Artifacts blob store — Backend settings and vault-held credentials [in-process]
@@ -825,6 +832,7 @@ Admin CRUD over semantic models and sources (Apache Ossie documents) with public
 - Uses:
   - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]
   - → `gwChatManager` ChatManager — Auto-draft sweep runs headless sessions [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — Stores or removes a git source's access token in the vault [in-process]
   - → `appState` App state — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
 - Used by:
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Readable semantic models listed in CLAUDE.md [in-process]
@@ -847,6 +855,7 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
   - → `snowflake` Snowflake — Semantic views [DuckDB Snowflake extension]
   - → `databricks` Databricks — Unity Catalog metric views [Statement Execution API]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Git host, scheme and token allowlists [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — A source's vault-stored access token, read on each clone while its switch is on [in-process]
   - → `appState` App state — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
 - Used by:
   - ← `apiSemanticApi` Semantic layer API — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]
@@ -1106,7 +1115,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
   - → `apiMcp` MCP server — Relays the kai engine's MCP requests [HTTP]
   - → `apiLlmObservability` LLM observability and cost — One record per model call; scrubs relayed sandbox OTLP [in-process]
-  - → `anthropic` Anthropic API — Forwards the prompt with a server-side key or federated token [HTTPS]
+  - → `anthropic` Anthropic API — Forwards the prompt with the chat key, the main AI key when chat follows the main provider, or a federated token [HTTPS]
   - → `vertex` Google Vertex AI — Forwards the prompt with a Google access token [HTTPS]
   - → `llmDispatcher` LLM dispatcher — Forwards /v1/messages when a dispatcher is configured [HTTPS]
   - → `llmGateway` LLM gateway — Forwards Messages calls and token counts with the gateway's vault key when chat runs on a gateway [HTTPS]
@@ -1118,6 +1127,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `appState` App state — Broker tickets, llm_calls, the model pin, token budget and fenced durable turn or agent-job routing authority [SQL]
   - → `apiAudit` Audit log — Commits model selections before routed attempts and bounded response identifiers and public-text digests afterward [in-process]
 - Used by:
+  - ← `computer` Computer — Every model call, ticket-gated [HTTP]
   - ← `sandbox` Chat sandbox — Every model call, ticket-gated [HTTP]
   - ← `gwAgentSessions` Agent sessions API — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - ← `gwChatManager` ChatManager — Checks the token budget; mints kai-agent engine session tokens [in-process]
@@ -1993,6 +2003,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
 
 - Uses:
   - → `appsRunner` apps-runner — Creates the docker sandbox; stdin and frame stream [HTTP]
+  - → `computersRunner` computers-runner — Starts the computer; runs the session; stdin and frame stream [HTTP]
   - → `kaiAgent` kai-agent engine — Runs a turn on the kai-agent engine [HTTP + SSE]
   - → `appState` App state — Chat sessions, messages, agent runs and usage [SQL]
   - → `coordination` Coordination backend — Routing leases, replay streams, notification pub/sub [in-process or Redis]
@@ -3192,6 +3203,47 @@ A second instance of the egress-proxy image on the data-apps network: any public
 - Used by:
   - ← `dataApp` Hosted data app — Every other outbound connection [CONNECT]
 
+### computers-runner — `computersRunner`
+
+*Container · Python*
+
+The only container that talks to the host's Incus socket, in the computers compose profile: creates, starts, hibernates, resets and removes the owner Computers (a virtual machine or system container per owner, each with a home volume and the owner's shared directory), runs agent sessions inside them detached from itself, so they outlive a sidecar restart, with a frame stream and stdin, lists and writes files under /work and /home/agent, and relays the computer's screen (noVNC) and agent API. Reports readiness from the guest agent, strips the runner token from relayed requests, and confines shares to the data directory's users folder. No RBAC of its own: it trusts the shared X-Runner-Token.
+
+- Uses:
+  - → `computer` Computer — Creates, starts, hibernates, resets; exec, files, screen relay [Incus socket]
+- Used by:
+  - ← `api` role: api — Computer lifecycle, files, services and the screen relay [HTTP]
+  - ← `gateway` role: gateway — Starts the computer; runs the session; stdin and frame stream [HTTP]
+  - ← `computersHost` Computers host setup — Starts the sidecar; reads the running version and the image build files from it [Docker CLI]
+
+### Computers host setup — `computersHost`
+
+*Container · bash, Incus CLI*
+
+scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while features.computers_enabled is on: installs and prepares Incus, keeps the egress rules and the computers sidecar, and builds the agnes-computer image in a detached background process when none fits the running release and cloud-init.yaml (not when computers.image pins one), then deletes the older image of that flavour.
+
+- Uses:
+  - → `computersRunner` computers-runner — Starts the sidecar; reads the running version and the image build files from it [Docker CLI]
+  - → `computer` Computer — Builds and replaces the agnes-computer image computers start from [Incus CLI]
+  - → `stateDisk` Instance data disk — Reads the features and computers blocks of the instance.yaml overlay [File]
+
+### Computer — `computer`
+
+*Container · Incus*
+
+Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker.
+
+- Uses:
+  - → `apiBroker` Secret broker — Every model call, ticket-gated [HTTP]
+  - → `publicWeb` Public web sites — The agent's browser opens and drives sites, limited to the computer's allowed sites [HTTPS]
+  - → `api` role: api — The saved-logins filler in the agent's browser waits for a fill request and redeems a signed single-use grant for one login [HTTP, per-computer credential]
+  - → `api` role: api — The recorder in the agent's browser sends the steps of a taught task and replays test steps Agnes hands it [HTTP, per-computer credential]
+  - → `api` role: api — The helper in the owner's browser sends the sites the owner signed in to after a hand back, and the helper in each agent's browser receives them [HTTP, per-computer credential]
+  - → `api` role: api — The agent's browser checks whether its owner holds the screen; the agent asks for its owner's hand [HTTP via the session relay]
+- Used by:
+  - ← `computersRunner` computers-runner — Creates, starts, hibernates, resets; exec, files, screen relay [Incus socket]
+  - ← `computersHost` Computers host setup — Builds and replaces the agnes-computer image computers start from [Incus CLI]
+
 ### Telegram bot — `telegramBot`
 
 *Container · Python*
@@ -3521,6 +3573,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `worker` role: worker — Marketplace clones, packaged knowledge, collected sessions [File]
   - ← `stateApplier` DB backend state applier — Reads the target flag and queued backend-switch jobs; writes job status, the heartbeat tick and the database block of instance.yaml [File]
   - ← `dataMigrate` DuckDB-to-Postgres copy — Completion marker next to system.duckdb [File]
+  - ← `computersHost` Computers host setup — Reads the features and computers blocks of the instance.yaml overlay [File]
   - ← `sandbox` Chat sandbox — Docker provider: the session directory and the user's workspace, bind-mounted [File]
   - ← `dataApp` Hosted data app — Reads its config.json (clone URL with token, secrets) from its bind-mounted app directory [File]
   - ← `telegramBot` Telegram bot — Linked chat ids and pending verification codes as JSON [File]
@@ -3968,7 +4021,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
 - **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
-- **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies. Linked to: `agnes`, `apiWorkflows`.
+- **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`.

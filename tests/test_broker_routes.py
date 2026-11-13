@@ -1361,6 +1361,68 @@ def test_gateway_refuses_other_paths_and_never_falls_back_to_anthropic(broker_ap
     assert _UrlCapturingClient._captured_url == ""
 
 
+@pytest.fixture
+def main_chat_config(broker_app, e2e_env, monkeypatch):
+    import types
+
+    from cryptography.fernet import Fernet
+
+    import app.api.broker as broker_mod
+    from app.api import broker_count_tokens_cache
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from src.repositories import system_secrets_repo
+
+    prev = getattr(broker_app.state, "chat_config", None)
+    broker_count_tokens_cache.clear()
+
+    def configure(**overrides) -> None:
+        broker_app.state.chat_config = types.SimpleNamespace(
+            **{
+                "llm_auth": "api_key",
+                "llm_provider": "anthropic",
+                "follows_main": True,
+                "main_kind": "anthropic",
+                "agent_api_utility_models": [],
+                "agent_api_budget_cache_ttl_s": 60,
+                **overrides,
+            }
+        )
+
+    configure()
+    monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    system_secrets_repo().upsert("ai/api_key", "sk-ant-main-KEY")
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _UrlCapturingClient)
+    yield configure
+    broker_app.state.chat_config = prev
+    _reset_ephemeral_key_for_tests()
+
+
+@pytest.mark.parametrize("subpath", ["/v1/messages", "/v1/messages/count_tokens"])
+def test_main_provider_sends_the_main_key_never_the_chat_key(broker_app, main_chat_config, subpath):
+    r = _post_broker_anthropic(broker_app, subpath, f"chat_main_{subpath.count('/')}")
+    assert r.status_code == 200
+    assert _UrlCapturingClient._captured_url == f"https://api.anthropic.com{subpath}"
+    sent = _lower_keys(_UrlCapturingClient._captured)
+    assert (sent.get("x-api-key"), sent.get("authorization")) == ("sk-ant-main-KEY", None)
+
+
+def test_main_provider_refuses_without_a_key_or_claude_and_never_falls_back(broker_app, main_chat_config):
+    from src.repositories import system_secrets_repo
+
+    main_chat_config(llm_provider="main", main_kind="openai")
+    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_main_openai")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_main_provider_not_claude")
+    main_chat_config()
+    system_secrets_repo().delete("ai/api_key")
+    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_main_nokey")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_main_provider_no_key")
+    assert "sk-ant" not in r.text
+    assert _UrlCapturingClient._captured_url == ""
+
+
 def test_duplicate_slash_message_url_canonical(broker_app, monkeypatch):
     """Finding B: a duplicate-slash message path forwards to the canonical
     ``/v1/messages`` destination, not the raw ``//v1//messages`` string."""

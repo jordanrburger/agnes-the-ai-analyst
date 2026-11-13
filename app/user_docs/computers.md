@@ -1,0 +1,105 @@
+---
+title: Your computer
+summary: A persistent machine of your own, with files, a browser and Docker, where your agents do their work and where you can watch them.
+section: Building with Agnes
+order: 45
+requires: computers
+---
+
+## What a computer is
+
+A Computer is a machine that belongs to you and stays yours between conversations. It has its own files, a desktop with a browser, and Docker, so an agent can install a tool, start a database or keep a long job running and find it again the next day. Agents have administrator rights (`sudo`) on the computer itself and nowhere else, so they can install system packages; packages installed that way stay until you **Reset** the computer, which keeps your files but starts the system fresh. {{ brand }} keeps your files and logins on the computer's own disk, so they survive sleep and Reset.
+
+Open [Computers](/computers) to see yours. Nothing runs there until it is started, and a computer that nobody uses goes to sleep on its own after about an hour.
+
+## Your first computer
+
+The first time you open [Computers](/computers), {{ brand }} creates **My computer** for you. It starts out **Asleep**, which means it costs nothing and holds only your files. Choose **Start**: the first start takes up to a minute or two, the page shows **Starting**, then **Running**. When the computer does not come up the page shows **Failed** with a **Start** button to try again; if the host that runs computers cannot be reached, it says so and offers **Try again**.
+
+Where an admin has limited how many computers can run at once, **Start** says so when every slot is taken; try again later or ask the person who runs your instance.
+
+## Watching the screen
+
+A running computer shows its screen on the page, the same desktop the agent sees: its browser, its terminal, whatever it has open. The screen is view-only, so scrolling or clicking over it does nothing, until you **Take control**. A line beside it says who is driving. You see it only from your own signed-in browser session, and nobody else sees your computer's screen. Right after a start the page keeps showing **Starting** until the desktop answers, which can take a little longer than the computer itself; if it has not appeared after about two minutes the page says so and offers **Try again**.
+
+## The computer in the conversation
+
+A conversation that runs on a computer has **Computer** at the top, next to **Files**. It opens the computer's live screen beside the conversation, with **Take control** and **Hand back**, so you watch the agent work without leaving the chat. It opens by itself when the agent starts using the browser, unless you closed it in this conversation, and when you take control from a request for your hand. While the computer wakes up for your message, the conversation says **Starting your computer…** instead of thinking.
+
+In a conversation, the agent panel's **About** tab shows **Computer**. Choose **Open** there to put a small live screen of the agent's computer at the top of the panel: its name and state, **Take control** or **Hand back**, a line about who is driving, and the sites its browser may open. **Full page** opens the computer's page, which has **Back to the conversation** to return; the cross hides the screen again. Start and Hibernate are on the panel and on the computer's page, and when one is refused the message says why: an agent is working on the computer (wait for its turn to finish, or stop it in the conversation), or no room on the host for another one. The panel's **Runs on** also has **+ New computer for this agent**.
+
+## The browser
+
+Your agents can use a browser on the computer: you see it on the screen while they work. It keeps its sign-ins, so a site you or the agent signed into stays signed in for the next conversation. Opening and reading pages happens without asking; clicking, typing and sending may ask you first, the same way other actions do. One conversation at a time uses the browser.
+
+When the agent needs your hands, for a sign-in, a code sent to your phone or a captcha, it asks you: you get it in your Inbox under **Needs you** and on your iPhone, with what it needs. The request shows as **I need your hand**, with the reason, **Take control** and **Not now**; **Not now** leaves it as "Not now · waiting for your hand" until you come back. **Take control** is on every computer with a browser, your own and each agent's, whether or not an agent has asked; a sleeping computer says to start it first. The request also goes to your phone, and the run waits without using compute, up to a day, and continues when you hand back. Open the computer and **Take control**: the agent's browser waits while you work on the screen. When you are done, **Hand back**: the agent gets your message and carries on where it stopped. From the command line: `agnes computer take-control <computer>`, and `agnes computer hand-back <computer> --note "Signed in"` to add a note for the agent.
+
+To limit which sites the browser may open, list them: `agnes computer sites <computer> example.com app.example.com`. Other sites are refused. `agnes computer sites <computer>` shows the list and `--clear` allows any site again. A change applies to conversations that start afterwards. The computer's page lists them under **Allowed sites**, where you can add and remove them too. With saved logins on, the browser can also reach {{ brand }} itself, which its sign-in helper talks to. This limits the browser only, not the agent's other tools: the shell and Docker in the computer reach the internet through the host, and the sandbox's list of allowed hosts for commands does not apply inside a computer.
+
+If the computer was made from an out-of-date image, it has no browser: the computer's page and the agent panel say **This computer has no browser**, and the agent is told it has none. {{ brand }} builds a new image on the host; once it is ready, restart the computer (**Reset** keeps your files and logins).
+
+## Saved logins
+
+You can save a login for a site on the computer so your agents can sign in to it without the password appearing in the conversation or in their tools. Save one with `agnes computer login add <computer> --origin example.com --username you@example.com`; the password (at least 4 characters) is asked for without being shown, and goes to {{ brand }}'s vault. `agnes computer logins <computer>` lists them (site, label and username, never a password) and `agnes computer login remove <computer> <login>` deletes one. Saved logins belong to the computer, so every agent working on it can ask for them; an agent working on another of your computers cannot.
+
+When an agent needs to sign in, it opens the site's sign-in page and asks for the saved login to be filled. You are asked to approve first, as for other actions. A small helper in the computer's browser then types the username and password into the page, only when the page belongs to the site you saved the login for and the computer's allowed sites include it. The agent is told which fields were filled, not the values, and a saved password is hidden if it shows up in the conversation. The agent then clicks the page's sign-in button itself.
+
+Agents are administrators on their computer, so an agent that sets out to read a saved password or a stored session on its computer can. Save logins, and sign in on your screen, only for sites you would let that computer's agents use on your behalf.
+
+Some sign-ins need you: Google, a code sent to your phone, a captcha. Sign in yourself on the computer's screen on this page; the browser keeps the session. To check the helper is working, start a conversation on the computer and run `agnes computer logins <computer> --check`.
+
+## A screen for each agent
+
+When several of your agents work on one computer, each gets a screen and a browser profile of its own, so one agent's browser no longer waits for another's. On the computer's page, **Your screen** is the desktop you work on, and one more entry appears for every agent that has a browser open: choose it to watch that agent. An agent keeps its own browser between conversations, with its own sign-ins.
+
+The sites you sign in to on **Your screen** reach your agents. **Take control** opens a browser on your screen; sign in to what you need, then **Hand back**. {{ brand }} copies the cookies and local storage of the sites you visited into a login store for the computer, and each agent's browser starts with them, so an agent does not sign in again; an agent that is already working has them within about half a minute. If you limited the sites the browser may open, only those sites are copied. The store keeps no password you typed, but it does keep the session of a site, so treat it like your logins. {{ brand }} never shows its values to anyone, you included: `agnes computer login-store <computer>` lists the sites and counts, and `--clear` deletes it.
+
+**Take control** holds only your own screen: agents working on their own screens keep going. `agnes computer screens <computer>` lists the screens that are open.
+
+## Files
+
+**Files** lists the folders of a running computer. Switch between **Home**, the agent's home folder, and **Work**, its work folder; you can browse the folders inside them from the page but not go above them, and the agent reads and writes them in its conversations. Your {{ brand }} workspace folder is shared into the computer, so what the agent saves there is the same folder you see elsewhere. While the computer is asleep the list asks you to start it.
+
+## Services
+
+**Services** shows the Docker containers running on the computer, for example a database the agent started. Choose **Stop** on a row to stop one; the page asks first. Services run only while the computer is awake: when it falls asleep, they stop with it.
+
+## Your agents' computers
+
+Each of your agents gets its own computer the first time it needs one, named after the agent, and keeps it: what one agent installs or leaves running does not get in the way of another. **My computer** stays yours, for conversations that are not with one of your agents; your default agent works on **My computer** too. The agent's computer appears on [Computers](/computers) next to yours. From the command line, `agnes agent computer <agent>` shows it, `agnes agent computer start <agent>` and `agnes agent computer hibernate <agent>` wake it or put it to sleep, and `agnes agent computer assign <agent> --computer <id>` (or `--own`, `--none`) chooses it.
+
+When you already have as many computers as your admin allows, or the host that runs computers is short of space, a new agent works on **My computer** instead.
+
+To let several agents work on one computer, assign them to it. In a chat you can ask the agent to use another computer of yours, its own again, or none; the change is made at once and the chat shows it with **Undo**, like any other change to an agent's settings. With no computer assigned, the agent gets its own again on its next run.
+
+## More computers and assigning agents
+
+You can have more than one computer, up to the limit your admin sets. Choose **New computer** and give it a name.
+
+To assign agents on the Computers page, open the computer, **Agents**, **Assign…** and pick the agents; an agent's page shows **Runs on** with the computer's name and a link to change it. From the command line: `agnes computer assign <agent> --computer <id>`. You can assign only agents you own, and only to your own computers. Scheduled runs of an assigned agent execute on that computer too.
+
+## Snapshots
+
+Where your admin has turned snapshots on, a computer's page has a **Snapshots** section. **Take a snapshot** saves the computer as it is now; each snapshot is listed newest first with **Restore**. Restoring asks first: the computer and its home folder (its files and the browser's sign-ins) go back to how they were then, and it stays asleep until its next use. Changes made since are lost; your shared files and the logins saved in the vault stay as they are. It is refused while an agent is working on the computer.
+
+## Reset and Remove
+
+**Reset keeps your files and logins.** It rebuilds the machine from the current image, which is how you get a fresh system or a newer image, and keeps everything in your home folder. It is refused while conversations are running on the computer.
+
+**Remove** deletes the computer and its files. Nothing brings them back, so the page asks you to confirm. When an agent is working on the computer, the dialog stays open and says so; wait for its turn to finish or stop it, then try again. Deleting an agent that has a computer of its own removes that computer with it; the delete dialog says so. If you remove your default computer, a new empty **My computer** is created the next time you open Computers.
+
+An admin can set the instance to delete computers that stay asleep for a number of days. Only the machine is deleted then; your files are kept and **Start** builds it again.
+
+## When the computer is unavailable
+
+If the computer cannot be reached, for instance because the host that runs computers is down or full, a conversation does not fail. It runs in a temporary sandbox instead, and the first reply starts with this notice: "Your computer is unavailable right now, so this conversation runs in a temporary sandbox without its files and services." Nothing from that conversation is kept on the computer; start the conversation again once the computer is back.
+
+## Teach a task
+
+When your admin has turned it on, you can show a computer a task instead of describing it. Open the computer, press **Take control**, then **Teach a task**, and do the task in the browser on the screen. Agnes records the pages you open, what you click and what you type, never a password and never a screenshot. A recording stops after 15 minutes or 200 steps, or when you hand the computer back.
+
+Press **Stop and save**, give the skill a name, and it appears in your Library as a private draft. It lists the sites it uses and the sites that asked you to sign in; save a login for those on the computer (`agnes computer login add`) so the skill can sign in without a password. Test it with `agnes computer teach test`, which does each step in the computer's browser and tells you which passed or failed, then publish it like any skill. The browser must be open in a conversation for recording and testing to work.
+
+## Kinds
+
+The page's Settings section lists the agents on the computer, how long it may sit idle before it sleeps, and its kind. **Full machine** is a virtual machine with its own kernel, the kind that keeps the computer most separate from the host. **Lightweight** is a system container that shares the host's kernel; it starts faster and Docker works inside it too. Your admin chooses which kind new computers get.

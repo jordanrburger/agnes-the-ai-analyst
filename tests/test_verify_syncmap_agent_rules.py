@@ -13,6 +13,7 @@ from scripts.verify_syncmap import (
     check_code_comments,
     check_markitdown_imports,
     check_new_env_reads,
+    check_raw_page_headings,
     env_names_read,
 )
 
@@ -446,3 +447,21 @@ def test_the_import_helper_and_untouched_imports_are_not_reported():
     assert check_markitdown_imports(added, sources) == []
     added, sources = _py("src/ingest/foo.py", "import markitdown\nx = 1\n", added=[2])
     assert check_markitdown_imports(added, sources) == []
+
+
+def test_raw_page_heading_in_a_feature_is_reported_and_shared_patterns_are_not():
+    added = _lines(
+        "web/src/features/inbox/Pane.tsx",
+        '<RecordTitle variant="bar">{title}</RecordTitle>',
+        '<h2 className="x">{title}</h2>',
+        "const Title = page ? 'h1' : 'h2'",
+    )
+    findings = check_raw_page_headings(added)
+    assert [(f.file, f.line, f.severity) for f in findings] == [("web/src/features/inbox/Pane.tsx", 2, WARN)]
+    assert "2, 3" in findings[0].message
+    multiline = check_raw_page_headings(
+        _lines("web/src/features/x/X.tsx", "<div>", "        <h1", '          className="x"')
+    )
+    assert [(f.line) for f in multiline] == [2]
+    assert check_raw_page_headings(_lines("web/src/features/x/X.tsx", "<h10>", "<header>")) == []
+    assert check_raw_page_headings(_lines("web/src/patterns/RecordTitle.tsx", "<h1>{t}</h1>")) == []

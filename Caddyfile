@@ -35,6 +35,7 @@
 		format filter {
 			wrap json
 			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}
 
@@ -305,6 +306,7 @@
 		format filter {
 			wrap json
 			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/))[^/?]+` ${1}REDACTED
+			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}
 
@@ -472,7 +474,10 @@
 	# Access log — site-scoped, see the primary block.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
+		}
 	}
 
 	# NO `tls` directive, for the same reason as the alias block: automatic

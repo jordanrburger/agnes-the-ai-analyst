@@ -2221,6 +2221,46 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_dataset_links",
+        purpose="rollout",
+        issue=7285,
+        introduced="2026-11-12",
+        config_keys=("semantic_layer", "dataset_links_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Dataset links: an admin links a semantic model dataset to a registered table when the automatic "
+            "match fails, and datasets that stay unlinked are reported with a reason. The link is kept apart from "
+            "the model's document, so it survives every sync. Off: the admin routes answer 409 feature_disabled "
+            "and datasets resolve as before. Postgres-only."
+        ),
+    ),
+    Switch(
+        name="semantic_source_vault_token",
+        purpose="rollout",
+        issue=5762,
+        introduced="2026-10-27",
+        config_keys=("features", "semantic_source_vault_token_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Store the git credential of a private-repository semantic source in the secrets vault instead of "
+            "naming a server environment variable: an admin pastes a token on the source (admin page or "
+            "`agnes admin semantic source set-secret`), it is encrypted at rest and never shown again. On: the "
+            "token is used for that source's clone ahead of `token_env`, and `PUT`/`DELETE "
+            "/api/admin/semantic-sources/{id}/secret` and `secret_stored` on the source exist. Off: only "
+            "`token_env` works, as before."
+        ),
+    ),
+    Switch(
         name="data_apps",
         purpose="config",
         config_keys=("data_apps", "enabled"),
@@ -3913,6 +3953,123 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="computers",
+        purpose="rollout",
+        issue=6630,
+        introduced="2026-11-05",
+        config_keys=("features", "computers_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Computers: a persistent machine per owner, with its own files, browser and Docker, that the "
+            "owner's agents work in. Covers the `/computers` page and the agent's Computer tab, the `computers` "
+            "REST routes and the CLI. Off by default. Off: the routes answer `404 computers_disabled`, "
+            "the page and tab are not shown and no machine is started. Read on every request."
+        ),
+    ),
+    Switch(
+        name="computer_browser",
+        purpose="rollout",
+        issue=6846,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_browser_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The agent's browser in its computer: a conversation that runs in a computer gets a browser on the "
+            "computer's screen that keeps its sign-ins, and each computer can limit which sites it may open. "
+            "Needs `computers`. Off by default. Off: computer conversations get no browser tools and the sites "
+            "route answers `404 computer_browser_disabled`. Read when a conversation starts."
+        ),
+    ),
+    Switch(
+        name="computer_logins",
+        purpose="rollout",
+        issue=6857,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_logins_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved logins for a computer's browser: the owner saves a username and password for a site on a "
+            "computer, and the agent asks for it to be filled with a tool, without ever seeing the password. "
+            "Needs `computers` and `computer_browser`. Off by default. Off: the logins routes answer "
+            "`404 computer_logins_disabled`, the fill tool is hidden and the browser loads no filler. "
+            "Read when a conversation starts."
+        ),
+    ),
+    Switch(
+        name="computer_teach",
+        purpose="rollout",
+        issue=6865,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_teach_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Teach a task: while the owner holds a computer's screen, the browser records navigations, clicks and "
+            "typed text (never passwords, never screenshots) as steps with the page's accessibility snapshot, and "
+            "the owner saves the recording as a private draft skill in their Library, tests it in the computer and "
+            "publishes it like any skill. Needs `computers` and `computer_browser`. Off by default. Off: the teach "
+            "routes answer `404 computer_teach_disabled` and the browser extension never records. Read on every call."
+        ),
+    ),
+    Switch(
+        name="computer_snapshots",
+        purpose="rollout",
+        issue=6932,
+        introduced="2026-11-08",
+        config_keys=("features", "computer_snapshots_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Snapshots of a computer: the owner takes a snapshot of a computer, keeping the newest five, and "
+            "restores one to put the computer back as it was. Needs `computers`. Off by default. Off: the snapshot "
+            "routes answer `404 computer_snapshots_disabled` and the computer shows no snapshots. Read on every call."
+        ),
+    ),
+    Switch(
+        name="computer_screens",
+        purpose="rollout",
+        issue=6873,
+        introduced="2026-11-07",
+        config_keys=("features", "computer_screens_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A screen of its own for each agent working in a computer: the agent's browser opens on its own display "
+            "and profile instead of the one shared screen, the sites the owner signed in to (cookies and local "
+            "storage, captured when the owner hands the computer back) are carried into each agent's profile from "
+            "the computer's login store, and the owner picks which screen to watch. Needs `computers` and "
+            "`computer_browser`. Off by default. Off: one shared screen and one browser profile, and the "
+            "login store routes answer `404 computer_screens_disabled`. Read when a conversation starts."
+        ),
+    ),
+    Switch(
         name="personal_agent_group_precedence",
         purpose="config",
         config_keys=("personal_agent", "group_precedence"),
@@ -4529,7 +4686,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Recently opened artifacts: each signed-in person's own history of the artifacts they opened in a "
             "browser (the reader page or the artifact page), visible only to that person through "
-            "`GET /api/me/recent-artifacts`, `agnes artifact recent` and the `artifact_recent` assistant tool. "
+            "`GET /api/me/recent-artifacts`, `agnes artifact recent`, the `artifact_recent` assistant tool and "
+            "the Recently opened tab of the Artifacts list. "
             "Kept for `retention.artifact_recent_opens_days` (90 days by default), shorter if the person chooses. "
             "Off: nothing is recorded and the list answers `404 recent_artifacts_disabled`; clearing the history, "
             "removing one entry and the retention setting keep working. Postgres only. Live, read per request."
@@ -5063,6 +5221,27 @@ SWITCHES: tuple[Switch, ...] = (
             '"Is it running" and an "Is it helping" section under one 7, 14 or 30 day window (14 by default). '
             "`/admin/improvement/conflicts` and `/admin/improvement/impact` redirect there. Off: the seven tabs, "
             "as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="admin_server_resources",
+        purpose="rollout",
+        issue=5778,
+        introduced="2026-10-27",
+        config_keys=("features", "admin_server_resources"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Server resources for admins: a card on the /admin dashboard with the data disk (used, free, a bar, "
+            "graded by the disk guard's floor), the size of the synced extracts per source, memory (host and "
+            "container limit) and CPU (cores, container quota, load), `GET /api/admin/dashboard/resources`, "
+            "`agnes admin resources`, and a \"Data disk almost full\" row in Needs fixing when the disk is at or "
+            "below twice the floor. Off: none of these exist and the route answers 404, as before. Live, read on "
+            "every request."
         ),
     ),
     Switch(
@@ -5693,6 +5872,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_document_status",
+        purpose="rollout",
+        issue=6500,
+        introduced="2026-11-12",
+        config_keys=("graph", "document_status"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark facts from a draft document as provisional. Every claim keeps its document's status, taken from "
+            "the status the source reports, the document's own node in the graph, or the document's opening lines "
+            "and file name. Graph reads show which "
+            "values are provisional and prefer a final value over a provisional one; exact answers leave provisional "
+            "values out and say how many, unless the caller asks to include them. Which statuses count as "
+            "provisional is `graph.provisional_document_statuses`. Off: reads ignore document status. Read on every "
+            "graph read."
+        ),
+    ),
+    Switch(
         name="graph_record_route",
         purpose="rollout",
         issue=6500,
@@ -6027,9 +6228,15 @@ SWITCHES: tuple[Switch, ...] = (
             "`copilot_model_choice` switches), offering only the models chat can run and showing the others "
             "disabled with the switch to turn on; on the other engines one line says where chat's model is set. "
             "The area's summary names what Agnes's own work and chat run on. "
-            "`GET /api/admin/server-config/overview` adds `ai_providers` and `ai_chat`. The forms save through the "
-            "same `POST /api/admin/server-config` and key routes as before; config keys and how calls are routed do "
-            "not change. Off: the AI and Server areas as before and both fields are null. Read on every request."
+            "The list also lets chat use the main provider: **Use the main provider** saves `chat.llm.provider: "
+            "main` (chat's Claude calls then go to an Anthropic or Vertex main provider with its key or its "
+            "`ai.vertex` project, after a restart) and **Give chat its own provider** unsets it; saving `main` is "
+            "refused while this switch is off (`chat_main_provider_switch_off`), turning this switch off while "
+            "`chat.llm.provider` is `main`, or while a change of it still waits for a restart, is refused with the "
+            "same code, and with the switch off chat does not start on `main`. "
+            "`GET /api/admin/server-config/overview` adds `ai_providers`, `ai_chat` and `ai_chat_main`. The forms "
+            "save through the same `POST /api/admin/server-config` and key routes as before. Off: the AI and Server "
+            "areas as before and the three fields are null. Read on every request."
         ),
     ),
     Switch(
@@ -6051,6 +6258,28 @@ SWITCHES: tuple[Switch, ...] = (
             "by every sync pass and keep whatever they already hold, a `claude_enterprise` connection cannot be "
             "created and its tables cannot be registered, the connection key test says the feature is off, and "
             "Add source does not offer it. Read on every request."
+        ),
+    ),
+    Switch(
+        name="artifact_reader_version",
+        purpose="rollout",
+        issue=7359,
+        introduced="2026-11-12",
+        config_keys=("features", "artifact_reader_version"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Per-reader live data keeps readers on the version they can use: while the current version of an "
+            "artifact in `viewer` data mode waits for its security check, is flagged, needs an admin or failed, "
+            "Readers, Commenters and public-link visitors see the newest version whose check approved it, with "
+            "its live data, and every live-data call runs that version's queries. Editors still see the current "
+            "version, and the detail page, the status bar, the hold notification, the CLI and MCP say which "
+            "version readers see. Off: every reader sees the current version and its data is held until its "
+            "check passes. Read on every request."
         ),
     ),
 )

@@ -82,3 +82,31 @@ def test_every_site_block_logs_its_requests() -> None:
         f"{missing}. `log` is site-scoped — add a `log {{ output stdout / "
         "format json }}` block to each one."
     )
+
+
+def _log_blocks(body: str) -> List[str]:
+    blocks: List[str] = []
+    lines = body.splitlines()
+    for start, line in enumerate(lines):
+        if line != "\tlog {":
+            continue
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == "\t}")
+        blocks.append("\n".join(lines[start : end + 1]))
+    return blocks
+
+
+def test_every_access_log_redacts_the_edge_assertion() -> None:
+    unredacted: Dict[str, List[str]] = {}
+    for path in _CONFIGS:
+        for address, body in _site_blocks(path.read_text()):
+            blocks = _log_blocks(body)
+            if not blocks or any(
+                "request>headers>Cf-Access-Jwt-Assertion replace REDACTED" not in block for block in blocks
+            ):
+                unredacted.setdefault(path.name, []).append(address)
+    assert not unredacted, (
+        "the edge identity assertion is a bearer credential until it expires and "
+        f"these access logs would record it in full: {unredacted}. Use "
+        "`format filter { wrap json ... }` with "
+        "`request>headers>Cf-Access-Jwt-Assertion replace REDACTED`."
+    )

@@ -1948,6 +1948,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin List Computers */
+        get: operations["admin_list_computers_api_admin_computers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/config-surface": {
         parameters: {
             query?: never;
@@ -2127,6 +2144,31 @@ export interface paths {
          *     comes back with ``failed: true``.
          */
         get: operations["dashboard_overview_api_admin_dashboard_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/dashboard/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dashboard Resources
+         * @description Server resources of this instance: the data disk, the size of the
+         *     synced extracts per source, memory and CPU.
+         *
+         *     Every field is best effort: what the host or container does not expose
+         *     comes back ``null``. The numbers are memoised for about 30 seconds.
+         *     Answers 404 while the ``admin_server_resources`` switch is off.
+         */
+        get: operations["dashboard_resources_api_admin_dashboard_resources_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7540,6 +7582,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/semantic-dataset-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Dataset Links
+         * @description Every dataset of one semantic model with the registered table it resolves to, or why it does not.
+         */
+        get: operations["list_dataset_links_api_admin_semantic_dataset_links_get"];
+        /**
+         * Put Dataset Link
+         * @description Link one dataset of a semantic model to a registered table; the link survives every sync.
+         */
+        put: operations["put_dataset_link_api_admin_semantic_dataset_links_put"];
+        post?: never;
+        /**
+         * Delete Dataset Link
+         * @description Remove a dataset's manual link; the dataset falls back to the automatic match, or becomes unmapped.
+         */
+        delete: operations["delete_dataset_link_api_admin_semantic_dataset_links_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/semantic-dataset-links/unmapped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unmapped Datasets
+         * @description Datasets of every valid model that resolve to no registered table, and links whose dataset is gone.
+         */
+        get: operations["list_unmapped_datasets_api_admin_semantic_dataset_links_unmapped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/semantic-feedback": {
         parameters: {
             query?: never;
@@ -8073,6 +8163,37 @@ export interface paths {
         post?: never;
         /** Delete Semantic Source */
         delete: operations["delete_semantic_source_api_admin_semantic_sources__source_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/semantic-sources/{source_id}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Semantic Source Secret
+         * @description Store (or rotate) the vault-held git token of one ``git`` source.
+         *
+         *     Write-only: the value is encrypted at rest and never returned; the source
+         *     summary reports only ``secret_stored``. The clone prefers it over
+         *     ``config.token_env``. Refused with 400 when the repository host is not on
+         *     ``AGNES_SEMANTIC_GIT_HOST_ALLOWLIST``, and with 409 ``vault_key_not_configured``
+         *     when the server has no vault key.
+         */
+        put: operations["set_semantic_source_secret_api_admin_semantic_sources__source_id__secret_put"];
+        post?: never;
+        /**
+         * Delete Semantic Source Secret
+         * @description Drop the vault-held git token of one source; the clone then falls back to
+         *     ``config.token_env``, or to no credential.
+         */
+        delete: operations["delete_semantic_source_secret_api_admin_semantic_sources__source_id__secret_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -16028,6 +16149,13 @@ export interface paths {
          *
          *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
          *     be the current share id (``_embed_read_ctx``).
+         *
+         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page):
+         *     each number must be a live version of that live Page, the code is bound
+         *     to the Page as well, and only ``purpose="embed"`` is allowed
+         *     (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+         *     it is minted without ``page_id``; an unknown, moved or trashed Page, or
+         *     Pages switched off, is ``404 page_not_found``.
          */
         post: operations["mint_embed_codes_api_artifacts__artifact_id__embed_codes_post"];
         delete?: never;
@@ -31839,7 +31967,7 @@ export interface paths {
         put?: never;
         /**
          * Change Agent Settings
-         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field) and `paused`. A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
          */
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
         delete?: never;
@@ -33167,6 +33295,66 @@ export interface paths {
          */
         put: operations["put_allow_in_channels_api_v1_agents__agent_slug__allow_in_channels_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/computer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Computer
+         * @description The computer an agent you own works on, and why: `own` (its own computer), `shared` (a computer other agents of yours work on too), `owner_default` (it has none of its own yet and works on "My computer" until its first run creates one) or `none`. `computer` is null when there is none yet. `404 agent_not_found` for an agent you do not own, `404 computers_disabled` while the `computers` switch is off.
+         */
+        get: operations["get_agent_computer_api_v1_agents__slug__computer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/computer/hibernate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hibernate Agent Computer
+         * @description Hibernate the computer an agent you own works on, keeping its files. `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it. Audited as `computer.hibernate`.
+         */
+        post: operations["hibernate_agent_computer_api_v1_agents__slug__computer_hibernate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/computer/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Agent Computer
+         * @description Start the computer an agent you own works on, creating its own computer first when it has none (named after the agent). `409 computer_capacity` when every running slot is taken; runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. Audited as `computer.start`.
+         */
+        post: operations["start_agent_computer_api_v1_agents__slug__computer_start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -34800,6 +34988,693 @@ export interface paths {
         get: operations["find_colleagues_api_v1_colleagues_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Computers */
+        get: operations["list_computers_api_v1_computers_get"];
+        put?: never;
+        /** Create Computer */
+        post: operations["create_computer_api_v1_computers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Computer */
+        get: operations["get_computer_api_v1_computers__computer_id__get"];
+        put?: never;
+        post?: never;
+        /** Remove Computer */
+        delete: operations["remove_computer_api_v1_computers__computer_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Computer Agents */
+        put: operations["set_computer_agents_api_v1_computers__computer_id__agents_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Computer Files */
+        get: operations["list_computer_files_api_v1_computers__computer_id__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/hand-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hand Back
+         * @description Hand a computer back to its agents: the hold and any open hand request are cleared and the *Needs you* item resolved. When an agent asked for the hand from a conversation, that conversation gets a message from the owner that the computer is back (with the optional `note`), so the agent carries on. Only the owner, signed in as a person. Audited as `computer.hand_back`.
+         */
+        post: operations["hand_back_api_v1_computers__computer_id__hand_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/hand-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Hand
+         * @description Ask the computer's owner to take over: the agent says why (`reason`, up to 500 characters), the owner gets the *Needs you* item `computer_hand_request` and a phone notification, and the computer shows the request until the owner hands back. Raised by an agent from its own conversation, which is taken from the caller's credential only (an agent's own credential, or a chat session); the agent then ends its turn and is resumed by the Hand back. Without a conversation the request is still shown, with no phone notification and nothing to resume. Only for a computer of the person the run answers to. Audited as `computer.hand_request`.
+         */
+        post: operations["request_hand_api_v1_computers__computer_id__hand_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/hibernate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hibernate Computer */
+        post: operations["hibernate_computer_api_v1_computers__computer_id__hibernate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hold State
+         * @description Whether the owner holds the computer's screen and whether an agent asked for the hand. Read by the agent's browser before each browser tool, and by the owner. Only the owner.
+         */
+        get: operations["hold_state_api_v1_computers__computer_id__hold_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/login-store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Login Store
+         * @description List the sites in a computer's login store, with how many cookies and local storage items each holds and when it was captured, never a value. The store holds the cookies and local storage of the sites the owner signed in to on the computer's own screen, captured when the owner hands the computer back; each agent's browser starts with them. Only the computer's owner.
+         */
+        get: operations["get_login_store_api_v1_computers__computer_id__login_store_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Login Store
+         * @description Clear a computer's login store: the captured cookies and local storage are deleted from the vault. Browsers that already started keep what they were given until they close. Only the computer's owner, signed in as a person. Audited as `computer.login_store_clear`.
+         */
+        delete: operations["clear_login_store_api_v1_computers__computer_id__login_store_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/login-store/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Capture Login Store
+         * @description Store the cookies and local storage of the sites the owner signed in to, sent by the helper in the owner's browser right after the owner handed the computer back. Called only by that helper, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. Sites outside the computer's allowed sites are dropped; the store is capped at 512 KB and the largest sites are left out first. `403 extension_token_invalid`, `409 capture_not_requested` when no hand back asked for it or `nonce` is not the latest request's (a newer hand back replaced it). Audited as `computer.login_store_capture`, counts only.
+         */
+        post: operations["capture_login_store_api_v1_computers__computer_id__login_store_capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/login-store/extension/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Extension Poll
+         * @description Wait up to 20 seconds for a request to capture the sites the owner signed in to, and answer it or answer `capture: false`. Called only by the helper in the owner's browser on the computer's own screen, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`.
+         */
+        get: operations["extension_poll_api_v1_computers__computer_id__login_store_extension_poll_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/login-store/extension/values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Extension Values
+         * @description Give the helper in an agent's browser profile the login store to set before its first page: cookies and local storage of the sites the computer's allowed sites cover. `since` is the capture time the helper already applied; the answer is `unchanged: true` without values when the store has not changed. Called only by that helper, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it, and the values never reach a tool result or a transcript. `403 extension_token_invalid`. Audited as `computer.login_store_inject`, counts only.
+         */
+        get: operations["extension_values_api_v1_computers__computer_id__login_store_extension_values_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/logins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Logins
+         * @description List the logins saved for a computer's browser: the site, label and username of each, never a password. Only the computer's owner.
+         */
+        get: operations["list_logins_api_v1_computers__computer_id__logins_get"];
+        put?: never;
+        /**
+         * Add Login
+         * @description Save a login for a site on a computer: `origin` is an https site such as `example.com` (stored as `https://example.com`), `username` and `password` the sign-in. The password goes to the vault and is never returned or shown again; the computer's agents ask for it to be typed into a page with the fill tool and never see it. `409 login_exists` for the same username on the same site, `409 too_many_logins` past 50, `422 invalid_origin` for a value that is not an https site. Only the computer's owner, signed in as a person. Audited as `computer.login_add`.
+         */
+        post: operations["add_login_api_v1_computers__computer_id__logins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/logins/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Logins
+         * @description Say whether the filler in the computer's browser answers: `connected` is true when it asked Agnes for work within the last minute, which it does while the computer's browser is open in a conversation. The first-time setup check for an owner; the count of saved logins rides along. Only the computer's owner.
+         */
+        get: operations["check_logins_api_v1_computers__computer_id__logins_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/logins/extension/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Extension Poll
+         * @description Wait up to 20 seconds for a fill request for this computer and answer it, or answer empty. Called only by the filler inside the computer's browser, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. `403 extension_token_invalid`.
+         */
+        get: operations["extension_poll_api_v1_computers__computer_id__logins_extension_poll_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/logins/extension/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extension Redeem
+         * @description Release a saved login to the filler inside the computer's browser, for one fill Agnes asked for. Called only by the filler, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); no person or agent calls it. The body carries the signed, single-use fill grant and the origin of the tab the filler sees; the values are answered only when the grant is valid and unexpired, the tab's origin is the login's site and the computer's allowed sites cover it. `403 extension_token_invalid|invalid_grant`, `404 login_not_found|credential_missing`, `409 origin_mismatch|site_not_allowed|grant_used|grant_expired`. Every release and refusal is recorded as `computer.login_use`.
+         */
+        post: operations["extension_redeem_api_v1_computers__computer_id__logins_extension_redeem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/logins/extension/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extension Result
+         * @description Tell Agnes how a fill ended: the field kinds typed and, when it failed, an error code. Called only by the filler inside the computer's browser, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); the answer never carries a value. `403 extension_token_invalid`.
+         */
+        post: operations["extension_result_api_v1_computers__computer_id__logins_extension_result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/logins/fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill Login
+         * @description Have the computer's browser type a saved login into the page it shows, without the password passing through the caller. Give the `site` (`example.com`) or a `login_id` from the list; the browser must already be on that site's sign-in page. The filler in the browser asks Agnes for the login for this one fill, Agnes releases it only when the page's origin is the login's site and the computer's allowed sites cover it, and the answer names the site and the fields filled, never a value. `404 login_not_found`, `403 not_this_sessions_computer` from a conversation that runs in another computer, `409 login_ambiguous|origin_mismatch|site_not_allowed|tab_mismatch|no_login_fields|form_posts_elsewhere|extension_not_connected|computer_not_running|fill_in_progress`, `504 fill_timed_out`. Only from a conversation that runs in this computer, of the computer's owner, or from the agent's own credential acting for them. Audited as `computer.login_fill`; every release and refusal of the password is also recorded as `computer.login_use`.
+         */
+        post: operations["fill_login_api_v1_computers__computer_id__logins_fill_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/logins/{login_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Login
+         * @description Remove a saved login and its password from the vault. `404 login_not_found` when the computer has no such login. Only the computer's owner, signed in as a person. Audited as `computer.login_remove`.
+         */
+        delete: operations["remove_login_api_v1_computers__computer_id__logins__login_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Computer */
+        post: operations["reset_computer_api_v1_computers__computer_id__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Computer Services */
+        get: operations["list_computer_services_api_v1_computers__computer_id__services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/services/{container}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Computer Service */
+        post: operations["stop_computer_service_api_v1_computers__computer_id__services__container__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Computer Sites
+         * @description Set the sites a computer's browser may open: each a site such as `example.com` or an origin such as `https://app.example.com:8443`, stored as its origin (scheme, host and port, no path). An empty list allows any site. Takes effect for conversations that start afterwards. Only the computer's owner, signed in as a person; `422 invalid_site` for a value that is not a site, `404 computer_browser_disabled` while the `computer_browser` switch is off. Audited as `computer.sites_update`.
+         */
+        put: operations["set_computer_sites_api_v1_computers__computer_id__sites_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Computer Snapshots
+         * @description The snapshots of a computer you own, newest first, each with its `name` and `created_at`. `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off.
+         */
+        get: operations["list_computer_snapshots_api_v1_computers__computer_id__snapshots_get"];
+        put?: never;
+        /**
+         * Take Computer Snapshot
+         * @description Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet, `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot`.
+         */
+        post: operations["take_computer_snapshot_api_v1_computers__computer_id__snapshots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/snapshots/{name}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Computer Snapshot
+         * @description Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again), `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot_restore`.
+         */
+        post: operations["restore_computer_snapshot_api_v1_computers__computer_id__snapshots__name__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Computer */
+        post: operations["start_computer_api_v1_computers__computer_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/take-control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Control
+         * @description Take control of a computer's screen: the agent's browser tools wait (each call is refused with a message to wait) until the owner hands back, so the owner can sign in or finish a step by hand. Taking control twice is the same as once. `409 computer_not_running` while the computer is asleep, starting or failed. Only the owner, signed in as a person. Audited as `computer.hold`.
+         */
+        post: operations["take_control_api_v1_computers__computer_id__take_control_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Teach List
+         * @description List the recordings of a computer, newest first, with their state, draft skill and last test result. Only the computer's owner.
+         */
+        get: operations["teach_list_api_v1_computers__computer_id__teach_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach/extension/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Extension Poll
+         * @description Wait up to 20 seconds for a change in whether the computer is being recorded, or a test step to replay, and answer it. Called only by the recorder inside the computer's browser, authenticated by the computer's own credential (`X-Agnes-Computer-Token`); `recording` is what the recorder believes now. No person or agent calls it. `403 extension_token_invalid`.
+         */
+        get: operations["extension_poll_api_v1_computers__computer_id__teach_extension_poll_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach/extension/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extension Result
+         * @description Tell Agnes how a replayed test step ended: ok, or an error code. Called only by the recorder inside the computer's browser, authenticated by the computer's own credential. `403 extension_token_invalid`.
+         */
+        post: operations["extension_result_api_v1_computers__computer_id__teach_extension_result_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach/extension/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extension Steps
+         * @description Receive a batch of recorded steps from the recorder inside the computer's browser. Called only by the recorder, authenticated by the computer's own credential and the one-time key of the open recording (`X-Agnes-Recording-Key`, `403 recording_key_invalid`; `409 screen_not_held` once the owner hands back). Agnes keeps the allowed fields only, trims each page snapshot, hides saved passwords, and stops the recording at 200 steps or 15 minutes; `recording: false` tells the recorder to stop. `403 extension_token_invalid`.
+         */
+        post: operations["extension_steps_api_v1_computers__computer_id__teach_extension_steps_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Teach Start
+         * @description Start recording a task: the browser in the computer reports the owner's navigations, clicks and typed text as steps, each with the page's accessibility snapshot, never a screenshot and never a password. The owner must hold the screen (`POST .../take-control`), `409 screen_not_held` otherwise; `409 recording_in_progress` when one is open. A recording stops after 15 minutes or 200 steps, or when the owner hands the computer back. `extension_connected` says whether the recorder in the browser answers; it needs the computer's browser to be open in a conversation. Only the computer's owner, signed in as a person. Audited as `computer.teach_start`.
+         */
+        post: operations["teach_start_api_v1_computers__computer_id__teach_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Teach Stop
+         * @description Stop the open recording, or take the stopped one named by `recording_id` (needed when none is open: `409 recording_required`, whose message names the one the computer offers), and save it as a private draft skill in the owner's Library: a `SKILL.md` with `boundaries:` (the sites it used) and `needs_logins:` (the sites that asked for a sign-in, each reported with whether the computer has a saved login for it) and a `steps.json` next to it. The skill is private until the owner publishes it (`agnes store update <id> --access everyone`). `name` is lowercase letters, digits and dashes; `409` for a name the owner already uses, `409 nothing_recorded` for an empty recording. Only the computer's owner, signed in as a person. Audited as `computer.teach_stop`.
+         */
+        post: operations["teach_stop_api_v1_computers__computer_id__teach_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach/{recording_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Teach Show
+         * @description Show one recording: its steps in words (snapshots are kept in the draft skill's `steps.json`, not returned) and the test report, one entry per step with `passed`, `failed` or `skipped`. Only the computer's owner. `404 recording_not_found`.
+         */
+        get: operations["teach_show_api_v1_computers__computer_id__teach__recording_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computers/{computer_id}/teach/{recording_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Teach Test
+         * @description Run a recording's steps in the computer's browser and report each one. The answer is `202` with `test_status: running`; read `GET .../teach/{recording_id}` for the report: each step `passed` or `failed`, the run stops at the first failure and marks the rest `skipped`. A sign-in step is done with the computer's saved login. The steps replay through the recorder in the browser, so the computer must be running with its browser open in a conversation (`409 extension_not_connected`). `409 test_in_progress|recording_in_progress|computer_not_running`. Only the computer's owner, signed in as a person. Audited as `computer.teach_test`.
+         */
+        post: operations["teach_test_api_v1_computers__computer_id__teach__recording_id__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -41500,6 +42375,95 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** AdminComputerOut */
+        AdminComputerOut: {
+            /** Agents */
+            agents?: components["schemas"]["ComputerAgentRef"][];
+            /**
+             * Allowed Sites
+             * @description The sites the computer's browser may open, as origins; empty means any site.
+             */
+            allowed_sites?: string[];
+            /**
+             * Browser
+             * @description The computer's agents have a browser (the `computer_browser` switch is on).
+             * @default false
+             */
+            browser: boolean;
+            /**
+             * Browser Ready
+             * @description The computer's image has the browser pieces the agents use (the Playwright MCP, the screens service, the vault extension). False means the image is out of date: Agnes builds a new one on the host, and the computer takes it after a restart. Null when unknown; present only on the single-computer read of a running computer with the `computer_browser` switch on.
+             */
+            browser_ready?: boolean | null;
+            /** Cpus */
+            cpus?: number | null;
+            /** Created At */
+            created_at: string;
+            /** Disk Gb */
+            disk_gb?: number | null;
+            /** @description An agent on this computer asked its owner to take over, and why. */
+            hand_request?: components["schemas"]["HandRequestOut"] | null;
+            /**
+             * Held
+             * @description The owner has taken control of the screen; the agent's browser waits.
+             * @default false
+             */
+            held: boolean;
+            /** Held At */
+            held_at?: string | null;
+            /** Id */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Kind */
+            kind: string;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /**
+             * Logins
+             * @description Saved logins are on for this computer (the `computer_logins` switch is on).
+             * @default false
+             */
+            logins: boolean;
+            /** Memory Mb */
+            memory_mb?: number | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Ready */
+            ready?: boolean | null;
+            /**
+             * Screens
+             * @description The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.
+             */
+            screens?: components["schemas"]["ScreenOut"][] | null;
+            /**
+             * Sleeps After Minutes
+             * @description Minutes without use after which the computer goes to sleep; null when it never sleeps.
+             */
+            sleeps_after_minutes?: number | null;
+            /**
+             * Snapshots
+             * @description Snapshots are on for this computer (the `computer_snapshots` switch is on).
+             * @default false
+             */
+            snapshots: boolean;
+            /** Status */
+            status: string;
+            /** @description Teach a task is on for this computer (the `computer_teach` switch) and its state. */
+            teach?: components["schemas"]["TeachStateOut"] | null;
+            /** View Path */
+            view_path: string;
+        };
+        /** AdminComputers */
+        AdminComputers: {
+            capacity: components["schemas"]["Capacity"];
+            /** Computers */
+            computers: components["schemas"]["AdminComputerOut"][];
+        };
         /**
          * AdminDisableResponse
          * @description Return shape of the enable/disable plugin endpoints.
@@ -41991,6 +42955,17 @@ export interface components {
             slots: components["schemas"]["BuilderSlotOut"][];
             /** Suggestions */
             suggestions: string[];
+        };
+        /** AgentComputerOut */
+        AgentComputerOut: {
+            computer: components["schemas"]["ComputerOut"] | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "own" | "shared" | "owner_default" | "none";
+            /** View Path */
+            view_path: string | null;
         };
         /** AgentContentGrant */
         AgentContentGrant: {
@@ -43129,6 +44104,8 @@ export interface components {
             channels_allowed?: boolean | null;
             /** Check Before */
             check_before?: ("writes" | "outside" | "deletes" | "every_step") | null;
+            /** Computer */
+            computer?: string | null;
             /** Connections */
             connections?: string[] | null;
             execution_profile?: components["schemas"]["ExecutionProfilePatch"] | null;
@@ -44194,6 +45171,16 @@ export interface components {
              * @description On a re-run or an admin decision only.
              */
             previous_state?: string | null;
+            /**
+             * Reader Version
+             * @description The version readers see and whose queries live data runs, when it is not the current version.
+             */
+            reader_version?: number | null;
+            /**
+             * Readers Message
+             * @description Why readers see another version than this one, for the people who edit it.
+             */
+            readers_message?: string | null;
             /** Requested At */
             requested_at?: string | null;
             /** Reviewed At */
@@ -46933,6 +47920,11 @@ export interface components {
             head_version?: number | null;
             /** May Publish */
             may_publish: boolean;
+            /**
+             * Reader Version
+             * @description The version readers see when it differs from the current version: per-reader data mode, while the current version's security check has not approved it.
+             */
+            reader_version?: number | null;
         };
         /** ArtifactViewerAuthors */
         ArtifactViewerAuthors: {
@@ -48624,6 +49616,13 @@ export interface components {
         CantHelp: {
             /** Reason */
             reason: string;
+        };
+        /** Capacity */
+        Capacity: {
+            /** Max */
+            max: number;
+            /** Running */
+            running: number;
         };
         /** CaptureBody */
         CaptureBody: {
@@ -50317,6 +51316,22 @@ export interface components {
             /** Status Code */
             status_code?: number | null;
         };
+        /** ChatMain */
+        ChatMain: {
+            /** Blocked */
+            blocked?: ("chat_main_provider_not_claude" | "chat_main_provider_workload_identity" | "chat_main_provider_dispatcher" | "chat_main_provider_no_key" | "chat_main_provider_no_project") | null;
+            /** Following */
+            following: boolean;
+            /** Main Label */
+            main_label: string;
+            /**
+             * Own Key Stored
+             * @default false
+             */
+            own_key_stored: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /**
          * ChatMessage
          * @description One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.
@@ -50455,6 +51470,11 @@ export interface components {
             anthropic_api_key_source: "page" | "server" | "unset";
             /** Enabled */
             enabled: boolean;
+            /**
+             * Follows Main
+             * @default false
+             */
+            follows_main: boolean;
             /** Llm Provider */
             llm_provider: string;
             llm_runtime?: components["schemas"]["ChatLlmRuntime"] | null;
@@ -51801,6 +52821,109 @@ export interface components {
             /** On */
             on: boolean;
         };
+        /** ComputerAgentRef */
+        ComputerAgentRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** ComputerAgentsBody */
+        ComputerAgentsBody: {
+            /** Agent Ids */
+            agent_ids?: string[];
+        };
+        /** ComputerCreate */
+        ComputerCreate: {
+            /** Kind */
+            kind?: ("auto" | "vm" | "container") | null;
+            /** Name */
+            name: string;
+        };
+        /** ComputerOut */
+        ComputerOut: {
+            /** Agents */
+            agents?: components["schemas"]["ComputerAgentRef"][];
+            /**
+             * Allowed Sites
+             * @description The sites the computer's browser may open, as origins; empty means any site.
+             */
+            allowed_sites?: string[];
+            /**
+             * Browser
+             * @description The computer's agents have a browser (the `computer_browser` switch is on).
+             * @default false
+             */
+            browser: boolean;
+            /**
+             * Browser Ready
+             * @description The computer's image has the browser pieces the agents use (the Playwright MCP, the screens service, the vault extension). False means the image is out of date: Agnes builds a new one on the host, and the computer takes it after a restart. Null when unknown; present only on the single-computer read of a running computer with the `computer_browser` switch on.
+             */
+            browser_ready?: boolean | null;
+            /** Cpus */
+            cpus?: number | null;
+            /** Created At */
+            created_at: string;
+            /** Disk Gb */
+            disk_gb?: number | null;
+            /** @description An agent on this computer asked its owner to take over, and why. */
+            hand_request?: components["schemas"]["HandRequestOut"] | null;
+            /**
+             * Held
+             * @description The owner has taken control of the screen; the agent's browser waits.
+             * @default false
+             */
+            held: boolean;
+            /** Held At */
+            held_at?: string | null;
+            /** Id */
+            id: string;
+            /** Is Default */
+            is_default: boolean;
+            /** Kind */
+            kind: string;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /**
+             * Logins
+             * @description Saved logins are on for this computer (the `computer_logins` switch is on).
+             * @default false
+             */
+            logins: boolean;
+            /** Memory Mb */
+            memory_mb?: number | null;
+            /** Name */
+            name: string;
+            /** Ready */
+            ready?: boolean | null;
+            /**
+             * Screens
+             * @description The agents' screens open on a running computer, besides the owner's own screen at `view_path`; present only with the `computer_screens` switch on and only on the single-computer read.
+             */
+            screens?: components["schemas"]["ScreenOut"][] | null;
+            /**
+             * Sleeps After Minutes
+             * @description Minutes without use after which the computer goes to sleep; null when it never sleeps.
+             */
+            sleeps_after_minutes?: number | null;
+            /**
+             * Snapshots
+             * @description Snapshots are on for this computer (the `computer_snapshots` switch is on).
+             * @default false
+             */
+            snapshots: boolean;
+            /** Status */
+            status: string;
+            /** @description Teach a task is on for this computer (the `computer_teach` switch) and its state. */
+            teach?: components["schemas"]["TeachStateOut"] | null;
+            /** View Path */
+            view_path: string;
+        };
+        /** ComputerSitesBody */
+        ComputerSitesBody: {
+            /** Sites */
+            sites?: string[];
+        };
         /** ConfigSurfaceResponse */
         ConfigSurfaceResponse: {
             /** Infra Repo Url */
@@ -52954,6 +54077,36 @@ export interface components {
             /** Tone */
             tone?: string | null;
         };
+        /** CookieIn */
+        CookieIn: {
+            /** Domain */
+            domain?: string | null;
+            /** Expirationdate */
+            expirationDate?: number | null;
+            /**
+             * Hostonly
+             * @default false
+             */
+            hostOnly: boolean;
+            /**
+             * Httponly
+             * @default false
+             */
+            httpOnly: boolean;
+            /** Name */
+            name: string;
+            /** Path */
+            path?: string | null;
+            /** Samesite */
+            sameSite?: string | null;
+            /**
+             * Secure
+             * @default false
+             */
+            secure: boolean;
+            /** Value */
+            value: string;
+        };
         /** CopyContributionsBody */
         CopyContributionsBody: {
             /**
@@ -53091,6 +54244,19 @@ export interface components {
             resource_type: string;
             /** Source Id */
             source_id: string;
+        };
+        /** CpuResources */
+        CpuResources: {
+            /** Load 15M */
+            load_15m?: number | null;
+            /** Load 1M */
+            load_1m?: number | null;
+            /** Load 5M */
+            load_5m?: number | null;
+            /** Logical Count */
+            logical_count?: number | null;
+            /** Quota Cores */
+            quota_cores?: number | null;
         };
         /** CrawlConfigPatch */
         CrawlConfigPatch: {
@@ -53983,6 +55149,11 @@ export interface components {
             nav?: components["schemas"]["NavWaiting"][];
             /** Needs You */
             needs_you: components["schemas"]["DashboardSignal"][];
+            /**
+             * Server Resources
+             * @default false
+             */
+            server_resources: boolean;
             setup?: components["schemas"]["SetupChain"] | null;
         };
         /** DashboardSignal */
@@ -55636,6 +56807,34 @@ export interface components {
              */
             name: string;
         };
+        /** DatasetLinkIn */
+        DatasetLinkIn: {
+            /** Table Id */
+            table_id: string;
+        };
+        /** DatasetLinkStatusOut */
+        DatasetLinkStatusOut: {
+            /** Dataset */
+            dataset: string;
+            /** Reason */
+            reason: ("no_source" | "not_db_schema_table" | "no_registered_table" | "link_target_missing") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "linked" | "unmapped";
+            /** Table Id */
+            table_id: string | null;
+            /** Via */
+            via: ("manual" | "automatic") | null;
+        };
+        /** DatasetLinksOut */
+        DatasetLinksOut: {
+            /** Datasets */
+            datasets: components["schemas"]["DatasetLinkStatusOut"][];
+            /** Model Id */
+            model_id: string;
+        };
         /** DatasetSettingRequest */
         DatasetSettingRequest: {
             /** Dataset */
@@ -57054,6 +58253,28 @@ export interface components {
             /** Services */
             services: components["schemas"]["DiscoveredService"][];
         };
+        /** DiskResources */
+        DiskResources: {
+            data?: components["schemas"]["DiskUsageModel"] | null;
+            /** Floor Bytes */
+            floor_bytes?: number | null;
+            state?: components["schemas"]["DiskUsageModel"] | null;
+            /** Status */
+            status?: ("ok" | "warning" | "error") | null;
+        };
+        /** DiskUsageModel */
+        DiskUsageModel: {
+            /** Free Bytes */
+            free_bytes: number;
+            /** Free Ratio */
+            free_ratio?: number | null;
+            /** Path */
+            path: string;
+            /** Total Bytes */
+            total_bytes: number;
+            /** Used Bytes */
+            used_bytes: number;
+        };
         /** DisplayNameRequest */
         DisplayNameRequest: {
             /**
@@ -57151,6 +58372,25 @@ export interface components {
         DomainConfirmOut: {
             /** Confirmed */
             confirmed: number;
+        };
+        /** DraftOut */
+        DraftOut: {
+            /** Boundaries */
+            boundaries: string[];
+            /** Hint */
+            hint: string;
+            /** Needs Logins */
+            needs_logins: components["schemas"]["NeedsLoginOut"][];
+            recording: components["schemas"]["RecordingOut"];
+            /**
+             * Skill Id
+             * @description The Library entity id of the private draft skill.
+             */
+            skill_id: string;
+            /** Skill Name */
+            skill_name: string;
+            /** Visibility Status */
+            visibility_status?: string | null;
         };
         /** DraftPage */
         DraftPage: {
@@ -57455,6 +58695,8 @@ export interface components {
         };
         /** EmbedCodesBody */
         EmbedCodesBody: {
+            /** Page Id */
+            page_id?: string | null;
             /**
              * Purpose
              * @default embed
@@ -58324,6 +59566,49 @@ export interface components {
             /** Signed Usd */
             signed_usd: string;
         };
+        /** ExtensionCommandOut */
+        ExtensionCommandOut: {
+            /** Capture */
+            capture: boolean;
+            /** Nonce */
+            nonce?: string | null;
+        };
+        /** ExtensionRequestOut */
+        ExtensionRequestOut: {
+            /** Grant */
+            grant?: string | null;
+            /** Nonce */
+            nonce?: string | null;
+            /** Origin */
+            origin?: string | null;
+        };
+        /** ExtensionStateOut */
+        ExtensionStateOut: {
+            /** Command */
+            command?: {
+                [key: string]: unknown;
+            } | null;
+            /** Recording */
+            recording: boolean;
+            /** Recording Id */
+            recording_id?: string | null;
+            /**
+             * Recording Key
+             * @description Delivered once, to the first poll after a start.
+             */
+            recording_key?: string | null;
+        };
+        /** ExtensionValuesOut */
+        ExtensionValuesOut: {
+            /** Captured At */
+            captured_at: string;
+            /** Sites */
+            sites: {
+                [key: string]: unknown;
+            }[];
+            /** Unchanged */
+            unchanged: boolean;
+        };
         /**
          * ExternalSessionIn
          * @description A Claude Code or Codex session to start the main session from: the tool, its session id and its user and assistant messages in order.
@@ -58338,6 +59623,15 @@ export interface components {
              * @enum {string}
              */
             tool: "claude_code" | "codex";
+        };
+        /** ExtractSourceSize */
+        ExtractSourceSize: {
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Source */
+            source: string;
         };
         /** ExtractionBreakdownResponse */
         ExtractionBreakdownResponse: {
@@ -58722,6 +60016,13 @@ export interface components {
             runs: components["schemas"]["ExtractionRunOut"][];
             /** Total */
             total: number;
+        };
+        /** ExtractsResources */
+        ExtractsResources: {
+            /** Sources */
+            sources: components["schemas"]["ExtractSourceSize"][];
+            /** Total Bytes */
+            total_bytes?: number | null;
         };
         /** FacetPage */
         FacetPage: {
@@ -59545,6 +60846,17 @@ export interface components {
             /** Size */
             size: number;
         };
+        /** FileEntryOut */
+        FileEntryOut: {
+            /** Mtime */
+            mtime: number;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /** Type */
+            type: string;
+        };
         /** FileGraphAttr */
         FileGraphAttr: {
             /** Differs Elsewhere */
@@ -59652,6 +60964,30 @@ export interface components {
             message?: string | null;
             /** State */
             state: string;
+        };
+        /** FillBody */
+        FillBody: {
+            /**
+             * Login Id
+             * @default
+             */
+            login_id: string;
+            /**
+             * Site
+             * @default
+             */
+            site: string;
+        };
+        /** FillOut */
+        FillOut: {
+            /** Fields */
+            fields: string[];
+            /** Filled */
+            filled: boolean;
+            /** Login Id */
+            login_id: string;
+            /** Origin */
+            origin: string;
         };
         /** FinanceAccessList */
         FinanceAccessList: {
@@ -60785,6 +62121,8 @@ export interface components {
             group?: string | null;
             /** No Value */
             no_value: number;
+            /** Provisional */
+            provisional?: number | null;
             /** Unparsed */
             unparsed: number;
             /** Value */
@@ -60822,6 +62160,10 @@ export interface components {
             next_rows_after?: string | null;
             /** No Value */
             no_value: number;
+            /** Provisional */
+            provisional?: number | null;
+            /** Provisional Included */
+            provisional_included?: boolean | null;
             /** Rows */
             rows: components["schemas"]["GraphAggregateRow"][];
             /** Rows Truncated */
@@ -60858,6 +62200,11 @@ export interface components {
             /** Groups After */
             groups_after?: string | null;
             /**
+             * Include Provisional
+             * @default false
+             */
+            include_provisional: boolean;
+            /**
              * Limit
              * @default 50
              */
@@ -60886,6 +62233,8 @@ export interface components {
             group?: string | null;
             /** Id */
             id: string;
+            /** Provisional */
+            provisional?: boolean | null;
             /** Src */
             src?: string | null;
             /** Value */
@@ -61345,6 +62694,28 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HandBackBody */
+        HandBackBody: {
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** HandRequestBody */
+        HandRequestBody: {
+            /** Reason */
+            reason: string;
+        };
+        /** HandRequestOut */
+        HandRequestOut: {
+            /** Reason */
+            reason: string;
+            /** Requested At */
+            requested_at?: string | null;
+            /** Session Id */
+            session_id?: string | null;
         };
         /** HandoffBody */
         HandoffBody: {
@@ -61829,6 +63200,14 @@ export interface components {
             purchases: number;
             /** Settled Usd */
             settled_usd: string;
+        };
+        /** HoldStateOut */
+        HoldStateOut: {
+            hand_request?: components["schemas"]["HandRequestOut"] | null;
+            /** Held */
+            held: boolean;
+            /** Held At */
+            held_at?: string | null;
         };
         /** HomeAgent */
         HomeAgent: {
@@ -65334,6 +66713,20 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** LoginCreate */
+        LoginCreate: {
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /** Origin */
+            origin: string;
+            /** Password */
+            password: string;
+            /** Username */
+            username: string;
+        };
         /** LoginOptions */
         LoginOptions: {
             /** Allowed Domains */
@@ -65353,6 +66746,28 @@ export interface components {
             /** Providers */
             providers: components["schemas"]["LoginProvider"][];
         };
+        /** LoginOut */
+        LoginOut: {
+            /** Computer Id */
+            computer_id: string;
+            /** Created At */
+            created_at: string;
+            /** Created By */
+            created_by?: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /**
+             * Origin
+             * @description The site the login is for, as an https origin.
+             */
+            origin: string;
+            /** Username */
+            username: string;
+        };
         /** LoginProvider */
         LoginProvider: {
             /** Label */
@@ -65366,6 +66781,65 @@ export interface components {
              * @enum {string}
              */
             variant: "primary" | "secondary";
+        };
+        /** LoginStoreCaptureBody */
+        LoginStoreCaptureBody: {
+            /**
+             * Nonce
+             * @default
+             */
+            nonce: string;
+            /** Sites */
+            sites?: components["schemas"]["SiteIn"][];
+        };
+        /** LoginStoreCaptureOut */
+        LoginStoreCaptureOut: {
+            /**
+             * Dropped
+             * @description Sites left out because the store is capped at 512 KB.
+             */
+            dropped: number;
+            /** Sites */
+            sites: number;
+        };
+        /** LoginStoreOut */
+        LoginStoreOut: {
+            /** Captured At */
+            captured_at?: string | null;
+            /** Sites */
+            sites: components["schemas"]["LoginStoreSiteOut"][];
+        };
+        /** LoginStoreSiteOut */
+        LoginStoreSiteOut: {
+            /** Captured At */
+            captured_at?: string | null;
+            /**
+             * Cookies
+             * @description How many cookies are held for the site; never their values.
+             */
+            cookies: number;
+            /**
+             * Local Items
+             * @description How many local storage items are held for the site; never their values.
+             */
+            local_items: number;
+            /**
+             * Origin
+             * @description The site, as an https origin.
+             */
+            origin: string;
+        };
+        /** LoginsCheckOut */
+        LoginsCheckOut: {
+            /**
+             * Connected
+             * @description The filler in the computer's browser asked Agnes for work in the last minute.
+             */
+            connected: boolean;
+            /** Logins */
+            logins: number;
+            /** Seen Seconds Ago */
+            seen_seconds_ago?: number | null;
         };
         /**
          * MCPCatalogEntryResponse
@@ -68095,6 +69569,17 @@ export interface components {
             reaches_almost_no_one: boolean;
             shared_with: components["schemas"]["MemorySharedWithOut"];
         };
+        /** MemoryResources */
+        MemoryResources: {
+            /** Available Bytes */
+            available_bytes?: number | null;
+            /** Limit Bytes */
+            limit_bytes?: number | null;
+            /** Total Bytes */
+            total_bytes?: number | null;
+            /** Used Bytes */
+            used_bytes?: number | null;
+        };
         /** MemoryRetargetIn */
         MemoryRetargetIn: {
             /** Domain Ids */
@@ -69561,6 +71046,16 @@ export interface components {
             /** Section */
             section: string;
         };
+        /** NeedsLoginOut */
+        NeedsLoginOut: {
+            /** Origin */
+            origin: string;
+            /**
+             * Saved
+             * @description The computer has a saved login for this site.
+             */
+            saved: boolean;
+        };
         /** NewInstanceDoctorRequest */
         NewInstanceDoctorRequest: {
             /** Email To */
@@ -70814,6 +72309,20 @@ export interface components {
             root?: string | null;
             /** Step */
             step?: string | null;
+        };
+        /** OrphanedLinkOut */
+        OrphanedLinkOut: {
+            /** Dataset */
+            dataset: string;
+            /** Model Id */
+            model_id: string;
+            /**
+             * Reason
+             * @constant
+             */
+            reason: "link_dataset_missing";
+            /** Table Id */
+            table_id: string;
         };
         /** OtlpExportStatus */
         OtlpExportStatus: {
@@ -74647,6 +76156,121 @@ export interface components {
             /** Orphans Deleted */
             orphans_deleted: number;
         };
+        /** RecordingDetailOut */
+        RecordingDetailOut: {
+            /** Computer Id */
+            computer_id: string;
+            /**
+             * Extension Connected
+             * @description The recorder in the computer's browser answered in the last minute.
+             */
+            extension_connected?: boolean | null;
+            /** Id */
+            id: string;
+            /** Max Minutes */
+            max_minutes: number;
+            /** Max Steps */
+            max_steps: number;
+            /** Skill Entity Id */
+            skill_entity_id?: string | null;
+            /** Skill Name */
+            skill_name?: string | null;
+            /** Started At */
+            started_at: string;
+            /**
+             * Status
+             * @description `recording`, `stopped` (steps kept, no skill yet) or `drafted` (saved as a skill).
+             */
+            status: string;
+            /** Step Count */
+            step_count: number;
+            /**
+             * Steps
+             * @description The steps without their snapshots.
+             */
+            steps?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Stop Reason
+             * @description `owner`, `hand_back`, `time_cap` or `step_cap`.
+             */
+            stop_reason?: string | null;
+            /** Stopped At */
+            stopped_at?: string | null;
+            /** Test Report */
+            test_report?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Test Status
+             * @description `none`, `running`, `passed` or `failed`.
+             */
+            test_status: string;
+        };
+        /** RecordingOut */
+        RecordingOut: {
+            /** Computer Id */
+            computer_id: string;
+            /**
+             * Extension Connected
+             * @description The recorder in the computer's browser answered in the last minute.
+             */
+            extension_connected?: boolean | null;
+            /** Id */
+            id: string;
+            /** Max Minutes */
+            max_minutes: number;
+            /** Max Steps */
+            max_steps: number;
+            /** Skill Entity Id */
+            skill_entity_id?: string | null;
+            /** Skill Name */
+            skill_name?: string | null;
+            /** Started At */
+            started_at: string;
+            /**
+             * Status
+             * @description `recording`, `stopped` (steps kept, no skill yet) or `drafted` (saved as a skill).
+             */
+            status: string;
+            /** Step Count */
+            step_count: number;
+            /**
+             * Stop Reason
+             * @description `owner`, `hand_back`, `time_cap` or `step_cap`.
+             */
+            stop_reason?: string | null;
+            /** Stopped At */
+            stopped_at?: string | null;
+            /** Test Report */
+            test_report?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Test Status
+             * @description `none`, `running`, `passed` or `failed`.
+             */
+            test_status: string;
+        };
+        /** RedeemBody */
+        RedeemBody: {
+            /** Grant */
+            grant: string;
+            /** Page Origin */
+            page_origin: string;
+        };
+        /** RedeemOut */
+        RedeemOut: {
+            /** Nonce */
+            nonce: string;
+            /** Origin */
+            origin: string;
+            /** Password */
+            password: string;
+            /** Username */
+            username: string;
+        };
         /** ReextractResult */
         ReextractResult: {
             row: components["schemas"]["FacetRow"] | null;
@@ -77115,6 +78739,31 @@ export interface components {
             /** Collection Kept */
             collection_kept: boolean;
         };
+        /** ScreenOut */
+        ScreenOut: {
+            /**
+             * Agent Id
+             * @description The agent whose browser the screen shows, if any.
+             */
+            agent_id?: string | null;
+            /** Agent Name */
+            agent_name?: string | null;
+            /**
+             * Display
+             * @description The display inside the computer, such as `:100`.
+             */
+            display: string;
+            /**
+             * Session Id
+             * @description The conversation that opened the screen.
+             */
+            session_id?: string | null;
+            /**
+             * View Path
+             * @description The page that shows this screen, served by the app.
+             */
+            view_path: string;
+        };
         /**
          * ScreenReport
          * @description Counts only: the text of a note is never returned.
@@ -77909,6 +79558,8 @@ export interface components {
             orphaned_table_bindings: components["schemas"]["SemanticHealthTableBinding"][];
             /** Sources */
             sources: components["schemas"]["SemanticHealthSyncRow"][];
+            /** Unmapped Datasets */
+            unmapped_datasets: components["schemas"]["SemanticHealthUnmappedDataset"][];
         };
         /** SemanticHealthSyncRow */
         SemanticHealthSyncRow: {
@@ -77941,6 +79592,19 @@ export interface components {
             name?: string | null;
             /** Table Id */
             table_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SemanticHealthUnmappedDataset */
+        SemanticHealthUnmappedDataset: {
+            /** Dataset */
+            dataset: string;
+            /** Model Id */
+            model_id: string;
+            /** Reason */
+            reason: string;
+            /** Slug */
+            slug?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -78297,6 +79961,11 @@ export interface components {
             /** Constraints */
             constraints: components["schemas"]["SemanticOverviewConstraint"][];
             counts: components["schemas"]["SemanticOverviewCounts"];
+            /**
+             * Dataset Links Enabled
+             * @default false
+             */
+            dataset_links_enabled: boolean;
             /** Datasets */
             datasets: components["schemas"]["SemanticOverviewDataset"][];
             /** Description */
@@ -78465,6 +80134,21 @@ export interface components {
             name: string;
             /** Source */
             source?: string | null;
+            table?: components["schemas"]["SemanticOverviewDatasetTable"] | null;
+        };
+        /** SemanticOverviewDatasetTable */
+        SemanticOverviewDatasetTable: {
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "linked" | "unmapped";
+            /** Table Id */
+            table_id?: string | null;
+            /** Via */
+            via?: ("manual" | "automatic") | null;
         };
         /** SemanticOverviewGlossaryTerm */
         SemanticOverviewGlossaryTerm: {
@@ -78606,6 +80290,11 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** SemanticSourceSecretBody */
+        SemanticSourceSecretBody: {
+            /** Value */
+            value: string;
+        };
         /**
          * SemanticSourceSummary
          * @description ``_annotated``'s shape, exactly — the repository row plus the two
@@ -78644,6 +80333,11 @@ export interface components {
             owned_model_source_ref?: string | null;
             /** Scan Scope */
             scan_scope?: string | null;
+            /**
+             * Secret Stored
+             * @default false
+             */
+            secret_stored: boolean;
             /** Updated At */
             updated_at?: string | null;
         };
@@ -78829,6 +80523,7 @@ export interface components {
         /** ServerConfigOverviewResponse */
         ServerConfigOverviewResponse: {
             ai_chat?: components["schemas"]["ChatModels"] | null;
+            ai_chat_main?: components["schemas"]["ChatMain"] | null;
             /** Ai Providers */
             ai_providers?: components["schemas"]["AiProviderRow"][] | null;
             /** Areas */
@@ -78928,6 +80623,13 @@ export interface components {
              * @default []
              */
             warnings: string[];
+        };
+        /** ServerResourcesResponse */
+        ServerResourcesResponse: {
+            cpu: components["schemas"]["CpuResources"];
+            disk: components["schemas"]["DiskResources"];
+            extracts: components["schemas"]["ExtractsResources"];
+            memory: components["schemas"]["MemoryResources"];
         };
         /** ServiceAccountAppJob */
         ServiceAccountAppJob: {
@@ -79128,6 +80830,17 @@ export interface components {
              * @description The token scopes; empty when the token reaches everything the account's grants allow.
              */
             scopes?: string[];
+        };
+        /** ServiceOut */
+        ServiceOut: {
+            /** Image */
+            image: string;
+            /** Name */
+            name: string;
+            /** Ports */
+            ports: string;
+            /** Status */
+            status: string;
         };
         /** ServiceProblem */
         ServiceProblem: {
@@ -81077,6 +82790,17 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** SiteIn */
+        SiteIn: {
+            /** Cookies */
+            cookies?: components["schemas"]["CookieIn"][];
+            /** Local */
+            local?: {
+                [key: string]: string;
+            };
+            /** Origin */
+            origin: string;
+        };
         /** SkillAppliedOut */
         SkillAppliedOut: {
             /**
@@ -81397,6 +83121,13 @@ export interface components {
             peak: number;
             /** Peak At */
             peak_at: string | null;
+        };
+        /** SnapshotOut */
+        SnapshotOut: {
+            /** Created At */
+            created_at: string;
+            /** Name */
+            name: string;
         };
         /** SourceCertificate */
         SourceCertificate: {
@@ -82022,6 +83753,13 @@ export interface components {
             group_label?: string | null;
             /** Id */
             id: string;
+            /**
+             * Locked
+             * @default false
+             */
+            locked: boolean;
+            /** Request Access Url */
+            request_access_url?: string | null;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -82721,6 +84459,36 @@ export interface components {
             status: "requested" | "delivered" | "rejected" | "unconfirmed";
             /** Turn Id */
             turn_id: string;
+        };
+        /** StepsBody */
+        StepsBody: {
+            /** Steps */
+            steps?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** StepsOut */
+        StepsOut: {
+            /** Accepted */
+            accepted: number;
+            /** Recording */
+            recording: boolean;
+        };
+        /** StopBody */
+        StopBody: {
+            /**
+             * Description
+             * @description When to use the skill; at least 60 characters, or leave empty for a generated one.
+             * @default
+             */
+            description: string;
+            /** Name */
+            name: string;
+            /**
+             * Recording Id
+             * @default
+             */
+            recording_id: string;
         };
         /** StoreCredentialsBody */
         StoreCredentialsBody: {
@@ -84199,6 +85967,21 @@ export interface components {
              * Format: date-time
              */
             until: string;
+        };
+        /** TeachStateOut */
+        TeachStateOut: {
+            /**
+             * Recording Id
+             * @description The open recording of this computer, if any.
+             */
+            recording_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Unsaved Recording Id
+             * @description The latest recording that was stopped but not saved as a draft skill.
+             */
+            unsaved_recording_id?: string | null;
         };
         /** TeamHintGroupOut */
         TeamHintGroupOut: {
@@ -85900,6 +87683,33 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** UnmappedDatasetOut */
+        UnmappedDatasetOut: {
+            /** Dataset */
+            dataset: string;
+            /** Model Id */
+            model_id: string;
+            /** Model Slug */
+            model_slug: string | null;
+            /** Reason */
+            reason: ("no_source" | "not_db_schema_table" | "no_registered_table" | "link_target_missing") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "linked" | "unmapped";
+            /** Table Id */
+            table_id: string | null;
+            /** Via */
+            via: ("manual" | "automatic") | null;
+        };
+        /** UnmappedDatasetsOut */
+        UnmappedDatasetsOut: {
+            /** Orphaned Links */
+            orphaned_links: components["schemas"]["OrphanedLinkOut"][];
+            /** Unmapped */
+            unmapped: components["schemas"]["UnmappedDatasetOut"][];
+        };
         /** UnreadCount */
         UnreadCount: {
             /** Admin Signals */
@@ -85950,6 +87760,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             } | null;
+            /** Computer */
+            computer?: string | null;
             /** Connections */
             connections?: string[] | null;
             /** Connections Mode */
@@ -89413,6 +91225,28 @@ export interface components {
             token: string;
             /** Token Id */
             token_id: string;
+        };
+        /** ResultBody */
+        app__api__computer_logins__ResultBody: {
+            /** Error */
+            error?: string | null;
+            /** Filled */
+            filled?: string[];
+            /** Nonce */
+            nonce: string;
+        };
+        /** ResultBody */
+        app__api__computer_teach__ResultBody: {
+            /** Error */
+            error?: string | null;
+            /** Index */
+            index: number;
+            /** Nonce */
+            nonce: string;
+            /** Ok */
+            ok: boolean;
+            /** Recording Id */
+            recording_id: string;
         };
         /** ExchangeRequest */
         app__api__cowork_bundle__ExchangeRequest: {
@@ -93487,6 +95321,51 @@ export interface operations {
             };
         };
     };
+    admin_list_computers_api_admin_computers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminComputers"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_config_surface_api_admin_config_surface_get: {
         parameters: {
             query?: never;
@@ -93903,6 +95782,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dashboard_resources_api_admin_dashboard_resources_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerResourcesResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -106887,6 +108811,196 @@ export interface operations {
             };
         };
     };
+    list_dataset_links_api_admin_semantic_dataset_links_get: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetLinksOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_dataset_link_api_admin_semantic_dataset_links_put: {
+        parameters: {
+            query: {
+                model_id: string;
+                dataset: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetLinkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetLinkStatusOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dataset_link_api_admin_semantic_dataset_links_delete: {
+        parameters: {
+            query: {
+                model_id: string;
+                dataset: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unmapped_datasets_api_admin_semantic_dataset_links_unmapped_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnmappedDatasetsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_semantic_feedback_api_admin_semantic_feedback_get: {
         parameters: {
             query?: {
@@ -108089,6 +110203,100 @@ export interface operations {
         };
     };
     delete_semantic_source_api_admin_semantic_sources__source_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_semantic_source_secret_api_admin_semantic_sources__source_id__secret_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SemanticSourceSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_semantic_source_secret_api_admin_semantic_sources__source_id__secret_delete: {
         parameters: {
             query?: never;
             header?: {
@@ -124773,6 +126981,7 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string;
+                include_locked?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -161066,6 +163275,147 @@ export interface operations {
             };
         };
     };
+    get_agent_computer_api_v1_agents__slug__computer_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hibernate_agent_computer_api_v1_agents__slug__computer_hibernate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_agent_computer_api_v1_agents__slug__computer_start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delegate_to_agent_api_v1_agents__slug__delegate_post: {
         parameters: {
             query?: never;
@@ -165592,6 +167942,1935 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ColleagueListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_computers_api_v1_computers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_computer_api_v1_computers_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputerCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_computer_api_v1_computers__computer_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_computer_api_v1_computers__computer_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_computer_agents_api_v1_computers__computer_id__agents_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputerAgentsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_computer_files_api_v1_computers__computer_id__files_get: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileEntryOut"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hand_back_api_v1_computers__computer_id__hand_back_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HandBackBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_hand_api_v1_computers__computer_id__hand_request_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldStateOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hibernate_computer_api_v1_computers__computer_id__hibernate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hold_state_api_v1_computers__computer_id__hold_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldStateOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_login_store_api_v1_computers__computer_id__login_store_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginStoreOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_login_store_api_v1_computers__computer_id__login_store_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capture_login_store_api_v1_computers__computer_id__login_store_capture_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginStoreCaptureBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginStoreCaptureOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_poll_api_v1_computers__computer_id__login_store_extension_poll_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionCommandOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_values_api_v1_computers__computer_id__login_store_extension_values_get: {
+        parameters: {
+            query?: {
+                since?: string;
+            };
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionValuesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_logins_api_v1_computers__computer_id__logins_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginOut"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_login_api_v1_computers__computer_id__logins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_logins_api_v1_computers__computer_id__logins_check_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginsCheckOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_poll_api_v1_computers__computer_id__logins_extension_poll_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+                "X-Agnes-Profile"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionRequestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_redeem_api_v1_computers__computer_id__logins_extension_redeem_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedeemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_result_api_v1_computers__computer_id__logins_extension_result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__api__computer_logins__ResultBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fill_login_api_v1_computers__computer_id__logins_fill_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FillBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FillOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_login_api_v1_computers__computer_id__logins__login_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+                login_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_computer_api_v1_computers__computer_id__reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_computer_services_api_v1_computers__computer_id__services_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceOut"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_computer_service_api_v1_computers__computer_id__services__container__stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+                container: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_computer_sites_api_v1_computers__computer_id__sites_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputerSitesBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_computer_snapshots_api_v1_computers__computer_id__snapshots_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotOut"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_computer_snapshot_api_v1_computers__computer_id__snapshots_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_computer_snapshot_api_v1_computers__computer_id__snapshots__name__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_computer_api_v1_computers__computer_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_control_api_v1_computers__computer_id__take_control_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    teach_list_api_v1_computers__computer_id__teach_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_poll_api_v1_computers__computer_id__teach_extension_poll_get: {
+        parameters: {
+            query?: {
+                recording?: boolean;
+            };
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtensionStateOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_result_api_v1_computers__computer_id__teach_extension_result_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__api__computer_teach__ResultBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extension_steps_api_v1_computers__computer_id__teach_extension_steps_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Computer-Token"?: string;
+                "X-Agnes-Recording-Key"?: string;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    teach_start_api_v1_computers__computer_id__teach_start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    teach_stop_api_v1_computers__computer_id__teach_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    teach_show_api_v1_computers__computer_id__teach__recording_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+                recording_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingDetailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    teach_test_api_v1_computers__computer_id__teach__recording_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                computer_id: string;
+                recording_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
                 };
             };
             /** @description Not authenticated */

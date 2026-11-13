@@ -919,6 +919,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "failed_calls": "Of those, calls that did not succeed.",
             "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
             "cost_usd": "Summed USD cost of the turn's calls.",
+            "model": "Model the turn's calls asked for; `mixed` when they asked for more than one; empty without calls.",
+            "input_tokens": "Input tokens of the turn's calls.",
+            "output_tokens": "Output tokens of the turn's calls.",
+            "cache_read_tokens": "Prompt-cache read tokens of the turn's calls.",
+            "cache_creation_tokens": "Prompt-cache write tokens of the turn's calls.",
         },
     ),
     _ops_table(

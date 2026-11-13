@@ -757,3 +757,16 @@ def test_merge_wait_state_stamps_a_waiting_row_and_never_undoes_a_sync(sync_repo
     assert waiting["status"] == "skipped" and waiting["error"] == "waiting_for_disk: x"
     synced = repo.get_table_state("bucket.items")
     assert synced["status"] == "ok" and synced["wait_state"] is None
+
+
+def test_set_scratch_peak_updates_an_existing_row_and_survives_the_next_sync(sync_repo):
+    repo, _, backend = sync_repo
+    repo.update_sync(table_id="bucket.orders", rows=1, file_size_bytes=10, hash="h1")
+    repo.set_scratch_peak("bucket.orders", 7 * 2**30)
+    repo.set_scratch_peak("bucket.never_synced", 5)
+    repo.update_sync(table_id="bucket.orders", rows=2, file_size_bytes=20, hash="h2")
+    if backend != "pg":
+        return
+
+    assert repo.get_table_state("bucket.orders")["scratch_peak_bytes"] == 7 * 2**30
+    assert repo.get_table_state("bucket.never_synced") is None

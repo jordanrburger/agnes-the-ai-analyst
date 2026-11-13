@@ -145,10 +145,7 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
     signals: async (): Promise<AdminSignal[]> =>
       (await unwrap(api.GET('/api/admin/dashboard/signals'))).signals,
     pins: (): Promise<HomePinList> =>
-      artifacts(
-        () => unwrap(api.GET('/api/me/home/pins', { params: { query: { with_values: true } } })),
-        NO_PINS,
-      ),
+      artifacts(() => unwrap(api.GET('/api/me/home/pins')), NO_PINS),
     pin: (artifactId: string, queryName: string): Promise<HomePin> =>
       unwrap(
         api.POST('/api/me/home/pins', { body: { artifact_id: artifactId, query_name: queryName } }),
@@ -215,6 +212,13 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
     ): Promise<SavedLayout> =>
       unwrap(api.PUT('/api/me/home/layout', { body: { layout, if_updated_at: ifUpdatedAt } })),
     resetLayout: () => unwrap(api.DELETE('/api/me/home/layout')),
+    recentChats: async () => {
+      const look = document.documentElement.dataset.look === 'next'
+      const data = await unwrap(
+        api.GET('/api/chat/sessions', { params: { query: look ? { collapse: true } : {} } }),
+      )
+      return Array.isArray(data) ? data : data.sessions
+    },
     suggestions: async (): Promise<Suggestion[]> =>
       (await unwrap(api.GET('/api/chat/suggestions'))).items,
     tables: async (): Promise<CatalogTable[]> =>

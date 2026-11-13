@@ -46,6 +46,7 @@ export default defineConfig({
         'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'space-map': 'src/islands/space-map/main.tsx',
+        'page-map': 'src/islands/page-map/main.tsx',
       },
     },
   },

@@ -111,6 +111,22 @@ def test_edge_refused_write_and_audited_read(seeded_app, edge_config):
     assert set(params) == {"tool", "args_hash", "client", "edge_subject", "edge_request_id", "edge_client_ip"}
 
 
+def test_edge_refused_private_history_read_tool_is_audited(seeded_app, edge_config):
+    from src.artifacts.recent_opens import PRIVATE_HISTORY_READ_TOOL_NAMES
+
+    name = min(PRIVATE_HISTORY_READ_TOOL_NAMES)
+    mcp, _ = _build()
+    reset = _as_client(edge.EDGE_CLIENT_ID)
+    try:
+        with pytest.raises(EdgeToolNotAllowed):
+            asyncio.run(mcp.call_tool(name, {}, _context()))
+    finally:
+        auth_context_var.reset(reset)
+    rows = [r for r in _rows() if r["resource"] == f"mcp_tool:{name}"]
+    assert [r["result"] for r in rows] == ["error:tool_not_allowed"]
+    assert "args_hash" not in _params(rows[0])
+
+
 def test_non_edge_caller_is_unchanged(seeded_app, edge_config):
     mcp, listing = _build()
     reset = _as_client("some-other-client")

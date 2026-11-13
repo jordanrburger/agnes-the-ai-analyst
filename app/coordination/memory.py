@@ -83,6 +83,21 @@ class MemoryCoordinationBackend(CoordinationBackend):
                 return None
             return value
 
+    def kv_get_many(self, keys: list[str]) -> list[Optional[str]]:
+        with self._lock:
+            now = self._now()
+            values: list[Optional[str]] = []
+            for key in keys:
+                entry = self._kv.get(key)
+                if entry is None:
+                    values.append(None)
+                elif entry[1] <= now:
+                    del self._kv[key]
+                    values.append(None)
+                else:
+                    values.append(entry[0])
+            return values
+
     def kv_delete(self, key: str) -> Optional[str]:
         with self._lock:
             entry = self._kv.pop(key, None)

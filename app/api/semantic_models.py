@@ -40,6 +40,7 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
+from app.secrets_vault import VaultKeyNotConfiguredError
 from app.serialization import encode_datetime
 from app.services.semantic_layer_list import SemanticLayerList, build_semantic_layer_list
 from app.services.semantic_model_overview import (
@@ -259,10 +260,15 @@ class SemanticSourceSummary(BaseModel):
     owned_model_count: int | None = None
     owned_model_source_ref: str | None = None
     scan_scope: str | None = None
+    secret_stored: bool = False
 
     @field_serializer("last_sync_at", "created_at", "updated_at", when_used="json")
     def _isoformat(self, value: datetime | None) -> str | None:
         return encode_datetime(value) if value is not None else None
+
+
+class SemanticSourceSecretBody(BaseModel):
+    value: str
 
 
 class SemanticSourceProjectionReport(BaseModel):
@@ -1357,7 +1363,11 @@ def _annotated(sources: list[dict]) -> list[dict]:
     syncs `ok`, owns 0 models, and is otherwise indistinguishable from a
     healthy one.
     """
-    return with_scan_scope(with_owned_model_count(sources))
+    from src.semantic.git_token import stored_source_ids
+
+    rows = with_scan_scope(with_owned_model_count(sources))
+    stored = stored_source_ids([r["id"] for r in rows if r.get("kind") == "git"])
+    return [{**r, "secret_stored": r["id"] in stored} for r in rows]
 
 
 @router.get("/api/admin/semantic-sources", response_model=list[SemanticSourceSummary])
@@ -1434,13 +1444,118 @@ async def update_semantic_source(source_id: str, body: SemanticSourceUpdate, use
     _assert_no_provenance_override(fields.get("config"))
     if fields.get("config") is not None:
         _assert_git_config_is_safe(existing.get("kind") or "", fields["config"])
-    return _annotated([repo.update(source_id, **fields)])[0]
+    host_changed = (
+        fields.get("config") is not None
+        and existing.get("kind") == "git"
+        and _repo_host(existing.get("config")) != _repo_host(fields["config"])
+    )
+    updated = repo.update(source_id, **fields)
+    if host_changed:
+        from src.semantic.git_token import clear_token
+
+        clear_token(source_id)
+    return _annotated([updated])[0]
 
 
 @router.delete("/api/admin/semantic-sources/{source_id}", status_code=204)
 async def delete_semantic_source(source_id: str, user: dict = Depends(require_admin)):
     if not semantic_source_repo().delete(source_id):
         raise HTTPException(status_code=404, detail=f"Semantic source '{source_id}' not found")
+    from src.semantic.git_token import clear_token
+
+    clear_token(source_id)
+
+
+def _repo_host(config: dict | None) -> tuple[str, int | None]:
+    from urllib.parse import urlparse
+
+    try:
+        parts = urlparse(str((config or {}).get("repo_url") or "").strip())
+        return (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return "", None
+
+
+def _require_vault_token_switch() -> None:
+    from src.semantic.git_token import vault_token_enabled
+
+    if not vault_token_enabled():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "feature_disabled",
+                "message": "features.semantic_source_vault_token_enabled is false: turn it on in "
+                "/admin/server-config, or name an environment variable in config.token_env.",
+            },
+        )
+
+
+def _git_source_or_error(source_id: str) -> dict:
+    row = semantic_source_repo().get(source_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Semantic source '{source_id}' not found")
+    if row.get("kind") != "git":
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "not_a_git_source", "message": "Only a git source takes an access token."},
+        )
+    return row
+
+
+@router.put("/api/admin/semantic-sources/{source_id}/secret", status_code=204)
+def set_semantic_source_secret(source_id: str, body: SemanticSourceSecretBody, user: dict = Depends(require_admin)):
+    """Store (or rotate) the vault-held git token of one ``git`` source.
+
+    Write-only: the value is encrypted at rest and never returned; the source
+    summary reports only ``secret_stored``. The clone prefers it over
+    ``config.token_env``. Refused with 400 when the repository host is not on
+    ``AGNES_SEMANTIC_GIT_HOST_ALLOWLIST``, and with 409 ``vault_key_not_configured``
+    when the server has no vault key.
+    """
+    _require_vault_token_switch()
+    from urllib.parse import urlparse
+
+    from src.semantic.git_token import clear_token, store_token, write_lock
+    from src.semantic.transports import validate_git_config
+
+    with write_lock(source_id):
+        row = _git_source_or_error(source_id)
+        value = (body.value or "").strip()
+        if not value or any(ch.isspace() for ch in value):
+            raise HTTPException(status_code=400, detail="secret value must be a single non-empty token")
+        if urlparse(str((row.get("config") or {}).get("repo_url") or "").strip()).scheme not in ("http", "https"):
+            raise HTTPException(status_code=400, detail="a stored token is used only for http(s) repository URLs")
+        try:
+            validate_git_config(row.get("config") or {}, vault_token=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        try:
+            store_token(source_id, value)
+        except VaultKeyNotConfiguredError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
+            ) from exc
+        current = semantic_source_repo().get(source_id)
+        if current is None or _repo_host(current.get("config")) != _repo_host(row.get("config")):
+            clear_token(source_id)
+            raise HTTPException(
+                status_code=409, detail="the repository changed while the token was being stored; set it again"
+            )
+    return Response(status_code=204)
+
+
+@router.delete("/api/admin/semantic-sources/{source_id}/secret", status_code=204)
+def delete_semantic_source_secret(source_id: str, user: dict = Depends(require_admin)):
+    """Drop the vault-held git token of one source; the clone then falls back to
+    ``config.token_env``, or to no credential."""
+    _require_vault_token_switch()
+    from src.semantic.git_token import clear_token, write_lock
+
+    with write_lock(source_id):
+        _git_source_or_error(source_id)
+        clear_token(source_id)
+    return Response(status_code=204)
 
 
 @router.post("/api/admin/semantic-sources/{source_id}/sync", response_model=SemanticSourceSyncReport)
@@ -1646,8 +1761,17 @@ def _accessible_valid_documents(
     return [document for document, _ in _accessible_valid_document_entries(user, conn, model_refs)]
 
 
+def _table_reader(user: dict, conn: duckdb.DuckDBPyConnection):
+    from src.rbac import can_access_table
+
+    return lambda table_id: can_access_table(user, table_id, conn)
+
+
 def _accessible_valid_document_entries(
-    user: dict, conn: duckdb.DuckDBPyConnection, model_refs: set[str] | None = None
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+    model_refs: set[str] | None = None,
+    with_links: bool = False,
 ) -> list[tuple[dict[str, Any], list[str]]]:
     documents: list[tuple[dict[str, Any], list[str]]] = []
     # Case-folded once, not per row (the match below is case-insensitive like
@@ -1658,7 +1782,7 @@ def _accessible_valid_document_entries(
         for row in semantic_model_repo().list_all()
         if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
     ]
-    for row in effective_rows(readable):
+    for row in effective_rows(readable, with_links=with_links, can_read_table=_table_reader(user, conn)):
         models = row["document_json"].get("semantic_model")
         if not isinstance(models, list):
             continue
@@ -1705,7 +1829,7 @@ def _accessible_valid_rows(user: dict, conn: duckdb.DuckDBPyConnection) -> list[
         if not _can_read_model(user, row, conn):
             continue
         rows.append(row)
-    return effective_rows(rows)
+    return effective_rows(rows, with_links=True, can_read_table=_table_reader(user, conn))
 
 
 # Object detection is best-effort text matching over declared names, not SQL
@@ -1891,7 +2015,9 @@ async def get_semantic_context_endpoint(
     if not isinstance(parsed_selections, list):
         raise HTTPException(status_code=400, detail="selections must be a JSON list of {semantic_type, ids?} objects")
 
-    entries = _accessible_valid_document_entries(user, conn, model_refs=set(model_ids) if model_ids else None)
+    entries = _accessible_valid_document_entries(
+        user, conn, model_refs=set(model_ids) if model_ids else None, with_links=True
+    )
     result = _get_semantic_context([d for d, _ in entries], parsed_selections, [ids for _, ids in entries])
     result["model_hashes"] = {
         row["slug"]: row.get("content_hash") for row in _accessible_valid_rows(user, conn) if row.get("slug")
