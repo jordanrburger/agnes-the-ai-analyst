@@ -115,11 +115,10 @@ def _routes_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
 
 
 def _chat_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
-    from app.chat.config import load_chat_config
     from app.chat.copilot_policy import copilot_enabled
-    from app.secrets import _state_dir
+    from app.chat.tool_runtime import chat_config
 
-    config = load_chat_config(_state_dir() / "instance.yaml")
+    config = chat_config()
     row = {
         "harness": config.harness,
         "provider": config.provider,
