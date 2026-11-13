@@ -189,6 +189,18 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     return is_person(row)
 
 
+def tool_grant_group_ids(user_id: str) -> set[str]:
+    from src.repositories import use_pg
+
+    groups = set(_user_group_ids(user_id))
+    if not use_pg() or not _reaches_everyone_scope(user_id):
+        return groups
+    from src.grant_scopes import carrier_group_id
+
+    carrier = carrier_group_id()
+    return groups | {carrier} if carrier else groups
+
+
 def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
     """True iff the user is a member of the Admin system group.
 

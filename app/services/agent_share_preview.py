@@ -513,7 +513,7 @@ def build_share_preview(
     """The preview for ``agent`` (a live ``agents`` row) and one audience."""
     from app.api.mcp_passthrough import _may_call, _visible_passthrough_tools
     from app.api.mcp_policy import CallerAuthority, agent_sign_in_modes, uses_personal_login
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
     from connectors.internal.access import is_internal_table
     from src.agent_scope_intersection import identity_ids_for_type, resolve_agent_authority
     from src.grant_scopes import EVERYONE_TARGET_ID
@@ -592,7 +592,7 @@ def build_share_preview(
     tools_known = True
     try:
         caller = CallerAuthority(user_id=owner_id or None, is_admin=False, agent_id=agent_id, restricted=True)
-        owner_groups = list(_user_group_ids(owner_id)) if owner_id else []
+        owner_groups = list(tool_grant_group_ids(owner_id)) if owner_id else []
         for tool in _visible_passthrough_tools(caller):
             tools_by_source.setdefault(str(tool["source_id"]), []).append(tool)
             if tool.get("mutating") and _may_call(tool, caller, owner_groups):

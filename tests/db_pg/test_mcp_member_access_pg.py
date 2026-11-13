@@ -642,6 +642,66 @@ class TestOAuthSharedByDefault:
         assert source_id not in {s["id"] for s in r.json()["sources"]}
 
 
+class TestEveryoneReachesEveryPerson:
+    @pytest.mark.pg_only
+    def test_a_source_shared_with_everyone_reaches_a_person_outside_the_group(self, pg):
+        pytest.importorskip("mcp", reason="mcp SDK not installed")
+        from app.api.mcp_passthrough import visible_passthrough_sources
+        from app.services.per_user_connections import connection_statuses
+        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+        c, admin = pg["client"], _h(pg["admin_token"])
+        everyone = user_groups_repo().get_by_name("Everyone")["id"]
+        assert everyone not in user_group_members_repo().list_groups_for_user("analyst1")
+        users_repo().create_service_account("svc1", "svc@test.com", "Svc")
+        r = c.post(
+            "/api/admin/mcp-sources",
+            json={
+                "name": "tracker_oauth",
+                "transport": "http",
+                "url": "https://mcp.example.com/mcp",
+                "auth_method": "oauth",
+                "scope": "per_user",
+            },
+            headers=admin,
+        )
+        assert r.status_code == 201, r.text
+        source_id = r.json()["id"]
+        for name, mutating in (("search_issues", False), ("create_issue", True)):
+            r = c.post(
+                "/api/admin/mcp-tools",
+                json={
+                    "tool_id": f"{source_id}__{name}",
+                    "source_id": source_id,
+                    "original_name": name,
+                    "exposed_name": name,
+                    "mode": "passthrough",
+                    "mutating": mutating,
+                },
+                headers=admin,
+            )
+            assert r.status_code == 201, r.text
+
+        cards = {s["id"]: s for s in connection_statuses({"id": "analyst1"})}
+        assert cards[source_id]["can_act"] is True
+        r = c.get("/api/mcp/passthrough/tools", headers=_h(pg["analyst_token"]))
+        assert r.status_code == 200, r.text
+        assert "search_issues" in {t["exposed_name"] for t in r.json()}
+        assert source_id not in {s["id"] for s in connection_statuses({"id": "svc1"})}
+
+        r = c.put(_url(source_id), json={"group_ids": ["everyone"], "allow_writes": True}, headers=admin)
+        assert r.status_code == 200, r.text
+        assert r.json()["access"]["group_ids"] == [everyone]
+        allowed = {
+            t["name"]: t["allowed"]
+            for s in visible_passthrough_sources({"id": "analyst1"})
+            if s["id"] == source_id
+            for t in s["tools"]
+        }
+        assert allowed == {"search_issues": True, "create_issue": True}
+        assert visible_passthrough_sources({"id": "svc1"}) == []
+
+
 class TestOAuthConnect:
     @pytest.mark.pg_only
     def test_a_member_signs_in_before_any_tool_exists_and_the_callback_finds_them(self, pg, upstream, monkeypatch):
