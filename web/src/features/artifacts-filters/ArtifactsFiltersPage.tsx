@@ -53,11 +53,11 @@ import {
 } from './api'
 import {
   ArtifactCard,
-  readerUrl,
   toggleCheck,
   columns,
   openByModifier,
   ownerName,
+  readerUrl,
   type RowContext,
 } from './columns'
 import {
@@ -78,7 +78,7 @@ import {
   type DisplayPrefs,
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
-import { ArtifactPreview } from './ArtifactPreview'
+import { ArtifactPreview, canPreview } from './ArtifactPreview'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
@@ -101,6 +101,7 @@ import {
   appLabelsOn,
   appMatches,
   appToRow,
+  canOpenApp,
   mergeRows,
   mergeTagCounts,
 } from './appRows'
@@ -119,11 +120,13 @@ import {
 } from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { AddToSpaceDialog, canEditSomeSpace, useSpaces } from './AddToSpaceDialog'
+import { NewSheetDialog } from '../artifact-sheet/NewSheetDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { CollaboratorsEditor } from '../data-app-detail/collaborators'
 import { SHARING_QUERY_KEYS } from '../data-app-detail/keys'
+import { ArtifactQuickLook } from './ArtifactQuickLook'
 import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
 import {
@@ -317,12 +320,14 @@ export interface ArtifactsFiltersPageProps {
 export interface ArtifactSettings {
   space_reader_enabled?: boolean
   web_editor?: boolean
+  sheets?: boolean
   static_previews?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
   origin?: string | null
   apps?: boolean
+  viewer?: boolean
   metric_governance?: boolean
   confluence_import_enabled?: boolean
 }
@@ -901,6 +906,7 @@ export function ArtifactsFiltersPage({
   const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
   const spaceList = useSpaces(client, spacesOn)
   const canAddToSpace = spacesOn && (!spaceList.isSuccess || canEditSomeSpace(spaceList.data))
+  const [newSheetOpen, setNewSheetOpen] = useState(false)
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -931,14 +937,33 @@ export function ArtifactsFiltersPage({
     newArtifactOpener.current = dialogOpener()
     setNewSpaceOpen(true)
   }
+  const openNewSheetDialog = () => {
+    newArtifactOpener.current = dialogOpener()
+    setNewSheetOpen(true)
+  }
   const [needsChannel, setNeedsChannel] = useState(false)
   const [watchTarget, setWatchTarget] = useState<{
     id: string
     title: string
     canManage: boolean
   } | null>(null)
-  const [sharingApp, setSharingApp] = useState<ArtifactRowData | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
+  const [shareTarget, setShareTarget] = useState<ArtifactRowData | null>(null)
+  const [quickLookId, setQuickLookId] = useState<string | null>(null)
+  const viewer = instanceSettings?.viewer === true
+  const lookableIds = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const id = target?.closest<HTMLElement>('[data-row-title]')?.dataset.rowTitle
+      if (!id || !lookableIds.current.has(id)) return
+      event.preventDefault()
+      setQuickLookId(id)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const fail = (error: unknown) => {
@@ -1255,7 +1280,9 @@ export function ArtifactsFiltersPage({
     onRestore: (row) => {
       if (!restore.isPending) restore.mutate(row)
     },
-    onShareApp: setSharingApp,
+    viewer,
+    onShare: setShareTarget,
+    onQuickLook: viewer ? (row) => setQuickLookId(row.id) : undefined,
     canWebEdit: (row) =>
       instanceSettings?.web_editor === true &&
       !isLibrary &&
@@ -1404,6 +1431,10 @@ export function ArtifactsFiltersPage({
     </>
   ) : null
   const drawn = rows.slice(0, shownCount)
+  const lookable = viewer ? drawn.filter((row) => !row.app && canPreview(row)) : []
+  lookableIds.current = new Set(lookable.map((row) => row.id))
+  const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
+  const looking = lookIndex >= 0 ? lookable[lookIndex] : undefined
   const footer =
     searchCollapsed && moreResultsLabel(rows.length) ? (
       <div className="tw:mt-3">
@@ -1540,10 +1571,13 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          const url = readerUrl(
-            row,
-            searchMode !== null && instanceSettings?.space_reader_enabled === true,
-          )
+          const url =
+            viewer && !row.app
+              ? null
+              : readerUrl(
+                  row,
+                  searchMode !== null && instanceSettings?.space_reader_enabled === true,
+                )
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
           else {
             rememberScroll()
@@ -2109,6 +2143,15 @@ export function ArtifactsFiltersPage({
                     hint: KIND_HINTS[PAGE],
                   },
                 ]),
+            ...(instanceSettings?.sheets === true
+              ? [
+                  {
+                    label: 'New sheet',
+                    onClick: openNewSheetDialog,
+                    hint: 'A spreadsheet with formulas, empty or from an .xlsx file.',
+                  },
+                ]
+              : []),
             ...(appsMerged && apps.data?.enabled
               ? [
                   {
@@ -2480,6 +2523,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
+            quick={viewer}
             agentProfiles={agentProfiles}
             canManage={watchTarget.canManage}
             onWatched={(channelId, isDefault, events) => {
@@ -2517,27 +2561,76 @@ export function ArtifactsFiltersPage({
             }}
           />
         )}
-        {sharingApp?.app && (
+        {looking && (
+          <ArtifactQuickLook
+            row={looking}
+            api={client}
+            me={me}
+            pageHref={detailsHref(looking)}
+            position={{ index: lookIndex, total: lookable.length }}
+            onPrev={
+              lookIndex > 0 ? () => setQuickLookId(lookable[lookIndex - 1]?.id ?? null) : undefined
+            }
+            onNext={
+              lookIndex < lookable.length - 1
+                ? () => setQuickLookId(lookable[lookIndex + 1]?.id ?? null)
+                : undefined
+            }
+            onClose={() => {
+              const id = looking.id
+              setQuickLookId(null)
+              window.setTimeout(
+                () =>
+                  document
+                    .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(id)}"]`)
+                    ?.focus(),
+                0,
+              )
+            }}
+          />
+        )}
+        {shareTarget?.app && (
           <ShareDialog
             api={client}
             request={{
               resourceType: 'data_app',
-              resourceId: sharingApp.app.slug,
-              title: sharingApp.app.name,
+              resourceId: shareTarget.app.slug,
+              title: shareTarget.app.name,
+              linkUrl:
+                viewer && canOpenApp(shareTarget.app)
+                  ? new URL(shareTarget.app.url, window.location.origin).toString()
+                  : null,
             }}
-            onClose={() => setSharingApp(null)}
+            onClose={() => setShareTarget(null)}
             onDeclinesSeen={() => undefined}
             extra={
-              sharingApp.app.is_draft ? undefined : (
-                <CollaboratorsEditor api={client} slug={sharingApp.app.slug} />
+              shareTarget.app.is_draft ? undefined : (
+                <CollaboratorsEditor api={client} slug={shareTarget.app.slug} />
               )
             }
             onSaved={() => {
-              const slug = sharingApp.app?.slug ?? ''
-              setSharingApp(null)
+              const slug = shareTarget.app?.slug ?? ''
+              setShareTarget(null)
               for (const queryKey of SHARING_QUERY_KEYS(slug)) {
                 void queryClient.invalidateQueries({ queryKey })
               }
+            }}
+          />
+        )}
+        {shareTarget && !shareTarget.app && (
+          <ShareDialog
+            api={client}
+            request={{
+              resourceType: 'artifact',
+              resourceId: shareTarget.id,
+              title: shareTarget.title || 'Untitled artifact',
+              editPeople: true,
+            }}
+            onClose={() => setShareTarget(null)}
+            onDeclinesSeen={() => undefined}
+            onSaved={() => {
+              setShareTarget(null)
+              void refresh()
             }}
           />
         )}
@@ -2580,6 +2673,15 @@ export function ArtifactsFiltersPage({
           webEditor={instanceSettings?.web_editor === true}
           preset={newArtifactPreset}
         />
+        {instanceSettings?.sheets === true && (
+          <NewSheetDialog
+            open={newSheetOpen}
+            onOpenChange={(next) => {
+              setNewSheetOpen(next)
+              if (!next) window.setTimeout(() => newArtifactOpener.current?.focus(), 0)
+            }}
+          />
+        )}
       </div>
     </TooltipProvider>
   )

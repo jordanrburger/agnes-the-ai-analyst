@@ -72,7 +72,7 @@ class FakeJobs:
     def __init__(self) -> None:
         self.enqueued: list[dict] = []
 
-    def enqueue(self, kind, payload, idempotency_key=None):
+    def enqueue(self, kind, payload, idempotency_key=None, **_kw):
         self.enqueued.append(payload)
         return {"id": f"job{len(self.enqueued)}"}
 

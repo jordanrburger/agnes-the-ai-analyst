@@ -190,7 +190,156 @@ def test_mint_refuses_unknown_trashed_and_home_pages_and_versions(main, world):
     assert _mint(main, world, {"versions": [1], "page_id": world["page"]}).status_code == 404
 
 
-def test_mint_for_a_page_is_plain_preview_only(main, world):
+def test_mint_for_a_page_refuses_ask_mode(main, world):
     response = _mint(main, world, {"versions": [1], "page_id": world["page"], "purpose": "ask"})
     assert response.status_code == 422
+    assert response.json()["detail"]["error"] == "page_embed_plain_only"
+
+
+def test_mint_for_a_page_binds_a_view_code_to_the_page_behind_the_viewer_switch(main, world, monkeypatch):
+    import app.switches
+    from app.coordination.factory import coordination
+
+    state = {"on": True}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_viewer" else real(name)
+    )
+    body = {"versions": [2], "page_id": world["page"], "purpose": "view"}
+    response = _mint(main, world, body)
+    assert response.status_code == 200, response.text
+    stored = json.loads(coordination().kv_get(embed_code_key(response.json()["codes"]["2"])))
+    assert (stored["purpose"], stored["page_id"], stored["number"]) == ("view", world["page"], 2)
+    assert stored["read_only"] is True
+
+    missing = _mint(main, world, {**body, "versions": [9]})
+    assert missing.status_code == 404 and missing.json()["detail"]["error"] == "version_not_found"
+    state["on"] = False
+    refused = _mint(main, world, body)
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "artifact_viewer_disabled"
     assert _mint(main, world, {"versions": [1], "page_id": "bad id!"}).status_code == 422
+
+
+VIEW_AS_BINDING = {"origin": {"k": "session"}, "admin": "an-admin", "issued_ms": 1}
+
+
+@pytest.fixture
+def switches(monkeypatch):
+    import app.switches
+
+    state = {"artifact_viewer": True, "artifact_live_cursors": False}
+    real = app.switches.switch_value
+    monkeypatch.setattr("app.switches.switch_value", lambda name: state[name] if name in state else real(name))
+    return state
+
+
+@pytest.fixture
+def reading(world, switches, pg_engine_at_head, monkeypatch):
+    from src.repositories import artifact_reads_repo
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine_at_head)
+    service = world["service"]
+    service.repo.update_settings(world["member"]["id"], readership_enabled=True)
+    monkeypatch.setattr(service, "_reads", artifact_reads_repo(), raising=False)
+    monkeypatch.setattr("src.artifacts.engagement._on_postgres", lambda: True)
+    monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
+    monkeypatch.setattr(
+        "app.artifacts.reader_auth.code_binding_user",
+        lambda binding, user_id: {"id": user_id} if binding in (BINDING, VIEW_AS_BINDING) else None,
+    )
+    return pg_engine_at_head
+
+
+def _rows(engine, sql: str, artifact_id: str) -> list[tuple]:
+    import sqlalchemy as sa
+
+    with engine.connect() as conn:
+        return [tuple(row) for row in conn.execute(sa.text(sql), {"pid": artifact_id})]
+
+
+def _reads(engine, world) -> list[tuple]:
+    return _rows(
+        engine,
+        "SELECT user_id, version_number, source FROM artifact_reads WHERE artifact_id = :pid",
+        world["member"]["id"],
+    )
+
+
+def _visits(engine, world) -> list[tuple]:
+    return _rows(
+        engine,
+        "SELECT user_id, page_id, version_number FROM artifact_visits WHERE artifact_id = :pid",
+        world["member"]["id"],
+    )
+
+
+def _view(client, world, code, number=2, flag="&view=1"):
+    return client.get(f"/p/{world['share']}/pages/{world['page']}/v/{number}/embed?c={code}{flag}", headers=HTML)
+
+
+def _connect_src(response) -> str:
+    policy = response.headers["content-security-policy"]
+    return next(part.strip() for part in policy.split(";") if part.strip().startswith("connect-src"))
+
+
+def test_a_page_view_code_of_ones_own_reads_the_artifact_and_measures_the_page(client, world, reading):
+    head = world["service"].repo.get(world["member"]["id"])["head_version"]
+    response = _view(client, world, _ticket(world, "own", number=2, page_id=world["page"], purpose="view"))
+    assert response.status_code == 200, response.text
+    assert "Second journal draft" in response.text
+    assert 'src="/_static/review-helper.js"' in response.text
+    assert '<script src="/_static/read-notice.js" data-named="1"></script>' in response.text
+    assert 'src="/_static/engagement.js"' in response.text
+    assert _connect_src(response) == f"connect-src https://{HOST}"
+    assert _reads(reading, world) == [(OWNER, head, "page")]
+    assert _visits(reading, world) == [(OWNER, world["page"], 2)]
+
+
+@pytest.mark.parametrize(
+    ("purpose", "flag"),
+    [("embed", "&view=1"), ("embed", ""), ("view", "")],
+    ids=["plain_code_with_flag", "plain_code", "view_code_without_flag"],
+)
+def test_a_page_comparison_embed_has_no_read_or_measurement(client, world, reading, purpose, flag):
+    response = _view(client, world, _ticket(world, "cmp", number=2, page_id=world["page"], purpose=purpose), flag=flag)
+    assert response.status_code == 200, response.text
+    assert _connect_src(response) == "connect-src 'none'"
+    assert "review-helper.js" not in response.text and "engagement.js" not in response.text
+    assert _reads(reading, world) == [] and _visits(reading, world) == []
+
+
+def test_a_page_view_as_code_is_neither_read_nor_measured(client, world, reading):
+    code = _ticket(world, "as", number=2, page_id=world["page"], purpose="view", binding=VIEW_AS_BINDING)
+    response = _view(client, world, code)
+    assert response.status_code == 200, response.text
+    assert 'src="/_static/review-helper.js"' in response.text
+    assert "engagement.js" not in response.text and "read-notice.js" not in response.text
+    assert _reads(reading, world) == [] and _visits(reading, world) == []
+
+
+def test_a_page_view_code_redeemed_after_the_switch_went_off_is_a_plain_embed(client, world, reading, switches):
+    code = _ticket(world, "off", number=2, page_id=world["page"], purpose="view")
+    switches["artifact_viewer"] = False
+    response = _view(client, world, code)
+    assert response.status_code == 200, response.text
+    assert _connect_src(response) == "connect-src 'none'"
+    assert "review-helper.js" not in response.text and "engagement.js" not in response.text
+    assert _reads(reading, world) == [] and _visits(reading, world) == []
+
+
+def test_a_page_view_code_with_readership_off_is_not_measured(client, world, reading):
+    world["service"].repo.update_settings(world["member"]["id"], readership_enabled=False)
+    response = _view(client, world, _ticket(world, "quiet", number=2, page_id=world["page"], purpose="view"))
+    assert response.status_code == 200, response.text
+    assert "engagement.js" not in response.text and "read-notice.js" not in response.text
+    assert _visits(reading, world) == []
+
+
+@pytest.mark.parametrize("live_cursors", [False, True])
+def test_page_embed_connect_src_ignores_live_cursors(client, world, reading, switches, live_cursors):
+    switches["artifact_live_cursors"] = live_cursors
+    plain = _view(client, world, _ticket(world, "p", number=2, page_id=world["page"]), flag="")
+    view = _view(client, world, _ticket(world, "v", number=2, page_id=world["page"], purpose="view"))
+    assert _connect_src(plain) == "connect-src 'none'"
+    assert _connect_src(view) == f"connect-src https://{HOST}"

@@ -293,7 +293,7 @@ apiMcpConnector -> keboola "Runs keboola-mcp-server with the connection's token 
 apiMcpConnector -> packageIndex "uv fetches the pinned keboola-mcp-server on first use" "HTTPS"
 
 apiArtifacts -> wkLlmClient "Editor assistant turn on the configured provider" "in-process"
-apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings" "in-process"
+apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings; creates a Sheet and publishes its draft with the rendered page and workbook" "in-process"
 apiArtifacts -> apiArtifactKnowledgeSpaces "Composes readable pages and Space memberships into the knowledge bundle" "in-process"
 apiArtifactKnowledgeSpaces -> apiArtifactsService "Builds and publishes page versions through the shared author and blob protocol" "in-process"
 apiArtifactsService -> apiArtifactKnowledgeSpaces "Checks explicit content editing grants and publishes additional page versions" "in-process"
@@ -318,6 +318,8 @@ apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workfl
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"
 apiArtifacts -> apiSearchModelClient "Embeds a search query and re-ranks the best artifacts the caller may read" "in-process"
+apiArtifacts -> apiSheetEngine "Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation" "subprocess"
+apiSheetEngine -> sheetEngineWorker "Starts one per operation; request and workbook in as files in a private working directory, result read back from it" "subprocess, files"
 apiSearchModelClient -> searchModels "Embedding and re-ranking requests from separate worker processes that keep their connections to the server open, killed at the call deadline" "HTTPS"
 apiSearchModelClient -> appState "Reads the search model API key from the vault on every call" "SQL"
 apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"
@@ -333,7 +335,8 @@ apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bou
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents and, by byte range, stored assets" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes" "in-process or Redis"
-apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports and a reader's live-cursor choice" "SQL"
+apiArtifactsReader -> appState "Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault" "SQL"
+apiArtifactsReader -> smtpRelay "Guest sign-in codes and links" "SMTP"
 apiArtifactsReader -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsService -> apiArtifactsBlobStore "Writes and streams version blobs; presigns raw downloads" "in-process"

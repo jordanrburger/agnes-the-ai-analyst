@@ -44,6 +44,7 @@ from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.properties import validate_properties
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.artifacts.transfer import HOME_PAGE_ID, ArchiveInvalid, FileRef, Manifest, TransferLimits
+from src.job_priority import PERSON_STARTED, PERSON_WAITING
 from src.repositories import artifact_pages_repo
 from src.repositories.artifact_pages_pg import AliasCollision
 
@@ -438,6 +439,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         _guard(where, normalize_summary, revision.summary)
         _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
         _guard(where, validate_properties, revision.properties)
+        if revision.source_type == "sheet":
+            raise ArchiveInvalid("a Sheet cannot be imported from an archive", reason="unsupported", member=where)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
     per_page: dict[str, int] = {}
@@ -453,6 +456,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         _guard(where, normalize_summary, revision.summary)
         _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
         _guard(where, validate_properties, revision.properties)
+        if revision.source_type == "sheet":
+            raise ArchiveInvalid("a Sheet cannot be imported from an archive", reason="unsupported", member=where)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
         if revision.source_type == "html":
@@ -636,7 +641,11 @@ def enqueue_job(artifact_id: str) -> None:
     from src.repositories import jobs_repo
 
     jobs_repo().enqueue(
-        JOB_KIND, {"artifact_id": artifact_id}, idempotency_key=f"{JOB_KIND}:{artifact_id}", max_attempts=3
+        JOB_KIND,
+        {"artifact_id": artifact_id},
+        priority=PERSON_STARTED,
+        idempotency_key=f"{JOB_KIND}:{artifact_id}",
+        max_attempts=3,
     )
 
 
@@ -1490,7 +1499,14 @@ class _Replay:
                 "params": {"export_id": final["export_id"], "bytes": final["size"], **counts},
                 "client_kind": "worker",
             }
-            if not self.repo.finish_import(conn, self.artifact_id, final, audit=audit, finalizer_kind=FINALIZER_KIND):
+            if not self.repo.finish_import(
+                conn,
+                self.artifact_id,
+                final,
+                audit=audit,
+                finalizer_kind=FINALIZER_KIND,
+                finalizer_priority=PERSON_WAITING,
+            ):
                 raise ImportAborted("lease_lost", "the import no longer owns its lease")
             self.repo.recompute_head(conn, self.artifact_id)
         return final

@@ -42,6 +42,7 @@ export const KEYS = {
     ['artifact-editor', 'behind', artifactId, pageId ?? 'home'] as const,
   pages: (artifactId: string) => ['artifact-editor', 'pages', artifactId] as const,
   drafts: (artifactId: string) => ['artifact-editor', 'page-drafts', artifactId] as const,
+  changed: (artifactId: string) => ['artifact-editor', 'mine', 'page-changes', artifactId] as const,
   members: (artifactId: string) => ['artifact-editor', 'members', artifactId] as const,
   memberships: (artifactId: string) => ['artifact-editor', 'memberships', artifactId] as const,
   homeMode: (artifactId: string) => ['artifact-editor', 'home-mode', artifactId] as const,

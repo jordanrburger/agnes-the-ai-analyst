@@ -293,6 +293,26 @@ def _splat_routes(monkeypatch: pytest.MonkeyPatch, seen: list) -> None:
     monkeypatch.setattr(spa, "SPA_ROUTES", [route])
 
 
+@pytest.mark.parametrize(
+    ("path", "template", "params"),
+    [
+        ("/metric-catalog/", "/metric-catalog", {}),
+        ("/knowledge/definitions/", "/knowledge/definitions", {}),
+        ("/decisions/", "/decisions", {}),
+        ("/certified-queries/", "/certified-queries", {}),
+        ("/semantic-layer/acme/", "/semantic-layer/{slug}", {"slug": "acme"}),
+        ("/metric-catalog/revenue/mrr", "/metric-catalog/$", {"_splat": "revenue/mrr"}),
+        ("/artifacts/content-systems/", None, None),
+    ],
+)
+def test_a_trailing_slash_opens_the_list_beside_a_catch_all_like_the_browser_does(
+    path: str, template: str | None, params: dict[str, str] | None
+) -> None:
+    matched = spa.match_spa_route(path)
+    found = (matched[0].path, matched[1]) if matched else (None, None)
+    assert found == (template, params)
+
+
 def test_splat_lookup_receives_the_rest_of_the_path_and_query(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list = []
     _splat_routes(monkeypatch, seen)
@@ -884,6 +904,8 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
+        "sheets": False,
+        "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,
         "public_links": False,
@@ -891,6 +913,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "host": "hub.example.com",
         "origin": "https://hub.example.com",
         "apps": False,
+        "viewer": False,
         "metric_governance": False,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")

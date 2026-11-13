@@ -1259,6 +1259,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifact-guests/challenge-key/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Guest Challenge Key
+         * @description Replace the secret that guest sign-in codes and links are checked with, then end every guest session and unused code and link. The new value is never returned.
+         */
+        post: operations["rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifact-guests/end-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Guest Sessions
+         * @description End every artifact guest session and every unused guest sign-in code on this instance at once.
+         */
+        post: operations["end_guest_sessions_api_admin_artifact_guests_end_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/code-review/models": {
         parameters: {
             query?: never;
@@ -15029,6 +15069,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Sheet
+         * @description Create a private Sheet, empty or from an uploaded xlsx file, with its first version and its draft.
+         */
+        post: operations["create_sheet_api_artifacts_sheets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/tags": {
         parameters: {
             query?: never;
@@ -15699,6 +15759,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/comment-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Comment Image
+         * @description Upload one image to attach to a comment or reply on this artifact.
+         *
+         *     The body is the raw image sent as `application/octet-stream` (a type a cross-site form cannot send, which is
+         *     what stands in for a CSRF token). The type is decided from the bytes: PNG, JPEG, GIF or WebP, anything else
+         *     answers `415 not_an_image`; an image over `artifacts.limits.max_comment_image_bytes` (default 10 MiB) answers
+         *     `413 image_too_large` while it streams. Whoever may comment on the artifact may upload, never an anonymous
+         *     caller. Answers the `marker` to write into the comment as `![alt](agnes-asset:<sha256>)`; the image shows once
+         *     the comment or reply is posted by the same person within a day, and only to people who can see that comment.
+         *     `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+         */
+        post: operations["upload_comment_image_api_artifacts__artifact_id__comment_images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/comments": {
         parameters: {
             query?: never;
@@ -15765,6 +15853,29 @@ export interface paths {
          *     on their own OPEN comment — a withdrawal.
          */
         patch: operations["set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Comment Image
+         * @description Stream an image attached to a comment thread to someone who can see that thread.
+         *
+         *     Same visibility as `GET .../comments/{thread_id}`; the image must be linked to the thread or one of its
+         *     replies. Every refusal is the same empty `404`. Served inline with the locked-down asset headers.
+         */
+        get: operations["comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
@@ -16150,10 +16261,11 @@ export interface paths {
          *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
          *     be the current share id (``_embed_read_ctx``).
          *
-         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page):
-         *     each number must be a live version of that live Page, the code is bound
-         *     to the Page as well, and only ``purpose="embed"`` is allowed
-         *     (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page,
+         *     or its canvas reading a Page): each number must be a live version of
+         *     that live Page, the code is bound to the Page as well, and ``purpose``
+         *     is ``embed`` or ``view`` (a ``view`` code needs the same switch as a
+         *     home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
          *     it is minted without ``page_id``; an unknown, moved or trashed Page, or
          *     Pages switched off, is ``404 page_not_found``.
          */
@@ -16643,6 +16755,186 @@ export interface paths {
         put?: never;
         /** Rotate Link */
         post: operations["rotate_link_api_artifacts__artifact_id__rotate_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Draft
+         * @description The shared Sheet draft: revision, generation, base version, engine version and tabs. Editors only.
+         */
+        get: operations["get_sheet_draft_api_artifacts__artifact_id__sheet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Sheet Change
+         * @description Write cells or an editor diff to the draft, only against its exact current revision and generation.
+         */
+        post: operations["apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Changes
+         * @description The draft changes after revision `since`, read in one snapshot; `reload` tells the editor to reload instead.
+         */
+        get: operations["get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Sheet Workbook
+         * @description Replace the draft workbook with an uploaded xlsx file; starts a new generation.
+         */
+        post: operations["import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Sheet Draft
+         * @description Publish the draft at exactly this revision and generation as a version; a retry returns the same version.
+         */
+        post: operations["publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/range": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Range
+         * @description Values, formatted text and formulas of up to 10,000 cells of the draft. Editors only.
+         */
+        get: operations["get_sheet_range_api_artifacts__artifact_id__sheet_range_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/rebase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebase Sheet Draft
+         * @description Keep the draft workbook and base it on the latest live version, so it can be published on top.
+         */
+        post: operations["rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Sheet Draft
+         * @description Replace the draft with a live version's workbook, based on the latest live version. People with manage access only.
+         */
+        post: operations["reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/workbook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Workbook
+         * @description The draft workbook as engine bytes (native) or xlsx, with X-Sheet-Revision, X-Sheet-Generation and X-Sheet-Engine-Version from the same row.
+         */
+        get: operations["get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -42585,6 +42877,11 @@ export interface components {
             /** Sync Cycle Minutes */
             sync_cycle_minutes: number;
             /**
+             * Table Connection Edit Enabled
+             * @default false
+             */
+            table_connection_edit_enabled: boolean;
+            /**
              * Table Retirement Enabled
              * @default false
              */
@@ -45037,8 +45334,11 @@ export interface components {
         };
         /** ArtifactBackingAccount */
         ArtifactBackingAccount: {
-            /** Audience Names */
-            audience_names?: string[];
+            /**
+             * Audience Names
+             * @default []
+             */
+            audience_names: string[];
             /** Id */
             id: string;
             /** Label */
@@ -45521,6 +45821,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /** Created At */
@@ -45860,6 +46166,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /**
@@ -45997,6 +46309,8 @@ export interface components {
             remote_allowed?: boolean | null;
             /** Review Url */
             review_url?: string | null;
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -46018,6 +46332,8 @@ export interface components {
             url?: string | null;
             /** Versions Url */
             versions_url?: string | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Writing Style Ref */
@@ -46048,20 +46364,34 @@ export interface components {
         };
         /** ArtifactEditEntry */
         ArtifactEditEntry: {
-            /** Agnes Url */
+            /**
+             * Agnes Url
+             * @description Where editing with Agnes starts, when route is agnes.
+             */
             agnes_url?: string | null;
-            /** Reason */
+            /**
+             * Draft Saved At
+             * @description When the caller last saved a working copy of this artifact that is not published yet; null when there is none.
+             */
+            draft_saved_at?: string | null;
+            /**
+             * Reason
+             * @description Why the web editor cannot keep this page, when route is agnes.
+             */
             reason?: string | null;
             /**
              * Route
-             * @description editor: the in-app editor; agnes: edited through a chat with the assistant.
+             * @description editor: open the web editor (POST /api/artifacts/working-copies); sheet: open the Sheet editor; agnes: open agnes_url instead.
+             * @default editor
+             * @enum {string}
              */
-            route: string;
+            route: "editor" | "sheet" | "agnes";
             /**
              * State
-             * @description edit: the caller may open an editor; final: the artifact is final.
+             * @description edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first.
+             * @enum {string}
              */
-            state: string;
+            state: "edit" | "final";
         };
         /** ArtifactEmbedCodesResponse */
         ArtifactEmbedCodesResponse: {
@@ -46511,7 +46841,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -46633,6 +46963,13 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ArtifactLastRead */
+        ArtifactLastRead: {
+            /** At */
+            at?: string | null;
+            /** Version */
+            version: number;
+        };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
             /** Created At */
@@ -46697,6 +47034,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /**
@@ -46872,6 +47215,8 @@ export interface components {
              * @description With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.
              */
             search_snippet?: string | null;
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -46911,6 +47256,8 @@ export interface components {
             versions_url?: string | null;
             /** Via Group Ids */
             via_group_ids?: string[] | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Webhook Count */
@@ -46967,6 +47314,13 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** ArtifactOption */
+        ArtifactOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
         /**
          * ArtifactOut
          * @description One artifact as the service hands it out (``_decorated``): the stored
@@ -46988,6 +47342,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /** Created At */
@@ -47414,6 +47774,17 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ArtifactReachText */
+        ArtifactReachText: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Text */
+            text: string;
+        };
         /** ArtifactReachWho */
         ArtifactReachWho: {
             /** Detail */
@@ -47430,6 +47801,8 @@ export interface components {
             anonymous?: boolean | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /** Guest Id */
+            guest_id?: string | null;
             /** Id */
             id?: string | null;
             /** Read At */
@@ -47449,6 +47822,8 @@ export interface components {
             anonymous: boolean;
             /** Email */
             email?: string | null;
+            /** Guest Id */
+            guest_id?: string | null;
             /** Kind */
             kind: string;
             /** Last Read At */
@@ -47517,6 +47892,82 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /**
+         * ArtifactSettingsContext
+         * @description What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only.
+         */
+        ArtifactSettingsContext: {
+            /**
+             * Author Slides
+             * @description Slides the author marked in the current version.
+             */
+            author_slides?: number | null;
+            /**
+             * Backing Accounts
+             * @default []
+             */
+            backing_accounts: components["schemas"]["ArtifactBackingAccount"][];
+            /**
+             * Cadence Choices
+             * @default []
+             */
+            cadence_choices: components["schemas"]["ArtifactOption"][];
+            /**
+             * Chat Agent Options
+             * @default []
+             */
+            chat_agent_options: components["schemas"]["ArtifactOption"][];
+            /** Chat Question Max Chars */
+            chat_question_max_chars: number;
+            /** Chat Questions Max */
+            chat_questions_max: number;
+            /**
+             * Chat Switch
+             * @description The instance lets artifacts offer Ask Agnes at all.
+             */
+            chat_switch: boolean;
+            /**
+             * Other Service Accounts
+             * @default 0
+             */
+            other_service_accounts: number;
+            /** Public Links */
+            public_links: boolean;
+            reach: components["schemas"]["ArtifactSettingsReach"];
+            /**
+             * Reader Menu Items
+             * @default []
+             */
+            reader_menu_items: components["schemas"]["ArtifactReaderMenuItem"][];
+            /**
+             * Remind Agent Ref
+             * @description The reminder agent's slug, else its id.
+             */
+            remind_agent_ref?: string | null;
+            /**
+             * Remote Tables Available
+             * @default false
+             */
+            remote_tables_available: boolean;
+            viewer_authors?: components["schemas"]["ArtifactViewerAuthors"] | null;
+        };
+        /**
+         * ArtifactSettingsReach
+         * @description The "Who sees what" card, every sentence computed server-side.
+         */
+        ArtifactSettingsReach: {
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachText"];
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachText"];
         };
         /** ArtifactSharedGroup */
         ArtifactSharedGroup: {
@@ -47796,6 +48247,102 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactVersionListed */
+        ArtifactVersionListed: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /**
+             * Author Name
+             * @description The person's name, or the agent's, who published it.
+             */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
         /**
          * ArtifactVersionPublished
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
@@ -47915,7 +48462,7 @@ export interface components {
         /** ArtifactVersionsResponse */
         ArtifactVersionsResponse: {
             /** Data */
-            data: components["schemas"]["ArtifactVersion"][];
+            data: components["schemas"]["ArtifactVersionListed"][];
             /** Head Version */
             head_version?: number | null;
             /** May Publish */
@@ -47934,6 +48481,82 @@ export interface components {
             group: string;
             /** Group Id */
             group_id?: string | null;
+        };
+        /**
+         * ArtifactViewerContext
+         * @description What the artifact viewer needs about the caller (``include=viewer``).
+         */
+        ArtifactViewerContext: {
+            /**
+             * Ai Available
+             * @description A server-side model is configured, so summary and decision suggestions work.
+             * @default false
+             */
+            ai_available: boolean;
+            /**
+             * Ask Url
+             * @description Ask Agnes on this artifact, when the caller may start one.
+             */
+            ask_url?: string | null;
+            /**
+             * Can Edit Summary
+             * @description The caller may edit the current version's summary (an Editor or its author).
+             * @default false
+             */
+            can_edit_summary: boolean;
+            /** @description The content system the current version was written with, when it names one. */
+            content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description The design system the current version was styled with, when it names one. */
+            design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description How the caller edits it with the web editor switch on; null when they cannot edit it from the web. */
+            edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /** Is Admin */
+            is_admin: boolean;
+            /** @description The version the caller last opened and when, while readership is on. */
+            last_read?: components["schemas"]["ArtifactLastRead"] | null;
+            /**
+             * Level
+             * @description The caller's level: read, contribute, manage, owner or admin.
+             */
+            level: string;
+            /**
+             * May Start Chat
+             * @description The caller may open a chat, e.g. to incorporate a comment.
+             */
+            may_start_chat: boolean;
+            /**
+             * My Tags
+             * @description The caller's own tags on it; null when they cannot tag it (an agent, or trashed).
+             */
+            my_tags?: string[] | null;
+            /**
+             * Numbers
+             * @description The current version has numbers a reader can check on its Check numbers page.
+             * @default false
+             */
+            numbers: boolean;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** @description Who can open it, for the bar's sharing mark; null when it could not be read. */
+            sharing?: components["schemas"]["ArtifactViewerSharing"] | null;
+        };
+        /** ArtifactViewerSharing */
+        ArtifactViewerSharing: {
+            /**
+             * Groups
+             * @default []
+             */
+            groups: string[];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "private" | "groups" | "everyone" | "public";
+            /**
+             * People
+             * @default 0
+             */
+            people: number;
         };
         /**
          * ArtifactVisit
@@ -48145,12 +48768,24 @@ export interface components {
             /** Public Links */
             public_links: boolean;
             /**
+             * Sheet Engine Version
+             * @default
+             */
+            sheet_engine_version: string;
+            /**
+             * Sheets
+             * @default false
+             */
+            sheets: boolean;
+            /**
              * Space Reader Enabled
              * @default false
              */
             space_reader_enabled: boolean;
             /** Static Previews */
             static_previews: boolean;
+            /** Viewer */
+            viewer: boolean;
             /** Web Editor */
             web_editor: boolean;
         };
@@ -48871,6 +49506,19 @@ export interface components {
             /** Video Url */
             video_url?: string | null;
         };
+        /** Body_create_sheet_api_artifacts_sheets_post */
+        Body_create_sheet_api_artifacts_sheets_post: {
+            /** File */
+            file?: string | null;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Password */
+            password?: string | null;
+            /** Title */
+            title: string;
+            /** Visibility */
+            visibility?: string | null;
+        };
         /** Body_dryrun_entity_api_store_entities_dryrun_post */
         Body_dryrun_entity_api_store_entities_dryrun_post: {
             /** Description */
@@ -48919,6 +49567,15 @@ export interface components {
             prune: boolean;
             /** Source Ref */
             source_ref?: string | null;
+        };
+        /** Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post */
+        Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** File */
+            file: string;
+            /** Generation */
+            generation: number;
         };
         /** Body_logout_submit_auth_logout_post */
         Body_logout_submit_auth_logout_post: {
@@ -51389,7 +52046,7 @@ export interface components {
         /** ChatModelOption */
         ChatModelOption: {
             /** Blocked */
-            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind") | null;
+            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind" | "chat_no_claude_provider") | null;
             /** Claude */
             claude: boolean;
             /** Id */
@@ -51403,6 +52060,8 @@ export interface components {
         };
         /** ChatModels */
         ChatModels: {
+            /** Automatic Unavailable */
+            automatic_unavailable?: string | null;
             /**
              * Engine
              * @enum {string}
@@ -51484,6 +52143,11 @@ export interface components {
             provider: string;
             /** Ready */
             ready: boolean;
+            /**
+             * Runs Without Claude
+             * @default false
+             */
+            runs_without_claude: boolean;
             /** Secrets */
             secrets: {
                 [key: string]: components["schemas"]["ChatSecretState"];
@@ -52606,6 +53270,20 @@ export interface components {
             description?: string | null;
             /** Name */
             name: string;
+        };
+        /** CommentImage */
+        CommentImage: {
+            /**
+             * Marker
+             * @description `agnes-asset:<sha256>`: write it into the comment as `![alt](agnes-asset:<sha256>)`.
+             */
+            marker: string;
+            /** Media Type */
+            media_type: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
         };
         /** CommentStatusUpdate */
         CommentStatusUpdate: {
@@ -58704,7 +59382,7 @@ export interface components {
              * @default embed
              * @enum {string}
              */
-            purpose: "embed" | "ask";
+            purpose: "embed" | "ask" | "view";
             /** Versions */
             versions: number[];
         };
@@ -58714,6 +59392,11 @@ export interface components {
             available: boolean;
             /** Fallback */
             fallback: string | null;
+        };
+        /** EndGuestSessionsResponse */
+        EndGuestSessionsResponse: {
+            /** Epoch */
+            epoch: number;
         };
         /**
          * EngineReplyRequest
@@ -63980,6 +64663,13 @@ export interface components {
             /** Invitee Email */
             invitee_email: string;
         };
+        /** InvokeImage */
+        InvokeImage: {
+            /** Data */
+            data: string;
+            /** Mime Type */
+            mime_type: string;
+        };
         /** InvokeRequest */
         InvokeRequest: {
             /**
@@ -63999,6 +64689,8 @@ export interface components {
         InvokeResponse: {
             /** Data */
             data?: unknown | null;
+            /** Images */
+            images?: components["schemas"]["InvokeImage"][];
             /** Is Error */
             is_error: boolean;
             /** Text */
@@ -72992,7 +73684,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Title */
             title: string;
             /** Total Chars */
@@ -73097,7 +73789,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -73272,7 +73964,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -73313,7 +74005,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -77551,6 +78243,11 @@ export interface components {
         RevokeBody: {
             /** Reason */
             reason: string;
+        };
+        /** RotateChallengeKeyResponse */
+        RotateChallengeKeyResponse: {
+            /** Rotated */
+            rotated: boolean;
         };
         /** RotateSecretRequest */
         RotateSecretRequest: {
@@ -82760,6 +83457,180 @@ export interface components {
             /** Sharing */
             sharing: string[];
         };
+        /** SheetApplied */
+        SheetApplied: {
+            /** Changed */
+            changed: components["schemas"]["SheetChangedCell"][];
+            /** Changed Truncated */
+            changed_truncated: boolean;
+            /** Generation */
+            generation: number;
+            /**
+             * Replayed
+             * @description True when this mutation_id was already stored and nothing was applied again.
+             */
+            replayed: boolean;
+            /** Revision */
+            revision: number;
+        };
+        /** SheetApplyIn */
+        SheetApplyIn: {
+            /** Base Revision */
+            base_revision: number;
+            /** Cells */
+            cells?: components["schemas"]["SheetCellIn"][] | null;
+            /**
+             * Diffs
+             * @description Base64 of the editor's engine diff bytes.
+             */
+            diffs?: string | null;
+            /**
+             * Engine Version
+             * @description The engine version the diffs were made with.
+             */
+            engine_version?: string | null;
+            /** Generation */
+            generation: number;
+            /**
+             * Mutation Id
+             * @description Chosen by the client and kept across retries of the same change.
+             */
+            mutation_id: string;
+        };
+        /** SheetCellIn */
+        SheetCellIn: {
+            /**
+             * Cell
+             * @description A cell address such as B7.
+             */
+            cell: string;
+            /**
+             * Input
+             * @description A value, or a formula starting with "="; an empty string clears the cell.
+             */
+            input: string;
+            /**
+             * Sheet
+             * @description The tab name, or its position from 0.
+             */
+            sheet: string | number;
+        };
+        /** SheetChangedCell */
+        SheetChangedCell: {
+            /** Cell */
+            cell: string;
+            /** Formula */
+            formula?: string | null;
+            /** Sheet */
+            sheet: string;
+            /** Value */
+            value?: unknown;
+        };
+        /** SheetChanges */
+        SheetChanges: {
+            /**
+             * Diffs
+             * @description Base64 engine diffs in revision order, from_revision + 1 to to_revision.
+             */
+            diffs: string[];
+            /** Engine Version */
+            engine_version: string;
+            /** From Revision */
+            from_revision: number;
+            /** Generation */
+            generation: number;
+            /**
+             * Reload
+             * @description True when the caller must reload the workbook instead of applying the diffs.
+             */
+            reload: boolean;
+            /** To Revision */
+            to_revision: number;
+        };
+        /** SheetCreated */
+        SheetCreated: {
+            artifact: components["schemas"]["ArtifactOut"];
+            /** @description What the uploaded xlsx lost on import; null when the Sheet started empty. */
+            import_report?: components["schemas"]["SheetImportReport"] | null;
+        };
+        /** SheetDraftMoved */
+        SheetDraftMoved: {
+            /** Base Version */
+            base_version: number;
+            /** Generation */
+            generation: number;
+            /** Revision */
+            revision: number;
+        };
+        /** SheetDraftOut */
+        SheetDraftOut: {
+            /**
+             * Base Version
+             * @description The latest live version the draft derives from.
+             */
+            base_version: number;
+            /** Cell Count */
+            cell_count: number;
+            /** Engine Version */
+            engine_version: string;
+            /**
+             * Generation
+             * @description Bumped by reset, replacement import, rebase and engine migration.
+             */
+            generation: number;
+            /**
+             * Latest Version
+             * @description The latest live version of the artifact.
+             */
+            latest_version?: number | null;
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Revision */
+            revision: number;
+            /** Tabs */
+            tabs: components["schemas"]["SheetTab"][];
+        };
+        /** SheetErrorCell */
+        SheetErrorCell: {
+            /** Cell */
+            cell: string;
+            /** Error */
+            error: string;
+            /** Sheet */
+            sheet: string;
+        };
+        /** SheetExpected */
+        SheetExpected: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Generation */
+            generation: number;
+        };
+        /** SheetImportReport */
+        SheetImportReport: {
+            /**
+             * Dropped
+             * @description Workbook features the import dropped, such as charts or macros.
+             */
+            dropped: string[];
+            /** Error Cell Count */
+            error_cell_count: number;
+            /**
+             * Error Cells
+             * @description Up to 200 cells whose formula evaluates to an error.
+             */
+            error_cells: components["schemas"]["SheetErrorCell"][];
+        };
+        /** SheetImported */
+        SheetImported: {
+            /** Base Version */
+            base_version: number;
+            /** Generation */
+            generation: number;
+            import_report: components["schemas"]["SheetImportReport"];
+            /** Revision */
+            revision: number;
+        };
         /**
          * SheetPreview
          * @description One worksheet of an ``.xlsx`` preview — see ``src/office_preview.Sheet``.
@@ -82783,6 +83654,58 @@ export interface components {
              * @default false
              */
             truncated: boolean;
+        };
+        /** SheetPublished */
+        SheetPublished: {
+            /**
+             * Reader Visible
+             * @description False when another version is pinned for readers.
+             */
+            reader_visible: boolean;
+            /** Url */
+            url?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** SheetRange */
+        SheetRange: {
+            /** Generation */
+            generation: number;
+            /** Range */
+            range: string;
+            /** Revision */
+            revision: number;
+            /** Rows */
+            rows: components["schemas"]["SheetRangeCell"][][];
+            /** Sheet */
+            sheet: string;
+        };
+        /** SheetRangeCell */
+        SheetRangeCell: {
+            /** Formatted */
+            formatted: string;
+            /** Formula */
+            formula?: string | null;
+            /** Value */
+            value?: unknown;
+        };
+        /** SheetResetIn */
+        SheetResetIn: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Generation */
+            generation: number;
+            /** To Version */
+            to_version: number;
+        };
+        /** SheetTab */
+        SheetTab: {
+            /** Cols */
+            cols: number;
+            /** Name */
+            name: string;
+            /** Rows */
+            rows: number;
         };
         /** SignalCount */
         SignalCount: {
@@ -83759,6 +84682,8 @@ export interface components {
         };
         /** SpaceIndexItem */
         SpaceIndexItem: {
+            /** Cover Source */
+            cover_source?: ("author" | "extracted" | "generated") | null;
             /** Cover Url */
             cover_url?: string | null;
             /** Group Label */
@@ -83776,6 +84701,8 @@ export interface components {
             summary?: string | null;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -85212,6 +86139,17 @@ export interface components {
             /** Super Admins */
             super_admins: components["schemas"]["SuperAdminResponse"][];
         };
+        /** SupportInboundStatus */
+        SupportInboundStatus: {
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Error At */
+            last_error_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Mode */
+            mode: string;
+        };
         /** SupportSecretBody */
         SupportSecretBody: {
             /** Value */
@@ -85250,6 +86188,7 @@ export interface components {
          * @description What ``GET /api/admin/support-secrets`` answers.
          */
         SupportSecretsStatus: {
+            inbound: components["schemas"]["SupportInboundStatus"];
             /** Min Length */
             min_length: number;
             /** Secrets */
@@ -93659,6 +94598,96 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotateChallengeKeyResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_guest_sessions_api_admin_artifact_guests_end_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndGuestSessionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -122174,6 +123203,55 @@ export interface operations {
             };
         };
     };
+    create_sheet_api_artifacts_sheets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_sheet_api_artifacts_sheets_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_my_tags_api_artifacts_tags_get: {
         parameters: {
             query?: never;
@@ -123016,7 +124094,10 @@ export interface operations {
     };
     get_artifact_api_artifacts__artifact_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs. */
+                include?: ("viewer" | "settings") | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -124059,6 +125140,62 @@ export interface operations {
             };
         };
     };
+    upload_comment_image_api_artifacts__artifact_id__comment_images_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description You already uploaded the same image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentImage"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentImage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_comments_api_artifacts__artifact_id__comments_get: {
         parameters: {
             query?: {
@@ -124346,6 +125483,77 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+                sha256: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/gif": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description The requested byte range. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/gif": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such image in this thread, or the caller cannot see the thread. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -126812,6 +128020,460 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_draft_api_artifacts__artifact_id__sheet_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetApplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetApplied"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get: {
+        parameters: {
+            query: {
+                since: number;
+                generation: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetChanges"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetImported"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetExpected"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetPublished"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_range_api_artifacts__artifact_id__sheet_range_get: {
+        parameters: {
+            query: {
+                /** @description An A1 range such as B2:D7. */
+                range: string;
+                /** @description The tab name; the first tab when omitted. */
+                sheet?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetRange"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetExpected"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftMoved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetResetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftMoved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get: {
+        parameters: {
+            query?: {
+                format?: "native" | "xlsx";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                 };
             };
             /** @description Not authenticated */

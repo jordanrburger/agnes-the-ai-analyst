@@ -655,7 +655,13 @@ you item in the Inbox (a report withheld from outside services included, which
 goes to the coordinators when it is filed); it closes when the report is
 resolved (here or by support) or moves on; with responder queues off, the
 `issue-triage-sweep` job closes the ones still open, and reopens them once the
-queues are back for reports still open with the same responder. The rubric names the
+queues are back for reports still open with the same responder. Behind the
+`issue_responder_reply_items` rollout switch, a reply by the reporter or a
+participant on a report assigned to a group and not resolved gives the same
+members, except the reply's author, a Needs you item of kind
+`issue_responder_reply`, one open per report and person; a reply from a
+responder or an admin, marking the report waiting on its reporter, a resolve or
+a move closes it, and with the switch off the sweep closes the ones still open. The rubric names the
 grant, not the past: changing which group a responder id names moves that
 responder's reports, with its queue, to the new group.
 
@@ -1056,6 +1062,72 @@ is audited as `issue.awaiting_reporter` with `waiting` true or false.
 **Switch off.** The routes answer `404 not_found`, the tools are hidden, the
 button is gone and a reply leaves the status as it is. Reports already waiting
 stay waiting until staff resolve them or the switch is on again.
+
+## When the support tracker cannot reach the instance (pull)
+
+By default the support tracker pushes each change to
+`POST /api/support/changes`. An instance on a private network, reached only
+through a VPN or a zero-trust client, never receives that push, while its own
+calls to the tracker still work. Such an instance can ask for its changes
+instead: with the rollout switch `support_pull_inbound`
+(`features.support_pull_inbound`, off by default, #7392) on and
+`support.inbound` set to `pull`, the `support-pull` job calls the tracker's
+`changes` op every `support.pull_interval` seconds (default 300, whole
+minutes), authenticated with the intake secret. No push secret and no inbound
+route are needed; `POST /api/support/changes` keeps answering
+`503 not_configured` while the push secret is unset. Switching back to push
+needs only the setting. Neither setting has an environment override.
+
+The job applies each answer with the same code the push endpoint runs
+(`apply_support_changes` in `app/api/support.py`): validation, per-change
+results, deduplication, the fence on `updated_at` and the ignored-change rules
+are one implementation for both paths. What keeps it lossless:
+
+- **The cursor is stored only after the answer is applied.** Each change
+  applies in its own transaction, as on a push; the answer's `next_cursor` and
+  the results are then written in one statement (`support_pull_state`, a
+  single Postgres row). A crash in between fetches the same answer again,
+  which the deduplication absorbs. A failed apply (`409 apply_conflict` or an
+  error) stores nothing, so the next poll asks for the same changes. A change
+  that fails to apply every time therefore holds the cursor, as it would hold
+  a push in the tracker's sweep; the tracker alerts on a cursor that stops
+  moving. The store is fenced on the cursor the run started from: when two
+  pulls overlap, the slower one finds the cursor moved and stores nothing, so
+  it cannot replace a newer cursor or its results.
+- **The per-change results ride with the cursor.** After an answer that
+  carried changes, every call sends `results`, the 2xx body the receiver
+  built for it (`rejected_changes`, `ignored_changes`,
+  `skipped_participants`) plus that answer's `issue_keys`, until the next
+  answer is applied. A restart does not lose them. `issue_keys` holds exactly
+  one key per change, in the answer's order, because the tracker names each
+  rejected, ignored or skipped entry by `issue_keys[index]`. An answer with a
+  change that carries no usable `issue_key` is refused whole: nothing is
+  applied, the cursor stays, the last error says so, and the next poll is at
+  the interval.
+- **The cursor is opaque**, sent back verbatim. With none stored the call
+  sends `since`, the configured `support.cutover_at`, never the current time;
+  with no cutover nothing is asked for and the last error says so.
+- **`more: true` asks again at once**, up to 20 calls in one run; `false`
+  waits for the interval. A `409 busy` answer waits for the interval too.
+
+The notifications a push schedules after its answer (support replies,
+participants who joined) run in the job as soon as the changes have applied,
+before the cursor is stored, so a crash before the store cannot lose them and
+the re-fetched answer, now stale, does not send them twice. One that fails is
+logged and does not fail the poll. The job fetches up to three new attachments
+once at the end of its run, within its time budget; `support-sync` fetches the
+rest.
+
+Each applied change that is new to the instance and older than the previous
+answer's `cursor_at` less two minutes is logged as `support pull lag` with the
+gap in seconds: only the tracker's look-back found it, so the log tells
+whether that look-back is wide enough.
+
+The Support mirror card in `/admin/server-config` shows, in pull mode, when
+the instance last pulled changes and the last error (cleared by the next
+success), and warns while that error stands; the support bundle and
+`agnes doctor` carry the same. Saving `support.inbound: pull` is refused while
+the switch is off.
 
 ## MCP tools
 

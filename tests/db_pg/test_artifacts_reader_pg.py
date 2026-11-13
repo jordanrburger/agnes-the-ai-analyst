@@ -1171,3 +1171,215 @@ def test_menu_count_absent_when_comment_row_is_hidden(client, published, monkeyp
     tag = _menu_tag(client, published)
     assert 'data-hide="comment"' in tag
     assert "data-open-comments" not in tag
+
+
+WORKBOOK_V1 = b"PK\x03\x04 first workbook"
+WORKBOOK_V2 = b"PK\x03\x04 second workbook"
+SHEET_HTML = "<!DOCTYPE html><html><body><table><tr><td>42</td></tr></table></body></html>"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+JSON = {"accept": "application/json"}
+
+
+@pytest.fixture
+def sheet(published):
+    svc = published["service"]
+    created = svc.create(
+        actor={"id": OWNER},
+        title="Budget 2027",
+        content={"sheet": {"workbook": WORKBOOK_V1, "html": SHEET_HTML}},
+        content_kind="sheet",
+        visibility="public",
+        instance_audience="shared",
+        comments_open=False,
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+    svc.submit_version(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=created["id"],
+        content={"sheet": {"workbook": WORKBOOK_V2, "html": SHEET_HTML}},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    return published["repo"].get(created["id"])
+
+
+@pytest.fixture
+def stream_mode(monkeypatch):
+    monkeypatch.setattr("app.instance_config.effective_download_mode", lambda store=None: "stream")
+
+
+def test_a_reader_downloads_the_workbook_of_the_head_version(client, published, sheet, stream_mode):
+    response = client.get(f"/p/{sheet['share_id']}/sheet.xlsx")
+    assert response.status_code == 200
+    assert response.content == WORKBOOK_V2 == published["service"].read_workbook(sheet["id"], 2)
+    assert response.headers["content-type"] == XLSX
+    assert response.headers["content-disposition"] == 'attachment; filename="Budget-2027-v2.xlsx"'
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_the_redirect_mode_presigns_the_workbook_of_the_served_version(client, published, sheet):
+    from src.artifacts.service import PRESIGN_TTL_SECONDS
+
+    response = client.get(f"/p/{sheet['share_id']}/sheet.xlsx", follow_redirects=False)
+    assert response.status_code == 302
+    version = published["repo"].get_version(sheet["id"], 2)
+    assert response.headers["location"] == published["store"].presign_get(version["workbook_key"], PRESIGN_TTL_SECONDS)
+
+
+def test_the_download_follows_a_pin_and_a_named_version(client, published, sheet, stream_mode):
+    share = sheet["share_id"]
+    published["service"].set_head(
+        actor={"id": OWNER, "level": "owner"}, artifact_id=sheet["id"], mode="pinned", number=1
+    )
+    assert client.get(f"/p/{share}/sheet.xlsx").content == WORKBOOK_V1
+    named = client.get(f"/p/{share}/sheet.xlsx?v=2")
+    assert named.content == WORKBOOK_V2
+    assert named.headers["content-disposition"].endswith('-v2.xlsx"')
+    missing = client.get(f"/p/{share}/sheet.xlsx?v=99", headers=JSON)
+    assert missing.status_code == 404
+    assert missing.json() == client.get(f"/p/{share}/export/markdown?v=99", headers=JSON).json()
+
+
+def test_a_document_has_no_workbook_and_a_sheet_has_no_source(client, published, sheet, stream_mode):
+    document = client.get(f"/p/{published['artifact']['share_id']}/sheet.xlsx", headers=JSON)
+    assert (document.status_code, document.json()["error"]) == (404, "no_workbook")
+    source = client.get(f"/p/{sheet['share_id']}/source", headers=JSON)
+    assert (source.status_code, source.json()["error"]) == (404, "no_source")
+    markdown = client.get(f"/p/{sheet['share_id']}/export/markdown")
+    assert markdown.status_code == 200 and "42" in markdown.text
+
+
+@pytest.mark.parametrize("mode", ["stream", "redirect"])
+def test_a_locked_sheet_refuses_the_download_exactly_as_raw(client, published, sheet, monkeypatch, mode):
+    monkeypatch.setattr("app.instance_config.effective_download_mode", lambda store=None: mode)
+    published["service"].set_password(actor={"id": OWNER}, artifact_id=sheet["id"], password="sheet-secret")
+    share = sheet["share_id"]
+    raw = client.get(f"/p/{share}/raw?download=1", headers=JSON, follow_redirects=False)
+    xlsx = client.get(f"/p/{share}/sheet.xlsx", headers=JSON, follow_redirects=False)
+    assert raw.status_code in (401, 403)
+    assert (xlsx.status_code, xlsx.json()) == (raw.status_code, raw.json())
+
+
+def test_the_download_never_reads_past_the_published_version(client, published, sheet, stream_mode, monkeypatch):
+    real = published["service"].stream_workbook
+    served: list[tuple[str, int]] = []
+
+    def _spy(artifact_id, version_number):
+        served.append((artifact_id, version_number))
+        return real(artifact_id, version_number)
+
+    monkeypatch.setattr(published["service"], "stream_workbook", _spy)
+    response = client.get(f"/p/{sheet['share_id']}/sheet.xlsx")
+    assert served == [(sheet["id"], 2)]
+    assert response.content == published["service"].read_workbook(sheet["id"], 2)
+
+
+def test_the_workbook_is_read_from_the_store_only_once_the_download_is_admitted(
+    client, published, sheet, stream_mode, monkeypatch
+):
+    """Security (R15, R34): waiting downloads hold at most one chunk each, like /raw."""
+    from app.api import artifacts_reader
+    from src.artifacts import service as service_module
+
+    store = published["store"]
+    state = {"admitted": False, "early": 0}
+
+    class Gate:
+        async def acquire(self) -> None:
+            state["admitted"] = True
+
+        def release(self) -> None:
+            state["admitted"] = False
+
+    real_get, real_iter = store.get_bytes, store.iter_bytes
+
+    def get_bytes(key):
+        data = real_get(key)
+        if not state["admitted"]:
+            state["early"] += len(data or b"")
+        return data
+
+    def iter_bytes(key, chunk_size=1 << 20):
+        for chunk in real_iter(key, chunk_size):
+            if not state["admitted"]:
+                state["early"] += len(chunk)
+            yield chunk
+
+    monkeypatch.setattr(service_module, "STREAM_CHUNK_BYTES", 4)
+    monkeypatch.setattr(artifacts_reader, "_stream_semaphore", lambda: Gate())
+    monkeypatch.setattr(store, "get_bytes", get_bytes)
+    monkeypatch.setattr(store, "iter_bytes", iter_bytes)
+    response = client.get(f"/p/{sheet['share_id']}/sheet.xlsx")
+    assert response.content == WORKBOOK_V2
+    assert state["early"] <= 4 < len(WORKBOOK_V2)
+
+
+def test_the_download_keeps_working_with_the_sheets_switch_off(client, sheet, stream_mode, monkeypatch):
+    from app import switches
+
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == "artifact_sheets" else real_switch(name)
+    )
+    assert client.get(f"/p/{sheet['share_id']}/sheet.xlsx").content == WORKBOOK_V2
+
+
+def _tag_of(client, share: str, path: str = "", headers=None) -> str:
+    text = client.get(f"/p/{share}{path}", headers=headers or {}).text
+    return text[text.index('<script src="/_static/reader-menu.js"') :].split("</script>", 1)[0]
+
+
+def test_the_menu_offers_the_xlsx_download_only_on_a_sheet(client, published, sheet):
+    assert 'data-xlsx="1"' in _tag_of(client, sheet["share_id"])
+    assert 'data-xlsx="1"' in _tag_of(client, sheet["share_id"], "/v/1")
+    assert "data-xlsx" not in _tag_of(client, published["artifact"]["share_id"])
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_manager_edits_a_sheet_in_the_sheet_editor_only_while_the_switch_is_on(
+    client, published, sheet, monkeypatch, on
+):
+    from app import switches
+    from app.artifacts import reader_auth
+
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    monkeypatch.setattr(reader_auth, "reader_level", lambda user, pub: "manage")
+    real_switch = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: on if name == "artifact_sheets" else False if name == "artifact_web_editor" else real_switch(name),
+    )
+    tag = _tag_of(client, sheet["share_id"], headers=published["commenter"])
+    if on:
+        assert f'data-edit="https://agnes.example.com/artifacts/sheet/{sheet["id"]}"' in tag
+    else:
+        assert "data-edit=" not in tag
+
+
+@pytest.mark.parametrize(
+    ("on", "status", "redesign", "expected"),
+    [
+        (True, "draft", False, ("edit", "sheet")),
+        (True, "final", False, ("final", "sheet")),
+        (True, "final", True, ("edit", "sheet")),
+        (False, "draft", False, None),
+    ],
+)
+def test_edit_entry_routes_a_sheet_to_the_sheet_editor(monkeypatch, on, status, redesign, expected):
+    from app import switches
+    from app.artifacts.edit_entry import edit_entry, sheet_editor_path
+
+    flags = {"artifact_sheets": on, "artifact_settings_redesign": redesign}
+    monkeypatch.setattr(switches, "switch_value", lambda name: flags.get(name, False))
+    artifact = {"id": "art_1", "share_id": "art_1", "title": "Budget", "status": status, "content_kind": "sheet"}
+    entry = edit_entry(None, {"id": OWNER}, artifact, "manage")
+    assert (None if entry is None else (entry.state, entry.route)) == expected
+    assert entry is None or entry.agnes_url is None
+    assert edit_entry(None, {"id": OWNER}, artifact, "read") is None
+    assert sheet_editor_path("art_1") == "/artifacts/sheet/art_1"

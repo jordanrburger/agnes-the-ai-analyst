@@ -1300,6 +1300,12 @@ POSTURE: dict[str, str] = {
     # fallback middleware writes the row; the codes themselves never reach
     # `params`. Redemption rides the embed route's own posture below.
     "POST /api/artifacts/{artifact_id}/embed-codes": "artifact.embed_code.create",
+    "POST /api/artifacts/sheets": "artifact.sheet.create",
+    "POST /api/artifacts/{artifact_id}/sheet/apply": "artifact.sheet.write",
+    "POST /api/artifacts/{artifact_id}/sheet/import": "artifact.sheet.import",
+    "POST /api/artifacts/{artifact_id}/sheet/publish": "artifact.sheet.publish",
+    "POST /api/artifacts/{artifact_id}/sheet/reset": "artifact.sheet.reset",
+    "POST /api/artifacts/{artifact_id}/sheet/rebase": "artifact.sheet.rebase",
     "POST /api/artifacts/working-copies": "artifact.working_copy.create",
     "PUT /api/artifacts/working-copies/{working_copy_id}": "exempt:noise",
     "DELETE /api/artifacts/working-copies/{working_copy_id}": "artifact.working_copy.delete",
@@ -1324,6 +1330,7 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/comments/{thread_id}/replies": "artifact.comment.reply",
     "PATCH /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.status",
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
+    "POST /api/artifacts/{artifact_id}/comment-images": "artifact.comment.image_upload",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
     "POST /api/admin/artifacts/reassign": "artifact.ownership.bulk_reassign",
     "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
@@ -1433,6 +1440,8 @@ POSTURE: dict[str, str] = {
     "POST /api/collections/{collection_id}/files/{file_id}/publish": "artifact.create",
     # -- app.api.artifacts_gc -------------------------------------------
     "POST /api/admin/artifacts/gc": "artifact.gc",
+    "POST /api/admin/artifact-guests/end-sessions": "artifact.guest.sessions_invalidated",
+    "POST /api/admin/artifact-guests/challenge-key/rotate": "artifact.guest.challenge_key_rotate",
     # -- app.api.artifacts_reader (host) --------------------------------
     # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
     # `/_pub` prefix the host middleware rewrites onto; they are unreachable
@@ -1447,6 +1456,7 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/comments/{thread_id}/replies": "artifact.comment.reply",
     "POST /_pub/p/{share_id}/comments/{thread_id}/status": "artifact.comment.status",
     "DELETE /_pub/p/{share_id}/comments/{thread_id}": "artifact.comment.delete",
+    "POST /_pub/p/{share_id}/comment-images": "artifact.comment.image_upload",
     # A successful unlock is a real, security-relevant effect (this browser
     # proved it knows the password), so it is cataloged rather than exempt.
     # FAILED attempts are deliberately not audited: the surface is anonymous
@@ -1463,6 +1473,10 @@ POSTURE: dict[str, str] = {
     "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
+    "POST /_pub/p/{share_id}/guest/code": "artifact.guest.sign_in_requested",
+    "POST /_pub/p/{share_id}/guest/verify": "artifact.guest.sign_in",
+    "POST /_pub/p/{share_id}/guest/link": "artifact.guest.sign_in",
+    "POST /_pub/p/{share_id}/guest/signout": "artifact.guest.sign_out",
     # Renewing a live-data token re-issues, every ~10 minutes per open page,
     # the same authority the page render already granted (and the render's
     # own mint is not audited either); it changes no state, and the reads
@@ -2739,6 +2753,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/assets": "artifact.read",
     "GET /api/artifacts/{artifact_id}/assets/{sha256}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/assets/{sha256}/preview": "exempt:noise",
+    "GET /api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/outline": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/sections/{section_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/agent-content-grants": "artifact.read",
@@ -2749,6 +2764,10 @@ READ_POSTURE: dict[str, str] = {
     # Ask Agnes in Artifacts phase 1 (Task 2): main-origin content and
     # per-query data reads, the same action as every other artifact read.
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/sheet": "artifact.sheet.read",
+    "GET /api/artifacts/{artifact_id}/sheet/workbook": "artifact.sheet.read",
+    "GET /api/artifacts/{artifact_id}/sheet/range": "artifact.sheet.read",
+    "GET /api/artifacts/{artifact_id}/sheet/changes": "exempt:noise",
     "GET /api/artifacts/{artifact_id}/cover": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
@@ -2786,6 +2805,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/sheet.xlsx": "artifact.read",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
     # The read-only preview the main origin's compare modal frames: the same
     # act of reading one version as the route above, so the same posture.
@@ -2794,9 +2814,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/source": "exempt:noise",
     "GET /_pub/p/{share_id}/cover.{ext}": "exempt:noise",
     "GET /_pub/p/{share_id}/assets/{sha256}": "exempt:noise",
+    "GET /_pub/p/{share_id}/comments/{thread_id}/images/{sha256}": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",
     "GET /_pub/p/{share_id}/respond": "exempt:noise",
     "GET /_pub/p/{share_id}/review/frame": "exempt:noise",
+    "GET /_pub/p/{share_id}/guest/frame": "exempt:noise",
+    "GET /_pub/p/{share_id}/guest": "exempt:ui_support",
+    "GET /_pub/p/{share_id}/guest/link": "exempt:ui_support",
+    "GET /_pub/p/{share_id}/signin": "exempt:noise",
     # Two exceptions to that blanket, and they are the repo-wide read
     # policy's, not this spec's: a DOWNLOAD and a BUNDLE always get a real
     # action (tests/test_audit_read_posture.py::test_sensitive_reads_are_
@@ -2857,6 +2882,7 @@ READ_POSTURE: dict[str, str] = {
     # above -- because a code that is minted and never redeemed is not a
     # session, and auditing both ends would put two rows on every sign-in.
     "GET /artifacts/handoff": "exempt:noise",
+    "GET /artifacts/open": "exempt:noise",
     # -- app.web.router artifacts pages (plan Task 11) -------------------
     # List/gallery/detail pages assembled from the same PG-only repos the
     # REST API reads -- no content beyond what a caller's own `GET /api/
@@ -3205,6 +3231,7 @@ JOB_POSTURE: dict[str, str] = {
     # Like sharepoint-acl-sync above: the generic row, but the handler also
     # writes its own `issue.external_filed` per successful send.
     "support-sync": "job.run",
+    "support-pull": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
@@ -3243,6 +3270,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
+    "jobs-prune": "job.run",
     "product-events-unfinished-turns": "job.run",
     "product-events-backfill": "job.run",
     "ops-export": "job.run",
@@ -3490,6 +3518,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # GET /api/admin/access-overview + /api/admin/data-packages + /api/admin/registry
     "admin_access_picture": "exempt:ui_support",
     "admin_register_table": "register_table",  # dry_run branch -> table_registry.register_precheck, also real
+    "admin_update_table": "update_table",
     "admin_semantic_layer_coverage": "exempt:ui_support",
     "admin_knowledge_digests_list": "exempt:ui_support",
     "admin_knowledge_digest_get": "exempt:ui_support",
@@ -3741,6 +3770,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_page_outline": "artifact.read",
     "artifact_page_section_read": "artifact.read",
     "artifact_page_section_replace": "artifact.page.version.create",
+    "artifact_sheet_create": "artifact.sheet.create",
+    "artifact_sheet_read": "artifact.sheet.read",
+    "artifact_sheet_write": "artifact.sheet.write",
+    "artifact_sheet_publish": "artifact.sheet.publish",
     "artifact_page_convert_media": "artifact.page.version.create",
     "artifact_link_add": "artifact.related.add",
     "artifact_link_remove": "artifact.related.remove",

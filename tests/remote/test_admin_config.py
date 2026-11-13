@@ -375,7 +375,22 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_mcp_live_data": SweptFlag(("features", "artifact_mcp_live_data")),
     "artifact_reader_parameters": SweptFlag(("features", "artifact_reader_parameters")),
     "artifact_static_previews": SweptFlag(("features", "artifact_static_previews")),
+    "artifact_viewer": SweptFlag(("features", "artifact_viewer")),
     "artifact_web_editor": SweptFlag(("features", "artifact_web_editor")),
+    "artifact_sheets": SweptFlag(
+        ("features", "artifact_sheets"),
+        (
+            StatusProbe(
+                "analyst_a",
+                "/api/artifacts/{slug_prefix}none/sheet/rebase",
+                (404,),
+                (404,),
+                off_code="artifact_sheets_disabled",
+                method="POST",
+            ),
+        ),
+        surface_needs_on=("artifacts",),
+    ),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),
@@ -414,6 +429,7 @@ SWEEP: dict[str, SweptFlag] = {
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
+    "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "service_accounts_v2": SweptFlag(
         ("features", "service_accounts_v2"),
         (
@@ -474,6 +490,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/semantic-coverage/drafter-access", (404,), (200,)),),
     ),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
+    "support_pull_inbound": SweptFlag(("features", "support_pull_inbound")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
@@ -483,6 +500,9 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_participants": SweptFlag(("features", "issue_participants")),
     "issue_awaiting_reporter": SweptFlag(("features", "issue_awaiting_reporter")),
+    "issue_responder_reply_items": SweptFlag(
+        ("features", "issue_responder_reply_items"), inert_while_off=("issue_triage", "issue_responders")
+    ),
     "issue_duplicates": SweptFlag(
         ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
     ),
@@ -491,6 +511,7 @@ SWEEP: dict[str, SweptFlag] = {
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
     "marketplace_manifest_dir": SweptFlag(("features", "marketplace_manifest_dir")),
     "mcp_passthrough_cap": SweptFlag(("features", "mcp_passthrough_cap")),
+    "mcp_passthrough_images": SweptFlag(("features", "mcp_passthrough_images")),
     "mcp_skill_read": SweptFlag(("features", "mcp_skill_read")),
     "memory_check_early_stop": SweptFlag(
         ("corporate_memory_v2", "check_early_stop"), inert_while_off=("corporate_memory_v2",)
@@ -542,6 +563,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "table_retirement": SweptFlag(("features", "table_retirement")),
+    "table_connection_edit": SweptFlag(("features", "table_connection_edit")),
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "short_answers": SweptFlag(("features", "short_answers")),
     "answer_card": SweptFlag(("features", "answer_card")),
@@ -587,6 +609,12 @@ SWEEP: dict[str, SweptFlag] = {
         inert_while_off=("session_analysis",),
     ),
     "session_projection_incremental": SweptFlag(("features", "session_projection_incremental")),
+    "session_projection_reattribution": SweptFlag(
+        ("features", "session_projection_reattribution"), inert_while_off=("session_projection_incremental",)
+    ),
+    "session_projection_merged_incremental": SweptFlag(
+        ("features", "session_projection_merged_incremental"), inert_while_off=("session_projection_incremental",)
+    ),
     "session_analysis_hierarchy": SweptFlag(
         ("session_analysis", "hierarchy", "enabled"),
         (
@@ -621,6 +649,7 @@ SWEEP: dict[str, SweptFlag] = {
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
     "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),
+    "artifact_guests": SweptFlag(("features", "artifact_guests")),
     "artifact_recently_opened": SweptFlag(
         ("features", "artifact_recently_opened"),
         (

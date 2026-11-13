@@ -4950,6 +4950,11 @@
             "title": "Sync Cycle Minutes",
             "type": "integer"
           },
+          "table_connection_edit_enabled": {
+            "default": false,
+            "title": "Table Connection Edit Enabled",
+            "type": "boolean"
+          },
           "table_retirement_enabled": {
             "default": false,
             "title": "Table Retirement Enabled",
@@ -12129,6 +12134,7 @@
       "ArtifactBackingAccount": {
         "properties": {
           "audience_names": {
+            "default": [],
             "items": {
               "type": "string"
             },
@@ -13783,6 +13789,15 @@
             ],
             "title": "Comments Visible"
           },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
+          },
           "content_system_ref": {
             "anyOf": [
               {
@@ -15114,6 +15129,15 @@
             ],
             "title": "Comments Visible"
           },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
+          },
           "content_system_ref": {
             "anyOf": [
               {
@@ -15748,6 +15772,17 @@
             ],
             "title": "Review Url"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSettingsContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=settings: what the settings sheet needs at the caller's level."
+          },
           "share_generation": {
             "anyOf": [
               {
@@ -15856,6 +15891,17 @@
             ],
             "title": "Versions Url"
           },
+          "viewer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=viewer: the caller's view of the artifact."
+          },
           "visibility": {
             "anyOf": [
               {
@@ -15951,7 +15997,20 @@
                 "type": "null"
               }
             ],
+            "description": "Where editing with Agnes starts, when route is agnes.",
             "title": "Agnes Url"
+          },
+          "draft_saved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller last saved a working copy of this artifact that is not published yet; null when there is none.",
+            "title": "Draft Saved At"
           },
           "reason": {
             "anyOf": [
@@ -15962,22 +16021,32 @@
                 "type": "null"
               }
             ],
+            "description": "Why the web editor cannot keep this page, when route is agnes.",
             "title": "Reason"
           },
           "route": {
-            "description": "editor: the in-app editor; agnes: edited through a chat with the assistant.",
+            "default": "editor",
+            "description": "editor: open the web editor (POST /api/artifacts/working-copies); sheet: open the Sheet editor; agnes: open agnes_url instead.",
+            "enum": [
+              "editor",
+              "sheet",
+              "agnes"
+            ],
             "title": "Route",
             "type": "string"
           },
           "state": {
-            "description": "edit: the caller may open an editor; final: the artifact is final.",
+            "description": "edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first.",
+            "enum": [
+              "edit",
+              "final"
+            ],
             "title": "State",
             "type": "string"
           }
         },
         "required": [
-          "state",
-          "route"
+          "state"
         ],
         "title": "ArtifactEditEntry",
         "type": "object"
@@ -17439,7 +17508,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -17921,6 +17991,34 @@
         "title": "ArtifactKnowledgeVersions",
         "type": "object"
       },
+      "ArtifactLastRead": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ArtifactLastRead",
+        "type": "object"
+      },
       "ArtifactLinkItem": {
         "properties": {
           "created_at": {
@@ -18146,6 +18244,15 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
           },
           "content_system_ref": {
             "anyOf": [
@@ -18934,6 +19041,17 @@
             "description": "With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.",
             "title": "Search Snippet"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSettingsContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=settings: what the settings sheet needs at the caller's level."
+          },
           "share_generation": {
             "anyOf": [
               {
@@ -19124,6 +19242,17 @@
             ],
             "title": "Via Group Ids"
           },
+          "viewer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=viewer: the caller's view of the artifact."
+          },
           "visibility": {
             "anyOf": [
               {
@@ -19309,6 +19438,24 @@
         "title": "ArtifactNotice",
         "type": "object"
       },
+      "ArtifactOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ArtifactOption",
+        "type": "object"
+      },
       "ArtifactOut": {
         "description": "One artifact as the service hands it out (``_decorated``): the stored\nrow without its password hash, plus ``password_active`` /\n``has_password`` and the reader URLs.",
         "properties": {
@@ -19391,6 +19538,15 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "content_kind": {
+            "default": "document",
+            "enum": [
+              "document",
+              "sheet"
+            ],
+            "title": "Content Kind",
+            "type": "string"
           },
           "content_system_ref": {
             "anyOf": [
@@ -20876,6 +21032,52 @@
         "title": "ArtifactReachData",
         "type": "object"
       },
+      "ArtifactReachText": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ArtifactReachText",
+        "type": "object"
+      },
       "ArtifactReachWho": {
         "properties": {
           "detail": {
@@ -20924,6 +21126,17 @@
               }
             ],
             "title": "Artifact Id"
+          },
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
           },
           "id": {
             "anyOf": [
@@ -21019,6 +21232,17 @@
               }
             ],
             "title": "Email"
+          },
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
           },
           "kind": {
             "title": "Kind",
@@ -21247,6 +21471,163 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactSettingsContext": {
+        "description": "What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only.",
+        "properties": {
+          "author_slides": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slides the author marked in the current version.",
+            "title": "Author Slides"
+          },
+          "backing_accounts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactBackingAccount"
+            },
+            "title": "Backing Accounts",
+            "type": "array"
+          },
+          "cadence_choices": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactOption"
+            },
+            "title": "Cadence Choices",
+            "type": "array"
+          },
+          "chat_agent_options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactOption"
+            },
+            "title": "Chat Agent Options",
+            "type": "array"
+          },
+          "chat_question_max_chars": {
+            "title": "Chat Question Max Chars",
+            "type": "integer"
+          },
+          "chat_questions_max": {
+            "title": "Chat Questions Max",
+            "type": "integer"
+          },
+          "chat_switch": {
+            "description": "The instance lets artifacts offer Ask Agnes at all.",
+            "title": "Chat Switch",
+            "type": "boolean"
+          },
+          "other_service_accounts": {
+            "default": 0,
+            "title": "Other Service Accounts",
+            "type": "integer"
+          },
+          "public_links": {
+            "title": "Public Links",
+            "type": "boolean"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ArtifactSettingsReach"
+          },
+          "reader_menu_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReaderMenuItem"
+            },
+            "title": "Reader Menu Items",
+            "type": "array"
+          },
+          "remind_agent_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reminder agent's slug, else its id.",
+            "title": "Remind Agent Ref"
+          },
+          "remote_tables_available": {
+            "default": false,
+            "title": "Remote Tables Available",
+            "type": "boolean"
+          },
+          "viewer_authors": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerAuthors"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reach",
+          "public_links",
+          "chat_switch",
+          "chat_questions_max",
+          "chat_question_max_chars"
+        ],
+        "title": "ArtifactSettingsContext",
+        "type": "object"
+      },
+      "ArtifactSettingsReach": {
+        "description": "The \"Who sees what\" card, every sentence computed server-side.",
+        "properties": {
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReachCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          },
+          "password_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Badge"
+          },
+          "password_inert_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Inert Note"
+          },
+          "who": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          }
+        },
+        "required": [
+          "who",
+          "data"
+        ],
+        "title": "ArtifactSettingsReach",
         "type": "object"
       },
       "ArtifactSharedGroup": {
@@ -22373,6 +22754,496 @@
         "title": "ArtifactVersion",
         "type": "object"
       },
+      "ArtifactVersionListed": {
+        "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "actions_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions Hash"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "author_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Agent Id"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person's name, or the agent's, who published it.",
+            "title": "Author Name"
+          },
+          "author_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author User Id"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "code_review_binding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Binding"
+          },
+          "code_review_findings": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Findings"
+          },
+          "code_review_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Note"
+          },
+          "code_review_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Policy"
+          },
+          "code_review_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Requested At"
+          },
+          "code_review_reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Reviewed At"
+          },
+          "code_review_reviewer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Reviewer"
+          },
+          "code_review_run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review Run"
+          },
+          "code_review_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Review State"
+          },
+          "content_system_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Digest"
+          },
+          "content_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System Ref"
+          },
+          "design_system_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System Ref"
+          },
+          "finalized_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalized At"
+          },
+          "html_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Bytes"
+          },
+          "html_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Key"
+          },
+          "html_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Sha256"
+          },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
+          "queries_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries Hash"
+          },
+          "queries_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries Key"
+          },
+          "reserved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved At"
+          },
+          "source_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Bytes"
+          },
+          "source_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Key"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Source"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "writing_style_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Digest"
+          },
+          "writing_style_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writing Style Ref"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "ArtifactVersionListed",
+        "type": "object"
+      },
       "ArtifactVersionPublished": {
         "description": "``POST /api/artifacts/{id}/versions`` \u2014 the new version plus the reader URLs.\n\n``head_version`` is the version readers see now and ``head_pinned`` says\nwhether the head is pinned, in which case it is not the new version.",
         "properties": {
@@ -22934,7 +23805,7 @@
         "properties": {
           "data": {
             "items": {
-              "$ref": "#/components/schemas/ArtifactVersion"
+              "$ref": "#/components/schemas/ArtifactVersionListed"
             },
             "title": "Data",
             "type": "array"
@@ -23001,6 +23872,175 @@
           "group"
         ],
         "title": "ArtifactViewerAuthors",
+        "type": "object"
+      },
+      "ArtifactViewerContext": {
+        "description": "What the artifact viewer needs about the caller (``include=viewer``).",
+        "properties": {
+          "ai_available": {
+            "default": false,
+            "description": "A server-side model is configured, so summary and decision suggestions work.",
+            "title": "Ai Available",
+            "type": "boolean"
+          },
+          "ask_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ask Agnes on this artifact, when the caller may start one.",
+            "title": "Ask Url"
+          },
+          "can_edit_summary": {
+            "default": false,
+            "description": "The caller may edit the current version's summary (an Editor or its author).",
+            "title": "Can Edit Summary",
+            "type": "boolean"
+          },
+          "content_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactHeadSystem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The content system the current version was written with, when it names one."
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactHeadSystem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The design system the current version was styled with, when it names one."
+          },
+          "edit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactEditEntry"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the caller edits it with the web editor switch on; null when they cannot edit it from the web."
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "last_read": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactLastRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version the caller last opened and when, while readership is on."
+          },
+          "level": {
+            "description": "The caller's level: read, contribute, manage, owner or admin.",
+            "title": "Level",
+            "type": "string"
+          },
+          "may_start_chat": {
+            "description": "The caller may open a chat, e.g. to incorporate a comment.",
+            "title": "May Start Chat",
+            "type": "boolean"
+          },
+          "my_tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own tags on it; null when they cannot tag it (an agent, or trashed).",
+            "title": "My Tags"
+          },
+          "numbers": {
+            "default": false,
+            "description": "The current version has numbers a reader can check on its Check numbers page.",
+            "title": "Numbers",
+            "type": "boolean"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "sharing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerSharing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who can open it, for the bar's sharing mark; null when it could not be read."
+          }
+        },
+        "required": [
+          "level",
+          "is_admin",
+          "may_start_chat"
+        ],
+        "title": "ArtifactViewerContext",
+        "type": "object"
+      },
+      "ArtifactViewerSharing": {
+        "properties": {
+          "groups": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "level": {
+            "enum": [
+              "private",
+              "groups",
+              "everyone",
+              "public"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "people": {
+            "default": 0,
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "title": "ArtifactViewerSharing",
         "type": "object"
       },
       "ArtifactVisit": {
@@ -23717,6 +24757,16 @@
             "title": "Public Links",
             "type": "boolean"
           },
+          "sheet_engine_version": {
+            "default": "",
+            "title": "Sheet Engine Version",
+            "type": "string"
+          },
+          "sheets": {
+            "default": false,
+            "title": "Sheets",
+            "type": "boolean"
+          },
           "space_reader_enabled": {
             "default": false,
             "title": "Space Reader Enabled",
@@ -23724,6 +24774,10 @@
           },
           "static_previews": {
             "title": "Static Previews",
+            "type": "boolean"
+          },
+          "viewer": {
+            "title": "Viewer",
             "type": "boolean"
           },
           "web_editor": {
@@ -23741,6 +24795,7 @@
           "host",
           "origin",
           "apps",
+          "viewer",
           "metric_governance"
         ],
         "title": "ArtifactsPageData",
@@ -25744,6 +26799,66 @@
         "title": "Body_create_entity_api_store_entities_post",
         "type": "object"
       },
+      "Body_create_sheet_api_artifacts_sheets_post": {
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "instance_audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance Audience"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "Body_create_sheet_api_artifacts_sheets_post",
+        "type": "object"
+      },
       "Body_dryrun_entity_api_store_entities_dryrun_post": {
         "properties": {
           "description": {
@@ -25854,6 +26969,30 @@
           "file"
         ],
         "title": "Body_import_metrics_api_admin_metrics_import_post",
+        "type": "object"
+      },
+      "Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post": {
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "expected_revision",
+          "generation"
+        ],
+        "title": "Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post",
         "type": "object"
       },
       "Body_logout_submit_auth_logout_post": {
@@ -32794,7 +33933,8 @@
                   "providers_off",
                   "runtime_off",
                   "listed_twice",
-                  "provider_kind"
+                  "provider_kind",
+                  "chat_no_claude_provider"
                 ],
                 "type": "string"
               },
@@ -32843,6 +33983,17 @@
       },
       "ChatModels": {
         "properties": {
+          "automatic_unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Unavailable"
+          },
           "engine": {
             "enum": [
               "kai-agent",
@@ -33020,6 +34171,11 @@
           },
           "ready": {
             "title": "Ready",
+            "type": "boolean"
+          },
+          "runs_without_claude": {
+            "default": false,
+            "title": "Runs Without Claude",
             "type": "boolean"
           },
           "secrets": {
@@ -36554,6 +37710,35 @@
           "name"
         ],
         "title": "CommandEntry",
+        "type": "object"
+      },
+      "CommentImage": {
+        "properties": {
+          "marker": {
+            "description": "`agnes-asset:<sha256>`: write it into the comment as `![alt](agnes-asset:<sha256>)`.",
+            "title": "Marker",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sha256",
+          "marker",
+          "media_type",
+          "size"
+        ],
+        "title": "CommentImage",
         "type": "object"
       },
       "CommentStatusUpdate": {
@@ -54847,7 +56032,8 @@
             "default": "embed",
             "enum": [
               "embed",
-              "ask"
+              "ask",
+              "view"
             ],
             "title": "Purpose",
             "type": "string"
@@ -54891,6 +56077,19 @@
           "fallback"
         ],
         "title": "EmbeddingsOut",
+        "type": "object"
+      },
+      "EndGuestSessionsResponse": {
+        "properties": {
+          "epoch": {
+            "title": "Epoch",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "epoch"
+        ],
+        "title": "EndGuestSessionsResponse",
         "type": "object"
       },
       "EngineReplyRequest": {
@@ -69816,6 +71015,24 @@
         "title": "InviteBody",
         "type": "object"
       },
+      "InvokeImage": {
+        "properties": {
+          "data": {
+            "title": "Data",
+            "type": "string"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mime_type",
+          "data"
+        ],
+        "title": "InvokeImage",
+        "type": "object"
+      },
       "InvokeRequest": {
         "properties": {
           "arguments": {
@@ -69843,6 +71060,13 @@
               }
             ],
             "title": "Data"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/InvokeImage"
+            },
+            "title": "Images",
+            "type": "array"
           },
           "is_error": {
             "title": "Is Error",
@@ -94792,7 +96016,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -95180,7 +96405,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -95819,7 +97045,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -95983,7 +97210,8 @@
             "default": "markdown",
             "enum": [
               "markdown",
-              "html"
+              "html",
+              "sheet"
             ],
             "title": "Source Type",
             "type": "string"
@@ -107685,6 +108913,19 @@
           "reason"
         ],
         "title": "RevokeBody",
+        "type": "object"
+      },
+      "RotateChallengeKeyResponse": {
+        "properties": {
+          "rotated": {
+            "title": "Rotated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "rotated"
+        ],
+        "title": "RotateChallengeKeyResponse",
         "type": "object"
       },
       "RotateSecretRequest": {
@@ -123425,6 +124666,424 @@
         "title": "SharingBody",
         "type": "object"
       },
+      "SheetApplied": {
+        "properties": {
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/SheetChangedCell"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "changed_truncated": {
+            "title": "Changed Truncated",
+            "type": "boolean"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "replayed": {
+            "description": "True when this mutation_id was already stored and nothing was applied again.",
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "changed",
+          "changed_truncated",
+          "replayed"
+        ],
+        "title": "SheetApplied",
+        "type": "object"
+      },
+      "SheetApplyIn": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "cells": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SheetCellIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cells"
+          },
+          "diffs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Base64 of the editor's engine diff bytes.",
+            "title": "Diffs"
+          },
+          "engine_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The engine version the diffs were made with.",
+            "title": "Engine Version"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "mutation_id": {
+            "description": "Chosen by the client and kept across retries of the same change.",
+            "title": "Mutation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "generation",
+          "mutation_id"
+        ],
+        "title": "SheetApplyIn",
+        "type": "object"
+      },
+      "SheetCellIn": {
+        "properties": {
+          "cell": {
+            "description": "A cell address such as B7.",
+            "title": "Cell",
+            "type": "string"
+          },
+          "input": {
+            "description": "A value, or a formula starting with \"=\"; an empty string clears the cell.",
+            "title": "Input",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "The tab name, or its position from 0.",
+            "title": "Sheet"
+          }
+        },
+        "required": [
+          "sheet",
+          "cell",
+          "input"
+        ],
+        "title": "SheetCellIn",
+        "type": "object"
+      },
+      "SheetChangedCell": {
+        "properties": {
+          "cell": {
+            "title": "Cell",
+            "type": "string"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "sheet",
+          "cell"
+        ],
+        "title": "SheetChangedCell",
+        "type": "object"
+      },
+      "SheetChanges": {
+        "properties": {
+          "diffs": {
+            "description": "Base64 engine diffs in revision order, from_revision + 1 to to_revision.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Diffs",
+            "type": "array"
+          },
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "from_revision": {
+            "title": "From Revision",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "reload": {
+            "description": "True when the caller must reload the workbook instead of applying the diffs.",
+            "title": "Reload",
+            "type": "boolean"
+          },
+          "to_revision": {
+            "title": "To Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from_revision",
+          "to_revision",
+          "generation",
+          "engine_version",
+          "reload",
+          "diffs"
+        ],
+        "title": "SheetChanges",
+        "type": "object"
+      },
+      "SheetCreated": {
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/ArtifactOut"
+          },
+          "import_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SheetImportReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the uploaded xlsx lost on import; null when the Sheet started empty."
+          }
+        },
+        "required": [
+          "artifact"
+        ],
+        "title": "SheetCreated",
+        "type": "object"
+      },
+      "SheetDraftMoved": {
+        "properties": {
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "base_version"
+        ],
+        "title": "SheetDraftMoved",
+        "type": "object"
+      },
+      "SheetDraftOut": {
+        "properties": {
+          "base_version": {
+            "description": "The latest live version the draft derives from.",
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "cell_count": {
+            "title": "Cell Count",
+            "type": "integer"
+          },
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "generation": {
+            "description": "Bumped by reset, replacement import, rebase and engine migration.",
+            "title": "Generation",
+            "type": "integer"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest live version of the artifact.",
+            "title": "Latest Version"
+          },
+          "published_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Revision"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/SheetTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "base_version",
+          "engine_version",
+          "tabs",
+          "cell_count"
+        ],
+        "title": "SheetDraftOut",
+        "type": "object"
+      },
+      "SheetErrorCell": {
+        "properties": {
+          "cell": {
+            "title": "Cell",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sheet",
+          "cell",
+          "error"
+        ],
+        "title": "SheetErrorCell",
+        "type": "object"
+      },
+      "SheetExpected": {
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "generation"
+        ],
+        "title": "SheetExpected",
+        "type": "object"
+      },
+      "SheetImportReport": {
+        "properties": {
+          "dropped": {
+            "description": "Workbook features the import dropped, such as charts or macros.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Dropped",
+            "type": "array"
+          },
+          "error_cell_count": {
+            "title": "Error Cell Count",
+            "type": "integer"
+          },
+          "error_cells": {
+            "description": "Up to 200 cells whose formula evaluates to an error.",
+            "items": {
+              "$ref": "#/components/schemas/SheetErrorCell"
+            },
+            "title": "Error Cells",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dropped",
+          "error_cells",
+          "error_cell_count"
+        ],
+        "title": "SheetImportReport",
+        "type": "object"
+      },
+      "SheetImported": {
+        "properties": {
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "import_report": {
+            "$ref": "#/components/schemas/SheetImportReport"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "generation",
+          "base_version",
+          "import_report"
+        ],
+        "title": "SheetImported",
+        "type": "object"
+      },
       "SheetPreview": {
         "description": "One worksheet of an ``.xlsx`` preview \u2014 see ``src/office_preview.Sheet``.\n\n``rows`` is rectangular (every row padded to the widest), so the client\nrenders a grid without re-deriving the column count. ``truncated`` is per\nsheet: one small tab can sit beside a 50 000-row export in the same\nworkbook, and a modal-wide \"showing the first rows\" would be wrong about\nthe small one.",
         "properties": {
@@ -123453,6 +125112,148 @@
           "name"
         ],
         "title": "SheetPreview",
+        "type": "object"
+      },
+      "SheetPublished": {
+        "properties": {
+          "reader_visible": {
+            "description": "False when another version is pinned for readers.",
+            "title": "Reader Visible",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "reader_visible"
+        ],
+        "title": "SheetPublished",
+        "type": "object"
+      },
+      "SheetRange": {
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "range": {
+            "title": "Range",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/SheetRangeCell"
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sheet",
+          "range",
+          "rows",
+          "revision",
+          "generation"
+        ],
+        "title": "SheetRange",
+        "type": "object"
+      },
+      "SheetRangeCell": {
+        "properties": {
+          "formatted": {
+            "title": "Formatted",
+            "type": "string"
+          },
+          "formula": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "formatted"
+        ],
+        "title": "SheetRangeCell",
+        "type": "object"
+      },
+      "SheetResetIn": {
+        "properties": {
+          "expected_revision": {
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "to_version": {
+            "title": "To Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "generation",
+          "to_version"
+        ],
+        "title": "SheetResetIn",
+        "type": "object"
+      },
+      "SheetTab": {
+        "properties": {
+          "cols": {
+            "title": "Cols",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "rows",
+          "cols"
+        ],
+        "title": "SheetTab",
         "type": "object"
       },
       "SignalCount": {
@@ -126196,6 +127997,22 @@
       },
       "SpaceIndexItem": {
         "properties": {
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
           "cover_url": {
             "anyOf": [
               {
@@ -126252,6 +128069,18 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "url": {
             "anyOf": [
@@ -130359,6 +132188,54 @@
         "title": "SuperAdminsResponse",
         "type": "object"
       },
+      "SupportInboundStatus": {
+        "properties": {
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "SupportInboundStatus",
+        "type": "object"
+      },
       "SupportSecretBody": {
         "properties": {
           "value": {
@@ -130433,6 +132310,9 @@
       "SupportSecretsStatus": {
         "description": "What ``GET /api/admin/support-secrets`` answers.",
         "properties": {
+          "inbound": {
+            "$ref": "#/components/schemas/SupportInboundStatus"
+          },
           "min_length": {
             "title": "Min Length",
             "type": "integer"
@@ -130447,7 +132327,8 @@
         },
         "required": [
           "secrets",
-          "min_length"
+          "min_length",
+          "inbound"
         ],
         "title": "SupportSecretsStatus",
         "type": "object"
@@ -149272,7 +151153,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -152799,6 +154680,118 @@
         "summary": "Migrate Analytics Backend",
         "tags": [
           "admin-analytics"
+        ]
+      }
+    },
+    "/api/admin/artifact-guests/challenge-key/rotate": {
+      "post": {
+        "description": "Replace the secret that guest sign-in codes and links are checked with, then end every guest session and unused code and link. The new value is never returned.",
+        "operationId": "rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotateChallengeKeyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Guest Challenge Key",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/artifact-guests/end-sessions": {
+      "post": {
+        "description": "End every artifact guest session and every unused guest sign-in code on this instance at once.",
+        "operationId": "end_guest_sessions_api_admin_artifact_guests_end_sessions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndGuestSessionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End Guest Sessions",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -194919,6 +196912,72 @@
         ]
       }
     },
+    "/api/artifacts/sheets": {
+      "post": {
+        "description": "Create a private Sheet, empty or from an uploaded xlsx file, with its first version and its draft.",
+        "operationId": "create_sheet_api_artifacts_sheets_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_sheet_api_artifacts_sheets_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Sheet",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/tags": {
       "get": {
         "description": "The caller's own artifact tags with how many artifacts carry each.\n\nTags are private: this only ever returns the caller's labels. The\n``_service`` dependency runs first so a DuckDB-backed instance answers\nthe same typed ``501`` as every other artifacts route.",
@@ -196200,6 +198259,28 @@
             "schema": {
               "title": "Artifact Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "viewer",
+                    "settings"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs.",
+              "title": "Include"
             }
           },
           {
@@ -197696,6 +199777,81 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/comment-images": {
+      "post": {
+        "description": "Upload one image to attach to a comment or reply on this artifact.\n\nThe body is the raw image sent as `application/octet-stream` (a type a cross-site form cannot send, which is\nwhat stands in for a CSRF token). The type is decided from the bytes: PNG, JPEG, GIF or WebP, anything else\nanswers `415 not_an_image`; an image over `artifacts.limits.max_comment_image_bytes` (default 10 MiB) answers\n`413 image_too_large` while it streams. Whoever may comment on the artifact may upload, never an anonymous\ncaller. Answers the `marker` to write into the comment as `![alt](agnes-asset:<sha256>)`; the image shows once\nthe comment or reply is posted by the same person within a day, and only to people who can see that comment.\n`404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
+        "operationId": "upload_comment_image_api_artifacts__artifact_id__comment_images_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentImage"
+                }
+              }
+            },
+            "description": "You already uploaded the same image."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentImage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Comment Image",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/comments": {
       "get": {
         "description": "The threads of one page the caller may see (all of them, or only their\nown while comments are not visible to everyone \u2014 ``scope``), per-status\n``counts`` for that page, and ``may_comment``. ``page_id`` omitted means\nthe home page.",
@@ -198247,6 +200403,141 @@
           }
         },
         "summary": "Set Comment Status",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": {
+      "get": {
+        "description": "Stream an image attached to a comment thread to someone who can see that thread.\n\nSame visibility as `GET .../comments/{thread_id}`; the image must be linked to the thread or one of its\nreplies. Every refusal is the same empty `404`. Served inline with the locked-down asset headers.",
+        "operationId": "comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/gif": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The image."
+          },
+          "206": {
+            "content": {
+              "image/gif": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "No such image in this thread, or the caller cannot see the thread."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Comment Image",
         "tags": [
           "artifacts"
         ]
@@ -199695,7 +201986,7 @@
     },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` \u2014 the instance switch, not the artifact's\nown chat opt-in (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).\n\n``page_id`` mints for one Page instead (the viewer's compare on a Page):\neach number must be a live version of that live Page, the code is bound\nto the Page as well, and only ``purpose=\"embed\"`` is allowed\n(``422 page_embed_plain_only``). The home Page is the artifact itself, so\nit is minted without ``page_id``; an unknown, moved or trashed Page, or\nPages switched off, is ``404 page_not_found``.",
+        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` \u2014 the instance switch, not the artifact's\nown chat opt-in (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).\n\n``page_id`` mints for one Page instead (the viewer's compare on a Page,\nor its canvas reading a Page): each number must be a live version of\nthat live Page, the code is bound to the Page as well, and ``purpose``\nis ``embed`` or ``view`` (a ``view`` code needs the same switch as a\nhome one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so\nit is minted without ``page_id``; an unknown, moved or trashed Page, or\nPages switched off, is ``404 page_not_found``.",
         "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
           {
@@ -202033,6 +204324,704 @@
           }
         },
         "summary": "Rotate Link",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet": {
+      "get": {
+        "description": "The shared Sheet draft: revision, generation, base version, engine version and tabs. Editors only.",
+        "operationId": "get_sheet_draft_api_artifacts__artifact_id__sheet_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetDraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/apply": {
+      "post": {
+        "description": "Write cells or an editor diff to the draft, only against its exact current revision and generation.",
+        "operationId": "apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetApplyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetApplied"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Sheet Change",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/changes": {
+      "get": {
+        "description": "The draft changes after revision `since`, read in one snapshot; `reload` tells the editor to reload instead.",
+        "operationId": "get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Since",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "generation",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Generation",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetChanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Changes",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/import": {
+      "post": {
+        "description": "Replace the draft workbook with an uploaded xlsx file; starts a new generation.",
+        "operationId": "import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetImported"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Sheet Workbook",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/publish": {
+      "post": {
+        "description": "Publish the draft at exactly this revision and generation as a version; a retry returns the same version.",
+        "operationId": "publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetExpected"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetPublished"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/range": {
+      "get": {
+        "description": "Values, formatted text and formulas of up to 10,000 cells of the draft. Editors only.",
+        "operationId": "get_sheet_range_api_artifacts__artifact_id__sheet_range_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "An A1 range such as B2:D7.",
+            "in": "query",
+            "name": "range",
+            "required": true,
+            "schema": {
+              "description": "An A1 range such as B2:D7.",
+              "maxLength": 32,
+              "minLength": 2,
+              "title": "Range",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The tab name; the first tab when omitted.",
+            "in": "query",
+            "name": "sheet",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 31,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The tab name; the first tab when omitted.",
+              "title": "Sheet"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetRange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Range",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/rebase": {
+      "post": {
+        "description": "Keep the draft workbook and base it on the latest live version, so it can be published on top.",
+        "operationId": "rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetExpected"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetDraftMoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebase Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/reset": {
+      "post": {
+        "description": "Replace the draft with a live version's workbook, based on the latest live version. People with manage access only.",
+        "operationId": "reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetResetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetDraftMoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Sheet Draft",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/sheet/workbook": {
+      "get": {
+        "description": "The draft workbook as engine bytes (native) or xlsx, with X-Sheet-Revision, X-Sheet-Generation and X-Sheet-Engine-Version from the same row.",
+        "operationId": "get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "native",
+              "enum": [
+                "native",
+                "xlsx"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {},
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sheet Workbook",
         "tags": [
           "artifacts"
         ]

@@ -63,6 +63,18 @@ def chat_switch(monkeypatch):
     return state
 
 
+@pytest.fixture(autouse=True)
+def viewer_switch(monkeypatch):
+    import app.switches
+
+    state = {"on": True}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_viewer" else real(name)
+    )
+    return state
+
+
 @pytest.fixture
 def coordination_reset():
     from app.coordination.factory import reset_coordination_for_tests
@@ -345,6 +357,7 @@ def _assert_plain_embed(response) -> None:
     assert f"connect-src https://{HOST}" not in csp
     assert b"ask-helper.js" not in response.content
     assert b"agnes-artifact.js" not in response.content
+    assert b"review-helper.js" not in response.content
     assert b"data-token" not in response.content
 
 
@@ -752,3 +765,232 @@ def test_an_ask_code_minted_before_chat_was_turned_off_opens_a_plain_embed(hosts
     code = _ask_code(hosts["main"])
     response = _ask(hosts["reader"], code)
     assert response.status_code == 200 and b"ask-helper.js" in response.content
+
+
+def _view_code(main: TestClient, number: int = 1) -> str:
+    response = main.post(f"/api/artifacts/{PUB}/embed-codes", json={"versions": [number], "purpose": "view"})
+    assert response.status_code == 200, response.text
+    return response.json()["codes"][str(number)]
+
+
+def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, reader_state, monkeypatch, chat_switch):
+    calls: list[dict] = []
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
+    chat_switch["on"] = False
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+    assert response.status_code == 200, response.text
+    body = response.content
+    assert b"data-token" in body
+    assert b"ask-helper.js" not in body
+    assert b"reader-menu.js" not in body
+    assert (
+        f'<script src="/_static/review-helper.js" data-origin="{MAIN_URL}" data-mode="viewer"></script>'.encode()
+        in body
+    )
+    csp = response.headers["content-security-policy"]
+    assert "allow-same-origin" not in csp
+    assert f"connect-src https://{HOST}" in csp
+    assert [c["user_id"] for c in calls] == [OWNER]
+
+
+def test_view_code_data_token_reads_as_the_reader_not_as_view_as(hosts, live_artifact):
+    from app.api import artifacts_reader
+    from app.auth.jwt import verify_token
+    from src.source_access.principal import is_view_as
+
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+    token = _data_token(response.content)
+    claims = verify_token(token)
+    assert "vas" not in claims
+    assert claims["bnd"]["sb"] == "code" and claims["bnd"]["cadm"] == OWNER
+
+    readers: list[dict] = []
+
+    class _Recording:
+        def manifest_for(self, artifact, *, viewer=None):
+            readers.append(viewer)
+            return {"mode": "shared", "queries": [], "generation": 1}
+
+    app = hosts["reader"].app
+    app.dependency_overrides[artifacts_reader.live_data_dependency] = lambda: _Recording()
+    fresh = TestClient(app, base_url=BASE_URL)
+    assert fresh.get(f"/p/{SHARE}/data", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert [r["id"] for r in readers] == [OWNER] and not is_view_as(readers[0])
+
+
+def test_view_code_of_a_version_readers_do_not_see_keeps_form_responses(hosts, live_artifact):
+    live_artifact.update(data_mode="viewer", form_responses=True)
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
+    assert response.status_code == 200
+    assert b'data-form-responses="1"' in response.content
+
+
+def test_view_code_of_an_older_version_keeps_shared_data(hosts, live_artifact):
+    code = _view_code(hosts["main"])
+    live_artifact["head_version"] = 2
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML)
+    assert response.status_code == 200
+    assert _data_token(response.content)
+
+
+def test_view_code_without_the_flag_and_flag_without_view_code_are_plain(hosts, live_artifact):
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}", headers=HTML))
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}&view=1", headers=HTML))
+
+
+def test_view_codes_need_the_viewer_switch(hosts, live_artifact, viewer_switch):
+    code = _view_code(hosts["main"])
+    viewer_switch["on"] = False
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}&view=1", headers=HTML))
+    response = hosts["main"].post(f"/api/artifacts/{PUB}/embed-codes", json={"versions": [1], "purpose": "view"})
+    assert response.status_code == 409
+    assert response.json()["detail"]["error"] == "artifact_viewer_disabled"
+
+
+def _view(reader: TestClient, code: str, number: int = 1):
+    return reader.get(f"/p/{SHARE}/v/{number}/embed?c={code}&view=1", headers=HTML)
+
+
+def _as_view_as(code: str, admin: str = "admin1") -> str:
+    from app.coordination.factory import coordination
+
+    key = embed_code_key(code)
+    ticket = json.loads(coordination().kv_get(key))
+    ticket["binding"]["admin"] = admin
+    coordination().kv_set(key, json.dumps(ticket), ttl_s=60)
+    return code
+
+
+def _connect_src(response) -> str:
+    policy = response.headers["content-security-policy"]
+    return next(part.strip() for part in policy.split(";") if part.strip().startswith("connect-src"))
+
+
+@pytest.fixture
+def cursors(monkeypatch):
+    import app.switches
+
+    state = {"on": False}
+    real = app.switches.switch_value
+    monkeypatch.setattr(
+        "app.switches.switch_value", lambda name: state["on"] if name == "artifact_live_cursors" else real(name)
+    )
+    return state
+
+
+@pytest.fixture
+def measured_visits(hosts, instance_artifact, monkeypatch):
+    from tests.test_artifacts_engagement import _NamedVisits
+
+    visits = _NamedVisits()
+    monkeypatch.setattr("src.artifacts.engagement._on_postgres", lambda: True)
+    monkeypatch.setattr("src.repositories.artifact_visits_repo", lambda: visits)
+    monkeypatch.setattr("app.api.artifacts_reader._under_limit", lambda *args: True)
+    instance_artifact.update(readership_enabled=True, share_generation=0)
+    return visits
+
+
+def _engagement_token(body: bytes) -> str | None:
+    from tests.test_artifacts_engagement import _TAG, _attr
+
+    tag = _TAG.search(body)
+    return _attr(tag.group(0), "data-token") if tag else None
+
+
+def test_a_view_code_of_ones_own_is_measured_by_name_and_says_so(hosts, measured_visits):
+    from tests.test_artifacts_engagement import _post
+
+    body = _view(hosts["reader"], _view_code(hosts["main"])).content
+    assert b'<script src="/_static/read-notice.js" data-named="1"></script>' in body
+    token = _engagement_token(body)
+    assert token is not None
+    [admitted] = measured_visits.admitted
+    assert admitted["user_id"] == OWNER and admitted["page_id"] is None and admitted["version_number"] == 1
+    assert admitted["reader_binding"]["sb"] == "code" and admitted["reader_binding"]["cadm"] == OWNER
+
+    assert _post(hosts["reader"], token).status_code == 204
+    assert [report["insert"] for report in measured_visits.reports] == [False]
+    assert len(measured_visits.rows) == 1
+
+
+@pytest.mark.parametrize("lapse", ["view_as_change", "access_lost"])
+def test_a_view_frames_named_visit_stops_taking_reports_after_a_lapse(hosts, measured_visits, instance_artifact, lapse):
+    from app.artifacts.reader_auth import note_view_as_change
+    from tests.test_artifacts_engagement import _post
+
+    token = _engagement_token(_view(hosts["reader"], _view_code(hosts["main"])).content)
+    assert token is not None
+    if lapse == "view_as_change":
+        note_view_as_change(OWNER)
+    else:
+        instance_artifact["owner_user_id"] = "somebody-else"
+
+    assert _post(hosts["reader"], token).status_code == 204
+    assert measured_visits.reports == []
+
+
+def test_a_view_as_code_is_neither_measured_nor_counted(
+    hosts, live_artifact, measured_visits, reader_state, monkeypatch
+):
+    from app.auth.jwt import verify_token
+
+    calls: list[dict] = []
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
+    response = _view(hosts["reader"], _as_view_as(_view_code(hosts["main"])))
+    assert response.status_code == 200, response.text
+    assert verify_token(_data_token(response.content))["vas"] is True
+    assert _engagement_token(response.content) is None
+    assert b"read-notice.js" not in response.content
+    assert calls == [] and measured_visits.admitted == []
+
+
+def test_plain_and_ask_codes_are_not_measured(hosts, measured_visits):
+    plain = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}", headers=HTML)
+    ask = _ask(hosts["reader"], _ask_code(hosts["main"]))
+    for response in (plain, ask):
+        assert response.status_code == 200
+        assert _engagement_token(response.content) is None
+        assert b"read-notice.js" not in response.content
+    assert measured_visits.admitted == []
+
+
+def test_a_view_code_redeemed_after_the_viewer_switch_went_off_has_only_plain_authority(
+    hosts, live_artifact, measured_visits, reader_state, monkeypatch, viewer_switch
+):
+    calls: list[dict] = []
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
+    code = _view_code(hosts["main"])
+    viewer_switch["on"] = False
+    response = _view(hosts["reader"], code)
+    _assert_plain_embed(response)
+    assert _engagement_token(response.content) is None
+    assert calls == [] and measured_visits.admitted == []
+
+
+@pytest.mark.parametrize("live_cursors", [False, True])
+def test_embed_connect_src_is_exactly_none_or_exactly_the_reader_host(hosts, live_artifact, cursors, live_cursors):
+    cursors["on"] = live_cursors
+    plain = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}", headers=HTML)
+    view = _view(hosts["reader"], _view_code(hosts["main"]))
+    ask = _ask(hosts["reader"], _ask_code(hosts["main"]))
+    assert _connect_src(plain) == "connect-src 'none'"
+    assert _connect_src(view) == f"connect-src https://{HOST}"
+    assert _connect_src(ask) == f"connect-src https://{HOST}"
+
+
+def test_a_view_code_a_password_blocks_names_the_password(hosts, instance_artifact):
+    code = _view_code(hosts["main"])
+    instance_artifact.update(visibility="public", password_hash="set", owner_user_id="somebody-else")
+    response = _view(hosts["reader"], code)
+    assert response.status_code == 401
+    assert 'data-reason="password"' in response.text
+
+
+def test_a_view_read_is_counted_for_its_reader_not_folded_into_anonymous(hosts, monkeypatch):
+    seen: list[tuple[str, dict]] = []
+    monkeypatch.setattr("src.product_events.emit.record", lambda event, **kw: seen.append((event, kw)))
+    assert _view(hosts["reader"], _view_code(hosts["main"])).status_code == 200
+    keys = [kw["source_ref"][1] for event, kw in seen if event == "artifact.opened"]
+    assert len(keys) == 1 and ":anon:" not in keys[0]

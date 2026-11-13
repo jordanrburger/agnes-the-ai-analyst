@@ -17,6 +17,8 @@ import {
   wordDiff,
   type DiffLine,
 } from '../../../patterns/lineDiff'
+import { SparklesIcon } from '@keboola/design/icons'
+import { SectionEmpty } from '../../../patterns/SectionEmpty'
 import type { EditRow } from './blockEdit'
 import { editShown, focusEditBlock } from './editPreview'
 import {
@@ -131,6 +133,82 @@ function SentComment({ comment }: { comment: { body: string; truncated: boolean 
       >
         {comment.body}
       </blockquote>
+    </div>
+  )
+}
+
+export function CommentFocus({
+  link,
+  id,
+  applied,
+}: {
+  link: NonNullable<EditorSlotContext['comments']>
+  id: string
+  applied: boolean
+}) {
+  const kept = useRef<{ id: string; ref: ReturnType<typeof link.get> }>({ id, ref: null })
+  const live = link.get(id)
+  if (kept.current.id !== id) kept.current = { id, ref: null }
+  if (live) kept.current.ref = live
+  const ref = live ?? kept.current.ref
+  const [resolved, setResolved] = useState<string | null>(null)
+  if (!ref) return null
+  const done = resolved === id || !ref.open
+  return (
+    <div
+      data-testid="comment-focus"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+        padding: '10px 12px',
+        borderRadius: 'var(--ds-radius-md)',
+        background: 'var(--ds-surface-sunken)',
+      }}
+    >
+      <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+        {ref.author ? `Fixing ${ref.author}’s comment` : 'Fixing a comment'}
+      </span>
+      {ref.quote && (
+        <span
+          style={{
+            paddingLeft: 8,
+            borderLeft: '2px solid var(--ds-border-strong)',
+            fontSize: 13,
+            color: 'var(--ds-text-secondary)',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {ref.quote}
+        </span>
+      )}
+      <span style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{ref.body}</span>
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginLeft: -12 }}>
+        <Button type="button" variant="invisible" size="small" onClick={() => link.show(id)}>
+          Back to comment
+        </Button>
+        {applied && !done && (
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            onClick={() => {
+              setResolved(id)
+              link.resolve(id)
+            }}
+          >
+            Resolve on publish
+          </Button>
+        )}
+        {applied && resolved === id && (
+          <span
+            role="status"
+            style={{ alignSelf: 'center', fontSize: 13, color: 'var(--ds-text-muted)' }}
+          >
+            Resolves when you publish
+          </span>
+        )}
+      </div>
     </div>
   )
 }
@@ -671,11 +749,18 @@ export function AssistantPanel({
             </Note>
           )}
           {empty && (
-            <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              Tell Agnes what you want: ask about the document, ask her to add something, or select
-              text to change it. You can also ask Agnes to split the whole document into slides or
-              add a summary.
-            </span>
+            <SectionEmpty icon={<SparklesIcon />} title="Ask Agnes about this document">
+              She answers questions, writes new parts and rewrites text you select. Nothing changes
+              until you accept it.
+            </SectionEmpty>
+          )}
+
+          {state.commentId && context.comments && state.phase !== 'idle' && (
+            <CommentFocus
+              link={context.comments}
+              id={state.commentId}
+              applied={state.phase === 'applied'}
+            />
           )}
 
           {state.transcript.map((entry, index) => (
@@ -698,6 +783,19 @@ export function AssistantPanel({
               }
             />
           ))}
+
+          {!pending && store.canRetry() && (
+            <div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => store.askAgain(context)}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
 
           {pending && (
             <>
@@ -998,9 +1096,6 @@ export function AssistantPanel({
             !state.appliedDiagram && (
               <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
                 Applied. Undo brings the original text back.
-                {state.viaComment
-                  ? " Mark the comment as Addressed on the published page when you're happy."
-                  : ''}
               </span>
             )}
         </div>
@@ -1015,21 +1110,37 @@ export function AssistantPanel({
           background: 'var(--ds-surface)',
         }}
       >
-        <span
-          data-testid="assistant-context"
-          title={contextLine}
-          style={{
-            fontSize: 12,
-            lineHeight: '16px',
-            minHeight: 16,
-            color: 'var(--ds-text-muted)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {contextLine}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+          <span
+            data-testid="assistant-context"
+            title={contextLine}
+            style={{
+              flex: '0 1 auto',
+              minWidth: 0,
+              fontSize: 12,
+              lineHeight: '16px',
+              minHeight: 16,
+              color: 'var(--ds-text-muted)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {contextLine}
+          </span>
+          <InfoTip label="What is sent to Agnes">
+            <span style={{ ...stack, gap: 6, maxWidth: 300, textAlign: 'left' }}>
+              <span>
+                Agnes reads the document as text with your selection. Embedded drawings and images
+                are not sent.
+              </span>
+              <span>
+                Split into slides only picks where slides start. Your text stays the same.
+              </span>
+              <span>You accept every change before it’s added.</span>
+            </span>
+          </InfoTip>
+        </div>
         <div style={row}>
           {selectionChips &&
             QUICK_ACTIONS.map((item) => (
@@ -1088,28 +1199,6 @@ export function AssistantPanel({
           >
             Diagram
           </Button>
-          <InfoTip label="What is sent to Agnes">
-            <span style={{ ...stack, gap: 6 }}>
-              <span>
-                Split into slides: Agnes only picks where each slide starts. Your text is not
-                changed.
-              </span>
-              <span>
-                Add a summary at the top: the document is sent to the AI model without code, images
-                or embedded blocks. You accept the text before it is added.
-              </span>
-              <span>
-                A message you type: Agnes reads it with your selection and the whole document as
-                text, including the addresses of links and images but not the contents of embedded
-                drawings and images. She can propose to move, delete or change any part of it. You
-                see every change and accept it before anything in the document changes.
-              </span>
-              <span>
-                Diagram: Agnes draws it from what you type or from the selected text, and also reads
-                a little of the text around it. You accept the drawing before it is added.
-              </span>
-            </span>
-          </InfoTip>
         </div>
         {!canSummarize && (
           <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
@@ -1139,7 +1228,7 @@ export function AssistantPanel({
           })
         }}
       />
-      <div style={{ flex: 'none', padding: '0 var(--space-3) var(--space-5)' }}>
+      <div style={{ flex: 'none', padding: '0 0 var(--space-5)' }}>
         <Composer
           ref={composer}
           label={label}

@@ -1296,6 +1296,16 @@ class IssueReportsPgRepository:
                 ).scalar()
             )
 
+    def last_word(self, issue_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT author_kind FROM issue_comments WHERE issue_id = :id AND author_kind <> 'support' "
+                    "ORDER BY created_at DESC, id DESC LIMIT 1"
+                ),
+                {"id": issue_id},
+            ).scalar()
+
     def list_comments(self, issue_id: str) -> list[dict[str, Any]]:
         """One thread, each comment carrying the files uploaded onto it.
 

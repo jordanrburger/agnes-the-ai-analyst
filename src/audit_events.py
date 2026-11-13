@@ -4205,6 +4205,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.comment.reply", "mutation", "A reply was added to a comment thread."
     ),
     "artifact.comment.delete": AuditEvent("artifact.comment.delete", "mutation", "A comment thread was deleted."),
+    "artifact.comment.image_upload": AuditEvent(
+        "artifact.comment.image_upload",
+        "mutation",
+        "A person who may comment on an artifact uploaded an image to attach to a comment or reply.",
+    ),
     "artifact.share.update": AuditEvent(
         "artifact.share.update",
         "mutation",
@@ -4341,8 +4346,94 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "A password-protected artifact was unlocked on the artifacts host.",
     ),
+    "artifact.guest.sign_in_requested": AuditEvent(
+        "artifact.guest.sign_in_requested",
+        "auth",
+        "Someone asked for a guest sign-in code for an artifact on the artifacts host; params name the guest and "
+        "the challenge only when the address was invited, never the address, the code or the link.",
+    ),
+    "artifact.guest.sign_in": AuditEvent(
+        "artifact.guest.sign_in",
+        "auth",
+        "An invited guest signed in to one artifact with a sign-in code or link; params name the guest id, "
+        "which is not an Agnes user.",
+    ),
+    "artifact.guest.sign_in_failed": AuditEvent(
+        "artifact.guest.sign_in_failed",
+        "auth",
+        "A guest sign-in code or link for an artifact was not accepted (wrong, used, expired or out of attempts).",
+    ),
+    "artifact.guest.sign_out": AuditEvent(
+        "artifact.guest.sign_out",
+        "auth",
+        "A guest signed out of their guest session on the artifacts host.",
+    ),
+    "artifact.guest.invite": AuditEvent(
+        "artifact.guest.invite",
+        "mutation",
+        "A person outside the organization was invited to one artifact as a guest, or invited again; earlier "
+        "guest sessions and codes for that invitation end.",
+    ),
+    "artifact.guest.update": AuditEvent(
+        "artifact.guest.update",
+        "mutation",
+        "A guest invitation's role or end date changed; a role change ends the guest's sessions and codes.",
+    ),
+    "artifact.guest.revoke": AuditEvent(
+        "artifact.guest.revoke",
+        "mutation",
+        "A guest was removed from an artifact; their sessions and codes end at once and the record stays for "
+        "attribution.",
+    ),
+    "artifact.guest.challenge_key_rotate": AuditEvent(
+        "artifact.guest.challenge_key_rotate",
+        "mutation",
+        "An admin replaced the secret guest sign-in codes and links are checked with; every guest session and unused "
+        "code and link then ended. The row never holds the secret.",
+    ),
+    "artifact.guest.sessions_invalidated": AuditEvent(
+        "artifact.guest.sessions_invalidated",
+        "auth",
+        "Every guest session and unused guest sign-in code on the instance ended because artifact guests were "
+        "turned off.",
+    ),
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
+    ),
+    "artifact.sheet.create": AuditEvent(
+        "artifact.sheet.create",
+        "mutation",
+        "A Sheet was created, empty or from an uploaded xlsx file, with its first version and its shared draft.",
+    ),
+    "artifact.sheet.write": AuditEvent(
+        "artifact.sheet.write",
+        "mutation",
+        "Cells or an editor change were written to a Sheet draft (or a retry returned the stored receipt).",
+    ),
+    "artifact.sheet.import": AuditEvent(
+        "artifact.sheet.import",
+        "mutation",
+        "A Sheet draft's workbook was replaced by an uploaded xlsx file.",
+    ),
+    "artifact.sheet.publish": AuditEvent(
+        "artifact.sheet.publish",
+        "mutation",
+        "A Sheet draft revision was published as a version (or a retry returned the version it already made).",
+    ),
+    "artifact.sheet.reset": AuditEvent(
+        "artifact.sheet.reset",
+        "mutation",
+        "A Sheet draft was replaced by the workbook of one of its published versions.",
+    ),
+    "artifact.sheet.rebase": AuditEvent(
+        "artifact.sheet.rebase",
+        "mutation",
+        "A Sheet draft was based on the latest published version so it can be published on top.",
+    ),
+    "artifact.sheet.read": AuditEvent(
+        "artifact.sheet.read",
+        "read",
+        "A Sheet draft, its workbook or a range of its cells were read by an editor.",
     ),
     "artifact.import_requested": AuditEvent(
         "artifact.import_requested",

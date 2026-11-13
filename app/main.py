@@ -323,6 +323,14 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # Bypass for TESTING=1 — pytest-driven sessions don't need a real key.
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
+    from app.chat.copilot_providers import chat_needs_claude
+    from app.chat.llm_main import claude_credential
+
+    if not claude_credential(chat_config) and not chat_needs_claude(chat_config):
+        logging.getLogger("app.main").info(
+            "chat has no Claude credential and runs every model it picks by itself on a named provider; starting chat"
+        )
+        return True
     if getattr(chat_config, "follows_main", False):
         from app.chat.llm_main import main_anthropic_key
 
@@ -339,20 +347,9 @@ def _chat_anthropic_key_ok(chat_config) -> bool:
     # deployment fails loudly at startup rather than with a runtime 502 on the
     # first completion.
     if getattr(chat_config, "llm_auth", "api_key") == "workload_identity":
-        missing = [
-            var
-            for var in (
-                "ANTHROPIC_FEDERATION_RULE_ID",
-                "ANTHROPIC_ORGANIZATION_ID",
-                "ANTHROPIC_SERVICE_ACCOUNT_ID",
-            )
-            if not os.environ.get(var, "").strip()
-        ]
-        if not (
-            os.environ.get("ANTHROPIC_IDENTITY_TOKEN", "").strip()
-            or os.environ.get("ANTHROPIC_IDENTITY_TOKEN_FILE", "").strip()
-        ):
-            missing.append("ANTHROPIC_IDENTITY_TOKEN|ANTHROPIC_IDENTITY_TOKEN_FILE")
+        from app.chat.llm_main import federation_env_missing
+
+        missing = federation_env_missing()
         if missing:
             logging.getLogger("app.main").error(
                 "chat.llm.auth=workload_identity requires the federation env to be set "
@@ -795,6 +792,7 @@ from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_analytics import router as admin_analytics_router
+from app.api.admin_artifact_guests import router as admin_artifact_guests_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
@@ -900,6 +898,7 @@ from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_recent_opens import router as artifact_recent_opens_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
+from app.api.artifact_sheets import router as artifact_sheets_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
@@ -2719,6 +2718,9 @@ async def lifespan(app):
                 logger.error(
                     "chat's LLM credential is missing; disabling chat",
                 )
+                from app.chat.llm_main import record_start_refused_without_claude
+
+                record_start_refused_without_claude()
                 app.state.chat_manager = None
             elif (
                 not _chat_kai_agent_ok(app.state.chat_config)
@@ -4046,6 +4048,7 @@ def create_app() -> FastAPI:
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)
+    app.include_router(admin_artifact_guests_router)
     app.include_router(admin_doctor_router)
     app.include_router(admin_keboola_test_router)
     app.include_router(access_router)
@@ -4317,6 +4320,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_assets_router)
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifacts_ownership_router)
+    app.include_router(artifact_sheets_router)
     app.include_router(artifact_working_copies_router)
     app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)
@@ -4448,9 +4452,11 @@ def create_app() -> FastAPI:
     # depends on the scope tag ArtifactsHostMiddleware sets, so on the main
     # origin the whole `/_pub` prefix answers 404 (and does so by route
     # dependency rather than by whether the feature happens to be enabled).
+    from app.api.artifacts_guest import router as artifacts_guest_router
     from app.api.artifacts_reader import router as artifacts_reader_router
 
     app.include_router(artifacts_reader_router)
+    app.include_router(artifacts_guest_router)
 
     # Authenticated Swagger / ReDoc / OpenAPI JSON — requires a valid session
     # so the full admin API surface is not visible to unauthenticated callers.

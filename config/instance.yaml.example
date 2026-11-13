@@ -1772,6 +1772,7 @@ extraction:
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
   # lease is derived from this value plus a margin.
   timeout_s: 3600
+  folder_reindex_timeout_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
@@ -2689,6 +2690,19 @@ studio:
 #     max_link_rewrite_bytes: 2097152
 #     max_concurrent_imports: 4
 #     max_pages_per_new_document: 30
+#     # Sheets (docs/artifacts.md -> limits). Every calculation runs in its own
+#     # child process held to sheet_calc_seconds and sheet_calc_memory_mb;
+#     # sheet_calc_concurrency x sheet_calc_memory_mb per server process must
+#     # fit the container next to Agnes.
+#     max_sheet_cells: 100000
+#     max_sheet_tabs: 50
+#     max_sheet_import_bytes: 10485760
+#     max_sheet_unpacked_bytes: 52428800
+#     max_sheet_workbook_bytes: 8388608
+#     max_sheet_diff_bytes: 262144
+#     sheet_calc_seconds: 5
+#     sheet_calc_memory_mb: 512
+#     sheet_calc_concurrency: 2
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20

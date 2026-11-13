@@ -461,6 +461,21 @@ def _support_sync_schedule() -> "str | None":
         return None
 
 
+def _support_pull_schedule() -> "str | None":
+    try:
+        from app import support_config
+        from src.repositories import use_pg
+
+        if not support_config.pull_can_run():
+            return None
+        if not use_pg():
+            return None
+        return _seconds_to_schedule(support_config.pull_interval_seconds())
+    except Exception:
+        logger.exception("scheduler: failed to read the support pull config")
+        return None
+
+
 def _conversation_export_schedule() -> str | None:
     """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
     job (design 2026-09-08 §3.12, Task 11), or ``None`` when
@@ -1170,6 +1185,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # no-ops when analytics.backend != "ducklake", so this row is enqueued
     # unconditionally — harmless on a legacy-backend instance.
     "ducklake-maintenance": {"kind": "ducklake-maintenance", "idempotency_key": "ducklake-maintenance"},
+    "jobs-prune": {"kind": "jobs-prune", "idempotency_key": "jobs-prune"},
     # Jira organizations dimension. Daily rather than interval-driven: organization
     # names and detail fields change on a scale of weeks, and the refresh costs one
     # API request per organization. The handler no-ops when Jira is unconfigured, so
@@ -1199,6 +1215,7 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # when a tracker is configured AND the app-state backend is Postgres (see
     # _support_sync_schedule); the handler re-checks both itself.
     "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
+    "support-pull": {"kind": "support-pull", "idempotency_key": "support-pull"},
     # design 2026-09-14: chat-corpus conversation facet extraction. The
     # handler (app/worker/kinds_session_facets.py) no-ops when
     # session_analysis is off, when the chat corpus is excluded, or on a
@@ -1531,6 +1548,14 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["ducklake-maintenance"],
         ),
+        (
+            "jobs-prune",
+            "every 1h",
+            "/api/jobs",
+            "POST",
+            _ENQUEUE_TIMEOUT_SEC,
+            _ENQUEUE_BODIES["jobs-prune"],
+        ),
         # 2026-08-31 plan, Task 2: SharePoint ACL mirroring's sync
         # (connectors/sharepoint/acl_sync.py::run_acl_sync), now hours-scale
         # rather than a fixed daily row — the source-side revocation window
@@ -1778,6 +1803,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["support-sync"],
+            )
+        )
+
+    support_pull_sched = _support_pull_schedule()
+    if support_pull_sched is not None:
+        jobs.append(
+            (
+                "support-pull",
+                support_pull_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["support-pull"],
             )
         )
 

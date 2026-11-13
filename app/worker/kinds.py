@@ -2776,6 +2776,12 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
+def _run_jobs_prune(payload: dict) -> dict:
+    from app.worker.kinds_jobs_prune import run_jobs_prune
+
+    return run_jobs_prune(payload)
+
+
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
@@ -2825,6 +2831,12 @@ def _run_support_sync(payload: dict) -> dict | None:
     from app.worker.kinds_support_sync import run_support_sync
 
     return run_support_sync(payload)
+
+
+def _run_support_pull(payload: dict) -> dict | None:
+    from app.worker.kinds_support_pull import run_support_pull
+
+    return run_support_pull(payload)
 
 
 def _run_report_action_start(payload: dict) -> dict:
@@ -2888,6 +2900,15 @@ def register_all_kinds() -> None:
             # deadline.
             name="support-sync",
             handler=_run_support_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="support-pull",
+            handler=_run_support_pull,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
@@ -3624,6 +3645,15 @@ def register_all_kinds() -> None:
             handler=_run_ops_export,
             lane=LIGHT_LANE,
             lease_seconds=RUN_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="jobs-prune",
+            handler=_run_jobs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

@@ -111,6 +111,7 @@ __all__ = [
     "notifications_script_repo",
     "notifications_inbox_repo",
     "admin_queue_notification_state_repo",
+    "support_pull_state_repo",
     "admin_queue_items_repo",
     # Telemetry
     "session_processor_state_repo",
@@ -332,6 +333,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "artifact_recent_opens_repo",
+    "artifact_sheet_drafts_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
@@ -345,6 +347,7 @@ __all__ = [
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "artifact_access_ends_repo",
+    "artifact_guests_repo",
     "workflows_repo",
     "workflow_activations_repo",
     "workflow_borrowed_copies_repo",
@@ -1269,6 +1272,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "admin_queue_notification_state": {
         PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
     },
+    "support_pull_state": {
+        PG: ("src.repositories.support_pull_state_pg", "SupportPullStatePgRepository"),
+    },
     "admin_queue_items": {
         PG: ("src.repositories.admin_queue_items_pg", "AdminQueueItemsPgRepository"),
     },
@@ -1320,6 +1326,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_ends": {
         PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
+    },
+    "artifact_guests": {
+        PG: ("src.repositories.artifact_guests_pg", "ArtifactGuestsPgRepository"),
     },
     "workflows": {
         PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
@@ -1380,6 +1389,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_recent_opens": {
         PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
+    },
+    "artifact_sheet_drafts": {
+        PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
@@ -2462,6 +2474,11 @@ def admin_queue_notification_state_repo() -> Any:
     return _build("admin_queue_notification_state")
 
 
+def support_pull_state_repo() -> Any:
+    """The support mirror's pull cursor and pending results (PG-only)."""
+    return _build("support_pull_state")
+
+
 def admin_queue_items_repo() -> Any:
     """Read-only view of the items waiting in each admin decision queue (PG-only)."""
     return _build("admin_queue_items")
@@ -2541,6 +2558,8 @@ def artifact_follows_repo() -> Any:
 def artifact_recent_opens_repo() -> Any:
     """Each person's own history of artifacts they opened (PG-only)."""
     return _build("artifact_recent_opens")
+def artifact_sheet_drafts_repo() -> Any:
+    return _build("artifact_sheet_drafts")
 
 
 def artifact_working_copies_repo() -> Any:
@@ -2601,6 +2620,10 @@ def artifact_decisions_repo() -> Any:
 def artifact_access_ends_repo() -> Any:
     """End dates of an artifact's access targets (PG-only)."""
     return _build("artifact_access_ends")
+
+
+def artifact_guests_repo() -> Any:
+    return _build("artifact_guests")
 
 
 def workflows_repo() -> Any:

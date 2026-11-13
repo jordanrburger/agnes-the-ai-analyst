@@ -24,6 +24,8 @@ BASE_VARS: dict = {
     # Pinned third-party images; "" keeps the compose defaults.
     "caddy_image": "",
     "postgres_image": "",
+    "redis_image": "",
+    "redis_image_ref": "redis:7-alpine",
     "app_mem_limit": "4g",
     "scheduler_mem_limit": "1g",
     "postgres_mem_limit": "",
