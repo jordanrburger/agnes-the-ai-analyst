@@ -643,6 +643,25 @@ describe('artifact viewer reading', () => {
     await waitFor(() => expect(frameSrc()).toContain('c=c3'))
   })
 
+  it('records as read only the version shown, not one published while reading', async () => {
+    const user = userEvent.setup()
+    const seenVersion = () =>
+      (
+        JSON.parse(window.localStorage.getItem(`agnes.artifact.seen.${ID}`) ?? '{}') as {
+          version?: number
+        }
+      ).version
+    const { queryClient } = mount('read')
+    await waitFor(() => expect(frameSrc()).toContain('c=c2'))
+    await waitFor(() => expect(seenVersion()).toBe(2))
+    handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact('read', { head_version: 3 })))
+    await act(() => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ID] }))
+    expect(await screen.findByText('v3 has been published')).toBeInTheDocument()
+    expect(seenVersion()).toBe(2)
+    await user.click(screen.getByRole('button', { name: 'Show it' }))
+    await waitFor(() => expect(seenVersion()).toBe(3))
+  })
+
   it('opens the version the API gives a reader and marks the readers’ version for a manager', async () => {
     const minted: unknown[] = []
     mount('read', { head_version: 1 })
@@ -654,9 +673,9 @@ describe('artifact viewer reading', () => {
     cleanup()
     const user = userEvent.setup()
     mount('manage', {}, `/artifacts/${ID}`, false, { reader_version: 1 })
-    await user.click(await screen.findByRole('button', { name: /Readers see version 1/ }))
+    await user.click(await screen.findByRole('button', { name: /Readers see v1\./ }))
     expect(
-      await screen.findByRole('menuitem', { name: /^Version 1 · readers see this version/ }),
+      await screen.findByRole('menuitem', { name: /^Version 1 · Readers see this version/ }),
     ).toBeInTheDocument()
   })
 
