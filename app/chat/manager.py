@@ -3302,8 +3302,8 @@ class ChatManager:
 
     def _is_computer_session(self, live: LiveSession | None, session: Any) -> bool:
         if live is not None and (
-            live.provider_kind == "computer"
-            or str(getattr(live.handle, "sandbox_id", "")).startswith(COMPUTER_SANDBOX_PREFIX)
+            getattr(live, "provider_kind", None) == "computer"
+            or str(getattr(getattr(live, "handle", None), "sandbox_id", "")).startswith(COMPUTER_SANDBOX_PREFIX)
         ):
             return True
         return str(getattr(session, "sandbox_id", None) or "").startswith(COMPUTER_SANDBOX_PREFIX)
