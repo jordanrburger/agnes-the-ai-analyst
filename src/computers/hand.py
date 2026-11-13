@@ -78,7 +78,9 @@ def _screen_of(row: dict[str, Any], profile: str) -> dict[str, Any] | None:
 
 
 def held_profile(row: dict[str, Any]) -> str | None:
-    if not row.get("held_by_user_id"):
+    from src.computers.config import screens_enabled
+
+    if not row.get("held_by_user_id") or not screens_enabled():
         return None
     return row.get("held_profile") or None
 

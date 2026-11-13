@@ -1,10 +1,3 @@
-"""computers.held_profile: the agent profile whose screen a hold hands the owner
-
-Revision ID: 0545_computer_held_profile
-Revises: 0544_semantic_dataset_links
-Create Date: 2026-11-13
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

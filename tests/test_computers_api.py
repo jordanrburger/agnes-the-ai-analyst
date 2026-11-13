@@ -300,6 +300,20 @@ def test_taking_control_for_a_hand_request_hands_over_the_asking_agents_screen(w
     assert [screen["display"] for screen in one["screens"]] == [":101", ":100"]
 
 
+def test_turning_screens_off_during_a_handoff_stops_exposing_the_held_profile(world, monkeypatch):
+    from app.api import computers as computers_api
+    from src.computers import config
+
+    row = _screens_world(world, monkeypatch, "s-a")
+    base = f"/api/v1/computers/{row['id']}"
+    world.http.post(f"{base}/take-control", headers=world.owner)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] == "agent-a-a"
+    monkeypatch.setattr(config, "screens_enabled", lambda: False)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: False)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
+
+
 def test_taking_control_with_no_hand_request_uses_the_owners_own_screen(world, monkeypatch):
     row = _screens_world(world, monkeypatch, None)
     base = f"/api/v1/computers/{row['id']}"
