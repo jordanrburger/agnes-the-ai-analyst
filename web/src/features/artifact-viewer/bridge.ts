@@ -1,27 +1,27 @@
 export type FrameMessage = Record<string, unknown> & { type: string }
 
+export const OPAQUE_ORIGIN = 'null'
+
 export function frameMessage(
   event: MessageEvent,
   frame: HTMLIFrameElement | null | undefined,
-  origin: string,
 ): FrameMessage | null {
   const win = frame?.contentWindow
-  if (!win || !origin || event.source !== win || event.origin !== origin) return null
+  if (!win || event.source !== win || event.origin !== OPAQUE_ORIGIN) return null
   const data = event.data as unknown
   if (!data || typeof data !== 'object') return null
   const type = (data as { type?: unknown }).type
   return typeof type === 'string' ? (data as FrameMessage) : null
 }
 
-export function postToReader(
+export function postToFrame(
   frame: HTMLIFrameElement | null | undefined,
-  origin: string,
   message: Record<string, unknown>,
 ): boolean {
   const win = frame?.contentWindow
-  if (!win || !origin) return false
+  if (!win) return false
   try {
-    win.postMessage(message, origin)
+    win.postMessage(message, '*')
     return true
   } catch {
     return false
@@ -29,6 +29,7 @@ export function postToReader(
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+export const SECTION_RE = /^[A-Za-z][A-Za-z0-9_-]{0,127}$/
 const ANCHOR_RE =
   /^(?:rv-thread-[A-Za-z0-9_-]{1,128}|present(?:=[1-9][0-9]{0,4})?|[A-Za-z][A-Za-z0-9_-]{0,127})$/
 

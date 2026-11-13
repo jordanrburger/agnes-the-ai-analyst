@@ -4,6 +4,7 @@ import {
   frameMessage,
   navigateRequest,
   openHref,
+  postToFrame,
   spaceTrailFor,
   userActivation,
 } from './bridge'
@@ -22,20 +23,29 @@ afterEach(() => {
 })
 
 describe('frameMessage', () => {
-  it('takes a message only from the reading frame at the reader origin', () => {
+  it('takes a message only from the reading frame, which a sandbox gives an opaque origin', () => {
     const reading = frame()
     const other = frame()
     const data = { type: 'pub-data' }
     const at = (source: Window | null, origin: string) =>
-      frameMessage(new MessageEvent('message', { data, source, origin }), reading, READER)
-    expect(at(reading.contentWindow, READER)).toEqual(data)
-    expect(at(other.contentWindow, READER)).toBeNull()
-    expect(at(window, READER)).toBeNull()
+      frameMessage(new MessageEvent('message', { data, source, origin }), reading)
+    expect(at(reading.contentWindow, 'null')).toEqual(data)
+    expect(at(other.contentWindow, 'null')).toBeNull()
+    expect(at(window, 'null')).toBeNull()
+    expect(at(reading.contentWindow, READER)).toBeNull()
     expect(at(reading.contentWindow, 'https://evil.example.com')).toBeNull()
     expect(at(reading.contentWindow, '')).toBeNull()
-    expect(
-      frameMessage(new MessageEvent('message', { data, source: null }), null, READER),
-    ).toBeNull()
+    expect(frameMessage(new MessageEvent('message', { data, source: null }), null)).toBeNull()
+  })
+})
+
+describe('postToFrame', () => {
+  it('posts to that frame’s window only, with no origin to target', () => {
+    const reading = frame()
+    const send = vi.spyOn(reading.contentWindow!, 'postMessage')
+    expect(postToFrame(reading, { type: 'pub-nav-ready' })).toBe(true)
+    expect(send).toHaveBeenCalledWith({ type: 'pub-nav-ready' }, '*')
+    expect(postToFrame(null, { type: 'pub-nav-ready' })).toBe(false)
   })
 })
 
