@@ -8052,7 +8052,7 @@ the five `utm_*` tags; a URL fragment rides the redirect as browsers keep it.
 Opening the head document (`/p/{s}`) is followed for the personal artifact
 agent on the forward exactly as the reader followed it before (the same
 `follow_on_open` rules: a person's own top-level click, not a view-as
-session, not an agent); a version, a Page, the review page or the viewer's
+session, not an agent), a Space whose home is its index included; a version, a Page, the review page or the viewer's
 own frames never follow. `?reader=once` (the viewer's Print) serves the
 standalone document once, past both the forward and the guest page, and sets
 or renews no `pub_stay` cookie. `GET /p/{s}/signin` is the guest reader's Sign in
