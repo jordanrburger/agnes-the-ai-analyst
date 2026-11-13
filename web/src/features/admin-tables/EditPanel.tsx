@@ -559,8 +559,8 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
             heading="Couldn't load the source connections"
             action={{ label: 'Try again', onClick: () => void connections.refetch() }}
           >
-            Other changes can still be saved; the table's connection can't be changed until the
-            list loads.
+            Other changes can still be saved; the table's connection can't be changed until the list
+            loads.
           </Note>
         ) : null}
         {formReady ? (
