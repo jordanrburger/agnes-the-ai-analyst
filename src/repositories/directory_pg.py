@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
@@ -98,6 +98,11 @@ _DUE_FOR_SYNC = """FROM users u
            OR s.last_outcome LIKE 'unavailable:%')"""
 
 
+def _lock_emails(conn: sa.Connection, emails: Iterable[str]) -> None:
+    for email in sorted({e for e in emails if e}):
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"directory_merge:{email}"})
+
+
 class DirectoryPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -145,6 +150,7 @@ class DirectoryPgRepository:
                     sa.text("SELECT email FROM user_org_attributes WHERE source = :source"), {"source": source}
                 ).all()
             }
+            _lock_emails(conn, previous_emails | {r["email"] for r in rows})
             conn.execute(
                 sa.text(
                     "DELETE FROM user_org_attributes WHERE source = :source AND NOT (email = ANY(CAST(:emails AS text[])))"
@@ -365,6 +371,7 @@ class DirectoryPgRepository:
         imported_by: str | None,
         corrected: str | None,
     ) -> dict[str, Any]:
+        _lock_emails(conn, [email])
         conn.execute(
             sa.text(
                 """INSERT INTO org_sources
@@ -473,6 +480,7 @@ class DirectoryPgRepository:
         wanted = sorted({e for e in emails if e})
         if not wanted:
             return {}
+        _lock_emails(conn, wanted)
         sync_rows = (
             conn.execute(
                 sa.text(f"SELECT {_SYNC_ROW_COLUMNS} FROM directory_sync_rows WHERE email = ANY(:emails)"),
@@ -600,6 +608,7 @@ class DirectoryPgRepository:
         email = normalize_email(email)
         path = list(profile.unit_path) if profile.unit_path else None
         with self._engine.begin() as conn:
+            _lock_emails(conn, [email])
             _ensure_sync_source(conn, source)
             conn.execute(
                 sa.text(
@@ -638,6 +647,7 @@ class DirectoryPgRepository:
     def mark_sync_stale(self, source: str, email: str) -> bool:
         email = normalize_email(email)
         with self._engine.begin() as conn:
+            _lock_emails(conn, [email])
             marked = (
                 conn.execute(
                     sa.text(
