@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -58,6 +58,7 @@ function mount(
   extra: Record<string, unknown> = {},
   url = `/artifacts/${ID}`,
   framed = false,
+  listed: Record<string, unknown> = {},
 ) {
   handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
   handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
@@ -68,6 +69,7 @@ function mount(
       ],
       head_version: 2,
       may_publish: true,
+      ...listed,
     }),
   )
   handlers.set('GET /api/artifacts/access-requests', () => json({ data: [] }))
@@ -80,7 +82,10 @@ function mount(
       may_moderate: true,
     }),
   )
-  handlers.set(`POST /api/artifacts/${ID}/embed-codes`, () => json({ codes: { '2': 'c2' } }))
+  handlers.set(`POST /api/artifacts/${ID}/embed-codes`, async (req) => {
+    const body = (await req.json()) as { versions: number[] }
+    return json({ codes: Object.fromEntries(body.versions.map((v) => [String(v), `c${v}`])) })
+  })
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -104,7 +109,12 @@ function mount(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { history }
+  return { history, queryClient }
+}
+
+async function readingFrame(): Promise<HTMLIFrameElement> {
+  await waitFor(() => expect(document.querySelector('iframe')).not.toBeNull())
+  return document.querySelector('iframe')!
 }
 
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -233,10 +243,10 @@ describe('artifact viewer', () => {
       `/artifacts/${ID}`,
     )
     expect(screen.queryByRole('button', { name: /^Version 2/ })).not.toBeInTheDocument()
-    await waitFor(() => expect(minted).toEqual([{ versions: [3], page_id: 'p1' }]))
+    await waitFor(() => expect(minted).toEqual([{ versions: [3], page_id: 'p1', purpose: 'view' }]))
     await waitFor(() =>
       expect(document.querySelector('iframe')?.getAttribute('src')).toBe(
-        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3',
+        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3&view=1',
       ),
     )
   })
@@ -548,5 +558,137 @@ describe('artifact viewer', () => {
     expect(topicHref('web-editor')).toBe('/artifacts?topic=%22web-editor%22')
     expect(topicHref('1.0')).toBe('/artifacts?topic=%221.0%22')
     expect(topicHref('a,b')).toBe('/artifacts?topic=%22a%5C%5C%2Cb%22')
+  })
+})
+
+describe('artifact viewer reading', () => {
+  afterEach(() => {
+    document.getElementById('agnes-bootstrap')?.remove()
+    window.history.replaceState(null, '', window.location.pathname)
+  })
+
+  function embedsSwitch(on: boolean) {
+    const bootstrap = document.createElement('script')
+    bootstrap.id = 'agnes-bootstrap'
+    bootstrap.type = 'application/json'
+    bootstrap.textContent = JSON.stringify({ switches: { artifact_embeds: on } })
+    document.head.append(bootstrap)
+  }
+
+  const play = {
+    type: 'agnes:embed-play',
+    v: 1,
+    provider: 'youtube',
+    fields: { id: 'dQw4w9WgXcQ' },
+    title: 'Demo',
+  }
+
+  function post(source: Window | null, data: unknown) {
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data, source }))
+    })
+  }
+
+  const frameSrc = () => document.querySelector('iframe')?.getAttribute('src') ?? ''
+
+  it('frames the document with downloads allowed and never the same origin or forms', async () => {
+    mount('read')
+    const tokens = (await readingFrame()).getAttribute('sandbox')!.split(/\s+/)
+    for (const required of [
+      'allow-scripts',
+      'allow-popups',
+      'allow-popups-to-escape-sandbox',
+      'allow-downloads',
+    ])
+      expect(tokens).toContain(required)
+    for (const forbidden of ['allow-same-origin', 'allow-forms', 'allow-top-navigation'])
+      expect(tokens).not.toContain(forbidden)
+  })
+
+  it('asks before playing a video the document requested, and plays it on Play', async () => {
+    embedsSwitch(true)
+    const user = userEvent.setup()
+    mount('read')
+    const frame = await readingFrame()
+    post(window, play)
+    post(frame.contentWindow, { ...play, fields: { id: 'bad' } })
+    expect(screen.queryByRole('dialog', { name: /YouTube/ })).not.toBeInTheDocument()
+    post(frame.contentWindow, play)
+    const dialog = await screen.findByRole('dialog', { name: /YouTube/ })
+    expect(within(dialog).queryByTitle('YouTube player')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Play' }))
+    expect(within(dialog).getByTitle('YouTube player')).toHaveAttribute(
+      'src',
+      'https://artifacts.example.com/_embed/play?p=youtube&id=dQw4w9WgXcQ',
+    )
+  })
+
+  it('opens no player while embeds are off', async () => {
+    embedsSwitch(false)
+    mount('read')
+    const frame = await readingFrame()
+    post(frame.contentWindow, play)
+    expect(screen.queryByRole('dialog', { name: /YouTube/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps the version being read when a new one is published, until the reader shows it', async () => {
+    const user = userEvent.setup()
+    const { queryClient } = mount('read')
+    await waitFor(() => expect(frameSrc()).toContain('c=c2'))
+    handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact('read', { head_version: 3 })))
+    await act(() => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ID] }))
+    expect(await screen.findByText('v3 has been published')).toBeInTheDocument()
+    expect(frameSrc()).toContain('c=c2')
+    await user.click(screen.getByRole('button', { name: 'Show it' }))
+    await waitFor(() => expect(frameSrc()).toContain('c=c3'))
+  })
+
+  it('opens the version the API gives a reader and marks the readers’ version for a manager', async () => {
+    const minted: unknown[] = []
+    mount('read', { head_version: 1 })
+    handlers.set(`POST /api/artifacts/${ID}/embed-codes`, async (req) => {
+      minted.push(await req.json())
+      return json({ codes: { '1': 'c1' } })
+    })
+    await waitFor(() => expect(minted).toEqual([{ versions: [1], purpose: 'view' }]))
+    cleanup()
+    const user = userEvent.setup()
+    mount('manage', {}, `/artifacts/${ID}`, false, { reader_version: 1 })
+    await user.click(await screen.findByRole('button', { name: /Readers see version 1/ }))
+    expect(
+      await screen.findByRole('menuitem', { name: /^Version 1 · readers see this version/ }),
+    ).toBeInTheDocument()
+  })
+
+  it('shows a reader that it is a draft', async () => {
+    mount('read', { status: 'draft' })
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.getAllByText('Draft').length).toBeGreaterThan(0)
+  })
+
+  it('tells a reader that a Final artifact has expired', async () => {
+    mount('read', { expires_at: '2026-01-10T00:00:00Z' })
+    expect(await screen.findByText(/^Expired on /)).toBeInTheDocument()
+    expect(screen.getByText(/The content may be out of date/)).toBeInTheDocument()
+  })
+
+  it('sends a reader of a password-protected link to unlock it on its own page', async () => {
+    mount('read', { has_password: true, visibility: 'public' })
+    expect(await screen.findByRole('link', { name: /Open to unlock/ })).toHaveAttribute(
+      'href',
+      'https://artifacts.example.com/p/a1?reader=1',
+    )
+    expect(document.querySelector('iframe')).toBeNull()
+    cleanup()
+    mount('manage', { has_password: true, visibility: 'public' })
+    await readingFrame()
+  })
+
+  it('carries a section link into the document', async () => {
+    window.history.replaceState(null, '', '#q3-totals')
+    mount('read')
+    await waitFor(() =>
+      expect(frameSrc()).toBe('https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1#q3-totals'),
+    )
   })
 })

@@ -64,6 +64,21 @@ export function arrivalVersion(asked: number | null, head: number | null): numbe
   return asked
 }
 
+const SECTION_RE = /^[A-Za-z0-9_.:%-]{1,200}$/
+
+export function documentHash(hash: string): string {
+  const raw = hash.replace(/^#/, '')
+  if (!SECTION_RE.test(raw)) return ''
+  const key = hashKey(hash)
+  if (THREAD_RE.test(key) || PRESENT_RE.test(key) || key.startsWith('pd-') || key === 'lifecycle')
+    return ''
+  return `#${raw}`
+}
+
+export function reviewHref(reviewUrl: string, version?: number | null): string {
+  return stayOnReader(`${reviewUrl}${version ? `?v=${version}` : ''}`)
+}
+
 export function stayOnReader(url: string): string {
   const cut = url.indexOf('#')
   const base = cut < 0 ? url : url.slice(0, cut)

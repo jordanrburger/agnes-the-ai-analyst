@@ -1864,7 +1864,19 @@ button), **Versions** (with **Compare**), **Decisions** and **Details**
 (summary, related artifacts, facts and your tags). **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
-you make it, with no Save button. On the
+you make it, with no Save button.
+
+A reader opens the version readers see; an Editor reads the current version,
+and the version picker says which version readers see when it is another one.
+When a new version is published while you read, the page stays where it is and
+a notice says so, with **Show it** to load the new version. A draft carries a
+Draft mark, and a Final artifact shows a warning shortly before it expires and
+once it has expired. A link to a heading in the document
+(`#section`) opens the viewer at that heading. A video embedded in the document
+plays in a window over the page; when the page asks for it without your click,
+the window waits for **Play**. A password-protected public link cannot be read inside
+the viewer: **Open to unlock** opens it on its own page, where you enter the
+password. On the
 Artifacts page, Space (or the expand button on a row) opens a **Quick look**
 of the artifact, and ← and → step through the list.
 

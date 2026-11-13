@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
+  AppLink,
   ArtifactFrame,
   AskAgnesButton,
   copyText,
@@ -16,6 +17,10 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { embedSrc } from './embed'
+import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
+import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
+import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
+import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
 import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifact-reading/model'
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -50,6 +55,7 @@ import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
 import {
   arrivalVersion,
+  documentHash,
   hasArrival,
   readArrival,
   stayOnReader,
@@ -207,6 +213,7 @@ export function useArtifactViewer(
     queryFn: client.versions,
     enabled: data !== undefined,
   })
+  const versionRows = versions.data?.rows
   const threads = useQuery({
     queryKey: VIEWER_KEYS.threads(id),
     queryFn: client.threads,
@@ -223,6 +230,20 @@ export function useArtifactViewer(
   const arrival = useRef(readArrival(window.location))
   const pendingPick = useRef<number | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
+  const [shownHead, setShownHead] = useState<number | null>(null)
+  useEffect(() => {
+    if (head === null) return
+    setShownHead((prev) => (prev === null || head < prev ? head : prev))
+  }, [head])
+  const current = shownHead ?? head
+  const published =
+    picked === null && head !== null && current !== null && head > current ? head : null
+  const pick = (n: number | null) => {
+    if (n === null || n === head) {
+      setPicked(null)
+      setShownHead(head)
+    } else setPicked(n)
+  }
   useEffect(() => {
     if (head === null || arrival.current.version === null) return
     const asked = arrivalVersion(arrival.current.version, head)
@@ -232,6 +253,19 @@ export function useArtifactViewer(
     setPicked(asked)
   }, [head])
   const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const [embedsOn] = useState(() => artifactEmbedsOn())
+  const player = useEmbedPlayer({ enabled: embedsOn, readerOrigin: readerOrigin(data?.url) })
+  const { frameRef: playerFrame } = player
+  const frameFor = useMemo(() => {
+    const make = (key: string) => {
+      const register = playerFrame(key)
+      return (node: HTMLIFrameElement | null) => {
+        frameRef.current = node
+        register(node)
+      }
+    }
+    return { reading: make('reading'), page: make('page') }
+  }, [playerFrame])
   const pendingReveal = useRef<string | null>(null)
   const revealOnAnchor = useRef<string | null>(null)
   const anchored = useRef<Set<string>>(new Set())
@@ -240,7 +274,7 @@ export function useArtifactViewer(
     const win = frameRef.current?.contentWindow
     if (win) win.postMessage(message, '*')
   }
-  const showing = picked ?? head
+  const showing = picked ?? current
   const [panel, setPanel] = useState<string | null>(
     () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
   )
@@ -249,6 +283,10 @@ export function useArtifactViewer(
     if (panel) setLastPanel(panel)
   }, [panel])
   const [presenting, setPresenting] = useState(false)
+  const playing = player.state !== null
+  useEffect(() => {
+    if (playing) setPresenting(false)
+  }, [playing])
   const [highlight, setHighlight] = useState(false)
   const [changesShut, setChangesShut] = useState(false)
   const [dialog, setDialog] = useState<ViewerDialog>(null)
@@ -321,7 +359,7 @@ export function useArtifactViewer(
   }, [id, head, trashed, seen])
 
   const changes = useMemo(() => {
-    if (!data || !versions.data || seen === undefined || seen === null) return null
+    if (!data || !versionRows || seen === undefined || seen === null) return null
     return whatChanged(
       {
         id,
@@ -330,12 +368,12 @@ export function useArtifactViewer(
         head,
         status: data.status,
         viewer: bootstrap.user.id,
-        versions: readingVersions(versions.data),
+        versions: readingVersions(versionRows),
       },
       threads.data ?? null,
       seen,
     )
-  }, [data, versions.data, threads.data, seen, id, head, bootstrap.user.id])
+  }, [data, versionRows, threads.data, seen, id, head, bootstrap.user.id])
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
 
@@ -457,7 +495,7 @@ export function useArtifactViewer(
     void copyText(text, { copied: `${what} copied` })
   }
 
-  const showingRow = versions.data?.find((v) => v.number === showing)
+  const showingRow = versionRows?.find((v) => v.number === showing)
   const manage = at(viewer?.level, 'manage')
   const hides = readerHides(data, viewer?.level)
   const presentable = head !== null && data?.presentation !== 'off' && !hides.has('present')
@@ -523,7 +561,7 @@ export function useArtifactViewer(
           } as never)
       : undefined,
     manage,
-    versions: (versions.data ?? []).map((v) => v.number).sort((a, b) => b - a),
+    versions: (versionRows ?? []).map((v) => v.number).sort((a, b) => b - a),
     head,
     reviewUrl: data?.review_url ?? null,
     foldUrl:
@@ -535,15 +573,13 @@ export function useArtifactViewer(
         ? `/chat?artifact=${encodeURIComponent(data.share_id)}`
         : null,
     onShowVersion: (n: number) => {
-      setPicked(n === head ? null : n)
+      pick(n)
       if (onPage) goHome()
     },
     onShowPassage: (thread: { id: string; version_number?: number | null }) => {
       if (onPage) {
         pendingReveal.current = thread.id
-        setPicked(
-          thread.version_number && thread.version_number !== head ? thread.version_number : null,
-        )
+        pick(thread.version_number || null)
         goHome()
         return
       }
@@ -553,7 +589,7 @@ export function useArtifactViewer(
       }
       if (thread.version_number && thread.version_number !== showing) {
         pendingReveal.current = thread.id
-        setPicked(thread.version_number === head ? null : thread.version_number)
+        pick(thread.version_number)
         return
       }
       postToFrame({ type: 'pub-reveal', tid: thread.id })
@@ -656,10 +692,11 @@ export function useArtifactViewer(
     manage,
     trashed,
     head,
+    readerVersion: manage ? (versions.data?.readerVersion ?? null) : null,
     showing,
-    versions: versions.data ?? [],
+    versions: versionRows ?? [],
     onView: (n: number) => {
-      setPicked(n === head ? null : n)
+      pick(n)
       setComparing(null)
       if (onPage) goHome()
     },
@@ -755,12 +792,13 @@ export function useArtifactViewer(
         <>
           {!onPage && (
             <VersionChip
-              versions={versions.data ?? []}
+              versions={versionRows ?? []}
               head={head}
               showing={showing}
+              readerVersion={versionsCtx.readerVersion}
               fresh={!!changes && changes.items.length > 0}
               onPick={(n) => {
-                setPicked(n === head ? null : n)
+                pick(n)
                 setHighlight(false)
                 setComparing(null)
               }}
@@ -880,7 +918,10 @@ export function useArtifactViewer(
             showing={onPage ? head : showing}
             head={head}
             showingNote={onPage ? undefined : showingRow?.note}
-            onBackToCurrent={() => setPicked(null)}
+            onBackToCurrent={() => pick(null)}
+            published={
+              onPage || published === null ? null : { version: published, onShow: () => pick(null) }
+            }
             onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
             changes={changesShut || onPage ? null : changes}
             highlight={highlight}
@@ -902,7 +943,7 @@ export function useArtifactViewer(
             }
             onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
             checks={redesigned ? (spaceContext.data?.reach?.checks ?? []) : []}
-            validUntil={redesigned ? validityNote(a) : null}
+            validUntil={spaceContext.isPending ? null : validityNote(a, redesigned)}
             onReviewData={at(a.viewer?.level, 'manage') ? () => setSettings('pd-data') : undefined}
             onReviewValidity={
               at(a.viewer?.level, 'manage') ? () => setSettings('lifecycle') : undefined
@@ -912,13 +953,17 @@ export function useArtifactViewer(
       ),
     canvas: (a) =>
       onPage && !trashed ? (
-        viewedPage && pageVersion && a.url ? (
+        viewedPage && pageVersion && a.url && locked(a) ? (
+          <Unlock
+            href={stayOnReader(
+              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
+            )}
+          />
+        ) : viewedPage && pageVersion && a.url ? (
           <ArtifactFrame
             key={viewedPage.id}
-            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-            onFrame={(node) => {
-              frameRef.current = node
-            }}
+            sandbox={READING_FRAME_SANDBOX}
+            onFrame={frameFor.page}
             bare
             title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
             seed={`${a.id}:${viewedPage.id}`}
@@ -929,6 +974,8 @@ export function useArtifactViewer(
             load={() =>
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
                 pageId: viewedPage.id,
+                reading: true,
+                hash: documentHash(window.location.hash),
               })
             }
           />
@@ -968,7 +1015,7 @@ export function useArtifactViewer(
         />
       ) : !trashed &&
         showing !== null &&
-        showing === head &&
+        picked === null &&
         spaceHome.data?.home_mode === 'index' ? (
         <SpaceHome
           api={api}
@@ -992,12 +1039,12 @@ export function useArtifactViewer(
               : 'The first version shows here once it’s published.'
           }
         />
+      ) : locked(a) ? (
+        <Unlock href={stayOnReader(String(a.url))} />
       ) : (
         <ArtifactFrame
-          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-          onFrame={(node) => {
-            frameRef.current = node
-          }}
+          sandbox={READING_FRAME_SANDBOX}
+          onFrame={frameFor.reading}
           bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
@@ -1009,7 +1056,7 @@ export function useArtifactViewer(
               { id: a.id, url: a.url },
               showing,
               highlight && showing === head ? (changes?.compare?.from ?? null) : null,
-              { reading: true },
+              { reading: true, hash: documentHash(window.location.hash) },
             )
           }
         />
@@ -1019,6 +1066,7 @@ export function useArtifactViewer(
 
   const overlays = data ? (
     <>
+      <EmbedPlayerDialog player={player} />
       {dialog?.kind === 'confirm' && (
         <ConfirmDialog
           action={dialog.action}
@@ -1192,15 +1240,44 @@ export function ViewerFailed() {
   )
 }
 
-function validityNote(a: {
-  status?: string | null
-  expires_at?: string | null
-  effective_expiry_reminder_days?: number | null
-}): { date: string; ended: boolean } | null {
+const EXPIRY_WARNING_DAYS = 14
+
+function validityNote(
+  a: {
+    status?: string | null
+    expires_at?: string | null
+    effective_expiry_reminder_days?: number | null
+  },
+  redesigned: boolean,
+): { date: string; ended: boolean } | null {
   if (a.status === 'trashed' || !a.expires_at) return null
+  if (!redesigned && a.status !== 'final') return null
   const expires = Date.parse(a.expires_at)
   if (!Number.isFinite(expires)) return null
   const remaining = expires - Date.now()
-  if (remaining > (a.effective_expiry_reminder_days ?? 0) * 86_400_000) return null
+  const days = redesigned ? (a.effective_expiry_reminder_days ?? 0) : EXPIRY_WARNING_DAYS
+  if (remaining > days * 86_400_000) return null
   return { date: validUntilDate(a.expires_at), ended: remaining <= 0 }
+}
+
+function locked(a: ArtifactView): boolean {
+  return !at(a.viewer?.level, 'manage') && a.has_password === true && a.visibility === 'public'
+}
+
+function Unlock({ href }: { href: string }) {
+  return (
+    <StateView
+      size="page"
+      state="blocked"
+      title="This artifact is password-protected"
+      message="Open it on its own page and enter the password to read it."
+      action={
+        <Button variant="secondary" asChild>
+          <AppLink href={href} external>
+            Open to unlock
+          </AppLink>
+        </Button>
+      }
+    />
+  )
 }
