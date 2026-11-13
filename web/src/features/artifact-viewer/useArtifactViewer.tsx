@@ -78,8 +78,8 @@ import {
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
 import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
-import { useOfferDecision, settledText } from '../ownership-transfer/useOfferDecision'
-import { personName } from '../ownership-transfer/api'
+import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
+import { offerItems } from './offer'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
 
@@ -1004,40 +1004,6 @@ export function useArtifactViewer(
     return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
   }
   const offerDecision = useOfferDecision(api, id)
-  const offerItems = (a: ArtifactView): NoteItem[] => {
-    const offer = a.ownership_transfer
-    if (offerDecision.settled)
-      return [{ id: 'offer', tone: 'neutral', title: settledText(offerDecision.settled) }]
-    if (at(a.viewer?.level, 'owner') || !offer || offer.status !== 'pending') return []
-    const act = (kind: 'accept' | 'decline') => {
-      if (!offerDecision.pending) offerDecision.decide(offer.id, kind)
-    }
-    const busy = (kind: 'accept' | 'decline') =>
-      offerDecision.pending && offerDecision.decision === kind
-    const items: NoteItem[] = [
-      {
-        id: 'offer',
-        tone: 'neutral',
-        title: `${personName(offer.from_user)} offers you ownership of this artifact`,
-        detail: (
-          <>
-            {offer.message ? (
-              <span className="tw:whitespace-pre-wrap">{offer.message} </span>
-            ) : null}
-            You take the artifact as it is when you accept. The current owner stays on as an Editor.
-          </>
-        ),
-        action: { label: busy('accept') ? 'Accepting…' : 'Accept', onClick: () => act('accept') },
-        secondary: {
-          label: busy('decline') ? 'Declining…' : 'Decline',
-          onClick: () => act('decline'),
-        },
-      },
-    ]
-    if (offerDecision.error)
-      items.push({ id: 'offer-error', tone: 'danger', title: offerDecision.error })
-    return items
-  }
   const stopItems: NoteItem[] = stopStuck
     ? [
         {
@@ -1302,7 +1268,7 @@ export function useArtifactViewer(
       comparing ? null : (
         <NoticeSlot
           items={[
-            ...offerItems(a),
+            ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
             ...bannerItems({
               draftBar:
                 !at(a.viewer?.level, 'manage') &&
