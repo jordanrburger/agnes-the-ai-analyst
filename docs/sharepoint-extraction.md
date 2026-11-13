@@ -1343,11 +1343,12 @@ pass. The coverage second pass does not run on a document still empty. A
 document already read in table parts is not checked, because each of its
 calls covers only a part.
 
-The default threshold is one section's budget, the default of
-`extraction.facts.table_part_chars`: below it there is nothing to split, and
-above it a split is possible and costs about one more read of the document.
-It follows the rescue, not a benchmark; dense text has come back empty from
-well under 20,000 characters.
+The default threshold is one section's character budget, the default of
+`extraction.facts.table_part_chars`. Below it a document fits one section by
+size, though more than 50 lines still split it, and the guard leaves it alone:
+a short document with no facts more likely states none. Above it a split costs
+about one more read of the document. The number follows the rescue, not a
+benchmark; dense text has come back empty from well under 20,000 characters.
 
 ### Parallel passes (TCRD-296 gap #67)
 

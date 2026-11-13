@@ -1772,6 +1772,7 @@ extraction:
   # 429 budget stops a run the same way, as `"throttled"`.) The job's own
   # lease is derived from this value plus a margin.
   timeout_s: 3600
+  folder_reindex_timeout_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
@@ -1975,15 +1976,6 @@ extraction:
     # switch); on with no amount caps nothing.
     # spend_cap_enabled: false
     # daily_spend_cap_usd: 50
-    # A reply with no facts on a document of at least `empty_reply_min_chars`
-    # characters is a failure, not a result (the
-    # extraction_facts_empty_reply_guard switch, off by default): the document
-    # keeps its facts, the reply is not cached, and the document is read once
-    # more in sections of up to `table_part_rows` lines and
-    # `table_part_chars` characters. Still empty, it is read again only once
-    # its content, the model or the prompt changes. Read on every pass.
-    # empty_reply_guard_enabled: false
-    # empty_reply_min_chars: 10000
 
     # Let fact extraction run WHILE a crawl is still going, without an
     # external script: after every N successfully ingested files (and once
