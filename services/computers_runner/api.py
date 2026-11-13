@@ -210,6 +210,11 @@ async def _up(incus: Incus, name: str, spec: ComputerSpec) -> dict:
         await incus.ensure_profile(PROFILE)
         await incus.launch(name, spec.image, rendered["config"], rendered["devices"], spec.kind == "vm")
     elif meta.get("status") != "Running":
+        current = meta.get("devices") or {}
+        wanted = {key: dev for key, dev in rendered["devices"].items() if key.startswith("share")}
+        if wanted != {key: dev for key, dev in current.items() if key.startswith("share")}:
+            kept = {key: dev for key, dev in current.items() if not key.startswith("share")}
+            await incus.set_devices(name, meta, {**kept, **wanted})
         await incus.start(name)
     deadline = time.monotonic() + IPV4_WAIT_SECONDS
     while True:

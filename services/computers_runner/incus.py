@@ -228,6 +228,18 @@ class Incus:
         await self._async("POST", "/1.0/instances", body, OPERATION_TIMEOUT_SECONDS)
         await self.start(name)
 
+    async def set_devices(self, name: str, current: dict, devices: dict) -> None:
+        body = {
+            "architecture": current.get("architecture"),
+            "config": current.get("config") or {},
+            "description": current.get("description") or "",
+            "ephemeral": bool(current.get("ephemeral")),
+            "profiles": current.get("profiles") or [],
+            "stateful": bool(current.get("stateful")),
+            "devices": devices,
+        }
+        await self._async("PUT", f"/1.0/instances/{quote(name)}", body, OPERATION_TIMEOUT_SECONDS)
+
     async def _state(self, name: str, action: str, force: bool, timeout: int) -> None:
         body = {"action": action, "timeout": timeout, "force": force}
         await self._async("PUT", f"/1.0/instances/{quote(name)}/state", body, timeout + 30)

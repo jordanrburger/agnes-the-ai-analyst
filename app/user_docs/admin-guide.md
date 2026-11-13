@@ -306,6 +306,9 @@ What to know before you run them:
   cannot be reactivated.
 - **Running conversations stop.** A rename or a merge stops the person's
   running conversations; the conversations themselves are kept.
+- **Computers.** The person's computers mount the renamed workspace folder
+  from their next start. A computer that is running keeps the folder it had
+  until it stops.
 - **Tokens after a merge.** Unless the duplicate was already deactivated
   (see below), the duplicate's personal access tokens, the tokens of its
   agents that moved to the original, and its connected MCP clients keep
