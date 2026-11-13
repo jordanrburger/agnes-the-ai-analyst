@@ -66,6 +66,7 @@ from src.artifacts import certified_entries, provenance, reader_params, result_r
 from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
+from src.job_priority import PERSON_STARTED
 from src.product_events import emit as product_events
 from src.request_memo import active as request_memo_active
 from src.request_memo import memoized
@@ -1429,6 +1430,7 @@ class LiveDataService:
                 "auto": True,
                 "only": sorted(names),
             },
+            priority=PERSON_STARTED,
             idempotency_key=f"{REFRESH_JOB_KIND}:auto:{artifact_id}",
         )
         return str(row["id"])
@@ -1457,6 +1459,7 @@ class LiveDataService:
                 "requested_by_principal": bool(by_principal),
                 "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
+            priority=PERSON_STARTED,
             idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}" + (f":head{for_head}" if for_head is not None else ""),
         )
         return str(row["id"])
