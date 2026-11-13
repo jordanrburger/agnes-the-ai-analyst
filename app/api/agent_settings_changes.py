@@ -194,6 +194,8 @@ def _same(field: str, left: Any, right: Any) -> bool:
         return sorted(left or []) == sorted(right or [])
     if field == "schedules":
         return sorted(left or [], key=lambda s: s["name"]) == sorted(right or [], key=lambda s: s["name"])
+    if field == "token_budget_monthly":
+        return left == right
     return (left or None) == (right or None)
 
 

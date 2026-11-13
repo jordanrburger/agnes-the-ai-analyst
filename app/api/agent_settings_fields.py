@@ -586,7 +586,11 @@ def _token_cap_raised(new: Any, old: Any) -> bool:
 
 
 def _token_cap_show(value: Any) -> str:
-    return f"{int(value):,} tokens a month" if value else "no cap"
+    if value is None:
+        return "no cap"
+    if int(value) == 0:
+        return "0 tokens a month, so every run is blocked"
+    return f"{int(value):,} tokens a month"
 
 
 def _no_read(agent: dict[str, Any]) -> None:
@@ -713,7 +717,7 @@ SETTINGS: dict[str, Setting] = {
     ),
     "token_budget_monthly": Setting(
         label="Monthly token cap",
-        read=lambda agent: agent.get("token_budget_monthly") or None,
+        read=lambda agent: agent.get("token_budget_monthly"),
         plan=_token_cap_plan,
         apply=_token_cap_apply,
         widens=_token_cap_raised,
