@@ -42,10 +42,9 @@ narrowed `/library` page never shows the graph card. Customer instances on a rel
 
 **Step 2 is built (9 Nov).** #6833 merged organisation nodes behind `graph_record_organisations`, off by default. Before it goes on
 anywhere, rerun the live real-auth leak check on the merged code: the last run predates the review route's access fixes.
-The rerun came back clean, and it led to #6945, which closes a merge log leak. On internal the switch stays off until #6945 lands and
-Jordan chooses. The list will be curated (ticket 05), not the whole CRM account table. #6945 merged on 9 Nov, so turning the switch on
-for internal is now only Jordan's choice. On 13 Nov he replaced the curated list with the whole CRM account table behind a common-word
-gate (ticket 05).
+The rerun came back clean, and it led to #6945, which closes a merge log leak. #6945 merged on 9 Nov, so turning the switch on for
+internal is now only Jordan's choice. The list is the whole CRM account table behind a common-word gate (Jordan, 13 Nov, ticket 05),
+which replaced the curated list ruled on 9 Nov.
 
 ## Ruling (Jordan, 4 Nov)
 
