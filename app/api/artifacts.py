@@ -1215,10 +1215,16 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
     from app.auth.elevation import admin_reach
     from app.instance_config import artifact_chat_enabled
     from src.repositories import users_repo
+    from src.source_access.principal import is_view_as
 
     person = pub_access.real_person(user)
     owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
-    may_chat = user_may_start_chat(request.app, user)
+    may_chat = (
+        user_may_start_chat(request.app, user)
+        and not is_view_as(user)
+        and bool(pub.get("share_id"))
+        and pub_access.at_least(pub_access.agent_read_level(user, pub, str(pub.get("share_id") or "")), "read")
+    )
     ask_url = None
     if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
@@ -1263,6 +1269,15 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "numbers": _viewer_numbers(seen),
         **_viewer_systems(pub, head, user),
         "sharing": _viewer_sharing(pub, svc, pub_access.at_least(level, "manage")),
+        "status_bars": _viewer_status_bars(),
+    }
+
+
+def _viewer_status_bars() -> dict:
+    config = artifacts_config()
+    return {
+        "draft_mode": config.get("status_bars_draft_mode", "badge"),
+        "expiry_warning_days": config.get("status_bars_expiry_warning_days", 14),
     }
 
 
@@ -2133,6 +2148,11 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
     it is minted without ``page_id``; an unknown, moved or trashed Page, or
     Pages switched off, is ``404 page_not_found``.
+
+    A ``view`` code also comes with a frame ticket per version (``frames``):
+    signed, bound to the caller, the version and the same credential binding
+    as the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether
+    the frame opened with that code still has live data.
     """
     import json as _json
 
@@ -2142,7 +2162,8 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, origin_binding
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.coordination.factory import coordination
-    from src.artifacts.secrets import embed_code_key, new_handoff_code
+    from src.artifacts.reader_data_status import frame_ticket_claims
+    from src.artifacts.secrets import embed_code_key, mint_frame_ticket, new_handoff_code
     from src.repositories import artifacts_repo
 
     user, pub, _level = _embed_read_ctx(request, user, artifact_id, body.purpose)
@@ -2184,6 +2205,7 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
                 raise HTTPException(status_code=404, detail={"error": "version_not_found", "number": number})
 
     codes: dict[str, str] = {}
+    frames: dict[str, str] = {}
     backend = coordination()
     for number in numbers:
         code = new_handoff_code()
@@ -2201,7 +2223,14 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             payload["page_id"] = body.page_id
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
-    return JSONResponse({"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})
+        if body.purpose == "view":
+            frames[str(number)] = mint_frame_ticket(
+                frame_ticket_claims(pub, user_id=uid, number=number, page_id=body.page_id, binding=binding)
+            )
+    out: dict[str, Any] = {"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}
+    if frames:
+        out["frames"] = frames
+    return JSONResponse(out, headers={"cache-control": "no-store"})
 
 
 # ---------------------------------------------------------------------------
