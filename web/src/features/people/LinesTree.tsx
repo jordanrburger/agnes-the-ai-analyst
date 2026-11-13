@@ -12,6 +12,7 @@ import {
   needsWord,
   personHref,
   personName,
+  personStatusLabel,
   type LinesNode,
   type LinesTree,
   type PersonRef,
@@ -73,6 +74,7 @@ function subLine(node: LinesNode): string | undefined {
   const parts = [
     leads ? `Leads ${leads.name}` : null,
     owner ? `Accountable: ${personName(owner)}` : node.title,
+    personStatusLabel(node),
     counts(node),
   ].filter((part): part is string => Boolean(part))
   return parts.length > 0 ? parts.join(' · ') : undefined

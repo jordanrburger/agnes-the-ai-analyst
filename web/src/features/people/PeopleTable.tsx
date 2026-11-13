@@ -19,6 +19,7 @@ import {
   matchedCapability,
   personHref,
   personName,
+  personStatusLabel,
   rowChips,
   rowName,
   unitLabel,
@@ -161,7 +162,7 @@ function NameCell({ row, back }: { row: PeopleSearchRow; back?: string }) {
       mark={<PersonPreview row={row} />}
       title={rowName(row)}
       href={href}
-      meta={row.title ?? undefined}
+      meta={[row.title, personStatusLabel(row)].filter(Boolean).join(' · ') || undefined}
     />
   )
 }

@@ -4,6 +4,7 @@ from typing import Any
 
 from src.directory.names import display_name
 from src.directory.units import placed_units
+from src.people.status import not_reported_by_email, status_fields
 from src.repositories import RequiresPostgresBackend, directory_repo, users_repo
 from src.user_identity import normalize_email
 
@@ -46,7 +47,12 @@ def unit_for(users: list[dict[str, Any]]) -> dict[str, str]:
     return {u["id"]: (attributes.get(u["id"]) or {}).get("unit") or NOT_IN_DIRECTORY for u in users}
 
 
-def _person_view(email: str, attrs: dict[str, Any] | None, account: dict[str, Any] | None) -> dict[str, Any]:
+def _person_view(
+    email: str,
+    attrs: dict[str, Any] | None,
+    account: dict[str, Any] | None,
+    stale: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     view: dict[str, Any] = {
         "email": email,
         "user_id": account.get("id") if account else None,
@@ -56,6 +62,7 @@ def _person_view(email: str, attrs: dict[str, Any] | None, account: dict[str, An
     for field in _PERSON_FIELDS:
         view[field] = (attrs or {}).get(field)
     view["field_sources"] = _field_sources(attrs, display_name(account.get("name") if account else None, None))
+    view.update(status_fields(account, (stale or {}).get(email)))
     return view
 
 
@@ -86,12 +93,15 @@ def person(email: str) -> dict[str, Any] | None:
     account = _account(normalized)
     if attrs is None and account is None:
         return None
-    view = _person_view(normalized, attrs, account)
+    reports = repo.reports_of(normalized)
+    manager_email = (attrs or {}).get("manager_email")
+    stale = not_reported_by_email([normalized, manager_email or "", *(r["email"] for r in reports)])
+    view = _person_view(normalized, attrs, account, stale)
     manager_email = view.get("manager_email")
     view["manager"] = (
-        _person_view(manager_email, repo.get(manager_email), _account(manager_email)) if manager_email else None
+        _person_view(manager_email, repo.get(manager_email), _account(manager_email), stale) if manager_email else None
     )
-    view["reports"] = [_person_view(r["email"], r, _account(r["email"])) for r in repo.reports_of(normalized)]
+    view["reports"] = [_person_view(r["email"], r, _account(r["email"]), stale) for r in reports]
     return view
 
 
@@ -115,13 +125,14 @@ def _branches(leaf: str, skip: frozenset[str]) -> dict[tuple[str, ...], list[_Ro
 def _unit_view(leaf: str, parents: list[str], rows: list[_Row]) -> dict[str, Any]:
     direct = sorted((member for member, path, index in rows if index == len(path) - 1), key=lambda m: m["email"])
     sub_units = sorted({path[index + 1] for _member, path, index in rows if index + 1 < len(path)})
+    stale = not_reported_by_email([m["email"] for m in direct])
     return {
         "unit": leaf,
         "unit_path": [*parents, leaf],
         "sub_units": sub_units,
         "member_count": len(rows),
         "direct_member_count": len(direct),
-        "direct_members": [_person_view(m["email"], m, _account(m["email"])) for m in direct],
+        "direct_members": [_person_view(m["email"], m, _account(m["email"]), stale) for m in direct],
     }
 
 

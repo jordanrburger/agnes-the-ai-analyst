@@ -6,6 +6,12 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
+PersonStatus = Literal["active", "deactivated", "not_reported"]
+STATUS_DESCRIPTION = "`active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either."
+NOT_REPORTED_BY_DESCRIPTION = "With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace)."
+NOT_REPORTED_SINCE_DESCRIPTION = "With `status: not_reported`, when the provider stopped reporting them."
+
+
 class PersonRefOut(BaseModel):
     email: str
     user_id: str | None = None
@@ -67,6 +73,9 @@ class PeopleSearchRow(BaseModel):
     email: str | None = None
     user_id: str | None = None
     in_directory: bool
+    status: PersonStatus | None = Field(default=None, description=STATUS_DESCRIPTION + " Null on an agent row.")
+    not_reported_by: str | None = Field(default=None, description=NOT_REPORTED_BY_DESCRIPTION)
+    not_reported_since: datetime | None = Field(default=None, description=NOT_REPORTED_SINCE_DESCRIPTION)
     title: str | None = None
     unit: str | None = None
     unit_path: list[str] | None = None
@@ -112,7 +121,9 @@ class UnitNode(BaseModel):
     name: str
     unit_path: list[str]
     member_count: int = Field(description="Everyone in this unit or below it.")
-    agent_count: int = Field(description="Ready agents you may run whose unit is this one or one below it; an admin with admin rights active counts all.")
+    agent_count: int = Field(
+        description="Ready agents you may run whose unit is this one or one below it; an admin with admin rights active counts all."
+    )
     children: list[UnitNode] = Field(default_factory=list)
     kind: Literal["people", "agent_led"] = Field(
         default="people", description="An Agent-led Unit's members are the agents under its lead agent."
@@ -150,6 +161,9 @@ class ReportingLinesNode(BaseModel):
     )
     email: str | None = None
     user_id: str | None = None
+    status: PersonStatus | None = Field(default=None, description=STATUS_DESCRIPTION + " Null on an agent node.")
+    not_reported_by: str | None = Field(default=None, description=NOT_REPORTED_BY_DESCRIPTION)
+    not_reported_since: datetime | None = Field(default=None, description=NOT_REPORTED_SINCE_DESCRIPTION)
     title: str | None = Field(default=None, description="A person's title; an agent's role.")
     unit: str | None = None
     unit_path: list[str] | None = None

@@ -298,7 +298,10 @@ status` gives the filled, shadowed and stale counts.
 
 A person the provider stops reporting (removed or disabled there) is
 **stale**: their values stay as they were, and become fresh again on the next
-good read. Nothing is deleted.
+good read. Nothing is deleted. When no import or admin edit supplies the person,
+People marks them **Not reported by ‹provider› since ‹date›** (`status:
+not_reported`, with `not_reported_by` and `not_reported_since`), and a person
+whose account is deactivated shows **No longer active** (`status: deactivated`).
 
 From the CLI and MCP:
 

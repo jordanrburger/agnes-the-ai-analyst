@@ -722,6 +722,27 @@ class DirectoryPgRepository:
             _update_sync_header(conn, source, succeeded=False)
         return marked
 
+    def not_reported(self, emails: list[str] | None = None) -> dict[str, dict[str, Any]]:
+        if emails is not None and not emails:
+            return {}
+        scoped = "AND r.email = ANY(:emails)" if emails is not None else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT r.email, r.source, r.stale_since "
+                    "FROM directory_sync_rows r JOIN user_org_attributes a ON a.email = r.email "
+                    "WHERE a.source LIKE :prefix AND r.stale_since IS NOT NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM directory_sync_rows f "
+                    "WHERE f.email = r.email AND f.stale_since IS NULL) "
+                    f"{scoped}"
+                ),
+                {"prefix": SYNC_PREFIX + "%", **({"emails": sorted(set(emails))} if emails is not None else {})},
+            ).all()
+        found: dict[str, dict[str, Any]] = {}
+        for email, source, since in sorted(rows, key=lambda r: (_precedence({"source": r[1]}), r[1])):
+            found.setdefault(email, {"source": source, "since": since})
+        return found
+
     def record_sync_error(self, source: str, *, code: str, missing_scope: str | None) -> None:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")

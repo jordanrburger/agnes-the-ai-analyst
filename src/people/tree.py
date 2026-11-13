@@ -7,6 +7,7 @@ from src.directory.names import display_name
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for
 from src.people.search import _is_active, _visible_agents, accounts_by_email, agent_status
+from src.people.status import not_reported_by_email, status_fields
 from src.people.text import fold
 from src.repositories import directory_repo, users_repo
 from src.service_accounts import is_person
@@ -66,6 +67,7 @@ def _person_nodes(graph: _Graph, wanted_parent: dict[str, list[str]], reason: di
     accounts = accounts_by_email([u for u in people if _is_active(u)])
     known = {**accounts_by_email(people), **accounts}
     hidden = hidden_people()
+    stale = not_reported_by_email(list(edges))
     for email in edges:
         if email in hidden:
             continue
@@ -78,6 +80,7 @@ def _person_nodes(graph: _Graph, wanted_parent: dict[str, list[str]], reason: di
             "name": display_name(account.get("name") if account else None, directory_name),
             "email": email,
             "user_id": account.get("id") if account else None,
+            **status_fields(account, stale.get(email)),
             "title": None,
             "unit": None,
             "unit_path": None,

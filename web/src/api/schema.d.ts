@@ -22040,7 +22040,7 @@ export interface paths {
         };
         /**
          * Search People
-         * @description Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         * @description Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["search_people_api_directory_people_get"];
         put?: never;
@@ -22060,7 +22060,7 @@ export interface paths {
         };
         /**
          * Get Directory Person
-         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are absent from the answer, not empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents only as `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are absent from the answer, not empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. With the People section on, Every person (a card, its manager and reports, a search row, a unit member, a reporting-lines node) carries `status`: `active`, `deactivated` (an account that is deactivated: No longer active, no Responsibilities) or `not_reported` (the directory sync provider stopped reporting them and no import or admin edit supplies them), the latter with `not_reported_by` (the provider's name) and `not_reported_since`; nobody is hidden or deleted for it. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_person_api_directory_person_get"];
         put?: never;
@@ -22080,7 +22080,7 @@ export interface paths {
         };
         /**
          * Get Reporting Lines
-         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         * @description Reporting Lines as one tree, served a branch at a time. Each node is a person or an agent with a stable `id`, its display name, title, unit, `parent_id`, how many direct reports it has (`children_count`), how many people and agents sit below it at any depth (`descendants_count`) and whether this answer includes all of its direct reports (`children_included`). The tree holds the people in the directory; someone with an account but no directory row is not a node and is counted in `outside_directory_count`. Without `root` the answer starts at the top of the company: everyone without a manager, with a manager the directory does not list, or in a manager loop (their own manager included), each with `root_reason`; nobody in the directory is lost and nothing loops. The top comes 50 at a time, largest branch first, with `roots_total`; ask for the next ones with `roots_offset`. An empty directory answers `directory_empty: true` and no nodes. `viewer_outside_directory` says the caller is not in the tree; a `focus` on the caller is then ignored instead of answering 404. `depth` levels below the start are included. `focus` adds the chain from the start down to that person, their peers and their direct reports, so one call opens "where do I sit". Expand a branch with `root` set to its node and `depth=1`. `include_agents=true` places the agents you may run or own under the agent they sit under, else under the person accountable for them, with the same naming rules as search; an agent session gets no agent nodes. Members of the groups named in `people.hidden_groups` are left out. Each person node carries `status`, `not_reported_by` and `not_reported_since` as in search (`active`, `deactivated`, `not_reported`); an agent node has `status` null. An unknown `root` or `focus` answers `404 reporting_lines_node_not_found`; a `focus` outside `root` answers `422 reporting_lines_focus_outside_root`. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
@@ -22100,7 +22100,7 @@ export interface paths {
         };
         /**
          * Get Directory Unit
-         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). It names no lead: a unit's people are placed by the imported directory, which records no lead for a unit of people. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it (`member_count`, the count the Units tree shows), how many have it as their own unit (`direct_member_count`) and those people (`direct_members`; the people of the sub-units are not listed). It names no lead: a unit's people are placed by the imported directory, which records no lead for a unit of people. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. A person imported with a unit but no path is counted and listed where the People section's Units tree puts them: under the only branch with that name, else in the deepest unit its branches share, else in no unit. A name no imported row carries answers 404. It describes the organization; it grants nothing. With the People section on, `direct_members`, `direct_member_count`, `member_count` and `sub_units` leave out the members of groups the admin keeps out of the People listing (`people.hidden_groups`). With the People section on, each of `direct_members` carries `status` (`active`, `deactivated` or `not_reported`, with `not_reported_by` and `not_reported_since`) as on a person card. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["get_directory_unit_api_directory_unit_get"];
         put?: never;
@@ -22120,7 +22120,7 @@ export interface paths {
         };
         /**
          * Get Units
-         * @description The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers every agent and names none. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; `lead` is null when the lead is an agent you may not see (another person's draft or an agent not shared with you), so only its owner, the people it is shared with and admins learn its name; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`.
+         * @description The company's units as a tree, from the imported directory: each unit's path, how many people sit in it or below it, and how many ready agents sit in it or below it (an agent sits in its own unit, else its parent agent's, else its owner's). The agent count covers only the ready agents you may run (an admin whose admin rights are active sees all) and names none, so it matches what the search lists. An agent-led unit (`kind: agent_led`, with `unit_id`, its `lead` agent and the `accountable` person, the lead's owner) sits under its lead's unit; `lead` is null when the lead is an agent you may not see (another person's draft or an agent not shared with you), so only its owner, the people it is shared with and admins learn its name; its members are the agents under its lead, so its `member_count` is always 0 and its agents count toward the units above it. Members of the groups named in `people.hidden_groups` are not counted. It grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["get_units_api_directory_units_get"];
         put?: never;
@@ -58867,6 +58867,16 @@ export interface components {
             /** Name */
             name?: string | null;
             /**
+             * Not Reported By
+             * @description With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace).
+             */
+            not_reported_by?: string | null;
+            /**
+             * Not Reported Since
+             * @description With `status: not_reported`, when the provider stopped reporting them.
+             */
+            not_reported_since?: string | null;
+            /**
              * Private Agent Count
              * @description Their ready agents you cannot see.
              * @default 0
@@ -58881,6 +58891,13 @@ export interface components {
             responsibilities?: components["schemas"]["Responsibility"][];
             /** Source */
             source?: string | null;
+            /**
+             * Status
+             * @description `active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either.
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "deactivated" | "not_reported";
             /** Title */
             title?: string | null;
             /** Unit */
@@ -58915,8 +58932,25 @@ export interface components {
             manager_email?: string | null;
             /** Name */
             name?: string | null;
+            /**
+             * Not Reported By
+             * @description With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace).
+             */
+            not_reported_by?: string | null;
+            /**
+             * Not Reported Since
+             * @description With `status: not_reported`, when the provider stopped reporting them.
+             */
+            not_reported_since?: string | null;
             /** Source */
             source?: string | null;
+            /**
+             * Status
+             * @description `active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either.
+             * @default active
+             * @enum {string}
+             */
+            status: "active" | "deactivated" | "not_reported";
             /** Title */
             title?: string | null;
             /** Unit */
@@ -74790,8 +74824,23 @@ export interface components {
             matched_responsibility?: number | null;
             /** Name */
             name?: string | null;
+            /**
+             * Not Reported By
+             * @description With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace).
+             */
+            not_reported_by?: string | null;
+            /**
+             * Not Reported Since
+             * @description With `status: not_reported`, when the provider stopped reporting them.
+             */
+            not_reported_since?: string | null;
             /** Responsibilities */
             responsibilities?: components["schemas"]["Responsibility"][];
+            /**
+             * Status
+             * @description `active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either. Null on an agent row.
+             */
+            status?: ("active" | "deactivated" | "not_reported") | null;
             /** Title */
             title?: string | null;
             under?: components["schemas"]["AgentRefOut"] | null;
@@ -78178,6 +78227,16 @@ export interface components {
              */
             name?: string | null;
             /**
+             * Not Reported By
+             * @description With `status: not_reported`, the display name of the identity provider that stopped reporting them (Okta, Microsoft Entra ID or Google Workspace).
+             */
+            not_reported_by?: string | null;
+            /**
+             * Not Reported Since
+             * @description With `status: not_reported`, when the provider stopped reporting them.
+             */
+            not_reported_since?: string | null;
+            /**
              * Parent Id
              * @description Whom this node reports to (a person) or sits under (an agent); null at the top.
              */
@@ -78187,6 +78246,11 @@ export interface components {
              * @description Why a node is at the top: no manager, a manager the directory does not list, a manager loop (a person who is their own manager included), or an agent whose accountable person is not in the directory. Null below the top.
              */
             root_reason?: ("no_manager" | "manager_not_listed" | "manager_cycle" | "accountable_not_listed") | null;
+            /**
+             * Status
+             * @description `active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either. Null on an agent node.
+             */
+            status?: ("active" | "deactivated" | "not_reported") | null;
             /**
              * Title
              * @description A person's title; an agent's role.
@@ -89130,7 +89194,7 @@ export interface components {
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             /**
              * Agent Count
-             * @description Ready agents whose unit is this one or one below it.
+             * @description Ready agents you may run whose unit is this one or one below it; an admin with admin rights active counts all.
              */
             agent_count: number;
             /** Children */

@@ -6,6 +6,7 @@ from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for, effective_unit, nameable_agent_ids, person_ref, visible_agent_ids
+from src.people.status import DEACTIVATED, not_reported_by_email, status_fields
 from src.people.switch import capabilities_enabled
 from src.people.text import fold, terms
 from src.repositories import agent_place_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
@@ -138,6 +139,7 @@ def search(
 
     hidden = hidden_people()
     agent_units, accountable_units = _agent_led_names()
+    stale = not_reported_by_email(sorted(set(attributes) | set(accounts)))
     rows: list[dict[str, Any]] = []
     for email in sorted(set(attributes) | set(accounts)):
         if email in hidden:
@@ -147,7 +149,12 @@ def search(
         user_id = account.get("id") if account else None
         account_name = account.get("name") if account else None
         name = display_name(account_name, (attrs or {}).get("name"))
-        responsibilities = list((descriptions.get(user_id or "") or {}).get("responsibilities") or [])
+        person_status = status_fields(account, stale.get(email))
+        responsibilities = (
+            []
+            if person_status["status"] == DEACTIVATED
+            else list((descriptions.get(user_id or "") or {}).get("responsibilities") or [])
+        )
         path, candidates = placed_unit(attrs, branches)
         haystack = " ".join(
             [
@@ -168,6 +175,7 @@ def search(
                 "email": email,
                 "user_id": user_id,
                 "in_directory": attrs is not None,
+                **person_status,
                 "title": (attrs or {}).get("title"),
                 "unit": (attrs or {}).get("unit"),
                 "unit_path": (attrs or {}).get("unit_path"),

@@ -164,7 +164,12 @@ from a scheduled run or by another agent waits for you to confirm it.
 Escalation from an agent goes to its owner, then to the backup, then to the
 owner's manager from the directory. A backup or manager whose account is
 deactivated is left out. A deactivated person who is still in the directory
-keeps their name in People search.
+keeps their name in People search, marked **No longer active**: their card, row
+and place in the reporting lines stay, but their Responsibilities and
+Capabilities are gone. A person whose identity provider stopped reporting them
+shows **Not reported by ‹provider› since ‹date›** in the same places (and
+nothing else changes about them) until the provider reports them again. The CLI
+prints the same words and `--json` and MCP carry the `status` field.
 
 ## Agent-led units
 

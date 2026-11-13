@@ -45,9 +45,34 @@ export interface PeopleAgentFacts {
   needs: AgentNeeds | null
 }
 
+export type PersonStatus = 'active' | 'deactivated' | 'not_reported'
+
+export interface PersonStatusFields {
+  status?: PersonStatus | null
+  not_reported_by?: string | null
+  not_reported_since?: string | null
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function statusDate(iso: string): string {
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return iso
+  return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`
+}
+
+export function personStatusLabel(person: PersonStatusFields): string | null {
+  if (person.status === 'deactivated') return 'No longer active'
+  if (person.status !== 'not_reported') return null
+  const by = person.not_reported_by || 'the directory sync provider'
+  return person.not_reported_since
+    ? `Not reported by ${by} since ${statusDate(person.not_reported_since)}`
+    : `Not reported by ${by}`
+}
+
 export type PeopleRowKind = 'person' | 'agent'
 
-export interface PeopleSearchRow {
+export interface PeopleSearchRow extends PersonStatusFields {
   kind: PeopleRowKind
   key: string
   name: string | null
@@ -117,7 +142,7 @@ export interface PersonAgent {
   needs: AgentNeeds | null
 }
 
-export interface DirectoryPersonCard {
+export interface DirectoryPersonCard extends PersonStatusFields {
   email: string
   user_id: string | null
   name: string | null

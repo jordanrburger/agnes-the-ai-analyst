@@ -36,12 +36,26 @@ def _source() -> None:
     typer.echo("source: server")
 
 
+def _status_label(person: dict) -> str | None:
+    status = person.get("status")
+    if status == "deactivated":
+        return "No longer active"
+    if status == "not_reported":
+        label = f"Not reported by {person.get('not_reported_by') or 'the directory sync provider'}"
+        since = str(person.get("not_reported_since") or "")[:10]
+        return f"{label} since {since}" if since else label
+    return None
+
+
 def _card(card: dict) -> str:
     parts: list[str] = [str(card.get("name") or card.get("email") or "")]
     if card.get("title"):
         parts.append(card["title"])
     if card.get("unit"):
         parts.append(card["unit"])
+    label = _status_label(card)
+    if label:
+        parts.append(label)
     return " · ".join(parts)
 
 
@@ -218,6 +232,9 @@ def _line_node(node: dict, focus_id: str | None) -> str:
         parts.append(node["title"])
     if node.get("email") and node.get("name") and node.get("name") != node.get("email"):
         parts.append(node["email"])
+    label = _status_label(node)
+    if label:
+        parts.append(label)
     below = node.get("descendants_count") or 0
     if below:
         direct = node.get("children_count") or 0

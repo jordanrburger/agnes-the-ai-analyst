@@ -9,6 +9,7 @@ import {
   linesChain,
   linesMissing,
   linesVisible,
+  personStatusLabel,
   mergeLines,
   type LinesAnswer,
   type LinesNode,
@@ -277,5 +278,20 @@ describe('wording of the People card and list', () => {
     expect(responsibilityTextError('', {})).toBeUndefined()
     expect(responsibilityTextError('', { note: 'monthly' })).toBe('Say what you answer for.')
     expect(responsibilityTextError('Close', {})).toBeUndefined()
+  })
+})
+
+describe('personStatusLabel', () => {
+  it('says No longer active, names the provider and date, and is silent for an active person', () => {
+    expect(personStatusLabel({ status: 'deactivated' })).toBe('No longer active')
+    expect(
+      personStatusLabel({
+        status: 'not_reported',
+        not_reported_by: 'Okta',
+        not_reported_since: '2026-11-02T08:00:00Z',
+      }),
+    ).toBe('Not reported by Okta since 2 Nov 2026')
+    expect(personStatusLabel({ status: 'active' })).toBeNull()
+    expect(personStatusLabel({})).toBeNull()
   })
 })

@@ -147,7 +147,10 @@ class TestPeopleSearchAndJobDescription:
         units = client.get("/api/directory/units", headers=_auth(analyst)).json()["units"]
         assert [(u["name"], u["member_count"]) for u in units] == [("Finance", 5)]
         page = client.get("/api/directory/unit", params={"name": "Finance"}, headers=_auth(analyst)).json()
-        assert (page["member_count"], [m["email"] for m in page["direct_members"]]) == (5, ["admin@test.com", "flat@test.com"])
+        assert (page["member_count"], [m["email"] for m in page["direct_members"]]) == (
+            5,
+            ["admin@test.com", "flat@test.com"],
+        )
 
         apart = [*flat, {"email": "sales@test.com", "unit_path": ["Sales", "Controlling"]}]
         assert _import(client, admin_token, apart, source="it").status_code == 200
@@ -220,6 +223,81 @@ class TestPeopleSearchAndJobDescription:
             nodes = client.get("/api/directory/reporting-lines", params=lines_params, headers=_auth(token)).json()
             agents = [(n["id"], n["parent_id"]) for n in nodes["nodes"] if n["kind"] == "agent"]
             assert agents == [(f"agent:{a}", "person:analyst@test.com") for a in expected]
+
+    def _every_view_of(self, client, token, email, unit):
+        card = client.get("/api/directory/person", params={"email": email}, headers=_auth(token)).json()
+        row = next(
+            r for r in client.get("/api/directory/people", headers=_auth(token)).json()["data"] if r["key"] == email
+        )
+        nodes = client.get("/api/directory/reporting-lines", params={"depth": 5}, headers=_auth(token)).json()["nodes"]
+        node = next(n for n in nodes if n["id"] == f"person:{email}")
+        members = client.get("/api/directory/unit", params={"name": unit}, headers=_auth(token)).json()[
+            "direct_members"
+        ]
+        member = next(m for m in members if m["email"] == email)
+        return {"card": card, "row": row, "node": node, "member": member}
+
+    def test_a_deactivated_person_stays_listed_marked_and_loses_their_responsibilities(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        petra = create_access_token("petra1", "petra@test.com")
+        put = client.put(
+            "/api/directory/me/job-description",
+            json={"responsibilities": [{"text": "Stripe reconciliation"}]},
+            headers=_auth(analyst),
+        )
+        assert put.status_code == 200, put.text
+        before = self._every_view_of(client, petra, "analyst@test.com", "Controlling")
+        assert {v["status"] for v in before.values()} == {"active"}
+        assert before["card"]["responsibilities"] != [] and before["row"]["responsibilities"] != []
+
+        users_repo().update("analyst1", active=False, deactivated_at=datetime.now(UTC))
+        after = self._every_view_of(client, petra, "analyst@test.com", "Controlling")
+        assert {v["status"] for v in after.values()} == {"deactivated"}
+        assert (after["card"]["responsibilities"], after["row"]["responsibilities"]) == ([], [])
+        assert after["card"]["name"]
+        assert client.get("/api/directory/people", params={"q": "stripe"}, headers=_auth(petra)).json()["data"] == []
+        assert after["row"]["not_reported_by"] is None
+
+    def test_a_person_the_provider_stopped_reporting_is_marked_with_the_provider_and_the_date(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.directory.sync import OrgProfile
+        from src.repositories import directory_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        users_repo().create(id="ghost1", email="ghost@test.com", name="Ghost")
+        repo = directory_repo()
+        profile = OrgProfile(external_id="u1", unit_path=["Finance", "Treasury"], manager_email=None, title="Clerk")
+        repo.record_sync_profile("sync:okta", email="ghost@test.com", user_id="ghost1", profile=profile)
+        repo.record_sync_profile("sync:okta", email="analyst@test.com", user_id="analyst1", profile=profile)
+        petra = create_access_token("petra1", "petra@test.com")
+
+        def seen(email):
+            return self._every_view_of(client, petra, email, "Treasury")
+
+        assert {v["status"] for v in seen("ghost@test.com").values()} == {"active"}
+        assert repo.mark_sync_stale("sync:okta", "ghost@test.com") is True
+        assert repo.mark_sync_stale("sync:okta", "analyst@test.com") is True
+        stale = seen("ghost@test.com")
+        for view in stale.values():
+            assert view["status"] == "not_reported"
+            assert view["not_reported_by"] == "Okta"
+            assert view["not_reported_since"] is not None
+        assert stale["row"]["title"] == "Clerk"
+        imported = client.get(
+            "/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(petra)
+        ).json()
+        assert (imported["status"], imported["not_reported_by"]) == ("active", None)
+
+        repo.record_sync_profile("sync:okta", email="ghost@test.com", user_id="ghost1", profile=profile)
+        assert {v["status"] for v in seen("ghost@test.com").values()} == {"active"}
 
     def test_the_units_tree_counts_only_the_agents_the_caller_may_run(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import agents_repo

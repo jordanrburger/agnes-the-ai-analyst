@@ -23,6 +23,7 @@ import {
   needsWord,
   personHref,
   personName,
+  personStatusLabel,
   type AlsoOwnsItem,
   type DirectoryPerson,
   type DirectoryPersonCard,
@@ -45,6 +46,8 @@ export function leadsCount(person: DirectoryPerson): number {
 
 export function personMeta(person: DirectoryPerson): string {
   const parts: string[] = []
+  const status = personStatusLabel(person)
+  if (status) parts.push(status)
   if (person.manager) parts.push(`Reports to ${personName(person.manager)}`)
   if (person.reports.length > 0) parts.push(pluralize(person.reports.length, 'direct report'))
   const leads = leadsCount(person)

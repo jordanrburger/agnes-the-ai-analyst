@@ -9,6 +9,7 @@ from src.people import place
 from src.people.also_owns import also_owns
 from src.people.hidden import hidden_people
 from src.people.search import agent_status
+from src.people.status import DEACTIVATED
 from src.people.switch import capabilities_enabled, help_counts_shown
 from src.repositories import agent_questions_repo, agents_repo, help_records_repo, job_descriptions_repo
 from src.user_identity import normalize_email
@@ -110,7 +111,9 @@ def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[s
     description = job_descriptions_repo().get(owner_id) or {}
     card["job_description"] = description.get("text") or None
     card["job_description_updated_at"] = description.get("updated_at")
-    card["responsibilities"] = list(description.get("responsibilities") or [])
+    card["responsibilities"] = (
+        [] if card.get("status") == DEACTIVATED else list(description.get("responsibilities") or [])
+    )
     card["agents"], card["private_agent_count"] = person_agents(owner_id, caller_id, admin=admin)
     card["helped_count"] = (
         None
