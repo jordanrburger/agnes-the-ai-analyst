@@ -624,14 +624,14 @@ def _personal_history_hidden_tool_names(caller_may_search_fn: Optional[Callable[
 
 
 def _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn: Optional[Callable[[], bool]]) -> set[str]:
-    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES
+    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES, OWNER_SHARE_TOOL_NAMES
 
     try:
         if caller_may_read_repository_fn is not None and caller_may_read_repository_fn():
             return set()
     except Exception:
         logger.exception("knowledge repository tools/list filtering failed; hiding the repository tools")
-    return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES)
+    return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES)
 
 
 def _shared_knowledge_hidden_tool_names(caller_has_shared_notes_fn: Optional[Callable[[], bool]]) -> set[str]:

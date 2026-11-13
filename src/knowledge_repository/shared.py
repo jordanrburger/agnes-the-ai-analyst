@@ -13,6 +13,7 @@ from urllib.parse import unquote
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import privacy, settings, storage
 from src.knowledge_repository.indexer import ensure_current, link_key
+from src.knowledge_repository.owner_shares import StopFilter, stop_filter
 from src.knowledge_repository.reader import RepositoryReader
 from src.knowledge_repository.search import (
     MAX_K,
@@ -417,11 +418,12 @@ class _OwnerView:
     row: dict[str, Any]
     reader: RepositoryReader
     paths: list[str]
+    stops: StopFilter
     live: _LiveLabels = field(init=False)
     _rewriter: LinkRewriter | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        self.live = _LiveLabels(str(self.row["id"]), self.reader.principals)
+        self.live = _LiveLabels(str(self.row["id"]), self.reader.principals, self.stops.narrow)
 
     @property
     def owner_id(self) -> str:
@@ -429,10 +431,11 @@ class _OwnerView:
 
     def scope(self, path: str) -> Any:
         label = self.live.label(path)
-        return label.federation_scope if label is not None else "none"
+        return self.stops.scope(path, label.federation_scope) if label is not None else "none"
 
     def admitted_by(self, path: str) -> str | None:
-        return next(iter(privacy.scope_admits(self.scope(path), self.reader.principals)), None)
+        label = self.live.label(path)
+        return next(iter(self.live.admits(path, label)), None) if label is not None else None
 
     def rewriter(self, note_path: str) -> LinkRewriter:
         if self._rewriter is None:
@@ -444,8 +447,9 @@ def _open(reader_user_id: str, owner_row: dict[str, Any], session_id: str | None
     reader = RepositoryReader.shared(reader_user_id, str(owner_row["id"]), session_id)
     if not reader.principals:
         return None
-    paths = _index().all_paths(reader=reader)
-    return _OwnerView(row=owner_row, reader=reader, paths=paths) if paths else None
+    stops = stop_filter(reader)
+    paths = [path for path in _index().all_paths(reader=reader) if not stops.blocks_all(path)]
+    return _OwnerView(row=owner_row, reader=reader, paths=paths, stops=stops) if paths else None
 
 
 def _owner_row(owner: str) -> dict[str, Any] | None:
@@ -492,7 +496,10 @@ def has_shared_notes(reader_user_id: str) -> bool:
     directory = RepositoryReader.shared_directory(reader_user_id, principals)
     for owner_id in _index().shared_owner_ids(reader=directory):
         reader = RepositoryReader.shared(reader_user_id, owner_id)
-        if reader.principals and _index().all_paths(reader=reader):
+        if not reader.principals:
+            continue
+        stops = stop_filter(reader)
+        if any(not stops.blocks_all(path) for path in _index().all_paths(reader=reader)):
             return True
     return False
 

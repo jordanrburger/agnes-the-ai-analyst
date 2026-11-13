@@ -985,6 +985,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "shared_with_me",
     "shared_knowledge_search",
     "shared_knowledge_read",
+    "my_shares",
+    "my_share_reads",
+    "my_share_stop",
     "glossary_search",
     "glossary_get",
     # The metric REGISTRY (`metric_definitions`) — canonical SQL and business
@@ -2080,6 +2083,8 @@ SHARED_KNOWLEDGE_TOOL_NAMES: frozenset[str] = frozenset(
     {"shared_with_me", "shared_knowledge_search", "shared_knowledge_read"}
 )
 
+OWNER_SHARE_TOOL_NAMES: frozenset[str] = frozenset({"my_shares", "my_share_reads", "my_share_stop"})
+
 DECISION_TOOL_NAMES: frozenset[str] = frozenset(
     {"decisions_list", "decision_get", "decision_requests_list", "decision_request_file"}
 )
@@ -2199,13 +2204,16 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
     (
-        frozenset({"knowledge_repository_lease"}) | KNOWLEDGE_REPOSITORY_TOOL_NAMES | SHARED_KNOWLEDGE_TOOL_NAMES,
+        frozenset({"knowledge_repository_lease"})
+        | KNOWLEDGE_REPOSITORY_TOOL_NAMES
+        | SHARED_KNOWLEDGE_TOOL_NAMES
+        | OWNER_SHARE_TOOL_NAMES,
         "knowledge_repository",
         "enabled",
         "",
         False,
     ),
-    (SHARED_KNOWLEDGE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
+    (SHARED_KNOWLEDGE_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
@@ -3535,6 +3543,81 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return protect_knowledge_content(r.json())
+
+    @tool(read_only=True, title="List What I Share")
+    async def my_shares() -> dict:
+        """What the asking person shares from their own Personal Knowledge Repository, and with whom.
+
+        Owner only: their own token, or a conversation that is theirs alone, which this makes private. Each
+        share is a folder glob or one note, with the people and groups it names (groups with their current
+        members), how many notes it shares, how many under it are left out as private, and the stops made in
+        Agnes. A stop stays in force until the person shares again with ``scoutctl kb share``.
+        ``pending_server_commits`` counts the commits Agnes made on top of their latest push. Mirrors
+        ``GET /api/v1/me/knowledge-repository/shares`` and ``agnes knowledge-repo shares``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/me/knowledge-repository/shares",
+                headers={**headers_fn(), "X-Agnes-Client": "mcp"},
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Who Read My Shared Notes")
+    async def my_share_reads(since: str | None = None, person: str | None = None, limit: int = 100) -> dict:
+        """Who was shown which of the asking person's shared notes, when, and through which surface.
+
+        Owner only, as ``my_shares``. Each row is one note, ``how`` is ``read`` (opened) or ``shown_in_search``
+        (its snippet was in a search result); what the reader searched for is never shown.
+        ``joined_after_share`` marks a read admitted through a group the reader joined after the share.
+        Mirrors ``GET /api/v1/me/knowledge-repository/share-reads`` and ``agnes knowledge-repo share-reads``.
+
+        Args:
+            since: Only reads at or after this ISO 8601 time.
+            person: Only this reader, by email or user id.
+            limit: How many audit rows to read, newest first (default 100, at most 500).
+        """
+        params: dict[str, Any] = {"limit": min(max(limit, 1), 500)}
+        if since:
+            params["since"] = since
+        if person:
+            params["person"] = person
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/me/knowledge-repository/share-reads",
+                headers={**headers_fn(), "X-Agnes-Client": "mcp"},
+                params=params,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Stop Sharing")
+    async def my_share_stop(glob: str, person: str | None = None) -> dict:
+        """Stop one of the asking person's shares, for everyone or for one person or group, from the next read on.
+
+        Owner only, as ``my_shares``. ``glob`` is a share exactly as ``my_shares`` lists it; ``person`` an email or
+        ``group:<id>`` it names. This only narrows: sharing a folder or adding a person is done in the vault with
+        ``scoutctl kb share``, and nothing here undoes a stop. Confirm with the person before stopping. Mirrors
+        ``POST /api/v1/me/knowledge-repository/shares/stop`` and ``agnes knowledge-repo shares stop``.
+
+        Args:
+            glob: The share to stop, as ``my_shares`` lists it, such as ``knowledge-base/projects/agnes/**``.
+            person: Stop it only for this person (email) or group (``group:<id>``); leave out to stop it for everyone.
+        """
+        body: dict[str, Any] = {"glob": glob}
+        if person:
+            body["person"] = person
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/v1/me/knowledge-repository/shares/stop",
+                headers={**headers_fn(), "X-Agnes-Client": "mcp"},
+                json=body,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def glossary_search(query: str, k: int = 10) -> dict:
