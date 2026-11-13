@@ -542,7 +542,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "agnes-store-snapshot") {
     settings()
       .then((config) => {
-        if (config.store && config.role === "owner" && message.origin === httpsOrigin(message.origin)) {
+        if (config.store && config.role && message.origin === httpsOrigin(message.origin)) {
           return rememberLocal(message.origin, message.local || {});
         }
       })
@@ -560,7 +560,7 @@ chrome.webNavigation.onCompleted.addListener(async (details) => {
   if (!origin) return;
   try {
     const config = await settings();
-    if (!config.store || config.role !== "owner") return;
+    if (!config.store || !config.role) return;
     const visited = (await chrome.storage.local.get(VISITED_KEY))[VISITED_KEY] || [];
     if (visited.includes(origin)) return;
     visited.push(origin);

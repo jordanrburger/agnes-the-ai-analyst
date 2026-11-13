@@ -323,7 +323,7 @@ def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_ca
     monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
     assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
     assert pending("agent-a-a")
-    assert pending("") is None and pending("agent-a-b") is None
+    assert pending("owner") is None and pending("") is None and pending("agent-a-b") is None
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
     assert world.repo.get(row["id"])["held_profile"] is None
 
@@ -340,7 +340,7 @@ def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(
     assert (one["held"], one["held_screen"]) == (True, None)
     assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
     assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
-    assert pending("") and pending("agent-a-a") is None
+    assert pending("owner") and pending("") and pending("agent-a-a") is None
 
 
 def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):

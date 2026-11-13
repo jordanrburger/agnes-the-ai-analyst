@@ -50,14 +50,15 @@ def _sites():
 def test_a_capture_is_answered_and_accepted_only_by_the_profile_it_targets(store):
     nonce = login_store.request_capture("c1", "agent-a")
     assert login_store._pending("c1", "agent-a") == nonce
-    assert login_store._pending("c1", "") is None and login_store._pending("c1", "agent-b") is None
+    assert login_store._pending("c1", "owner") is None and login_store._pending("c1", "agent-b") is None
     assert login_store._pending("c1", "bad profile") is None
     with pytest.raises(ComputerError) as refused:
         login_store.capture("c1", "tok", _sites(), nonce, "agent-b")
     assert refused.value.code == "capture_not_requested"
     assert login_store.capture("c1", "tok", _sites(), nonce, "agent-a")["sites"] == 1
     owner = login_store.request_capture("c1")
-    assert login_store._pending("c1", "") == owner and login_store._pending("c1", "agent-a") is None
+    assert login_store._pending("c1", "owner") == owner == login_store._pending("c1", "")
+    assert login_store._pending("c1", "agent-a") is None
 
 
 def test_store_round_trip_lists_sites_without_values_and_injects_only_allowed_sites(store):

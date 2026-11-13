@@ -22,7 +22,7 @@ MAX_LOCAL_VALUE_CHARS = 16384
 CAPTURE_REQUEST_TTL_SECONDS = 120
 POLL_WAIT_SECONDS = 20.0
 TICK_SECONDS = 0.5
-PROFILE_RE = re.compile(r"[A-Za-z0-9_-]{0,64}")
+PROFILE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 SAME_SITE = frozenset({"no_restriction", "lax", "strict", "unspecified"})
 CAPTURED_ACTION = "computer.login_store_capture"
 INJECTED_ACTION = "computer.login_store_inject"
@@ -124,33 +124,30 @@ def _capture_key(computer_id: str) -> str:
     return f"computer_login_store/capture/{computer_id}"
 
 
-def _target_key(computer_id: str) -> str:
-    return f"computer_login_store/target/{computer_id}"
-
-
 def _done_key(computer_id: str, nonce: str) -> str:
     return f"computer_login_store/captured/{computer_id}/{nonce}"
 
 
-def _valid_profile(profile: str | None) -> str:
-    value = profile or ""
-    return value if PROFILE_RE.fullmatch(value) else "\0"
+def _profile_of(profile: str | None) -> str | None:
+    from src.computers.screens import OWNER_PROFILE
+
+    value = profile or OWNER_PROFILE
+    return value if PROFILE_RE.fullmatch(value) else None
 
 
 def request_capture(computer_id: str, profile: str | None = None) -> str:
     nonce = secrets.token_hex(16)
-    coordination = _coordination()
-    coordination.kv_set(_target_key(computer_id), profile or "", ttl_s=CAPTURE_REQUEST_TTL_SECONDS)
-    coordination.kv_set(_capture_key(computer_id), nonce, ttl_s=CAPTURE_REQUEST_TTL_SECONDS)
+    target = _profile_of(profile) or ""
+    _coordination().kv_set(_capture_key(computer_id), f"{nonce}:{target}", ttl_s=CAPTURE_REQUEST_TTL_SECONDS)
     return nonce
 
 
 def _pending(computer_id: str, profile: str | None = None) -> str | None:
-    coordination = _coordination()
-    nonce = coordination.kv_get(_capture_key(computer_id))
-    if not nonce or coordination.kv_get(_done_key(computer_id, nonce)):
+    stored = _coordination().kv_get(_capture_key(computer_id))
+    nonce, _, target = (stored or "").partition(":")
+    if not nonce or _coordination().kv_get(_done_key(computer_id, nonce)):
         return None
-    if (coordination.kv_get(_target_key(computer_id)) or "") != _valid_profile(profile):
+    if target != _profile_of(profile):
         return None
     return nonce
 

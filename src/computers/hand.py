@@ -96,7 +96,9 @@ def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
 
 def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     session_id = row.get("hand_request_session_id")
-    profile = held_profile(row)
+    from src.computers import screens
+
+    profile = held_profile(row) or screens.OWNER_PROFILE
     cleared = {"held_by_user_id": None, "held_at": None, "held_profile": None, **dict.fromkeys(_REQUEST_FIELDS)}
     updated = computers_repo().update(row["id"], **cleared)
     recording_id = _stop_recording(row["id"])
