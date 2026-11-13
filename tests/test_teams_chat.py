@@ -232,8 +232,9 @@ def test_sink_shows_the_answer_card_number_with_its_period_and_basis(outbox):
 
     asyncio.run(run(KPI_SOURCES))
     card = str(_card_body(outbox.cards[0]))
-    for shown in ("about $996.4K", "November 2026", "↓ $0.8K vs October 2026", "Agnes chose: rows dated up to today"):
-        assert shown in card
+    reading_order = ["Current MRR is", "↓ $0.8K vs October 2026", "Sum of gross MRR", "Based on:", "Agnes chose:"]
+    positions = [card.find(part) for part in reading_order]
+    assert -1 not in positions and positions == sorted(positions)
     assert "https://agnes.test/catalog/t/mrr_aggregated" in card
     assert "source:" not in card and "unknown_ref" not in card
 

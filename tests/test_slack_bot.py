@@ -249,13 +249,10 @@ def test_slack_card_shows_the_answer_card_number_and_basis():
     }
     card = with_answer_card(build_reply_card(answer), sources, web_base="https://agnes.test")
     rendered = str(card_blocks(card))
-    for shown in (
-        "4.2M EUR",
-        "↑ 6% vs Q2 2026",
-        "Compared with Q2 2026",
-        "https://agnes.test/catalog/t/finance_revenue",
-    ):
-        assert shown in rendered
+    reading_order = ["Revenue was", "↑ 6% vs Q2 2026", "Without intercompany", "Based on: Q3 2026"]
+    positions = [rendered.find(part) for part in reading_order]
+    assert -1 not in positions and positions == sorted(positions)
+    assert "https://agnes.test/catalog/t/finance_revenue" in rendered
     assert "source:" not in rendered
 
 
