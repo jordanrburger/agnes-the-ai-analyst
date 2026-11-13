@@ -108,6 +108,7 @@ from src.artifacts.errors import (
 from src.artifacts.embeds import built_embed_flags
 from src.artifacts.export_markdown import head_source
 from src.artifacts.follows import follow_acting_user, follow_participants
+from src.artifacts.guests import guest_labels, guest_may_comment, guest_of, require_live_in
 from src.artifacts.ids import prefixed
 from src.artifacts.import_context import ImportAborted, ImportContext, ImportedVersion, ImportMismatch
 from src.artifacts.links import enqueue_index, enqueue_page_index
@@ -1393,7 +1394,7 @@ class ArtifactsService:
                 kind="comment",
                 audience="followers",
                 actor=actor,
-                detail={"comment_action": action, **detail},
+                detail={"comment_action": action, **detail, **ArtifactsService._guest_detail(actor)},
             )
         ]
         if mention_ids:
@@ -3348,11 +3349,18 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
+        guest = guest_of(actor)
         user_id = self._user_id(actor, required=False)
-        if not user_id:
+        if not user_id and guest is None:
             raise InsufficientLevel("commenting needs a signed-in reader")
         page = self._comment_page(artifact, page_id)
-        mention_ids = validate_mentions(mentions, artifact=artifact, sender_id=user_id, thread_author_id=user_id)
+        if guest is not None:
+            self._refuse_guest_mentions(mentions)
+            mention_ids: list[str] = []
+        else:
+            mention_ids = validate_mentions(
+                mentions, artifact=artifact, sender_id=str(user_id), thread_author_id=user_id
+            )
         checked = self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
             assert version_number is not None  # the dry run refused it otherwise
@@ -3384,8 +3392,11 @@ class ArtifactsService:
             mention_user_ids=mention_ids,
             origin=origin,
             events=self._comment_events(artifact_id, actor, "created", mention_ids),
-            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "comment"),
+            in_transaction=None
+            if guest is not None
+            else self._follow_participants_hook(artifact_id, actor, str(user_id), mention_ids, "comment"),
             link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.THREAD),
+            **self._guest_author(actor),
         )
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
@@ -3398,7 +3409,7 @@ class ArtifactsService:
         )
         product_events.record(
             "artifact.commented",
-            actor=actor,
+            **self._product_actor(actor),
             object_id=artifact_id,
             source_ref=("artifact_comment", str(thread["id"])),
             attrs={"comment_action": "create"},
@@ -3444,8 +3455,13 @@ class ArtifactsService:
         elif scope_page in hidden and not at_least(level, "manage"):
             raise NotFound("Page not found")
         user_id = self._user_id(actor, required=False)
+        guest = guest_of(actor)
         own_id = self._comment_author_id(actor)
-        open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
+        own_guest = guest.guest_id if guest is not None else None
+        if guest is not None:
+            open_for_you = guest_may_comment(guest, artifact)
+        else:
+            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
             rows = self.comments.list_threads(
                 artifact_id,
@@ -3471,6 +3487,21 @@ class ArtifactsService:
             )
             counts = self.comments.counts(
                 artifact_id, author_user_id=own_id, page_id=scope_page, exclude_page_ids=excluded
+            )
+            scope = "own"
+        elif own_guest:
+            rows = self.comments.list_threads(
+                artifact_id,
+                version_number=version_number,
+                status=status,
+                kind=kind,
+                author_guest_id=own_guest,
+                origin=origin,
+                page_id=scope_page,
+                exclude_page_ids=excluded,
+            )
+            counts = self.comments.counts(
+                artifact_id, author_guest_id=own_guest, page_id=scope_page, exclude_page_ids=excluded
             )
             scope = "own"
         else:
@@ -3516,15 +3547,20 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
+        guest = guest_of(actor)
         user_id = self._user_id(actor, required=False)
-        if not user_id:
+        if not user_id and guest is None:
             raise InsufficientLevel("commenting needs a signed-in reader")
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
         self.validate_reply_input(body=body)
-        mention_ids = validate_mentions(
-            mentions, artifact=artifact, sender_id=user_id, thread_author_id=thread.get("author_user_id")
-        )
+        if guest is not None:
+            self._refuse_guest_mentions(mentions)
+            mention_ids: list[str] = []
+        else:
+            mention_ids = validate_mentions(
+                mentions, artifact=artifact, sender_id=str(user_id), thread_author_id=thread.get("author_user_id")
+            )
         if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
             raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
@@ -3536,8 +3572,11 @@ class ArtifactsService:
             author_user_id=user_id,
             mention_user_ids=mention_ids,
             events=self._comment_events(artifact_id, actor, "replied", mention_ids),
-            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "reply"),
+            in_transaction=None
+            if guest is not None
+            else self._follow_participants_hook(artifact_id, actor, str(user_id), mention_ids, "reply"),
             link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.REPLY),
+            **self._guest_author(actor, guard=True),
         )
         self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])
@@ -3548,7 +3587,7 @@ class ArtifactsService:
         )
         product_events.record(
             "artifact.commented",
-            actor=actor,
+            **self._product_actor(actor),
             object_id=artifact_id,
             source_ref=("artifact_comment", str(added["id"])),
             attrs={"comment_action": "reply"},
@@ -3557,7 +3596,7 @@ class ArtifactsService:
         labelled["page_id"] = thread.get("page_id")
         return labelled
 
-    def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str) -> None:
+    def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str | None) -> None:
         from app.worker.kinds_artifact_replies import emails_enabled, enqueue_reply_jobs, reply_recipients
 
         try:
@@ -3583,6 +3622,8 @@ class ArtifactsService:
     def mentionable_people(
         self, *, actor: Any, artifact_id: str, query: str, thread_id: str | None = None, limit: int = 8
     ) -> list[dict]:
+        if guest_of(actor) is not None:
+            raise InsufficientLevel("a guest cannot mention people on this artifact")
         artifact = self._require(artifact_id)
         self._require_comment_authority(actor, artifact)
         user_id = self._user_id(actor, required=False)
@@ -3630,9 +3671,9 @@ class ArtifactsService:
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
         user_id = self._user_id(actor, required=False)
-        editor = at_least(self._level(actor, artifact), "manage")
-        own_id = self._comment_author_id(actor)
-        author = bool(own_id) and thread.get("author_user_id") == own_id
+        self._require_guest_commenter(actor, artifact)
+        editor = guest_of(actor) is None and at_least(self._level(actor, artifact), "manage")
+        author = self._owns(actor, thread)
         expected: str | None = None
         if not editor:
             if not author or status != "dismissed":
@@ -3656,7 +3697,9 @@ class ArtifactsService:
             number = int(version["number"])
         updated = self.comments.set_status(
             thread_id,
-            before_update=self._status_guard(artifact_id, thread, status, number),
+            before_update=self._then_guest_live(
+                self._status_guard(artifact_id, thread, status, number), actor, need_comment=True
+            ),
             status=status,
             addressed_in_version=number,
             status_note=note if status != "open" else None,
@@ -3684,16 +3727,16 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        own_id = self._comment_author_id(actor)
-        if not (
-            at_least(self._level(actor, artifact), "manage")
-            or (bool(own_id) and thread.get("author_user_id") == own_id)
-        ):
+        self._require_guest_commenter(actor, artifact)
+        editor = guest_of(actor) is None and at_least(self._level(actor, artifact), "manage")
+        if not (editor or self._owns(actor, thread)):
             raise InsufficientLevel("only the comment's author or an Editor may delete it")
         self.comments.delete_thread(
             thread_id,
             events=self._comment_events(artifact_id, actor, "deleted"),
-            before_delete=comment_images.release_hook(artifact_id, thread_id),
+            before_delete=self._then_guest_live(
+                comment_images.release_hook(artifact_id, thread_id), actor, need_comment=True, guest_first=True
+            ),
         )
         self._events_committed()
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
@@ -3706,6 +3749,15 @@ class ArtifactsService:
         and a lookup failure labels the row "a reader" rather than failing
         the list."""
         cache: dict[str, str] = {}
+        guest_names = guest_labels(
+            row.get("author_guest_id") for thread in threads for row in [thread, *(thread.get("replies") or [])]
+        )
+
+        def author(row: dict) -> str:
+            guest_id = row.get("author_guest_id")
+            if not row.get("author_user_id") and guest_id:
+                return guest_names.get(str(guest_id), "a guest")
+            return name(row.get("author_user_id"))
 
         def name(user_id: str | None) -> str:
             if not user_id:
@@ -3726,7 +3778,7 @@ class ArtifactsService:
 
         for thread in threads:
             if "id" in thread:
-                thread["author_name"] = name(thread.get("author_user_id"))
+                thread["author_name"] = author(thread)
                 labelled(thread)
                 stored = thread.get("page_id")
                 if stored and "page_canonical_id" not in thread:
@@ -3734,7 +3786,7 @@ class ArtifactsService:
                     thread["page_canonical_id"] = stored
                     thread["page_id"] = "home" if stored == own_home else stored
             for reply in thread.get("replies") or []:
-                reply["author_name"] = name(reply.get("author_user_id"))
+                reply["author_name"] = author(reply)
                 labelled(reply)
         return threads
 
@@ -3818,8 +3870,7 @@ class ArtifactsService:
 
         if may_see_all_comments(self._level(actor, artifact), artifact):
             return
-        own_id = self._comment_author_id(actor)
-        if not own_id or thread.get("author_user_id") != own_id:
+        if not self._owns(actor, thread):
             raise NotFound("no such comment thread")
 
     @staticmethod
@@ -4066,6 +4117,7 @@ class ArtifactsService:
         user_id: str | None = None,
         anonymous: bool = False,
         source: str = "page",
+        guest_id: str | None = None,
     ) -> bool:
         artifact = self.repo.get(artifact_id)
         if artifact is None:
@@ -4074,11 +4126,13 @@ class ArtifactsService:
         if not named and not self._open_counts_on():
             return False
         try:
+            reader: dict[str, Any] = {"user_id": user_id, "anonymous": anonymous}
+            if guest_id:
+                reader = {"user_id": None, "anonymous": False, "guest_id": guest_id}
             recorded = self.reads.record(
                 artifact_id=artifact_id,
                 version_number=version_number,
-                user_id=user_id,
-                anonymous=anonymous,
+                **reader,
                 source=source,
                 window_s=READ_WINDOW_SECONDS,
                 named=named,
@@ -4142,11 +4196,19 @@ class ArtifactsService:
 
         users = users_repo()
         user_cache: dict[str, dict | None] = {}
+        guest_rows = self._guest_rows(row.get("guest_id") for row in rows)
         named = []
         for row in rows:
             entry = dict(row)
             if row.get("anonymous"):
                 entry.update(kind="anonymous", name="Anonymous", email=None)
+            elif row.get("guest_id"):
+                guest = guest_rows.get(str(row["guest_id"])) or {}
+                entry.update(
+                    kind="guest",
+                    name=f"{guest.get('display_name') or 'A guest'} (guest)",
+                    email=guest.get("email_canonical"),
+                )
             else:
                 uid = str(row.get("user_id") or "")
                 if uid not in user_cache:
@@ -4155,6 +4217,20 @@ class ArtifactsService:
                 entry.update(kind="user", name=user.get("name") or user.get("email") or uid, email=user.get("email"))
             named.append(entry)
         return named
+
+    @staticmethod
+    def _guest_rows(guest_ids: Any) -> dict[str, dict]:
+        wanted = {str(g) for g in guest_ids if g}
+        if not wanted:
+            return {}
+        from src.repositories import artifact_guests_repo
+
+        try:
+            repo = artifact_guests_repo()
+            return {guest_id: repo.get(guest_id) or {} for guest_id in wanted}
+        except Exception:
+            log.warning("artifacts: could not look up guest readers", exc_info=True)
+            return {}
 
     # ------------------------------------------------------------------
     # change webhooks (wave 2 Task 5, spec §3)
@@ -4636,6 +4712,9 @@ class ArtifactsService:
             self._require_comment_authority(actor, locked)
             if not page_targets.revision_available(conn, artifact_id, page, number, require_published=True):
                 raise NotFound(f"v{number} is no longer available" if page.is_home else "Page not found")
+            guest = guest_of(actor)
+            if guest is not None:
+                require_live_in(conn, guest, need_comment=True)
 
         return guard
 
@@ -4735,6 +4814,14 @@ class ArtifactsService:
     def _require_comment_authority(self, actor: Any, artifact: dict) -> None:
         from app.artifacts.access import may_comment
 
+        guest = guest_of(actor)
+        if guest is not None:
+            if not guest_may_comment(guest, artifact):
+                raise InsufficientLevel(
+                    "a guest Reader can read this artifact but not comment on it",
+                    hint="ask the person who invited you to make you a Commenter",
+                )
+            return
         if not may_comment(self._level(actor, artifact), artifact):
             raise InsufficientLevel(
                 "commenting is not open to you on this artifact",
@@ -4821,7 +4908,78 @@ class ArtifactsService:
 
     def _actor_key(self, actor: Any) -> str:
         """The counter key half that identifies WHO is spending the quota."""
+        guest = guest_of(actor)
+        if guest is not None:
+            return guest.quota_key
         return self._user_id(actor, required=False) or self._agent_id(actor) or "anonymous"
+
+    def _owns(self, actor: Any, row: dict) -> bool:
+        guest = guest_of(actor)
+        if guest is not None:
+            return not row.get("author_user_id") and str(row.get("author_guest_id") or "") == guest.guest_id
+        own_id = self._comment_author_id(actor)
+        return bool(own_id) and row.get("author_user_id") == own_id
+
+    def _guest_author(self, actor: Any, *, guard: bool = False) -> dict[str, Any]:
+        guest = guest_of(actor)
+        if guest is None:
+            return {}
+        extra: dict[str, Any] = {"author_guest_id": guest.guest_id}
+        if guard:
+            extra["before_insert"] = self._guest_write_guard(actor, need_comment=True)
+        return extra
+
+    @staticmethod
+    def _require_guest_commenter(actor: Any, artifact: dict) -> None:
+        guest = guest_of(actor)
+        if guest is not None and not guest_may_comment(guest, artifact):
+            raise InsufficientLevel("a guest Reader can read this artifact but not change its comments")
+
+    @staticmethod
+    def _refuse_guest_mentions(mentions: Any) -> None:
+        if mentions:
+            raise InsufficientLevel("a guest cannot mention people on this artifact")
+
+    @staticmethod
+    def _guest_write_guard(actor: Any, *, need_comment: bool) -> Callable[[Connection], None] | None:
+        guest = guest_of(actor)
+        if guest is None:
+            return None
+
+        def guard(conn: Connection) -> None:
+            require_live_in(conn, guest, need_comment=need_comment)
+
+        return guard
+
+    def _then_guest_live(
+        self,
+        first: Callable[[Connection], None] | None,
+        actor: Any,
+        *,
+        need_comment: bool,
+        guest_first: bool = False,
+    ) -> Callable[[Connection], None] | None:
+        guest_guard = self._guest_write_guard(actor, need_comment=need_comment)
+        if guest_guard is None:
+            return first
+        steps = [step for step in ((guest_guard, first) if guest_first else (first, guest_guard)) if step is not None]
+
+        def guard(conn: Connection) -> None:
+            for step in steps:
+                step(conn)
+
+        return guard
+
+    @staticmethod
+    def _guest_detail(actor: Any) -> dict[str, str]:
+        guest = guest_of(actor)
+        return {"author_guest_id": guest.guest_id} if guest is not None else {}
+
+    @staticmethod
+    def _product_actor(actor: Any) -> dict[str, Any]:
+        if guest_of(actor) is not None:
+            return {"actor": None, "actor_kind": "guest"}
+        return {"actor": actor}
 
     def _decorated(self, artifact: dict) -> dict:
         return {**self._public(artifact), **self.reader_urls(artifact)}

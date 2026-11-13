@@ -194,16 +194,18 @@ class NotificationsInboxPgRepository:
             )
             return int(result.rowcount or 0)
 
-    def open_target_pairs(self, kind: str, target_type: str) -> list[tuple[str, str]]:
+    def open_target_pairs(self, kind: str, target_type: str, *, target_id: str | None = None) -> list[tuple[str, str]]:
+        sql = (
+            "SELECT user_id, target_id FROM notifications "
+            "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
+        )
+        params: dict[str, Any] = {"kind": kind, "tt": target_type}
+        if target_id is not None:
+            sql += " AND target_id = :tid"
+            params["tid"] = target_id
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT user_id, target_id FROM notifications "
-                    "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
-                ),
-                {"kind": kind, "tt": target_type},
-            ).all()
-        return [(str(user_id), str(target_id)) for user_id, target_id in rows]
+            rows = conn.execute(sa.text(sql), params).all()
+        return [(str(user_id), str(target)) for user_id, target in rows]
 
     def open_by_event_prefix(self, kind: str, prefix: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
