@@ -11556,3 +11556,19 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   vertical-align: -0.0625em;
   flex-shrink: 0;
 }
+
+@media (hover: hover) {
+  .share-row .share-row__remove {
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .share-row:hover .share-row__remove,
+  .share-row:focus-within .share-row__remove {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .share-row .share-row__remove {
+    transition: none;
+  }
+}
