@@ -216,3 +216,7 @@ def test_the_write_back_refuses_a_config_it_cannot_narrow_without_touching_the_r
     assert rewrite_config(anchored, stops) is None
     assert rewrite_config("privacy: [not, a, mapping]\n", stops) is None
     assert rewrite_config(CONFIG, [("knowledge-base/topics/**", None)]) == CONFIG
+    last_in_privacy = CONFIG.replace("  local_only_add: [trading/]\n", "")
+    narrowed = rewrite_config(last_in_privacy, stops)
+    assert narrowed is not None and narrowed.endswith("schedule:\n  briefing: '07:00'\n")
+    assert "michal" not in narrowed and "person:max@test.com" in narrowed

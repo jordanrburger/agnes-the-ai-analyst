@@ -14,6 +14,7 @@ import {
   repositorySections,
 } from '../../features/knowledge-repository/sections'
 import { StopShareDialog } from '../../features/knowledge-repository/StopShareDialog'
+import { stoppedFor } from '../../features/knowledge-repository/format'
 import { DetailPage } from '../../patterns'
 import { toast } from '../../patterns/toast'
 
@@ -40,7 +41,7 @@ function KnowledgeRepositoryRoute() {
       api.stop(glob, person),
     onSuccess: (result) => {
       setStopping(null)
-      const who = result.stop.principal ? 'that person or group' : 'everyone'
+      const who = stoppedFor(result.stop.principal, stopping?.principals ?? [])
       toast.success(
         `Stopped sharing ${result.stop.glob} with ${who}. Their next read leaves it out.`,
       )

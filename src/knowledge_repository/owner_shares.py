@@ -399,10 +399,12 @@ def _block_bounds(lines: list[str]) -> tuple[int, int, str] | None:
         return None
     start = None
     indent = ""
+    end = len(lines)
     for i in range(privacy_at + 1, len(lines)):
         line = lines[i]
         stripped = line.strip()
         if stripped and not line.startswith((" ", "\t")):
+            end = i
             break
         if stripped.startswith("federation_defaults:") and start is None:
             indent = line[: len(line) - len(line.lstrip())]
@@ -411,10 +413,10 @@ def _block_bounds(lines: list[str]) -> tuple[int, int, str] | None:
         if start is not None and stripped and not stripped.startswith("#"):
             current = line[: len(line) - len(line.lstrip())]
             if len(current) < len(indent) or (len(current) == len(indent) and not stripped.startswith("- ")):
-                return start, i, indent
+                end = i
+                break
     if start is None:
         return None
-    end = len(lines)
     while end > start + 1 and not lines[end - 1].strip():
         end -= 1
     return start, end, indent

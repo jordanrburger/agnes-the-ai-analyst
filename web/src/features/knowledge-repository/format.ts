@@ -30,11 +30,20 @@ export function stopText(stop: ShareStop, principals: SharePrincipal[]): string 
   const vault: Record<ShareStop['write_back'], string> = {
     pending: 'being written to your vault',
     written: 'written to your vault',
-    not_mirrored: 'in Agnes only; your vault keeps scout-config.yaml on your laptop',
+    not_mirrored: 'in Agnes only',
     not_requested: 'in Agnes only',
-    skipped: 'in Agnes only; your vault still lists it',
+    skipped: 'in Agnes only',
   }
-  return `Stopped for ${who}, ${vault[stop.write_back]}`
+  return `Stopped for ${who} (${vault[stop.write_back]})`
+}
+
+export function stoppedFor(
+  principal: string | null | undefined,
+  principals: SharePrincipal[],
+): string {
+  if (!principal) return 'everyone'
+  const found = principals.find((p) => p.principal === principal)
+  return found ? principalName(found) : principal
 }
 
 export function readHow(read: ShareRead): string {
