@@ -272,6 +272,8 @@ Adding a column to a view the export reads (an `ops_*` view in `migrations/versi
 - **Never without an explicit yes:** anything per person (an account, e-mail, user or person id, a hash of one),
   free text, prompts, tool arguments. The runbook's promise is counts, tokens, cost, latency, outcomes and names of
   tools or actions.
+- **No rollout switch.** What the person decided to export ships as decided, so an export change carries no
+  `Switch` (rule 19 does not apply to it).
 - **Unattended run (no `AskUserQuestion`):** do not export; list the column in the final report as a decision left.
 
 ## Existing code is not precedent
