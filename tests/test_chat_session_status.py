@@ -19,6 +19,7 @@ from app.chat.session_status import (
     derive_state,
     publish_session_status,
     read_session_status,
+    read_session_statuses,
     session_counts_toward_cap,
     status_channel,
 )
@@ -188,8 +189,20 @@ def test_read_session_status_tolerates_missing_and_garbage():
     coordination().kv_set(f"{STATUS_KV_PREFIX}notadict", '"a string"', ttl_s=60)
     assert read_session_status("notadict") is None
 
+    coordination().kv_set(f"{STATUS_KV_PREFIX}known", '{"state":"running"}', ttl_s=60)
+    assert read_session_statuses(["known", "nope", "garbage", "notadict", "known"]) == {
+        "known": {"state": "running"},
+        "nope": None,
+        "garbage": None,
+        "notadict": None,
+    }
+    assert read_session_statuses([]) == {}
+
     class _Down:
         def kv_get(self, _key):
+            raise CoordinationUnavailable("redis blip")
+
+        def kv_get_many(self, _keys):
             raise CoordinationUnavailable("redis blip")
 
     import app.chat.session_status as mod
@@ -198,6 +211,7 @@ def test_read_session_status_tolerates_missing_and_garbage():
     try:
         mod.coordination = lambda: _Down()
         assert read_session_status("chat-a") is None
+        assert read_session_statuses(["chat-a"]) == {}
     finally:
         mod.coordination = orig
 

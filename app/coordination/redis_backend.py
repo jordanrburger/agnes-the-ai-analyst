@@ -109,6 +109,17 @@ class RedisCoordinationBackend(CoordinationBackend):
         except _REDIS_ERRORS as exc:
             raise CoordinationUnavailable(f"redis kv_get failed: {exc}") from exc
 
+    def kv_get_many(self, keys: list[str]) -> list[Optional[str]]:
+        if not keys:
+            return []
+        try:
+            pipe = self._client.pipeline(transaction=False)
+            for key in keys:
+                pipe.get(key)
+            return pipe.execute()
+        except _REDIS_ERRORS as exc:
+            raise CoordinationUnavailable(f"redis kv_get_many failed: {exc}") from exc
+
     def kv_delete(self, key: str) -> Optional[str]:
         try:
             return self._client.getdel(key)
