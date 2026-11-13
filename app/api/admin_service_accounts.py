@@ -85,8 +85,9 @@ PURPOSE_MAX_LENGTH = 500
 JOB_SCOPES_FIELD = Field(
     default=None,
     description="What the jobs of the apps bound to this account may do beyond reading data: "
-    "`write:own-groups` (manage its own groups), `read:user-lookup` (find users) and `write:service-problems` "
-    "(report service problems to admins). "
+    "`write:own-groups` (manage its own groups), `read:user-lookup` (find users), `write:service-problems` "
+    "(report service problems to admins) and `write:access-policies` (write the access policy of tables an admin "
+    "allowed). "
     "Agnes puts them only on a job run's own token, never on a token minted by hand. Needs App jobs.",
 )
 

@@ -101,8 +101,10 @@ groups are granted.
   email or linked identity.
 - `write:service-problems` lets a job tell every admin about a problem it
   cannot fix itself, such as a failed run.
+- `write:access-policies` lets a job replace the access policy of the tables
+  you allowed it to write.
 
-You cannot mint the last three yourself. They are [job rights](#job-rights):
+You cannot mint the last four yourself. They are [job rights](#job-rights):
 {{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
@@ -143,6 +145,13 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   never signed in is not found until their first SSO sign-in.
 - **Report service problems** (`write:service-problems`): tell every admin
   in their inbox about a problem the job cannot fix itself.
+- **Write access policies** (`write:access-policies`): replace the access
+  policy of the tables you allowed the account to write, with the same checks
+  as your own edit: the table must not be distributed, the policy needs a note,
+  and every change keeps a revision. The account then decides which rows
+  people see on those tables, including all of them, so give it only to an app
+  you trust with that. One job should write a table; two jobs writing the same
+  table overwrite each other.
 
 An integration that runs outside {{ brand }} cannot use job rights: you cannot
 mint them on a token, so it has to run as a hosted app job.

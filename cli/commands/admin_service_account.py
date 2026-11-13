@@ -87,7 +87,8 @@ def _parse_ttl(ttl: str) -> dict[str, int]:
 _JOB_RIGHT_HELP = (
     "What the jobs of apps bound to the account may do beyond reading data, repeatable: "
     "write:own-groups (manage its own groups), read:user-lookup (find users), "
-    "write:service-problems (report service problems to admins)"
+    "write:service-problems (report service problems to admins), "
+    "write:access-policies (write the access policy of tables an admin allowed)"
 )
 
 

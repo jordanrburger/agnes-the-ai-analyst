@@ -1182,6 +1182,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/own-groups/{group_id}": "user_group.deleted",
     "POST /api/users/lookup": "user.lookup",
     "PUT /api/service-problems": "service_problem.report",
+    "PUT /api/access-policies/{table_id}": "access_policy.set",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",

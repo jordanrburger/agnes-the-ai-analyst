@@ -142,6 +142,12 @@ const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
     description:
       'Tell every admin in their inbox when a job of the app hits a problem it cannot fix.',
   },
+  {
+    scope: 'write:access-policies',
+    label: JOB_RIGHT_WORDS['write:access-policies'],
+    description:
+      'Replace the access policy of the tables an admin allowed it to write, with the same checks as an admin edit.',
+  },
 ]
 
 function JobRightsField({

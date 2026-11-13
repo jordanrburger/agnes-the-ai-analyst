@@ -2639,6 +2639,11 @@ _EXEMPT: dict[str, str] = {
         "token carrying the Agnes-minted read:user-lookup job right may call it, which a "
         "person, the CLI and MCP never hold"
     ),
+    "/api/access-policies/{table_id}": (
+        "machine endpoint of service app jobs (TEAG-1344 W02): only a service "
+        "account token carrying the Agnes-minted write:access-policies job right "
+        "may call it, which a person, the CLI and MCP never hold"
+    ),
     "/api/service-problems": (
         "machine endpoint of service app jobs (TEAG-1344 W23): only a service "
         "account token carrying the Agnes-minted write:service-problems scope "

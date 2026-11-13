@@ -1264,8 +1264,8 @@ interactive session and never Admin-group-eligible.
   group with the account as its only member, `409 group_name_taken` when the
   name exists); with it off, `purpose` or `owner_group_id` is `409
   service_accounts_v2_disabled`. `job_scopes` (default `[]`) sets the
-  account's job rights, any of `write:own-groups`, `read:user-lookup` and
-  `write:service-problems`: what the jobs of the apps bound to it may do
+  account's job rights, any of `write:own-groups`, `read:user-lookup`,
+  `write:service-problems` and `write:access-policies`: what the jobs of the apps bound to it may do
   beyond reading data. It needs the `data_app_jobs` switch (`409
   data_app_jobs_disabled`, with `setting_href`); any other value is `422
   job_scope_invalid` (with `allowed`). Audited as
@@ -1410,6 +1410,31 @@ job's problems on the same account.
   account: one account cannot close another's. Audited as
   `service_problem.report`; a report made with a job run token adds
   `data_app_slug` and `job_run_id` to `params`.
+
+### `/api/access-policies` — Access policies written by a job
+
+Machine endpoint of a service app job. The caller must be a service account
+whose token carries the `write:access-policies` token scope (a job right, only
+on a job run's token; anything else is `403 token_scope_required`). Needs the
+`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
+and Postgres app-state.
+
+- `PUT /api/access-policies/{table_id}` — body `{sql, note}`. Replaces the
+  table's access policy through the same code as an admin's `PUT
+  /api/admin/registry/{table_id}`, so every check of that route applies with
+  the same answers: the `access_policies` switch, the policy validation, a
+  required note, a table that is `server_only` or remote
+  (`422 access_policy_requires_undistributed`), the physical-source twin
+  checks, the live probe, the per-table lock and a revision when the policy
+  changed. A blank `sql` is `422`: a job never clears a policy. Under the
+  table's lock the write also needs the job run to be still running (`403
+  job_run_not_running`) and the account to be allowed to write this table
+  (`403 access_policy_writer_required`). Answers `{table_id, updated}`;
+  `updated` is false when the policy and note were already the same. Audited as
+  `update_table` and, when the policy changed, `access_policy.set`, both with
+  `data_app_slug`, `job_run_id`, `deployment_id` and `sha` in `params`; the
+  table's last editor is the service account. One job should write a table:
+  two jobs writing the same table overwrite each other.
 
 ### `/api/admin/users` — User management
 

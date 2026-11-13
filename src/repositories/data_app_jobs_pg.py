@@ -313,6 +313,22 @@ class DataAppJobsPgRepository:
             )
         return dict(row) if row else None
 
+    def run_provenance(self, run_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.deployment_id, d.sha FROM data_app_job_runs r "
+                        "LEFT JOIN data_app_deployments d ON d.app_id = r.app_id AND d.id = r.deployment_id "
+                        "WHERE r.id = :id"
+                    ),
+                    {"id": run_id},
+                )
+                .mappings()
+                .first()
+            )
+        return {"deployment_id": row["deployment_id"], "sha": row["sha"]} if row else {}
+
     def delete_for_app(self, app_id: str) -> int:
         with self._engine.begin() as conn:
             runs = conn.execute(sa.text("DELETE FROM data_app_job_runs WHERE app_id = :app_id"), {"app_id": app_id})
