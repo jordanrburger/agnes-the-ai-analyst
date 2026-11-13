@@ -379,13 +379,20 @@ def _routine(item: dict[str, Any], zone: tuple[str, Any, datetime] | None = None
         local = raw
     if local == raw:
         offset = now.astimezone(tz).utcoffset()
-        when = describe_schedule(raw, "UTC") if not offset or offset.total_seconds() % 3600 == 0 else f"{raw} UTC"
-    elif tz.utcoffset(datetime(now.year, 1, 15)) == tz.utcoffset(datetime(now.year, 7, 15)):
+        described = describe_schedule(raw, "UTC")
+        whole = not offset or offset.total_seconds() % 3600 == 0
+        when = described if whole or ":" not in described else f"{raw} UTC"
+    elif _steady_offset(tz, now):
         when = describe_schedule(local, name)
     else:
         here = describe_schedule(local, name)
         when = f"{describe_schedule(raw, 'UTC')}, which is {here[:1].lower()}{here[1:]} until the clocks change"
     return f"{item['name']} ({when}{state}): {item['prompt']}"
+
+
+def _steady_offset(zone: Any, now: datetime) -> bool:
+    start = datetime(now.year, 1, 1)
+    return len({zone.utcoffset(start + timedelta(days=day)) for day in range(0, 366, 7)}) == 1
 
 
 def _owner_zone(owner_id: str | None) -> tuple[str, Any, datetime] | None:

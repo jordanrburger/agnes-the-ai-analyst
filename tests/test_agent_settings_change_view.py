@@ -35,6 +35,8 @@ def test_change_is_not_undoable_when_the_agent_is_missing_or_deleted():
         ("daily 06:00", "Asia/Tokyo", ["15:00", "Asia/Tokyo"], ["UTC"]),
         ("daily 06:00", "Europe/Prague", ["06:00 UTC", "07:00 Europe/Prague"], []),
         ("cron 0 * * * *", "Asia/Kathmandu", ["UTC"], ["Asia/Kathmandu"]),
+        ("every 1h", "Asia/Kathmandu", [], ["every 1h", "UTC"]),
+        ("daily 06:00", "Africa/Casablanca", ["06:00 UTC", "07:00 Africa/Casablanca"], []),
         ("cron 30 23 30 * *", "Europe/Prague", ["UTC"], ["Europe/Prague"]),
     ],
 )

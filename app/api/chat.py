@@ -115,7 +115,7 @@ from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WO
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from src.session_purge import PERMANENT_DELETE_KILL_REASON
-from app.chat.session_status import read_session_status, status_channel
+from app.chat.session_status import read_session_status, read_session_statuses, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
     marketplace_delivery,
@@ -1290,8 +1290,9 @@ def _project_sessions(
     unattended = unattended_session_ids(s.id for s in rows)
     display = resolve_agent_display(user_id, (s.agent_id for s in rows))
     offered = frozenset(copilot_choice.models())
+    statuses = read_session_statuses([s.id for s in rows])
     return [
-        _session_row(s, agent_label_cache, subject_of)
+        _session_row(s, agent_label_cache, subject_of, status=statuses.get(s.id))
         | _attribution_fields(s, display, unattended)
         | _model_fields(s, display, offered)
         for s in rows
@@ -1427,6 +1428,8 @@ def _session_row(
     s: Any,
     agent_label_cache: dict[str, str],
     subject_of: Callable[[Any], dict | None] | None = None,
+    *,
+    status: dict | None,
 ) -> dict:
     """One conversation row, the shape both the legacy bare-array listing and
     the paged envelope project (spec §5.3)."""
@@ -1458,15 +1461,7 @@ def _session_row(
         # Guaranteed boolean (never absent) so a client never has to special
         # case a row with no key here (spec §5.3).
         "archived": bool(s.archived),
-        # The last status the manager published for this conversation
-        # (see app/chat/session_status.py), or None when it has never
-        # run a turn / the snapshot aged out. This is the FIRST-PAINT
-        # source for the rail's status icons — the live updates arrive
-        # on the status WebSocket below, which the client opens after
-        # this list has already been drawn. One KV read per row: the
-        # coordination ABC has no multi-get, and the row count here is
-        # the rail's own page of conversations, not the whole history.
-        "status": read_session_status(s.id),
+        "status": status,
         # See create_session: lets a REOPENED artifact-discuss conversation
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
