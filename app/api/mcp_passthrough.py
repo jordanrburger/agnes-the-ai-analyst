@@ -230,11 +230,6 @@ def _visible_passthrough_tools(
     nothing. The same ``caller_authority`` / ``connection_scope_ids`` pair
     drives ``enforce_passthrough_access``, so this listing can never advertise
     a tool the call seam would refuse (or hide one it would allow).
-
-    Backend-aware: reads tool_registry through the factory and resolves RBAC
-    via ``is_user_admin`` / ``tool_grant_group_ids`` without a connection, so it hits
-    the active backend (was a raw DuckDB-conn read that returned nothing on a
-    Postgres instance — empty tool list / failed passthrough calls).
     """
     authority = caller_authority(user)
     if not authority.user_id:

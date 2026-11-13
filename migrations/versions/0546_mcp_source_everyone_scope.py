@@ -1,10 +1,3 @@
-"""MCP source grants on the Everyone group reach every person
-
-Revision ID: 0546_mcp_source_everyone_scope
-Revises: 0545_jobs_finished_idx
-Create Date: 2026-11-13
-"""
-
 from __future__ import annotations
 
 import logging
