@@ -8,7 +8,7 @@ export const COMMENT_IMAGE_ACCEPT: Record<string, string[]> = {
   'image/webp': ['.webp'],
 }
 
-const MARKER_IN_IMAGE = /(\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g
+const MARKER_IN_IMAGE = /(!\[[^\]\n]{0,300}\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g
 
 const IMAGE_MARKUP = /!\[([^\]\n]{0,300})\]\(\s*<?agnes-asset:[0-9a-f]{64}>?(?:\s+"[^"\n]*")?\s*\)/g
 
@@ -28,6 +28,22 @@ export function resolveCommentImages(source: string, artifactId: string, threadI
     MARKER_IN_IMAGE,
     (_match, lead: string, sha: string) => `${lead}${commentImageUrl(artifactId, threadId, sha)}`,
   )
+}
+
+export function hasCommentImages(source: string | null | undefined): boolean {
+  return new RegExp(MARKER_IN_IMAGE.source).test(source ?? '')
+}
+
+export function pickImages(onFiles: (files: File[]) => void): void {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.multiple = true
+  input.accept = Object.keys(COMMENT_IMAGE_ACCEPT).join(',')
+  input.addEventListener('change', () => {
+    const files = Array.from(input.files ?? [])
+    if (files.length) onFiles(files)
+  })
+  input.click()
 }
 
 export function isCommentImage(file: File): boolean {

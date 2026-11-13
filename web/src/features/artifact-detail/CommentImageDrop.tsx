@@ -1,12 +1,13 @@
-import { FileUpload } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { ImagePlus } from '@keboola/design/icons'
 import { useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useReplyFileDrop } from '../issues/useReplyFileDrop'
 import {
-  COMMENT_IMAGE_ACCEPT,
   NOT_AN_IMAGE,
   imageAlt,
   insertAt,
   isCommentImage,
+  pickImages,
   uploadCommentImage,
 } from './commentImages'
 
@@ -27,22 +28,24 @@ export function useCommentImages({
   const dropZone = useRef<HTMLDivElement>(null)
 
   const add = (files: File[]) => {
-    for (const file of files) {
-      if (!isCommentImage(file)) {
-        setProblem(NOT_AN_IMAGE)
-        continue
-      }
+    const images = files.filter(isCommentImage)
+    if (images.length < files.length) setProblem(NOT_AN_IMAGE)
+    if (images.length === 0) return
+    const batch = images.map((file) => {
       counter.current += 1
       const alt = imageAlt(file)
-      const placeholder = `![Uploading ${alt} ${counter.current}…]()`
-      const field = document.getElementById(fieldId)
-      const at = field instanceof HTMLTextAreaElement ? field.selectionStart : null
-      const end = field instanceof HTMLTextAreaElement ? field.selectionEnd : null
-      setBody((previous) =>
-        insertAt(previous, at ?? previous.length, end ?? at ?? previous.length, placeholder),
-      )
-      setProblem(null)
-      setUploading((count) => count + 1)
+      return { file, alt, placeholder: `![Uploading ${alt} ${counter.current}…]()` }
+    })
+    const field = document.getElementById(fieldId)
+    const at = field instanceof HTMLTextAreaElement ? field.selectionStart : null
+    const end = field instanceof HTMLTextAreaElement ? field.selectionEnd : null
+    const block = batch.map((item) => item.placeholder).join('\n')
+    setBody((previous) =>
+      insertAt(previous, at ?? previous.length, end ?? at ?? previous.length, block),
+    )
+    if (images.length === files.length) setProblem(null)
+    setUploading((count) => count + batch.length)
+    for (const { file, alt, placeholder } of batch) {
       uploadCommentImage(artifactId, file, csrfToken)
         .then(({ marker }) =>
           setBody((previous) => previous.replace(placeholder, `![${alt}](${marker})`)),
@@ -58,34 +61,26 @@ export function useCommentImages({
   }
 
   const drop = useReplyFileDrop(add, dropZone)
-  const reject = () => setProblem(NOT_AN_IMAGE)
-  return { add, reject, problem, uploading: uploading > 0, dropZone, form: drop.form }
+  return { add, problem, uploading: uploading > 0, form: drop.form }
 }
 
-export function CommentImageDrop({
-  inputId,
-  disabled,
+export function AddImageButton({
+  disabledReason,
   onFiles,
-  onRejected,
 }: {
-  inputId: string
-  disabled: boolean
+  disabledReason?: string
   onFiles: (files: File[]) => void
-  onRejected: () => void
 }) {
   return (
-    <FileUpload
-      multiple
-      accept={COMMENT_IMAGE_ACCEPT}
-      disabled={disabled}
-      onFilesChange={onFiles}
-      onFilesRejected={(rejections) => {
-        if (rejections.length > 0) onRejected()
-      }}
+    <Button
+      type="button"
+      variant="invisible"
+      disabled={Boolean(disabledReason)}
+      disabledReason={disabledReason}
+      onClick={() => pickImages(onFiles)}
     >
-      <FileUpload.DropZone inputId={inputId}>
-        Add an image: click to browse, drop it here, or paste a screenshot into the comment
-      </FileUpload.DropZone>
-    </FileUpload>
+      <ImagePlus aria-hidden size={16} />
+      Add image
+    </Button>
   )
 }

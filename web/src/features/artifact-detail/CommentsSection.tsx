@@ -14,7 +14,7 @@ import { StateView } from '../../patterns/StateView'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi, type CommentFilter, type CommentStatus } from './api'
 import { CommentCard } from './CommentCard'
-import { CommentImageDrop, useCommentImages } from './CommentImageDrop'
+import { AddImageButton, useCommentImages } from './CommentImageDrop'
 import { COMMENT_BODY_MAX, COMMENT_TITLE_MAX, commentHeading, emptyText } from './comments'
 import { humanError } from '../../api/errorMessages'
 
@@ -58,7 +58,7 @@ export function CommentsSection({
   imagesEnabled = false,
   onChanged,
 }: CommentsSectionProps) {
-  const ids = { title: useId(), body: useId(), image: useId() }
+  const ids = { title: useId(), body: useId() }
   const csrfToken = useRouteContext({ from: '__root__' }).bootstrap.csrf_token
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<CommentFilter>('open')
@@ -240,17 +240,7 @@ export function CommentsSection({
             {head && <FormGroup.Help>About v{head} (the current version).</FormGroup.Help>}
             {images.problem && <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>}
           </FormGroup>
-          {imagesEnabled && (
-            <div ref={images.dropZone}>
-              <CommentImageDrop
-                inputId={ids.image}
-                disabled={post.isPending}
-                onFiles={images.add}
-                onRejected={images.reject}
-              />
-            </div>
-          )}
-          <div>
+          <div className="tw:flex tw:items-center tw:gap-2">
             <Button
               disabled={post.isPending || images.uploading}
               disabledReason={
@@ -260,6 +250,12 @@ export function CommentsSection({
             >
               {post.isPending ? 'Posting…' : 'Post'}
             </Button>
+            {imagesEnabled && (
+              <AddImageButton
+                disabledReason={post.isPending ? 'Posting the comment.' : undefined}
+                onFiles={images.add}
+              />
+            )}
           </div>
         </div>
       )}

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import contextlib
+import threading
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from fastapi import Request
@@ -11,6 +13,33 @@ from starlette.requests import ClientDisconnect
 from src.artifacts import assets as asset_service
 from src.artifacts import comment_images
 from src.artifacts.errors import ArtifactError, InvalidContent, NotFound, TooLarge
+
+
+MAX_UPLOADS_PER_PERSON = 2
+
+_running: dict[str, int] = {}
+_running_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def person_slot(user_id: str) -> Iterator[None]:
+    with _running_lock:
+        if _running.get(user_id, 0) >= MAX_UPLOADS_PER_PERSON:
+            raise ArtifactError(
+                "too_many_uploads",
+                429,
+                f"you already have {MAX_UPLOADS_PER_PERSON} images uploading; wait for them to finish",
+            )
+        _running[user_id] = _running.get(user_id, 0) + 1
+    try:
+        yield
+    finally:
+        with _running_lock:
+            left = _running.get(user_id, 1) - 1
+            if left > 0:
+                _running[user_id] = left
+            else:
+                _running.pop(user_id, None)
 
 
 def _guard(svc: Any, actor: dict, artifact_id: str) -> Callable[..., None]:
@@ -49,8 +78,9 @@ async def receive(request: Request, *, svc: Any, actor: dict, artifact: dict) ->
     declared = _declared_length(request)
     if declared is not None and declared > limit:
         raise comment_images.too_large(limit)
+    await run_in_threadpool(svc.charge_comment_image, actor=actor, artifact_id=artifact_id)
     try:
-        with asset_service.upload_slot():
+        with person_slot(user_id), asset_service.upload_slot():
             spool = asset_service.AssetSpool(limit)
             try:
                 async for chunk in request.stream():

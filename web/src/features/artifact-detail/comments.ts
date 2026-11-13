@@ -1,6 +1,6 @@
 import { shortDate, toDate } from '../../patterns/moment'
 import type { CommentThread } from './api'
-import { plainCommentImages } from './commentImages'
+import { hasCommentImages, plainCommentImages } from './commentImages'
 import { pluralize } from '../../patterns/pluralize'
 
 export const COMMENT_TITLE_MAX = 200
@@ -30,7 +30,7 @@ export const commentPreview = (row: CommentThread) =>
   lines(row.body).slice(0, 3).join(' ').slice(0, 280)
 
 export const commentExpandable = (row: CommentThread) =>
-  isDocument(row) || lines(row.body).length > 3
+  isDocument(row) || lines(row.body).length > 3 || hasCommentImages(row.body)
 
 export const commentStatusText = (row: CommentThread) =>
   row.status === 'addressed'

@@ -4,10 +4,10 @@ import { plainCommentImages, resolveCommentImages } from './commentImages'
 const SHA = 'a'.repeat(64)
 
 describe('comment image markers', () => {
-  it('points an image marker at the thread image route and leaves code and links alone', () => {
-    const source = `![chart](agnes-asset:${SHA}) and \`agnes-asset:${SHA}\``
+  it('points an image marker at the thread image route and leaves plain links and code alone', () => {
+    const source = `![chart](agnes-asset:${SHA}) [file](agnes-asset:${SHA}) \`agnes-asset:${SHA}\``
     expect(resolveCommentImages(source, 'art 1', 'pct_1')).toBe(
-      `![chart](/api/artifacts/art%201/comments/pct_1/images/${SHA}) and \`agnes-asset:${SHA}\``,
+      `![chart](/api/artifacts/art%201/comments/pct_1/images/${SHA}) [file](agnes-asset:${SHA}) \`agnes-asset:${SHA}\``,
     )
   })
 

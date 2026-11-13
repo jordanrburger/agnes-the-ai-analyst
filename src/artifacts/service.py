@@ -3412,6 +3412,9 @@ class ArtifactsService:
             raise InsufficientLevel("commenting needs a signed-in reader")
         return user_id
 
+    def charge_comment_image(self, *, actor: Any, artifact_id: str) -> None:
+        self._charge_comment(artifact_id, actor)
+
     def get_comment(self, *, actor: Any, artifact_id: str, thread_id: str) -> dict:
         """One thread, when the caller may see it — else ``404`` (someone
         else's hidden thread is not confirmed to exist)."""

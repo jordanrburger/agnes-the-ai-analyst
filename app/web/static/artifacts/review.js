@@ -131,7 +131,7 @@
     });
   }
 
-  var COMMENT_IMAGE = /(\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g;
+  var COMMENT_IMAGE = /(!\[[^\]\n]{0,300}\]\(\s*<?)agnes-asset:([0-9a-f]{64})/g;
   var IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
   function resolveImages(source, threadId) {
@@ -211,16 +211,23 @@
   var UPLOAD_WAIT = "Wait for the image to finish uploading.";
 
   function addImages(getBox, errBox, files) {
-    files.forEach(function (file) {
-      if (IMAGE_TYPES.indexOf(file.type) === -1) {
-        setError(errBox, "Only PNG, JPEG, GIF and WebP images can be added to a comment.");
-        return;
-      }
+    var images = files.filter(function (file) { return IMAGE_TYPES.indexOf(file.type) !== -1; });
+    if (images.length < files.length) {
+      setError(errBox, "Only PNG, JPEG, GIF and WebP images can be added to a comment.");
+    } else {
+      setError(errBox, "");
+    }
+    if (!images.length) { return; }
+    var batch = images.map(function (file) {
       uploadCount += 1;
       var alt = imageAlt(file);
-      var placeholder = "![Uploading " + alt + " " + uploadCount + "…]()";
-      setError(errBox, "");
-      insertAtCursor(getBox(), placeholder);
+      return { file: file, alt: alt, placeholder: "![Uploading " + alt + " " + uploadCount + "…]()" };
+    });
+    insertAtCursor(getBox(), batch.map(function (item) { return item.placeholder; }).join("\n"));
+    batch.forEach(function (item) {
+      var file = item.file;
+      var alt = item.alt;
+      var placeholder = item.placeholder;
       uploadsRunning += 1;
       uploadImage(file).then(function (data) {
         uploadsRunning -= 1;
@@ -256,28 +263,23 @@
       event.preventDefault();
       addImages(target, errBox, Array.prototype.slice.call(event.dataTransfer.files || []));
     });
-    var picker = document.createElement("input");
-    picker.type = "file";
-    picker.accept = IMAGE_TYPES.join(",");
-    picker.multiple = true;
-    picker.hidden = true;
-    picker.addEventListener("change", function () {
-      var files = Array.prototype.slice.call(picker.files || []);
-      picker.value = "";
-      if (files.length) { addImages(target, errBox, files); }
-    });
     var pick = el("button", "btn btn-sm", "Add image");
     pick.type = "button";
     pick.title = "Add an image (you can also paste or drop one into the box)";
     pick.addEventListener("click", function (event) {
       event.stopPropagation();
+      var picker = document.createElement("input");
+      picker.type = "file";
+      picker.accept = IMAGE_TYPES.join(",");
+      picker.multiple = true;
+      picker.addEventListener("change", function () {
+        var files = Array.prototype.slice.call(picker.files || []);
+        if (files.length) { addImages(target, errBox, files); }
+      });
       picker.click();
     });
-    var wrap = el("span", "rv-attach");
-    wrap.appendChild(pick);
-    wrap.appendChild(picker);
-    wrap.hidden = !canAttachImages;
-    return wrap;
+    pick.hidden = !canAttachImages;
+    return pick;
   }
 
   var staticAttach = [];
@@ -288,9 +290,9 @@
       var box = $(ids[0]);
       var anchor = $(ids[2]);
       if (!box || !anchor || !anchor.parentNode) { return; }
-      var wrap = attachImages(box, $(ids[1]));
-      anchor.parentNode.appendChild(wrap);
-      staticAttach.push(wrap);
+      var pick = attachImages(box, $(ids[1]));
+      anchor.parentNode.appendChild(pick);
+      staticAttach.push(pick);
     });
   }
 
@@ -1450,7 +1452,7 @@
       canModerate = !!(data && data.may_moderate);
       canAttachImages = canComment && !!(data && data.may_attach_images);
       if (canAttachImages) { setupStaticAttach(); }
-      staticAttach.forEach(function (wrap) { wrap.hidden = !canAttachImages; });
+      staticAttach.forEach(function (pick) { pick.hidden = !canAttachImages; });
       show($("rv-doc-composer"), canComment);
       show($("rv-hint"), canComment);
       if (!canComment) { closeComposer(); }

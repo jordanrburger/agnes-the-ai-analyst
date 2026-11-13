@@ -188,3 +188,18 @@ def test_deleting_a_thread_removes_the_links_of_its_comment_and_replies(
     assert _refs(aid) == []
     unused = _sql("SELECT unused_since FROM artifact_assets WHERE artifact_id = :a", a=aid)
     assert len(unused) == 2 and all(row["unused_since"] is not None for row in unused)
+
+
+def test_comment_image_uploads_spend_the_hourly_comment_budget(state_backend, seeded_app_both, monkeypatch, store):
+    from app import instance_config
+
+    c, aid, _owner, people = _setup(state_backend, seeded_app_both, monkeypatch)
+    real = instance_config.artifacts_limits
+    monkeypatch.setattr(instance_config, "artifacts_limits", lambda: {**real(), "max_comments_per_hour": 1})
+    assert _upload(c, aid, people["commenter1"], _png(13)).status_code == 201
+    refused = _upload(c, aid, people["commenter1"], _png(14))
+    assert refused.status_code == 429 and refused.json()["detail"]["error"] == "quota_exceeded"
+    assert (
+        _sql("SELECT sha256 FROM artifact_assets WHERE artifact_id = :a AND sha256 = :s", a=aid, s=_sha(_png(14))) == []
+    )
+    assert _upload(c, aid, people["commenter2"], _png(15)).status_code == 201

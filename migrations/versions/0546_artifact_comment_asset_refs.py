@@ -20,6 +20,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("DELETE FROM artifact_asset_refs WHERE holder_kind IN ('comment_thread', 'comment_reply')")
+    op.execute(
+        "UPDATE artifact_assets a SET unused_since = now() WHERE a.state = 'ready' AND a.unused_since IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM artifact_asset_refs r WHERE r.artifact_id = a.artifact_id "
+        "AND r.sha256 = a.sha256)"
+    )
     op.execute("ALTER TABLE artifact_asset_refs DROP CONSTRAINT ck_artifact_asset_refs_holder")
     op.execute(
         "ALTER TABLE artifact_asset_refs ADD CONSTRAINT ck_artifact_asset_refs_holder "
