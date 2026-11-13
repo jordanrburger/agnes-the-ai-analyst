@@ -4794,7 +4794,10 @@ Admin-only, write-only vault (writes need a super admin while super admin mode i
 `AGNES_SUPPORT_INTAKE_SECRET` (this instance to the tracker) and
 `AGNES_SUPPORT_PUSH_SECRET` (the tracker to this instance). Same contract as
 `/api/admin/slack-secrets`: `GET` returns
-`{"secrets": [{name, source, has_value, usable}], "min_length": 32}`, where
+`{"secrets": [{name, source, has_value, usable}], "min_length": 32, "inbound": {mode, last_success_at, last_error, last_error_at}}`,
+where `inbound.mode` is `push` or `pull` and, for an instance that fetches its
+changes, the other three say when it last applied an answer and what last went
+wrong (cleared by the next success), and
 `source` is `env` / `vault` / `unset` and `usable` says whether the resolved
 value clears the 32-character floor (never a value; a vault row the current
 `AGNES_VAULT_KEY` cannot decrypt reads `vault`, `usable: false`, here and in the
@@ -6256,6 +6259,12 @@ payload, comments included, rather than degrading the one ticket. A sender
 adding a status value therefore ships after the Agnes version that accepts it,
 never before. A sender that asks for per-change results (below) gets that
 ticket reported instead, and the rest of the batch applied.
+
+An instance the tracker cannot reach fetches the same changes instead, with
+`support.inbound: pull` (behind the `support_pull_inbound` switch): the
+`support-pull` job asks the tracker's `changes` op and applies each answer
+through this route's code, with per-change results always on. See
+`docs/issue-reporting.md`.
 
 **Authenticated by `AGNES_SUPPORT_PUSH_SECRET` alone — never a session or
 PAT.** The caller is a machine, so there is no user identity to require; the

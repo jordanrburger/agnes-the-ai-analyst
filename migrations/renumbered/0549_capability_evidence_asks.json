@@ -1,7 +1,8 @@
 {
   "apply": [
     "0544_semantic_dataset_links",
-    "0545_jobs_finished_idx"
+    "0545_jobs_finished_idx",
+    "0546_support_pull_state"
   ],
-  "stamp": "0551_capability_evidence_asks"
+  "stamp": "0552_capability_evidence_asks"
 }

@@ -445,7 +445,7 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text.
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack where rich replies are turned on.
 
 ### What the answer rests on
 
@@ -773,6 +773,10 @@ card instead of plain text, and it fills in while {{ brand }} writes it:
   still being written you see Slack's own chart in its place. Where the
   Slack app cannot upload images, the chart stays Slack's own chart. Open the
   conversation on the web for the interactive chart.
+- Where the answer card is turned on, an answer whose result is one number
+  shows the number large, with its period and its change, and a **Based on**
+  line at the end, as on the web. A bullet that names its source links to
+  that source in {{ brand }} on the web.
 - Only the final answer is shown in the card. What {{ brand }} wrote while it
   was still looking things up is in the web chat.
 - The suggested next steps are buttons. Clicking one sends that step as your
