@@ -224,6 +224,35 @@ class TestPeopleSearchAndJobDescription:
             agents = [(n["id"], n["parent_id"]) for n in nodes["nodes"] if n["kind"] == "agent"]
             assert agents == [(f"agent:{a}", "person:analyst@test.com") for a in expected]
 
+    def test_an_admin_sees_the_same_agents_in_the_unit_count_and_the_unit_list(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agents_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        agents_repo().create(
+            id="ag_private", owner_user_id="analyst1", name="ag_private", slug="ag_private", status="ready"
+        )
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        for token, expected in ((admin_token, ["ag_private"]), (analyst, ["ag_private"])):
+            tree = client.get("/api/directory/units", headers=_auth(token)).json()["units"]
+            finance = next(u for u in tree if u["name"] == "Finance")
+            controlling = next(c for c in finance["children"] if c["name"] == "Controlling")
+            listed = client.get(
+                "/api/directory/people",
+                params={"unit": "Finance / Controlling", "include_agents": "true"},
+                headers=_auth(token),
+            ).json()["data"]
+            agents = [r["key"] for r in listed if r["kind"] == "agent"]
+            assert agents == expected
+            assert controlling["agent_count"] == len(agents)
+        petra = create_access_token("petra1", "petra@test.com")
+        hidden = client.get(
+            "/api/directory/people",
+            params={"unit": "Finance / Controlling", "include_agents": "true"},
+            headers=_auth(petra),
+        ).json()["data"]
+        assert [r["key"] for r in hidden if r["kind"] == "agent"] == []
+
     def _every_view_of(self, client, token, email, unit):
         card = client.get("/api/directory/person", params={"email": email}, headers=_auth(token)).json()
         row = next(

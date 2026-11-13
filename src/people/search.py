@@ -67,9 +67,12 @@ def _matched(responsibilities: list[dict[str, Any]], wanted: list[str]) -> int |
     return None
 
 
-def _visible_agents(caller_id: str) -> list[dict[str, Any]]:
-    ids = visible_agent_ids(caller_id)
-    rows = agents_repo().get_by_ids(sorted(ids)) if ids else {}
+def _visible_agents(caller_id: str, admin: bool = False) -> list[dict[str, Any]]:
+    if admin:
+        rows = {a["id"]: a for a in agents_repo().list_for_admin()}
+    else:
+        ids = visible_agent_ids(caller_id)
+        rows = agents_repo().get_by_ids(sorted(ids)) if ids else {}
     return [
         a
         for a in rows.values()
@@ -131,7 +134,7 @@ def search(
         if not own_scopes:
             response["view_unavailable"] = "not_in_directory"
 
-    agents = _visible_agents(caller_id) if agents_visible else []
+    agents = _visible_agents(caller_id, admin) if agents_visible else []
     agent_count: dict[str, int] = {}
     for a in agents:
         if agent_status(a) == "ready" and a.get("owner_user_id"):

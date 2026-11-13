@@ -108,7 +108,7 @@ def _agent_nodes(
     hidden_ids = set(hidden_people().values())
     agents = [
         a
-        for a in _visible_agents(caller_id)
+        for a in _visible_agents(caller_id, admin)
         if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids
     ]
     places = accountability_for(agents, caller_id, admin=admin)
