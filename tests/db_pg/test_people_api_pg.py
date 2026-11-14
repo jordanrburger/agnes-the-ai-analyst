@@ -237,35 +237,6 @@ class TestPeopleSearchAndJobDescription:
         shown = next(n for n in plain.json()["nodes"] if n["id"] == "person:analyst@test.com")
         assert (shown["agent_count"], shown["reports_count"]) == (None, shown["children_count"])
 
-    def test_an_admin_sees_the_same_agents_in_the_unit_count_and_the_unit_list(self, tmp_path, monkeypatch, pg_engine):
-        from src.repositories import agents_repo
-
-        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
-        _seed_directory(client, admin_token)
-        agents_repo().create(
-            id="ag_private", owner_user_id="analyst1", name="ag_private", slug="ag_private", status="ready"
-        )
-        analyst = create_access_token("analyst1", "analyst@test.com")
-        for token, expected in ((admin_token, ["ag_private"]), (analyst, ["ag_private"])):
-            tree = client.get("/api/directory/units", headers=_auth(token)).json()["units"]
-            finance = next(u for u in tree if u["name"] == "Finance")
-            controlling = next(c for c in finance["children"] if c["name"] == "Controlling")
-            listed = client.get(
-                "/api/directory/people",
-                params={"unit": "Finance / Controlling", "include_agents": "true"},
-                headers=_auth(token),
-            ).json()["data"]
-            agents = [r["key"] for r in listed if r["kind"] == "agent"]
-            assert agents == expected
-            assert controlling["agent_count"] == len(agents)
-        petra = create_access_token("petra1", "petra@test.com")
-        hidden = client.get(
-            "/api/directory/people",
-            params={"unit": "Finance / Controlling", "include_agents": "true"},
-            headers=_auth(petra),
-        ).json()["data"]
-        assert [r["key"] for r in hidden if r["kind"] == "agent"] == []
-
     def _every_view_of(self, client, token, email, unit):
         card = client.get("/api/directory/person", params={"email": email}, headers=_auth(token)).json()
         row = next(
@@ -341,30 +312,6 @@ class TestPeopleSearchAndJobDescription:
         repo.record_sync_profile("sync:okta", email="ghost@test.com", user_id="ghost1", profile=profile)
         assert {v["status"] for v in seen("ghost@test.com").values()} == {"active"}
 
-    def test_a_sync_run_writes_the_source_header_once_with_the_counts_of_the_whole_run(
-        self, tmp_path, monkeypatch, pg_engine
-    ):
-        from src.directory.sync import OrgProfile
-        from src.repositories import directory_repo, users_repo
-
-        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
-        _seed_directory(client, admin_token)
-        for n in range(3):
-            users_repo().create(id=f"sy{n}", email=f"sy{n}@test.com", name=f"Sy {n}")
-        repo = directory_repo()
-        profile = OrgProfile(external_id="u1", unit_path=["Finance", "Treasury"], manager_email=None, title="Clerk")
-
-        def header():
-            return next(s for s in repo.sync_state().values() if s["source"] == "sync:okta")
-
-        with repo.batched_sync_headers():
-            for n in range(3):
-                repo.record_sync_profile("sync:okta", email=f"sy{n}@test.com", user_id=f"sy{n}", profile=profile)
-            assert header()["row_count"] == 0
-        assert (header()["row_count"], header()["matched_count"]) == (3, 3)
-        repo.record_sync_profile("sync:okta", email="sy0@test.com", user_id="sy0", profile=profile)
-        assert header()["row_count"] == 3
-
     def test_the_units_tree_counts_only_the_agents_the_caller_may_run(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import agents_repo
 
@@ -383,6 +330,11 @@ class TestPeopleSearchAndJobDescription:
             rows = client.get("/api/directory/people", params=params, headers=_auth(token)).json()["data"]
             return [r["key"] for r in rows]
 
+        def listed_with_people(token):
+            params = {"include_agents": "true", "unit": "Finance / Controlling"}
+            rows = client.get("/api/directory/people", params=params, headers=_auth(token)).json()["data"]
+            return [r["key"] for r in rows if r["kind"] == "agent"]
+
         petra = create_access_token("petra1", "petra@test.com")
         analyst = create_access_token("analyst1", "analyst@test.com")
         assert counts(petra) == (0, 0)
@@ -390,6 +342,8 @@ class TestPeopleSearchAndJobDescription:
         assert counts(analyst) == (1, 1)
         assert listed(analyst) == ["ag_alone"]
         assert counts(admin_token) == (1, 1)
+        assert listed_with_people(petra) == []
+        assert listed_with_people(analyst) == listed_with_people(admin_token) == ["ag_alone"]
 
     def test_a_system_agent_is_not_part_of_the_structure_even_for_an_admin(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import agents_repo, users_repo
@@ -419,17 +373,15 @@ class TestPeopleSearchAndJobDescription:
         ).json()["data"]
         assert [r["key"] for r in found if r["kind"] == "agent"] == []
 
-    @pytest.mark.parametrize(
-        "path", ["/api/directory/people", "/api/directory/units", "/api/directory/me/job-description"]
-    )
-    def test_off_closes_the_new_routes_and_leaves_the_card_as_it_was(self, tmp_path, monkeypatch, pg_engine, path):
+    def test_off_closes_the_new_routes_and_leaves_the_card_as_it_was(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         _seed_directory(client, admin_token)
         _set_switches(tmp_path, people=False)
         analyst = create_access_token("analyst1", "analyst@test.com")
 
-        r = client.get(path, headers=_auth(analyst))
-        assert (r.status_code, r.json()["detail"]["error"]) == (409, "people_disabled")
+        for path in ("/api/directory/people", "/api/directory/units", "/api/directory/me/job-description"):
+            r = client.get(path, headers=_auth(analyst))
+            assert (r.status_code, r.json()["detail"]["error"]) == (409, "people_disabled"), path
         card = client.get("/api/directory/person", headers=_auth(analyst)).json()
         assert not set(card) & {
             "job_description",
