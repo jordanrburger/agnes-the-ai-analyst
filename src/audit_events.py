@@ -5135,6 +5135,14 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Directory sync changed a person's unit, manager or title from their identity provider.",
     ),
+    "directory.sweep": AuditEvent(
+        "directory.sweep",
+        "mutation",
+        "A scheduled or manual directory sweep read one identity provider and updated the directory.",
+    ),
+    "directory.departure": AuditEvent(
+        "directory.departure", "mutation", "A person was marked as having left because their identity provider says so."
+    ),
     "directory.sync_status_read": AuditEvent(
         "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."
     ),

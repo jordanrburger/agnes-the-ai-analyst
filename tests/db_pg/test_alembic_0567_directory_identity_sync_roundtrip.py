@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import sqlalchemy as sa
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+_PREV = "0566_directory_imports"
+_THIS = "0567_directory_identity_sync"
+
+
+def _cfg(db_url: str):
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = db_url
+    return cfg
+
+
+def _identities(engine):
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "SELECT person_id, kind, value FROM directory_identities WHERE kind <> 'email' ORDER BY kind, value"
+            )
+        ).all()
+
+
+def test_existing_sync_rows_become_identities_and_a_downgrade_keeps_what_the_previous_wave_serves(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _PREV)
+    with pg_engine.begin() as conn:
+        for source in ("sync:entra", "sync:okta", "sync:google"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO org_sources (source, generated_at, row_count, matched_count, unmatched_count, kind) "
+                    "VALUES (:s, now(), 1, 0, 1, 'sync')"
+                ),
+                {"s": source},
+            )
+        conn.execute(sa.text("INSERT INTO directory_people (id, primary_email) VALUES ('p1', 'ada@x.example')"))
+        conn.execute(
+            sa.text("INSERT INTO directory_identities (person_id, kind, value) VALUES ('p1', 'email', 'ada@x.example')")
+        )
+        for source, external in (
+            ("sync:entra", "0f1e-oid"),
+            ("sync:okta", "00uAda"),
+            ("sync:google", "ada@x.example"),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO directory_sync_rows (source, email, external_id, title, person_id) "
+                    "VALUES (:s, 'ada@x.example', :e, 'Engineer', 'p1')"
+                ),
+                {"s": source, "e": external},
+            )
+
+    command.upgrade(cfg, _THIS)
+    assert [(r[1], r[2]) for r in _identities(pg_engine)] == [("entra", "0f1e-oid"), ("okta", "00uAda")]
+    with pg_engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT account_status, aliases FROM directory_sync_rows WHERE source = 'sync:entra'")
+        ).one()
+        assert (row[0], row[1]) == ("active", [])
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO directory_unmatched (id, source, external_id, email, reason) "
+                "VALUES ('u1', 'sync:entra', 'oid2', 'ada@x.example', 'duplicate_email')"
+            )
+        )
+
+    command.downgrade(cfg, _PREV)
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT to_regclass('directory_unmatched')")).scalar() is None
+        columns = {
+            r[0]
+            for r in conn.execute(
+                sa.text("SELECT column_name FROM information_schema.columns WHERE table_name = 'directory_sync_rows'")
+            )
+        }
+        assert not columns & {"aliases", "account_status", "manager_external_id", "photo_etag"}
+        assert conn.execute(sa.text("SELECT count(*) FROM directory_sync_rows")).scalar() == 3
+    assert len(_identities(pg_engine)) == 2
+
+    command.upgrade(cfg, _THIS)
+    assert len(_identities(pg_engine)) == 2

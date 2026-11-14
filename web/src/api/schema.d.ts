@@ -3205,7 +3205,7 @@ export interface paths {
         };
         /**
          * Directory Sync Status
-         * @description The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and last read successfully (`last_success_at`), the last error code, and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), and people whose provider value differs from what an admin edit or an import holds (shadowed). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and until reading from an identity provider is released `409 directory_sync_unavailable`, whatever the instance configures.
+         * @description The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and when a sweep last finished without an error (`last_sweep_at`, with `interval_minutes` between sweeps and the age of the change cursor in `cursor_age_seconds`), the last error code and the provider's own words for it (`last_error`, `last_error_message`), and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), people whose provider value differs from what an admin edit or an import holds (shadowed), people it reports as having left who are still inside the grace period (`departures_pending`) and people it lists that could not be paired with one person (`unmatched`). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.
          */
         get: operations["directory_sync_status_api_admin_directory_sync_get"];
         put?: never;
@@ -3227,7 +3227,7 @@ export interface paths {
         put?: never;
         /**
          * Run Directory Sync
-         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due (not counting the blocked); run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A person whose read failed on a missing permission is `blocked`, not `remaining`; `missing_scope` names the permission to grant. `recently_read` counts people skipped because they were read in the last fifteen minutes. `email` re-reads that one person now whatever their last read (`404 directory_sync_person_unknown` for an email no active account has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While the People section is off it answers `409 people_disabled`, and until reading from an identity provider is released `409 directory_sync_unavailable`, whatever the instance configures.
+         * @description Sweep one identity provider (`provider`) or every configured one now, outside the schedule: every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's own id, then email, then alias. `limit` is accepted for older callers and no longer limits anything. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone) and failed on (`failed` is 1 when the sweep ended on an error, and `message` carries the provider's words). A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A sweep that failed on a missing permission is `blocked`; `missing_scope` names the permission to grant. `timed_out` is true when the time ran out first. `email` re-reads that one person now (`404 directory_sync_person_unknown` for an email that no active account and no directory person has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.
          */
         post: operations["run_directory_sync_api_admin_directory_sync_run_post"];
         delete?: never;
@@ -60791,6 +60791,12 @@ export interface components {
         /** DirectorySyncCounts */
         DirectorySyncCounts: {
             /**
+             * Departures Pending
+             * @description People this provider reports as having left who are still inside the grace period.
+             * @default 0
+             */
+            departures_pending: number;
+            /**
              * Filled
              * @description People of another source with at least one field filled from this provider.
              */
@@ -60815,6 +60821,12 @@ export interface components {
              * @description People this provider stopped reporting; their values stay.
              */
             stale: number;
+            /**
+             * Unmatched
+             * @description People this provider lists that could not be paired with one person and wait for an admin.
+             * @default 0
+             */
+            unmatched: number;
         };
         /** DirectorySyncProvider */
         DirectorySyncProvider: {
@@ -60824,18 +60836,38 @@ export interface components {
              */
             configured: boolean;
             counts: components["schemas"]["DirectorySyncCounts"];
+            /**
+             * Cursor Age Seconds
+             * @description Age of the stored change cursor (Entra delta link, Okta last-updated mark); null before the first sweep.
+             */
+            cursor_age_seconds?: number | null;
             /** Hint */
             hint?: string | null;
+            /**
+             * Interval Minutes
+             * @description Minutes between sweeps of this provider.
+             */
+            interval_minutes: number;
             /** Label */
             label: string;
             /** Last Error */
             last_error?: string | null;
             /** Last Error At */
             last_error_at?: string | null;
+            /**
+             * Last Error Message
+             * @description The last error in the provider's own words, when it gave any.
+             */
+            last_error_message?: string | null;
             /** Last Run At */
             last_run_at?: string | null;
             /** Last Success At */
             last_success_at?: string | null;
+            /**
+             * Last Sweep At
+             * @description When a sweep of this provider last finished without an error.
+             */
+            last_sweep_at?: string | null;
             /**
              * Missing Scope
              * @description The permission to grant, while `scope` is `missing`.

@@ -5195,29 +5195,32 @@ orphaned agents are Needs-you items in the admin queue. An import named `admin` 
 - /api/admin/directory/corrections/{correction_id}/decide
 - /api/admin/directory/orphans
 
-Directory sync (rollout switch `people`; while `people` is off both answer `409 people_disabled`. Reading from an
-identity provider is not released yet: there is no setting for it, both answer `409 directory_sync_unavailable`
-and so do the two MCP tools). Once released, on an instance whose Group Source reads
-people's groups from Microsoft Entra ID, Okta or Google Workspace, the per-user resync also reads each
-signed-in person's name, manager, title and unit from that provider (Entra `displayName`, Okta
-`displayName` or first and last name, Google `name.fullName`, no new permission) and stores it as source
-`sync:entra`, `sync:okta` or `sync:google`. Per field (the unit with its path, the manager, the title, the
+Directory sync (rollout switch `people` plus the setting `directory.sync.enabled`; while `people` is off both
+answer `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`, as do the two
+MCP tools). On an instance whose Group Source reads people's groups from Microsoft Entra ID, Okta or Google
+Workspace, the worker job `directory-sweep` (enqueued every five minutes, each provider swept when its
+`interval_minutes` is up: 60, or 360 for Google) lists everyone the provider has, adds people who never signed
+in, follows renames and departures, pairs people by the provider's own id, then email, then alias, and stores what it reads as source
+`sync:entra`, `sync:okta` or `sync:google`. Nothing is read on a request. Per field (the unit with its path, the manager, the title, the
 name) the order is
 fixed: an admin edit, then an import, then sync; a sync value fills only a field the others leave
-empty, and a provider that stops reporting a person marks the row stale and keeps its values.
+empty. A person the provider reports as having left (`accountEnabled` false or removed in Entra,
+deprovisioned or deleted in Okta, suspended, archived or deleted in Google; an Okta suspension is leave and
+stays) is marked at once and drops out of the chart, counts and search after `directory.sync.departure_grace_days`
+(default 30); the records stay.
 `GET /sync` answers `providers`, always all three in that order, each with `configured`, `scope`
 (`ok`, `missing` or `unknown`), `missing_scope` (the permission to grant: `User.Read.All`,
 `okta.users.read` or `admin.directory.user.readonly` in the domain-wide delegation entry) and a
-`hint`, `last_run_at`, `last_success_at`, `last_error`, `last_error_at` and `counts` (`people`,
-`stale`, `owned`, `filled`, `shadowed`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
-"limit": 1..500}` reads at most `limit` people per provider who are due (never read, last read more
-than fifteen minutes ago, or last read failed) within about 45 seconds and answers per
-provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `not_eligible`, `remaining` (people
-still due, not counting the blocked), `blocked` (people whose read failed on a missing permission; grant
-`missing_scope`), `recently_read` (skipped because read in the last fifteen minutes), `missing_scope` and
-`message` (the next step, such as connecting a provider that is `skipped`), plus `timed_out`. `email`
-re-reads that one person now whatever their last read (`404 directory_sync_person_unknown`). Admin only. Audited as `directory.sync_status_read` and
-`directory.sync_run` (counts only). CLI: `agnes admin directory sync status` and `agnes admin directory
+`hint`, `last_run_at`, `last_success_at`, `last_sweep_at`, `interval_minutes`, `cursor_age_seconds`, `last_error`,
+`last_error_message` (the provider's own words), `last_error_at` and `counts` (`people`, `stale`, `owned`,
+`filled`, `shadowed`, `departures_pending`, `unmatched`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
+"limit": 1..500}` sweeps that provider (or every configured one) now and answers per
+provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `blocked` (the sweep failed on a missing
+permission; grant `missing_scope`), `missing_scope` and `message` (the provider's words or the next step, such
+as connecting a provider that is `skipped`), plus `timed_out`; `limit`, `not_eligible`, `remaining` and
+`recently_read` remain for older callers and no longer count anything. `email`
+re-reads that one person now (`404 directory_sync_person_unknown`). Admin only. Audited as `directory.sync_status_read` and
+`directory.sync_run` (counts only); the job writes `directory.sweep` and `directory.departure`. CLI: `agnes admin directory sync status` and `agnes admin directory
 sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `admin_directory_sync_status` and
 `admin_directory_sync_run`.
 

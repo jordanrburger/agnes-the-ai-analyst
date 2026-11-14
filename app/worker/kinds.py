@@ -312,6 +312,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_DIRECTORY_SWEEP_LEASE_S = 1800
 _PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
@@ -2574,6 +2575,12 @@ def _run_capability_evidence(payload: dict) -> dict:
     return run_capability_evidence(payload)
 
 
+def _run_directory_sweep(payload: dict) -> dict:
+    from app.worker.kinds_directory_sweep import run_directory_sweep
+
+    return run_directory_sweep(payload)
+
+
 def _run_computers_idle_sweep(payload: dict) -> dict:
     from app.worker.kinds_computers_sweep import run_computers_idle_sweep
 
@@ -3363,6 +3370,15 @@ def register_all_kinds() -> None:
             handler=_run_capability_evidence,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="directory-sweep",
+            handler=_run_directory_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DIRECTORY_SWEEP_LEASE_S,
             retry_in_seconds=None,
         )
     )

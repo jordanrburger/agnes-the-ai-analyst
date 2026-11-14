@@ -9003,11 +9003,11 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def admin_directory_sync_status() -> dict:
-        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last read and its counts.
+        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last sweep and its counts.
 
-        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_error`` and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``).
+        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
 
-        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_unavailable`` until reading from an identity provider is released.
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)
@@ -9016,14 +9016,14 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def admin_directory_sync_run(provider: str = "", limit: int = 100, email: str = "") -> dict:
-        """Read up to ``limit`` signed-in people's name, manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
+        """Sweep the identity provider now (admin only): every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's id, then email, then alias. It never overwrites what an admin edit or an import holds; it fills only empty fields.
 
         Args:
             provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
-            limit: How many people to read per provider, 1 to 500.
-            email: Re-read this one person now, even when they were read in the last fifteen minutes; empty reads whoever is due.
+            limit: Accepted for older callers; it no longer limits anything.
+            email: Re-read this one person now; empty sweeps the whole provider.
 
-        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``not_eligible``, ``remaining``, ``blocked`` (people whose read failed on a missing permission, not counted as remaining), ``recently_read`` (people skipped because they were read in the last fifteen minutes), ``missing_scope`` (the permission to grant) and ``message`` (the next step, for example how to connect a provider that is not configured); run it again while ``remaining`` is above zero. 404 ``directory_sync_person_unknown`` for an ``email`` no active account has. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
+        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``blocked`` (the sweep failed on a missing permission), ``missing_scope`` (the permission to grant) and ``message`` (the provider's words or the next step, for example how to connect a provider that is not configured). 404 ``directory_sync_person_unknown`` for an ``email`` that no active account and no directory person has; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
         """
         body = {"provider": provider.strip() or None, "limit": limit, "email": email.strip() or None}
         async with _self_call_client() as c:

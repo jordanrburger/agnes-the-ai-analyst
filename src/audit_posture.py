@@ -3343,6 +3343,7 @@ JOB_POSTURE: dict[str, str] = {
     "push-maintenance": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
+    "directory-sweep": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
