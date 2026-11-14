@@ -42,6 +42,7 @@ import {
   VersionChip,
   at,
   readerHides,
+  viewerGuestsEnabled,
   viewerMenu,
 } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
@@ -1625,7 +1626,7 @@ export function useArtifactViewer(
             editPeople: true,
           }}
           extraDirty={shareExtraDirty}
-          draftDirty={shareGuestDraft}
+          draftNote={shareGuestDraft ? 'Guest invitation not sent yet.' : undefined}
           onClose={() => {
             setShareExtraDirty(false)
             setShareGuestDraft(false)
@@ -1641,11 +1642,7 @@ export function useArtifactViewer(
               publicLinks={bootstrap.artifacts?.public_links !== false}
               people={people}
               onDirtyChange={setShareExtraDirty}
-              guests={
-                spaceContext.data?.guests_enabled === true &&
-                at(data.viewer?.level, 'manage') &&
-                !trashed
-              }
+              guests={viewerGuestsEnabled(spaceContext.data, data.viewer?.level, trashed)}
               onGuestDraftChange={setShareGuestDraft}
               onCommentSettings={
                 at(data.viewer?.level, 'manage')

@@ -80,7 +80,10 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
   const [validity, setValidity] = useState('30')
   const [pending, setPending] = useState<Pending>(null)
   const dirty = email.trim() !== '' || name.trim() !== ''
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+    return () => onDirtyChange?.(false)
+  }, [dirty, onDirtyChange])
   const list = useQuery({
     queryKey: KEYS.guests(artifactId),
     queryFn: () => client.guests(artifactId),

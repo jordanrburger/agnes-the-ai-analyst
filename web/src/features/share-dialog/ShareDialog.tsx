@@ -116,7 +116,7 @@ export interface ShareDialogProps {
   onMarkedReady?: () => void
   extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
-  draftDirty?: boolean
+  draftNote?: string
 }
 
 export function ShareDialog({
@@ -128,7 +128,7 @@ export function ShareDialog({
   onMarkedReady,
   extra,
   extraDirty = false,
-  draftDirty = false,
+  draftNote,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -201,16 +201,18 @@ export function ShareDialog({
   )
   const summary = model ? changeSummary(model) : null
   const dirty = Boolean(summary?.dirty) || extraDirty
-  const unsaved = dirty || draftDirty
+  const unsaved = dirty || Boolean(draftNote)
   const footerText = summary?.dirty
     ? extraDirty
       ? `${summary.text} Link and comment changes save too.`
       : summary.text
     : extraDirty
       ? 'Changes not saved yet.'
-      : savedAll
-        ? 'All changes saved.'
-        : (summary?.text ?? '')
+      : draftNote
+        ? draftNote
+        : savedAll
+          ? 'All changes saved.'
+          : (summary?.text ?? '')
   const options = model ? availableGroups(model, query) : []
 
   useEffect(() => {
