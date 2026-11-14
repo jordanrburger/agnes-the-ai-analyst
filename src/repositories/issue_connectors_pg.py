@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -332,6 +333,16 @@ class IssueConnectorsPgRepository:
             ),
             {"i": issue_id},
         ).rowcount
+
+    def request_answer(self, conn: Connection, issue_id: str, connector_id: str, answer_by: datetime) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind, data) "
+                f"VALUES ({_NEW_EVENT_ID}, :i, :c, 'answer.requested', "
+                "jsonb_build_object('answer_by', CAST(:answer_by AS timestamptz)))"
+            ),
+            {"i": issue_id, "c": connector_id, "answer_by": answer_by},
+        )
 
     def assign_positions(self, limit: int) -> int:
         with self._engine.connect() as conn:

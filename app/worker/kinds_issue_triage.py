@@ -131,13 +131,15 @@ def route(payload: dict[str, Any]) -> dict[str, Any]:
         return {"skipped": "requires_postgres_backend"}
     if report is None or triage is None or triage["responder_id"] is None:
         return {"skipped": "not_triaged"}
+    routed = triage["responder_id"]
     if triage["responder_kind"] == "support_tracker":
-        responder = Responder(id=triage["responder_id"], name="", description="", kind="support_tracker")
+        _deliver(issue_id)
     else:
-        responder = resolve_responder(load_rubric(), triage["responder_id"])
-    _route(report, responder, int(triage["version"]))
+        responder = resolve_responder(load_rubric(), routed)
+        _route(report, responder, int(triage["version"]))
+        routed = responder.id
     _refresh_admin_queue()
-    return {"routed": responder.id}
+    return {"routed": routed}
 
 
 def time_out(payload: dict[str, Any]) -> dict[str, Any]:

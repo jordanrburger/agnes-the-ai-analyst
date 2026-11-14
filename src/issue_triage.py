@@ -149,7 +149,7 @@ class InitialTriage:
 @dataclass(frozen=True)
 class Assigned:
     version: int
-    held: bool = False
+    held: bool
 
 
 @dataclass(frozen=True)
@@ -352,7 +352,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
-    if repo.held_by_release(str(row["id"])) or repo.answer_held(str(row["id"])):
+    if repo.held_off_tracker(str(row["id"])):
         return True
     triage = repo.get(str(row["id"]))
     if triage is not None:

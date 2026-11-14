@@ -6,7 +6,6 @@ from typing import Any
 SWITCH = "issue_answer_first"
 ROUTE_JOB_KIND = "issue-answer-route"
 TIMEOUT_JOB_KIND = "issue-answer-timeout"
-DEFAULT_TIMEOUT_MINUTES = 15
 MIN_TIMEOUT_MINUTES = 1
 MAX_TIMEOUT_MINUTES = 120
 SWEEP_GRACE_SECONDS = 300

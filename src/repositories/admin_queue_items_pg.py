@@ -109,11 +109,11 @@ _QUEUES: dict[str, _Queue] = {
         source="issue_reports i LEFT JOIN users iu ON iu.id = i.created_by",
         item_id="i.id",
         since="COALESCE(i.created_at, 'epoch'::timestamptz)",
-        waiting=f"i.status <> 'resolved' AND NOT ({_ISSUE_LINKED}) AND NOT {answer_held_sql('i')}",
+        waiting=f"i.status <> 'resolved' AND NOT ({_ISSUE_LINKED}) AND NOT {answer_held_sql('i.id')}",
         display="i.number AS number, i.title AS title, i.external_key AS external_key, "
         "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
         state=f"CASE WHEN i.status <> 'resolved' AND {_ISSUE_LINKED} THEN 'linked' "
-        f"WHEN i.status <> 'resolved' AND {answer_held_sql('i')} THEN 'held' ELSE i.status END AS state, "
+        f"WHEN i.status <> 'resolved' AND {answer_held_sql('i.id')} THEN 'held' ELSE i.status END AS state, "
         f"COALESCE({_actor('i.resolved_by')}, i.external_resolved_by) AS actor, "
         f"{_actor_id('i.resolved_by')} AS actor_id",
     ),

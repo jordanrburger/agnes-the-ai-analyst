@@ -53,14 +53,14 @@ from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 _ACTIVE_HOLD_STATES = ", ".join(f"'{state}'" for state in ACTIVE_STATES)
 
 
-def answer_held_sql(alias: str) -> str:
+def answer_held_sql(issue_id: str) -> str:
     return (
-        f"EXISTS (SELECT 1 FROM issue_answer_holds h WHERE h.issue_id = {alias}.id "
+        f"EXISTS (SELECT 1 FROM issue_answer_holds h WHERE h.issue_id = {issue_id} "
         f"AND h.state IN ({_ACTIVE_HOLD_STATES}))"
     )
 
 
-ANSWER_HELD_SQL = answer_held_sql("r")
+ANSWER_HELD_SQL = answer_held_sql("r.id")
 
 NOT_HELD_FROM_TRACKER_SQL = (
     "NOT EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id "
@@ -214,22 +214,21 @@ def record_decline(
     return int(version)
 
 
-def _max_attempts(kind: str = TRIAGE_JOB_KIND) -> int:
+def _enqueue_issue_job(conn: Connection, kind: str, issue_id: str, run_after: datetime | None = None) -> bool:
     from app.worker.registry import job_max_attempts
 
-    return job_max_attempts(kind)
-
-
-def _enqueue_hold_job(conn: Connection, kind: str, issue_id: str, run_after: datetime | None) -> None:
-    insert_job_row(
-        conn,
-        kind=kind,
-        payload={"issue_id": issue_id},
-        priority=0,
-        run_after=run_after,
-        max_attempts=_max_attempts(kind),
-        idempotency_key=f"{kind}:{issue_id}",
-        created_at=datetime.now(UTC),
+    return (
+        insert_job_row(
+            conn,
+            kind=kind,
+            payload={"issue_id": issue_id},
+            priority=0,
+            run_after=run_after,
+            max_attempts=job_max_attempts(kind),
+            idempotency_key=f"{kind}:{issue_id}",
+            created_at=datetime.now(UTC),
+        )
+        is not None
     )
 
 
@@ -252,15 +251,10 @@ def _start_hold(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
 
 
 def _request_answer(conn: Connection, issue_id: str, hold: Mapping[str, Any]) -> None:
-    conn.execute(
-        sa.text(
-            """INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind, data)
-               VALUES ('ice_' || replace(gen_random_uuid()::text, '-', ''), :id, :connector, 'answer.requested',
-                       jsonb_build_object('answer_by', CAST(:answer_by AS timestamptz)))"""
-        ),
-        {"id": issue_id, "connector": hold["connector_id"], "answer_by": hold["answer_by"]},
-    )
-    _enqueue_hold_job(conn, TIMEOUT_JOB_KIND, issue_id, hold["answer_by"])
+    from src.repositories import issue_connectors_repo
+
+    issue_connectors_repo().request_answer(conn, issue_id, hold["connector_id"], hold["answer_by"])
+    _enqueue_issue_job(conn, TIMEOUT_JOB_KIND, issue_id, hold["answer_by"])
 
 
 def end_hold(
@@ -273,18 +267,15 @@ def end_hold(
     if found is None:
         return False
     current = lock_triage(conn, issue_id)
-    state = conn.execute(
-        sa.text("SELECT state FROM issue_answer_holds WHERE issue_id = :id FOR UPDATE"), {"id": issue_id}
-    ).scalar()
-    if state not in states:
-        return False
-    conn.execute(
+    ended = conn.execute(
         sa.text(
             "UPDATE issue_answer_holds SET state = :state, outcome = :outcome, ended_at = clock_timestamp() "
-            "WHERE issue_id = :id"
+            "WHERE issue_id = :id AND state = ANY(:states) RETURNING 1"
         ),
-        {"id": issue_id, "state": "routed" if route else "closed", "outcome": outcome},
-    )
+        {"id": issue_id, "state": "routed" if route else "closed", "outcome": outcome, "states": list(states)},
+    ).first()
+    if ended is None:
+        return False
     if current is None or current["responder_id"] is None:
         return True
     move_id = insert_move(
@@ -295,7 +286,7 @@ def end_hold(
         to_id=current["responder_id"],
         to_kind=current["responder_kind"],
         confidence=None,
-        reason=OUTCOME_REASONS.get(outcome, outcome),
+        reason=OUTCOME_REASONS[outcome],
         actor_id=None,
     )
     if route:
@@ -313,25 +304,13 @@ def end_hold(
                 "to_kind": current["responder_kind"],
             },
         )
-        _enqueue_hold_job(conn, ROUTE_JOB_KIND, issue_id, None)
+        _enqueue_issue_job(conn, ROUTE_JOB_KIND, issue_id)
         conn.execute(sa.text("NOTIFY agnes_jobs"))
     return True
 
 
 def _enqueue_triage(conn: Connection, issue_id: str) -> bool:
-    return (
-        insert_job_row(
-            conn,
-            kind=TRIAGE_JOB_KIND,
-            payload={"issue_id": issue_id},
-            priority=0,
-            run_after=None,
-            max_attempts=_max_attempts(),
-            idempotency_key=f"{TRIAGE_JOB_KIND}:{issue_id}",
-            created_at=datetime.now(UTC),
-        )
-        is not None
-    )
+    return _enqueue_issue_job(conn, TRIAGE_JOB_KIND, issue_id)
 
 
 def write_initial_triage(conn: Connection, issue_id: str, plan: InitialTriage) -> None:
@@ -567,14 +546,6 @@ class IssueTriagePgRepository:
             if started is not None:
                 _request_answer(conn, issue_id, started)
             return Assigned(version, held=started is not None)
-
-    def answer_held(self, issue_id: str) -> bool:
-        with self._engine.connect() as conn:
-            return bool(
-                conn.execute(
-                    sa.text(f"SELECT {ANSWER_HELD_SQL} FROM issue_reports r WHERE r.id = :id"), {"id": issue_id}
-                ).scalar()
-            )
 
     def answer_hold(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -814,13 +785,14 @@ class IssueTriagePgRepository:
             )
         return dict(row) if row else None
 
-    def held_by_release(self, issue_id: str) -> bool:
+    def held_off_tracker(self, issue_id: str) -> bool:
         with self._engine.connect() as conn:
             return bool(
                 conn.execute(
                     sa.text(
                         "SELECT EXISTS (SELECT 1 FROM issue_released_keys WHERE issue_id = :id) "
-                        "OR EXISTS (SELECT 1 FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL)"
+                        "OR EXISTS (SELECT 1 FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL) "
+                        f"OR {answer_held_sql(':id')}"
                     ),
                     {"id": issue_id},
                 ).scalar()

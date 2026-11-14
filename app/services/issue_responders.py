@@ -332,7 +332,7 @@ def _needs_reply(state: Mapping[str, Any] | None) -> bool:
     if (
         state is None
         or state["status"] == "resolved"
-        or state.get("answer_held")
+        or state["answer_held"]
         or state["last_word"] not in ("reporter", "participant")
     ):
         return False
