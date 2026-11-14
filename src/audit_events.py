@@ -4134,6 +4134,15 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.connector_resolved": AuditEvent(
         "issue.connector_resolved", "mutation", "An Issue Connector resolved a report in the name of its responder."
     ),
+    "issue.connector_acked": AuditEvent(
+        "issue.connector_acked", "mutation", "An Issue Connector acked the events it posted to its threads."
+    ),
+    "issue.connector_feed_read": AuditEvent(
+        "issue.connector_feed_read", "read", "An Issue Connector read the events of its linked reports."
+    ),
+    "issue.connector_links_read": AuditEvent(
+        "issue.connector_links_read", "read", "An Issue Connector read its links to catch up after a resync."
+    ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.
     # Written by src/observability/content_policy.py with no actor: nobody

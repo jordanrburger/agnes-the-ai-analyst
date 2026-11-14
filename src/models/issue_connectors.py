@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -8,15 +9,17 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     PrimaryKeyConstraint,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -135,3 +138,41 @@ class IssueConnectorMessage(Base):
             "idx_issue_connector_messages_in", "connector_id", "created_at", postgresql_where=text("direction = 'in'")
         ),
     )
+
+
+class IssueConnectorEvent(Base):
+    __tablename__ = "issue_connector_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String, nullable=False)
+    position: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    connector_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("issue_connectors.id", ondelete="CASCADE"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
+    )
+    positioned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('comment.created', 'status.changed', 'responder.changed', 'thread.requested')",
+            name="ck_issue_connector_events_kind",
+        ),
+        UniqueConstraint("event_id", name="uq_issue_connector_events_event_id"),
+        UniqueConstraint("position", name="uq_issue_connector_events_position"),
+        Index("idx_issue_connector_events_unpositioned", "id", postgresql_where=text("position IS NULL")),
+        Index("idx_issue_connector_events_issue", "issue_id"),
+    )
+
+
+class IssueConnectorFeedState(Base):
+    __tablename__ = "issue_connector_feed_state"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    purged_through: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_issue_connector_feed_state_single"),)

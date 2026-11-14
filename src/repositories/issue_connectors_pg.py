@@ -25,6 +25,12 @@ class ConnectorNameTaken(Exception):
     pass
 
 
+class AckRefused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 @contextmanager
 def _name_guard(name: object) -> Iterator[None]:
     try:
@@ -302,6 +308,277 @@ class IssueConnectorsPgRepository:
             {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
         )
 
+    def request_threads(self, conn: Connection, issue_id: str) -> int:
+        return conn.execute(
+            sa.text(
+                "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind) "
+                f"SELECT {_NEW_EVENT_ID}, :i, c.id, 'thread.requested' FROM issue_connectors c "
+                "WHERE c.enabled AND c.opens_threads ORDER BY c.id"
+            ),
+            {"i": issue_id},
+        ).rowcount
+
+    def assign_positions(self, limit: int) -> int:
+        with self._engine.connect() as conn:
+            waiting = conn.execute(
+                sa.text("SELECT EXISTS (SELECT 1 FROM issue_connector_events WHERE position IS NULL)")
+            ).scalar()
+        if not waiting:
+            return 0
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": _SEQUENCER_LOCK})
+            ids = (
+                conn.execute(
+                    sa.text("SELECT id FROM issue_connector_events WHERE position IS NULL ORDER BY id LIMIT :n"),
+                    {"n": int(limit)},
+                )
+                .scalars()
+                .all()
+            )
+            if not ids:
+                return 0
+            positions = sorted(
+                conn.execute(
+                    sa.text("SELECT nextval('issue_connector_event_position_seq') FROM generate_series(1, :n)"),
+                    {"n": len(ids)},
+                )
+                .scalars()
+                .all()
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_connector_events e SET position = v.position, positioned_at = clock_timestamp() "
+                    "FROM unnest(CAST(:ids AS bigint[]), CAST(:positions AS bigint[])) AS v(id, position) "
+                    "WHERE e.id = v.id"
+                ),
+                {"ids": list(ids), "positions": positions},
+            )
+        return len(ids)
+
+    def feed_bounds(self) -> tuple[int, int]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT purged_through, GREATEST(purged_through, "
+                    "COALESCE((SELECT max(position) FROM issue_connector_events), 0)) FROM issue_connector_feed_state"
+                )
+            ).first()
+        return (int(row[0]), int(row[1])) if row else (0, 0)
+
+    def feed_candidates(self, connector_id: str, *, after: int, scan: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref "
+                    f"{_visible_events(':c')} AND e.position > :p ORDER BY e.position LIMIT :scan"
+                ),
+                {"c": connector_id, "p": after, "scan": scan},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def record_feed_read(self, connector_id: str, position: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_connectors SET last_feed_read_at = now(), last_feed_position = :p WHERE id = :c "
+                    "AND (last_feed_position IS DISTINCT FROM :p OR last_feed_read_at IS NULL "
+                    "OR last_feed_read_at < now() - interval '1 minute')"
+                ),
+                {"c": connector_id, "p": position},
+            )
+
+    def feed_reports(self, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not issue_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, "
+                    "COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name "
+                    "FROM issue_reports r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ANY(:ids)"
+                ),
+                {"ids": list(issue_ids)},
+            ).mappings()
+            return {row["id"]: dict(row) for row in rows}
+
+    def feed_comments(self, connector_id: str, comment_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not comment_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"{_COMMENT_SELECT} WHERE c.id = ANY(:ids)"), {"c": connector_id, "ids": list(comment_ids)}
+            ).mappings()
+            return {row["id"]: dict(row) for row in rows}
+
+    def pending_comments(
+        self, connector_id: str, issue_ids: list[str], *, limit: int
+    ) -> dict[str, tuple[list[dict[str, Any]], bool]]:
+        if not issue_ids:
+            return {}
+        with self._engine.connect() as conn:
+            return _pending(conn, connector_id, issue_ids, limit)
+
+    def visible_comment(self, connector_id: str, comment_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT c.issue_id, l.id AS link_id, r.page_url, r.source_surface FROM issue_comments c "
+                        "JOIN issue_connector_links l ON l.issue_id = c.issue_id AND l.connector_id = :c "
+                        "JOIN issue_reports r ON r.id = c.issue_id WHERE c.id = :k"
+                    ),
+                    {"c": connector_id, "k": comment_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def thread_state(self, issue_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.status, t.responder_id, t.responder_kind FROM issue_reports r "
+                        "LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :i"
+                    ),
+                    {"i": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else {"status": None, "responder_id": None, "responder_kind": None}
+
+    def visible_event(self, connector_id: str, event_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT e.event_id, e.issue_id, e.kind, e.data, l.id AS link_id, r.page_url, r.source_surface "
+                        f"{_visible_events(':c', 'JOIN issue_reports r ON r.id = e.issue_id')} "
+                        "AND e.event_id = :e AND e.position IS NOT NULL"
+                    ),
+                    {"c": connector_id, "e": event_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def ack(
+        self,
+        *,
+        connector_id: str,
+        target: dict[str, Any],
+        message_id: str,
+        thread_ref: str | None,
+        new_link_id: str,
+        pending_limit: int,
+    ) -> dict[str, Any]:
+        issue_id, event_id, comment_id = target["issue_id"], target["event_id"], target["comment_id"]
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :i FOR UPDATE"), {"i": issue_id})
+            acked = conn.execute(
+                sa.text(
+                    "SELECT external_message_id FROM issue_connector_messages WHERE connector_id = :c AND "
+                    + ("event_id = :e" if event_id is not None else "comment_id = :k AND event_id IS NULL")
+                    + " ORDER BY created_at LIMIT 1"
+                ),
+                {"c": connector_id, "e": event_id, "k": comment_id},
+            ).scalar()
+            if acked is not None and acked != message_id:
+                raise AckRefused("already_acked_differently")
+            link_id = target["link_id"]
+            if acked is None:
+                if target["kind"] == "thread.requested":
+                    if link_id is not None:
+                        raise AckRefused("already_acked_differently")
+                    link_id = new_link_id
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, created_at) "
+                            "VALUES (:id, :i, :c, 'mirror', :t, clock_timestamp())"
+                        ),
+                        {"id": link_id, "i": issue_id, "c": connector_id, "t": thread_ref},
+                    )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO issue_connector_messages (connector_id, external_message_id, issue_id, comment_id, "
+                        "event_id, direction) VALUES (:c, :m, :i, (SELECT id FROM issue_comments WHERE id = :k), "
+                        ":e, 'out')"
+                    ),
+                    {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id, "e": event_id},
+                )
+                if event_id is not None:
+                    conn.execute(
+                        sa.text(
+                            "UPDATE issue_connector_links l SET last_acked_at = now(), last_acked_event_id = CASE "
+                            "WHEN COALESCE((SELECT position FROM issue_connector_events WHERE event_id = "
+                            "l.last_acked_event_id), 0) <= COALESCE((SELECT position FROM issue_connector_events "
+                            "WHERE event_id = :e), 0) THEN :e ELSE l.last_acked_event_id END WHERE l.id = :id"
+                        ),
+                        {"e": event_id, "id": link_id},
+                    )
+            pending, more = (
+                _pending(conn, connector_id, [issue_id], pending_limit).get(issue_id, ([], False))
+                if target["kind"] == "thread.requested"
+                else ([], False)
+            )
+        return {"link_id": link_id, "pending": pending, "pending_more": more}
+
+    def links_page(
+        self, connector_id: str, *, after: str | None, limit: int, resolved_within_days: int
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT l.id, l.issue_id, l.thread_ref, l.role, r.number, r.title, r.status, r.page_url, "
+                    "r.source_surface, t.responder_id, t.responder_kind FROM issue_connector_links l "
+                    "JOIN issue_reports r ON r.id = l.issue_id LEFT JOIN issue_triage t ON t.issue_id = l.issue_id "
+                    "WHERE l.connector_id = :c AND l.id > :after AND (r.status <> 'resolved' "
+                    "OR r.resolved_at > now() - make_interval(days => :days)) ORDER BY l.id LIMIT :n"
+                ),
+                {"c": connector_id, "after": after or "", "n": limit, "days": resolved_within_days},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def unacked_events(self, connector_ids: list[str]) -> dict[str, int]:
+        if not connector_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT ids.c, (SELECT count(*) "
+                    f"{_visible_events('ids.c')} AND (e.kind <> 'comment.created' OR EXISTS (SELECT 1 FROM "
+                    "issue_comments k WHERE k.id = e.data ->> 'comment_id')) "
+                    "AND NOT EXISTS (SELECT 1 FROM issue_connector_messages m WHERE m.connector_id = ids.c "
+                    "AND (m.event_id = e.event_id OR (e.kind = 'comment.created' "
+                    "AND m.comment_id = e.data ->> 'comment_id')))) FROM unnest(CAST(:ids AS text[])) AS ids(c)"
+                ),
+                {"ids": list(connector_ids)},
+            ).all()
+        return {row[0]: int(row[1]) for row in rows}
+
+    def purge_events(self, *, older_than_days: int) -> int:
+        with self._engine.begin() as conn:
+            through = conn.execute(
+                sa.text(
+                    "SELECT max(position) FROM issue_connector_events WHERE position IS NOT NULL "
+                    "AND positioned_at < now() - make_interval(days => :days)"
+                ),
+                {"days": older_than_days},
+            ).scalar()
+            if through is None:
+                return 0
+            purged = conn.execute(
+                sa.text("DELETE FROM issue_connector_events WHERE position <= :p"), {"p": through}
+            ).rowcount
+            conn.execute(
+                sa.text("UPDATE issue_connector_feed_state SET purged_through = GREATEST(purged_through, :p)"),
+                {"p": through},
+            )
+        return int(purged)
+
 
 _RECENT = {
     "filing": "issue_connector_links WHERE role = 'origin'",
@@ -337,3 +614,41 @@ def _via_links(conn: Connection, issue_ids: list[str]) -> dict[str, dict[str, An
 def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any] | None:
     row = conn.execute(sa.text(f"{_LINK_SELECT} WHERE {where}"), params).mappings().first()
     return dict(row) if row else None
+
+
+_SEQUENCER_LOCK = "issue_connector_events:sequencer"
+_NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
+
+
+def _visible_events(connector: str, join: str = "") -> str:
+    return (
+        "FROM issue_connector_events e LEFT JOIN issue_connector_links l "
+        f"ON l.issue_id = e.issue_id AND l.connector_id = {connector} {join} "
+        f"WHERE (e.connector_id = {connector} OR (e.connector_id IS NULL AND l.created_at <= e.occurred_at))"
+    )
+
+
+_COMMENT_SELECT = (
+    "SELECT c.id, c.issue_id, c.body, c.author_kind, c.author_id, c.author_email, c.author_display_name, "
+    "(SELECT NULLIF(a.name, '') FROM users a WHERE a.id = c.author_id) AS author_name, "
+    "c.created_at, (SELECT count(*) FROM issue_comment_uploads u WHERE u.comment_id = c.id "
+    "AND u.removed_at IS NULL) AS files, EXISTS (SELECT 1 FROM issue_connector_messages m "
+    "WHERE m.connector_id = :c AND m.comment_id = c.id) AS delivered FROM issue_comments c"
+)
+
+
+def _pending(
+    conn: Connection, connector_id: str, issue_ids: list[str], limit: int
+) -> dict[str, tuple[list[dict[str, Any]], bool]]:
+    found: dict[str, list[dict[str, Any]]] = {issue_id: [] for issue_id in issue_ids}
+    rows = conn.execute(
+        sa.text(
+            "SELECT * FROM (SELECT p.*, row_number() OVER (PARTITION BY p.issue_id ORDER BY p.created_at, p.id) AS n "
+            f"FROM ({_COMMENT_SELECT} WHERE c.issue_id = ANY(:ids)) p WHERE NOT p.delivered) ranked "
+            "WHERE ranked.n <= :n ORDER BY ranked.issue_id, ranked.n"
+        ),
+        {"c": connector_id, "ids": list(issue_ids), "n": limit + 1},
+    ).mappings()
+    for row in rows:
+        found[row["issue_id"]].append(dict(row))
+    return {issue_id: (comments[:limit], len(comments) > limit) for issue_id, comments in found.items()}

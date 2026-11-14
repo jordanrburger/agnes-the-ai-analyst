@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import re
 import secrets
 from collections.abc import Iterable, Mapping
@@ -88,3 +90,52 @@ def violates(exc: Exception, constraint: str) -> bool:
 
 class CapReached(Exception):
     pass
+
+
+FEED_LIMIT_DEFAULT = 100
+FEED_LIMIT_MAX = 200
+FEED_SCAN_LIMIT = 1000
+FEED_WAIT_MAX_SECONDS = 25
+SEQUENCE_BATCH = 500
+ACKS_MAX = 100
+LINKS_LIMIT_MAX = 100
+PENDING_COMMENTS_MAX = 50
+RETENTION_DAYS = 7
+CURSOR_VERSION = 1
+
+
+class InvalidCursor(ValueError):
+    pass
+
+
+def encode_cursor(epoch: int, position: int) -> str:
+    raw = json.dumps({"v": CURSOR_VERSION, "e": int(epoch), "p": int(position)}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def decode_cursor(cursor: str) -> tuple[int, int]:
+    try:
+        decoded = json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True))
+        epoch, position = decoded["e"], decoded["p"]
+    except (ValueError, TypeError, KeyError) as exc:
+        raise InvalidCursor(cursor) from exc
+    valid = decoded.get("v") == CURSOR_VERSION and all(
+        isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (epoch, position)
+    )
+    if not valid:
+        raise InvalidCursor(cursor)
+    return epoch, position
+
+
+def withheld_from_connectors(row: Mapping[str, Any]) -> bool:
+    from src.issue_privacy import SESSION_ANALYSIS_SIGNALS_SURFACE, issue_right
+
+    return issue_right(row) is not None or row.get("source_surface") == SESSION_ANALYSIS_SIGNALS_SURFACE
+
+
+def requests_threads(*, source_surface: str, page_url: str | None) -> bool:
+    if source_surface == SOURCE_SURFACE:
+        return False
+    if withheld_from_connectors({"source_surface": source_surface, "page_url": page_url}):
+        return False
+    return connectors_on()
