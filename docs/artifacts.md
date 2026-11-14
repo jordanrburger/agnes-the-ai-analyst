@@ -7119,7 +7119,8 @@ guest epoch instead. It lives 12 hours (shorter when the session or the invitati
 the URL holds the file until it expires or a check below fails. Every request, with a token or on a direct open,
 re-resolves the artifact (bin, share generation), the reader (account, binding, current level, view-as; for a guest the
 invitation still live, the session not signed out, guests still on, and a guest cookie on the request, if any, being
-that same guest session), the password
+that same guest session; while the public link is active a guest address that fails these checks is still honoured
+exactly as an anonymous one would be), the password
 epoch (editors excepted) and the reference (a live revision of a page that is not in the bin holds the hash). A direct
 open (the cookie session, no token) is honoured only for a document navigation (`Sec-Fetch-Dest: document`, or the
 header absent for a non-browser client), so a hostile page cannot load assets with the reader's ambient cookies; it needs

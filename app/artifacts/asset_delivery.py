@@ -227,13 +227,12 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
         level = reader_auth.reader_level(user, artifact)
         if not at_least(level, "read"):
             return None
-    elif claims.get("gst") is not None:
-        if claims.get("bnd") is not None or not _guest_holds(request, artifact, claims["gst"]):
-            return None
     else:
         if claims.get("bnd") is not None:
             return None
-        if not public_link_active(artifact) or artifacts_config().get("external_access") == "deny":
+        public = public_link_active(artifact) and artifacts_config().get("external_access") != "deny"
+        guest = claims.get("gst")
+        if not public and (guest is None or not _guest_holds(request, artifact, guest)):
             return None
     if not at_least(level, "manage") and int(claims.get("pep", -1)) != int(artifact.get("password_epoch") or 0):
         return None

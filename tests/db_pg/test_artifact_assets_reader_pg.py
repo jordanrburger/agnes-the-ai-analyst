@@ -507,6 +507,24 @@ def test_a_guest_of_an_instance_artifact_reads_its_assets_only_while_invited(wor
     assert client.get(url).status_code == 404
 
 
+def test_a_guest_address_of_a_public_artifact_outlives_the_guest_only_while_the_link_is_public(world, client, config):
+    from app.artifacts import reader_auth
+    from src.artifacts.secrets import read_asset_token
+
+    world["state"]["guests"] = True
+    artifact, sha = published(world, visibility="public")
+    ada, ada_cookie = _guest_cookie(artifact, "ada@example.org")
+    client.cookies.set("__Host-pub_guest", ada_cookie, domain=HOST)
+    url = signed(world, client, artifact, sha)
+    held = read_asset_token(url.split("?t=", 1)[1], HOST)
+    assert held is not None and held["gst"]["gid"] == str(ada["id"])
+    client.cookies.clear()
+    assert reader_auth.end_reader_session(held["gst"]["gsid"], int(held["exp"]))
+    assert client.get(url).status_code == 200
+    config["external_access"] = "deny"
+    assert client.get(url).status_code == 404
+
+
 def _waits_on_artifact_row_lock(world, seconds=10.0) -> bool:
     give_up = time.monotonic() + seconds
     while time.monotonic() < give_up:
