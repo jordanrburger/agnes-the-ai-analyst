@@ -42,8 +42,8 @@ keeps the card you were looking at where it was on screen, and then says
 "Showing N of M people" with **Expand more** to continue. The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
 **+**, **Fit** (the whole chart), **100%** and **My place** (back to your
-card) above it; the small map at the bottom right shows where you are and a
-click on it moves there. A breadcrumb above the chart names the people on your
+card) above it; the minimap beside the chart shows where you are and a click on
+it moves there. A breadcrumb above the chart names the people on your
 line, and a click on a name opens their line. Four or more people with nobody
 under them stack in a column under their manager, seven or more in two columns
 alongside a line down the middle. **Compact** shrinks the cards for a big
