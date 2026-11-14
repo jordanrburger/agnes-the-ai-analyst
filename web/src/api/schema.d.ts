@@ -23480,6 +23480,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Connector Comment
+         * @description Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat
+         *     answers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with
+         *     `echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or
+         *     is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`.
+         */
+        post: operations["add_connector_comment_api_issue_connector_v1_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-connector/v1/me": {
         parameters: {
             query?: never;
@@ -23494,6 +23517,28 @@ export interface paths {
         get: operations["issue_connector_me_api_issue_connector_v1_me_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * File Connector Report
+         * @description File a report from a new thread, in the poster's name when they match a user of this instance and as an
+         *     external reporter otherwise. `thread_ref` is the idempotency key: a repeat answers 200 with the first report and
+         *     `replayed: true`. `409 filing_paused` while the filing breaker holds; `429 rate_limited` over the filing cap.
+         */
+        post: operations["file_connector_report_api_issue_connector_v1_reports_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -55230,6 +55275,39 @@ export interface components {
                 [key: string]: components["schemas"]["ConnectionTestResult"];
             };
         };
+        /** ConnectorCommentAdded */
+        ConnectorCommentAdded: {
+            /** Comment Id */
+            comment_id?: string | null;
+            /**
+             * Echo
+             * @default false
+             */
+            echo: boolean;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+        };
+        /** ConnectorCommentCreate */
+        ConnectorCommentCreate: {
+            /** Body */
+            body: string;
+            /**
+             * Message Id
+             * @description The comment's idempotency key.
+             */
+            message_id: string;
+            poster: components["schemas"]["ConnectorPoster"];
+            /**
+             * Report Id
+             * @description The report's id, in place of `thread_ref`.
+             */
+            report_id?: string | null;
+            /** Thread Ref */
+            thread_ref?: string | null;
+        };
         /**
          * ConnectorMeta
          * @description One connector tile's metadata as it appears in the manifest API
@@ -55258,6 +55336,21 @@ export interface components {
             slug: string;
             /** Vendor Url */
             vendor_url?: string | null;
+        };
+        /** ConnectorPoster */
+        ConnectorPoster: {
+            /**
+             * Email
+             * @description Matched to a user of this instance only when its domain is on the connector's list.
+             */
+            email?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * User Id
+             * @description The connector's own user id.
+             */
+            user_id: string;
         };
         /**
          * ConnectorPromptResponse
@@ -55290,6 +55383,47 @@ export interface components {
             slug: string;
             /** Source */
             source: string;
+        };
+        /** ConnectorReportCreate */
+        ConnectorReportCreate: {
+            /** Body */
+            body: string;
+            /** Context */
+            context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Message Id */
+            message_id: string;
+            poster: components["schemas"]["ConnectorPoster"];
+            /**
+             * Thread Ref
+             * @description The filing's idempotency key.
+             */
+            thread_ref: string;
+            /** Title */
+            title?: string | null;
+        };
+        /** ConnectorReportFiled */
+        ConnectorReportFiled: {
+            /** Link Id */
+            link_id: string;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            report: components["schemas"]["ConnectorReportRef"];
+        };
+        /** ConnectorReportRef */
+        ConnectorReportRef: {
+            /** Id */
+            id: string;
+            /** Number */
+            number?: number | null;
+            /** Status */
+            status: string;
+            /** Url */
+            url: string;
         };
         /** ConnectorsManifestResponse */
         ConnectorsManifestResponse: {
@@ -66829,6 +66963,8 @@ export interface components {
              * @default []
              */
             uploads: components["schemas"]["IssueCommentUpload"][];
+            /** @description Set when an Issue Connector posted the comment. */
+            via?: components["schemas"]["IssueCommentVia"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -66863,6 +66999,14 @@ export interface components {
             size_bytes: number;
         } & {
             [key: string]: unknown;
+        };
+        /** IssueCommentVia */
+        IssueCommentVia: {
+            /**
+             * Name
+             * @description The Issue Connector the comment or report came through.
+             */
+            name: string;
         };
         /** IssueConnectorList */
         IssueConnectorList: {
@@ -67052,6 +67196,8 @@ export interface components {
              * @default false
              */
             external_replies_closed: boolean;
+            /** @description Who filed it through an Issue Connector when they matched no user here. Staff and admins only. */
+            external_reporter?: components["schemas"]["IssueExternalReporter"] | null;
             /** External Updated At */
             external_updated_at?: string | null;
             /** Id */
@@ -67111,6 +67257,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** @description The Issue Connector whose thread the report is linked to, while connectors are on. */
+            via?: components["schemas"]["IssueVia"] | null;
             /** Webhook Delivered At */
             webhook_delivered_at?: string | null;
         } & {
@@ -67184,6 +67332,14 @@ export interface components {
              * @description The support tracker key the duplicate was withdrawn from, when it was.
              */
             withdrawn_key?: string | null;
+        };
+        /** IssueExternalReporter */
+        IssueExternalReporter: {
+            /**
+             * Name
+             * @description The name the connector gave for a poster who matched no user of this instance.
+             */
+            name: string;
         };
         /** IssueMirrorGap */
         IssueMirrorGap: {
@@ -67558,6 +67714,111 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** IssueStaffQueueEnvelope */
+        IssueStaffQueueEnvelope: {
+            /** Categorizes */
+            categorizes?: boolean | null;
+            /** Count */
+            count: number;
+            /** Data */
+            data: components["schemas"]["IssueStaffQueueRow"][];
+            /** Mirror Gap */
+            mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
+            /** Responder Queue */
+            responder_queue?: boolean | null;
+            /** Shared With Me */
+            shared_with_me?: boolean | null;
+            truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        /** IssueStaffQueueRow */
+        IssueStaffQueueRow: {
+            /** Body */
+            body?: string | null;
+            /** Comment Count */
+            comment_count: number;
+            /** Context Json */
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** External Attempts */
+            external_attempts: number;
+            /** External Category */
+            external_category?: string | null;
+            /** External Error */
+            external_error?: string | null;
+            /** External Filed At */
+            external_filed_at?: string | null;
+            /** External Key */
+            external_key?: string | null;
+            /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
+            /**
+             * External Replies Closed
+             * @default false
+             */
+            external_replies_closed: boolean;
+            /** @description Who filed it through an Issue Connector when they matched no user here. Staff and admins only. */
+            external_reporter?: components["schemas"]["IssueExternalReporter"] | null;
+            /** External Updated At */
+            external_updated_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            last_activity_at: string;
+            /**
+             * Next Attempt At
+             * Format: date-time
+             */
+            next_attempt_at: string;
+            /** Number */
+            number: number;
+            /** Page Url */
+            page_url?: string | null;
+            /** Removed Attachment Ids */
+            removed_attachment_ids?: string[] | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Screenshot Expected */
+            screenshot_expected: boolean;
+            /** Screenshot Path */
+            screenshot_path?: string | null;
+            /** Source Surface */
+            source_surface: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** @description The Issue Connector whose thread the report is linked to, while connectors are on. */
+            via?: components["schemas"]["IssueVia"] | null;
+            /** Webhook Delivered At */
+            webhook_delivered_at?: string | null;
+        };
         /**
          * IssueTriageView
          * @description Who has the report and how it got there. Only the report's responders and admins get it.
@@ -67606,6 +67867,16 @@ export interface components {
         IssueUnlinkExternal: {
             /** Reason */
             reason: string;
+        };
+        /** IssueVia */
+        IssueVia: {
+            /** Connector Id */
+            connector_id: string;
+            /**
+             * Name
+             * @description The Issue Connector the comment or report came through.
+             */
+            name: string;
         };
         /**
          * IssueWithdrawalView
@@ -105178,7 +105449,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueStaffQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -145210,6 +145481,55 @@ export interface operations {
             };
         };
     };
+    add_connector_comment_api_issue_connector_v1_comments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorCommentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorCommentAdded"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     issue_connector_me_api_issue_connector_v1_me_get: {
         parameters: {
             query?: never;
@@ -145228,6 +145548,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueConnectorMe"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_connector_report_api_issue_connector_v1_reports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorReportCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorReportFiled"];
                 };
             };
             /** @description Not authenticated */
@@ -145391,7 +145760,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueStaffQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */

@@ -32,6 +32,7 @@ from cli.api_paths import encode_segment
 from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
+from cli.issue_render import comment_author as _comment_author
 from cli.issue_render import header_line as _header_line
 from cli.query_hints import issue_not_found_hint
 
@@ -281,10 +282,7 @@ def show_issue(
     typer.echo("")
     typer.echo(f"--- {len(comments)} comment{'' if len(comments) == 1 else 's'}")
     for c in comments:
-        # `author_display_name` first — a synced comment has no local
-        # identity, so the other two are None and this printed "None".
-        _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
-        typer.echo(f"[{c.get('author_team') or c.get('author_kind')}] {_who} {c.get('created_at')}")
+        typer.echo(f"[{c.get('author_team') or c.get('author_kind')}] {_comment_author(c)} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 

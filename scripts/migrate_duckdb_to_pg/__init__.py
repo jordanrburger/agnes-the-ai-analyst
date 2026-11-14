@@ -181,6 +181,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "issue_released_keys": ["issue_id", "external_key"],
     "issue_relinks": ["issue_id", "from_key"],
     "issue_participants": ["issue_id", "user_id"],
+    "issue_connector_people": ["connector_id", "external_user_id"],
+    "issue_connector_messages": ["connector_id", "external_message_id"],
     "issue_duplicates": ["issue_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)

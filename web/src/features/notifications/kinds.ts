@@ -59,6 +59,7 @@ const KINDS: Record<string, KindStyle> = {
   issue_awaiting_reply: { label: 'Waiting for your reply', glyph: 'flag', tone: 'neutral' },
   issue_responder: { label: 'Assigned to your team', glyph: 'flag', tone: 'neutral' },
   issue_responder_reply: { label: 'New reply', glyph: 'flag', tone: 'neutral' },
+  issue_connector_paused: { label: 'Issue Connector', glyph: 'flag', tone: 'neutral' },
   data_request_resolved: { label: 'Your data request', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },

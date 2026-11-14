@@ -4,8 +4,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0561_directory_sync"
-down_revision: str | None = "0560_agent_units_capabilities"
+revision: str = "0562_directory_sync"
+down_revision: str | None = "0561_agent_units_capabilities"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -53,7 +53,7 @@ BEGIN
         END LOOP;
         INSERT INTO org_sources
             (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
-        SELECT new_name, generated_at, imported_at, 'migration:0561_directory_sync:downgrade',
+        SELECT new_name, generated_at, imported_at, 'migration:0562_directory_sync:downgrade',
                row_count, matched_count, unmatched_count
         FROM org_sources WHERE source = 'admin';
         UPDATE user_org_attributes SET source = new_name WHERE source = 'admin';
@@ -71,7 +71,7 @@ BEGIN
     FOR edits IN
         SELECT source FROM org_sources
         WHERE kind = 'import' AND source LIKE 'admin-edits%'
-          AND imported_by = 'migration:0561_directory_sync:downgrade'
+          AND imported_by = 'migration:0562_directory_sync:downgrade'
         ORDER BY source
     LOOP
         IF NOT EXISTS (SELECT 1 FROM org_sources WHERE source = 'admin') THEN

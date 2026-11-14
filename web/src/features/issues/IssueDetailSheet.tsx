@@ -45,6 +45,7 @@ import {
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
+import { reporterName, viaSuffix } from './via'
 
 hostedIn('SidePanel')
 
@@ -162,7 +163,8 @@ function recentErrors(detail: IssueDetail): string[] {
 }
 
 function authorName(comment: IssueComment): string {
-  return comment.author_display_name || comment.author_email || comment.author_id || '—'
+  const who = comment.author_display_name || comment.author_email || comment.author_id || '—'
+  return who + viaSuffix(comment.via)
 }
 
 function RemovedFile({ name }: { name: string }) {
@@ -440,7 +442,7 @@ export function IssueDetailSheetBody({
 
         {reply && (
           <p id="iss-detail-reporter" style={REPORTER}>
-            {'Reported by ' + (detail.created_by_email || detail.created_by || '—')}
+            {'Reported by ' + reporterName(detail)}
           </p>
         )}
 

@@ -2296,6 +2296,10 @@ _Avoid_: Stale change (a stale change is merely older than what the report holds
 A program an admin registers to carry issue reports between this instance and a chat or ticketing tool, such as a help channel. Each one is its own service account with one token that reaches only the connector API.
 _Avoid_: Connector alone (that is a data source), bot, integration, bridge
 
+**External reporter**:
+Someone who filed a report through an Issue Connector without matching a user of this instance. The report is filed under the connector's service account with no email, and staff see the name the connector sent.
+_Avoid_: Outside reporter, unmatched poster, guest
+
 ## Issue Triage
 
 Who answers each issue report, decided when it is filed.

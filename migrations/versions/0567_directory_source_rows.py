@@ -1,7 +1,7 @@
 """Per-source directory rows, admin edits and a stable identity row for every person.
 
-Revision ID: 0566_directory_source_rows
-Revises: 0565_directory_names
+Revision ID: 0567_directory_source_rows
+Revises: 0566_directory_names
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0566_directory_source_rows"
-down_revision: str | None = "0565_directory_names"
+revision: str = "0567_directory_source_rows"
+down_revision: str | None = "0566_directory_names"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
