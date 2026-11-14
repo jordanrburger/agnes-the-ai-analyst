@@ -322,8 +322,8 @@ The import of the directory and how to keep it current are in
 [Admin guide: the directory](/documentation/admin-directory). Directory sync can
 fill managers, titles and units from your identity provider: see
 [Directory sync](/documentation/admin-directory#directory-sync) there. [Admin → Directory](/admin/directory) lists the
-directory sources in their order (admin edits first, then imports, newest
-first, then directory sync), each with how many people it knows and when it was
+directory sources in their order (admin edits first, then imports in source order,
+then directory sync), each with how many people it knows and when it was
 last updated, and a provider that is not connected yet with **Connect**. Under
 them, **Settings** shows who is left out of People and whether help counts show
 on cards, with **Change** to Admin → Settings → Privacy. At the top it shows the
@@ -334,10 +334,9 @@ two things that need an admin:
   value and where it came from ("from the hr import", "an admin edit"), the
   proposed value, the reporter and their note. **Apply** writes the value as an
   admin edit of that one field for that one person, which a later import or
-  sync never overwrites. Their other fields keep their source and keep
-  updating, and when the import that supplied the person no longer lists them,
-  they leave the directory with the correction; a person an admin added by
-  hand stays. **Decline** closes the report. The reporter hears back in their Inbox
+  sync never overwrites and which stays until an admin releases it. Their other
+  fields keep their source and keep updating, and when the import that supplied
+  the person no longer lists them, the edit keeps them in the directory. **Decline** closes the report. The reporter hears back in their Inbox
   either way. A report about "other" cannot be applied: change it in the source
   and decline the report.
 - **N agents have no active accountable person · Transfer.** When a person's account is

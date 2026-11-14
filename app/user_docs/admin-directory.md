@@ -98,6 +98,11 @@ The import applies these rules:
 
 - A row without an email is skipped; the command tells you how many were.
 - When the same email appears twice, the last row wins.
+- A file speaks only for the columns it has. A column in the header (or a key on
+  a row) decides that field for everyone the file names, even when a cell is
+  empty: an empty `title` cell says the person has no title. A column you leave
+  out says nothing about that field, so a file with only `email` and `title`
+  changes only titles ([Source order](#source-order)).
 - A row whose `unit` differs from the last entry of its `unit_path` makes the
   whole import fail, and the error names the emails to fix.
 - One import holds up to 100,000 rows, and a path up to 16 levels.
@@ -184,19 +189,68 @@ Compare the row count your script reports with the previous import in
 
 Each import is recorded in the audit log.
 
-### Several sources
+### Source order
 
-You can import from more than one source, each under its own name. A person
-appears once: a source that names a person replaces all their fields, so when
-two sources name the same person, the import made later wins (fields are not
-merged between imports) and the person then belongs to that source, so they disappear when that
-source stops naming them until the other source is imported again. The simplest
-setup is one source for the whole company.
+You can import from more than one source, each under its own name, and they do
+not destroy each other. Each source keeps its own rows, and the directory
+decides every field of every person on its own:
+
+1. An [admin edit](#admin-edits) wins.
+2. Otherwise the first source in the **source order** that speaks for the
+   field. A source speaks for the columns its file has, and an empty cell in a
+   column it has clears the field instead of passing it on to the next source.
+3. Otherwise what directory sync fills in.
+
+So a source that lists only `email` and `title` decides titles and nothing
+else, and removing it, or importing a snapshot that leaves a person out, never
+removes the unit or manager another source gave them. A person leaves the
+directory only when no source, no sync and no admin edit holds them.
+
+The order is the rank of each imported source: rank 1 is asked first. A new
+source goes last. Change the order in the CLI:
+
+```bash
+agnes admin directory sources --order hr,lms
+```
+
+That puts `hr` first and `lms` second; imported sources you leave out follow in
+their old order. The same is `PATCH /api/admin/directory/sources/{source}` with
+`{"rank": 1}` over REST, and the `admin_directory_source_rank` tool over MCP.
+The Sources table in the web shows the order; changing it there arrives later.
+
+### Admin edits
+
+An admin edit sets one field of one person directly and wins over every source
+and every sync. It survives every import, including a snapshot that no longer
+lists the person, until you release it.
+
+```bash
+agnes admin directory person set ana@example.com --title "Head of Data" --manager lee@example.com --reason "Promoted"
+agnes admin directory person set ana@example.com --unit-path "Engineering/Platform/Data Platform"
+agnes admin directory person set ana@example.com --title ""
+agnes admin directory person release ana@example.com title
+```
+
+Only the options you pass are set. An empty value (`--title ""`) is an edit
+that says the field is empty. `--hidden` removes a person from the directory
+and `--visible` brings them back. The field of `release` is `unit`, `manager`,
+`title`, `name` or `hidden`. The person can be named by email or by the
+directory person id. Applying a correction report writes the same kind of edit
+and records which report it came from.
+
+`agnes admin directory differences` lists the admin edits whose value differs
+from what the sources alone would give: the person, the field, the edit's value,
+the source's value and which source gives it. Release an edit to take the
+source's value again. Over REST these are `PATCH /api/admin/directory/people/{person}`,
+`DELETE /api/admin/directory/people/{person}/edits/{field}` and
+`GET /api/admin/directory/differences`, and over MCP
+`admin_directory_person_set`, `admin_directory_person_release` and
+`admin_directory_differences`. Each is recorded in the audit log.
 
 ## Check what people see
 
 - `agnes admin directory sources` lists every source in the order it wins:
-  Admin edits, the imports (when the export was generated, when it was
+  Admin edits, the imports in source order (when the export was generated, when it was
   imported, how many people it holds, how many of them have an account today
   and how many do not). Admins only.
 - `agnes directory unit "Data Platform"` shows one unit: its place in the
@@ -270,11 +324,11 @@ People who never sign in are not read; import them if you need them listed.
 
 An admin edit and an import win, field by field. The sync fills only what they
 leave empty, so a unit from your HR import stays even when the identity
-provider says otherwise, and a correction an admin applied is never
-overwritten. A correction pins only the field it corrected: the person's other
-fields keep their source and keep updating, and a person who leaves the import
-that supplied them leaves the directory, correction and all. When a later
-import drops a field, the synced value comes back by itself. Several providers on one instance: Entra before Okta before Google.
+provider says otherwise, and an admin edit is never overwritten. An edit holds
+only the field it was made for: the person's other fields keep their source and
+keep updating, and the edit stays when the import that supplied the person no
+longer lists them. When a later import drops a field, the synced value comes
+back by itself. Several providers on one instance: Entra before Okta before Google.
 
 Each provider needs one read permission, besides what its Group Source has:
 
@@ -325,7 +379,9 @@ Settings > Access.
 The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_sync_run`, and for the correction reports and orphaned agents
 `admin_directory_corrections`, `admin_directory_correction_decide` and
-`admin_directory_orphans`. Deciding a report over MCP is the same admin write as
+`admin_directory_orphans`, and for admin edits and the source order
+`admin_directory_person_set`, `admin_directory_person_release`,
+`admin_directory_differences` and `admin_directory_source_rank`. Deciding a report over MCP is the same admin write as
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
 
@@ -338,18 +394,23 @@ The REST calls behind the commands, documented in the
 |---|---|---|
 | `PUT /api/admin/directory/sources/{source}` | admins | Replace what one source knows; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to preview; an empty import answers `409 directory_import_empty` |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds |
-| `GET /api/admin/directory/sources` | admins | The sources and their counts |
+| `GET /api/admin/directory/sources` | admins | The sources, imports first in source order, and their counts |
+| `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order: `{"rank": 1}` |
+| `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
+| `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
+| `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |
 | `GET /api/directory/person?email=` | anyone signed in | One person's card; your own without `email` |
 | `GET /api/directory/unit?name=` | anyone signed in | One unit; `name` may be a path with ` / ` between the levels |
 
-While the **Directory** setting is off, all five answer `409
+While the **Directory** setting is off, all of them answer `409
 directory_disabled`. On an instance without the Postgres app-state backend
 they answer `501`.
 
 ## Tips
 
 - Name the source after the system, such as `hr`, and keep that name across
-  imports. A new name adds a second source instead of replacing the first.
+  imports. A new name adds a second source, last in the source order, instead
+  of replacing the first.
 - Import everyone, not only people with accounts. They match when they sign
   in, and the counts in `agnes admin directory sources` tell you how much of
   the company is visible today.

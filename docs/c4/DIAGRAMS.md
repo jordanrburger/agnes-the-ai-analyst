@@ -986,7 +986,7 @@ flowchart LR
   e_apiDirectorySync -->|"User profile and manager [Microsoft Graph]"| e_entra
   e_apiDirectorySync -->|"Okta user profile [HTTPS]"| e_oidcIdp
   e_apiDirectorySync -->|"Directory users.get [HTTPS]"| e_googleWorkspace
-  e_apiDirectorySync -->|"directory_sync_rows, user_org_attributes and org_sources [SQL]"| e_appState
+  e_apiDirectorySync -->|"directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
   e_apiPatResolver -->|"Owner and viewer intersection for data-app viewers [in-process]"| e_apiGrants
   e_apiPatResolver -->|"Schedules a group resync when stale [in-process]"| e_apiGroupSync
@@ -1075,7 +1075,7 @@ flowchart LR
       end
     end
   end
-  e_apiDirectory -->|"org_sources and user_org_attributes; reads users [SQL]"| e_appState
+  e_apiDirectory -->|"org_sources, directory_source_rows, directory_admin_edits and…"| e_appState
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory
