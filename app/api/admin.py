@@ -11955,6 +11955,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
             ),
         },
+        "graph_write_time_resolution": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_write_time_resolution", False),
+            "hint": (
+                "Extraction adds a name that clearly matches an existing Knowledge Graph Node, in the same "
+                "collections, to that Node instead of starting a duplicate. Reviewed merges survive re-extraction. "
+                "OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_auto_reconcile": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_auto_reconcile", False),
+            "hint": (
+                "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
+                "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
+                "Requires a Postgres-backed instance."
+            ),
+        },
         "session_topic_name_fit_check": {
             "kind": "bool",
             "default": _flag_default("features", "session_topic_name_fit_check", False),
