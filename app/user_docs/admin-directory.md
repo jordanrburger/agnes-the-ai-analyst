@@ -265,9 +265,12 @@ yourself with `agnes admin directory set-source hr --columns map.yaml` (the same
 and `--clear columns` (or either limit) drops a saved setting.
 A header mapped to `null` is left out of every import and is not guessed back
 from its name; the wizard sends this for a column you mark **Not imported**. A
-map that names a header the file does not have, or a file with the same header
-twice, is refused with `422 import_columns_invalid` or `422
-import_header_duplicate`, naming the header. A file over 32 MB is refused with
+map that names a header the file does not have, two map keys that differ only by
+case or surrounding spaces, or a file with the same header twice, is refused with
+`422 import_columns_invalid` or `422 import_header_duplicate`, naming the headers.
+When the source's saved map leaves the email column out, the import says so and
+names the header; pass `columns` or change the saved map with `set-source
+--columns`. A file over 32 MB (counted in bytes, not characters) is refused with
 `413 import_too_large`.
 `--unit-path-separator '>'` splits a `unit_path` cell such as `R&D > Platform`
 into two levels; the default is `/`.
@@ -275,13 +278,16 @@ into two levels; the default is `/`.
 ### History and revert
 
 `agnes admin directory history hr` lists the source's imports, newest first,
-with their status (`planned`, `applied`, `refused`, `expired`, `reverted`), the
-channel and the counts. The last 20 applied imports are kept; a plan nobody
+with their status (`planned`, `applied`, `refused`, `expired`, `reverted`,
+`superseded`), the channel and the counts. After an older import is reverted, the
+imports that came after it read `superseded`: the revert discarded them, they offer
+no Revert (`409 import_not_revertable`) and name the revert that did; reverting
+that revert puts them back in force. The last 20 applied imports are kept; a plan nobody
 applies expires after 24 hours. `agnes admin directory plan show ID --source
 hr` shows one plan with its changes, and `plan apply ID --source hr [--accept
 CODE]` applies one that is waiting.
 
-In the web, **Revert** in a source's History opens the undo plan for review first, with who changes and the warnings, and applies only when you press **Apply the revert**; it says when later imports of the source are discarded too and that the source's column map and limits go back. An import that changes nothing is kept as one History row, cannot be reverted and does not count toward the 20; while a source is removed only its removal can be reverted. A removed source is listed under **Removed sources**, where its History offers the revert of the removal.
+In the web, **Revert** in a source's History opens the undo plan for review first, with who changes and the warnings, and applies only when you press **Apply the revert**; it says when later imports of the source are discarded too and that the source's column map and limits go back. An import that changes nothing is kept as one History row, cannot be reverted and does not count toward the 20; while a source is removed only its removal can be reverted. A removed source is listed under **Removed sources**, where its History offers the revert of the removal. Removing a source that holds nobody removes it too, and that removal can be reverted like any other. Reverting the first import of a removed source answers `409 import_not_revertable` (revert its removal first).
 
 `agnes admin directory plan revert ID --source hr` makes a new plan that
 brings the source back to what it held before that import; add `--apply` to

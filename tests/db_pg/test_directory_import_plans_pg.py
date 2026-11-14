@@ -235,6 +235,21 @@ def test_a_removed_source_is_listed_with_its_removal_until_it_is_reverted(tmp_pa
     assert _apply(client, admin, undo["plan_id"]).status_code == 200
     assert client.get(BASE, headers=admin).json()["removed"] == []
 
+    assert client.put(f"{BASE}/idle", json={"generated_at": NEW, "rows": _rows(2)}, headers=admin).status_code == 200
+    emptied = client.put(f"{BASE}/idle", json={"generated_at": NEW, "mode": "delete", "rows": _rows(2)}, headers=admin)
+    assert emptied.status_code == 200, emptied.text
+    assert _held(client, admin, "idle") == 0
+    gone = client.delete(f"{BASE}/idle", headers=admin)
+    assert (gone.status_code, gone.json()["removed_count"]) == (200, 0)
+    assert _held(client, admin, "idle") is None
+    listed = client.get(BASE, headers=admin).json()["removed"]
+    assert [(r["source"], r["plan_id"]) for r in listed] == [("idle", gone.json()["plan_id"])]
+    history = client.get(f"{BASE}/idle/imports", headers=admin).json()["data"]
+    assert [h["plan_id"] for h in history if h["revertable"]] == [gone.json()["plan_id"]]
+    back = client.post(f"{BASE}/idle/imports/{gone.json()['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, back["plan_id"], source="idle").status_code == 200
+    assert _held(client, admin, "idle") == 0
+
 
 def test_history_folds_no_change_imports_and_only_a_removal_is_revertable_once_the_source_is_gone(
     tmp_path, monkeypatch, pg_engine
@@ -283,3 +298,37 @@ def test_an_open_revert_plan_is_reused_only_while_the_source_is_unchanged(tmp_pa
         )
     again = client.post(f"{BASE}/hr/imports/{second}/revert", headers=admin).json()["plan_id"]
     assert again != first_try
+
+
+def test_imports_a_revert_discarded_read_superseded_until_the_revert_is_reverted(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    ids = {}
+    for name, unit in (("first", "Sales"), ("second", "Ops"), ("third", "Legal"), ("fourth", "Finance")):
+        planned = _plan(client, admin, rows=_rows(3, unit=unit))
+        assert _apply(client, admin, planned.json()["plan_id"]).status_code == 200
+        ids[name] = planned.json()["plan_id"]
+
+    def states():
+        data = client.get(f"{BASE}/hr/imports", headers=admin).json()["data"]
+        return {h["plan_id"]: (h["status"], h["revertable"], h["superseded_by"]) for h in data}
+
+    revert = client.post(f"{BASE}/hr/imports/{ids['second']}/revert", headers=admin).json()
+    assert _apply(client, admin, revert["plan_id"]).status_code == 200
+    now = states()
+    assert now[ids["first"]] == ("applied", True, None)
+    assert now[ids["second"]][0] == "reverted"
+    for later in ("third", "fourth"):
+        assert now[ids[later]] == ("superseded", False, revert["plan_id"])
+    assert now[revert["plan_id"]][:2] == ("applied", True)
+    shown = client.get(f"{BASE}/hr/imports/{ids['third']}", headers=admin).json()
+    assert (shown["status"], shown["superseded_by"]) == ("superseded", revert["plan_id"])
+
+    refused = client.post(f"{BASE}/hr/imports/{ids['third']}/revert", headers=admin)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "import_not_revertable")
+    assert ids["second"] in refused.json()["detail"]["message"]
+
+    undo = client.post(f"{BASE}/hr/imports/{revert['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, undo["plan_id"]).status_code == 200
+    back = states()
+    for later in ("third", "fourth"):
+        assert back[ids[later]] == ("applied", True, None)

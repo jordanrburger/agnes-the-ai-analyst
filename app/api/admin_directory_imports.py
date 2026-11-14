@@ -91,7 +91,7 @@ class ImportPlanOut(BaseModel):
     plan_id: str
     source: str
     mode: Literal["replace", "upsert", "delete"]
-    status: Literal["planned", "applied", "refused", "expired", "reverted"]
+    status: Literal["planned", "applied", "refused", "expired", "reverted", "superseded"]
     base_version: int
     generated_at: datetime | None = None
     created_at: datetime
@@ -101,6 +101,9 @@ class ImportPlanOut(BaseModel):
     applied_by: str | None = None
     applied_at: datetime | None = None
     reverts: str | None = Field(default=None, description="The import this plan undoes.")
+    superseded_by: str | None = Field(
+        default=None, description="For a `superseded` import: the revert plan that discarded it."
+    )
     no_change: bool
     summary: ImportSummary
     guards: list[ImportGuard]
@@ -113,13 +116,16 @@ class ImportPlanOut(BaseModel):
 class ImportHistoryItem(BaseModel):
     plan_id: str
     mode: Literal["replace", "upsert", "delete"]
-    status: Literal["planned", "applied", "refused", "expired", "reverted"]
+    status: Literal["planned", "applied", "refused", "expired", "reverted", "superseded"]
     channel: Literal["web", "cli", "mcp", "job"]
     created_at: datetime
     created_by: str | None = None
     applied_at: datetime | None = None
     applied_by: str | None = None
     reverts: str | None = None
+    superseded_by: str | None = Field(
+        default=None, description="For a `superseded` import: the revert plan that discarded it."
+    )
     revertable: bool
     summary: ImportSummary
     guards: list[ImportGuard]
@@ -264,6 +270,7 @@ def plan_out(
         applied_by=record["applied_by"],
         applied_at=record["applied_at"],
         reverts=record["reverts"],
+        superseded_by=record.get("superseded_by"),
         no_change=bool(summary.get("no_change")),
         summary=_summary(record),
         guards=[ImportGuard(**g) for g in record["guards"]],
@@ -374,7 +381,7 @@ def list_imports(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> ImportHistory:
-    """The history of imports of `source`, newest first: each plan with its status (`planned`, `applied`, `refused`, `expired`, `reverted`), the channel it came by (`web`, `cli`, `mcp`, `job`), who made and applied it, its summary and guards, and whether it can be reverted. The last 20 applied imports of a source are kept. A removed source keeps its history, so its removal can be reverted. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """The history of imports of `source`, newest first: each plan with its status (`planned`, `applied`, `refused`, `expired`, `reverted`, or `superseded` for an applied import that a later revert of an older import discarded, with `superseded_by` naming that revert plan), the channel it came by (`web`, `cli`, `mcp`, `job`), who made and applied it, its summary and guards, and whether it can be reverted. The last 20 applied imports of a source are kept. A removed source keeps its history, so its removal can be reverted. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     try:
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:
@@ -397,6 +404,7 @@ def list_imports(
             applied_at=r["applied_at"],
             applied_by=r["applied_by"],
             reverts=r["reverts"],
+            superseded_by=r.get("superseded_by"),
             revertable=_revertable(r, source_exists, removal_id),
             summary=_summary(r),
             guards=[ImportGuard(**g) for g in r["guards"]],
@@ -413,8 +421,8 @@ def list_imports(
     )
 
 
-def _existing(source: str, import_id: str, *, with_changes: bool = True) -> dict[str, Any]:
-    record = directory_imports_repo().get(import_id, with_changes=with_changes)
+def _existing(source: str, import_id: str, *, with_changes: bool = True, as_read: bool = False) -> dict[str, Any]:
+    record = directory_imports_repo().get(import_id, with_changes=with_changes, as_read=as_read)
     if record is None or record["source"] != source:
         raise _error(
             DirectoryImportError("import_plan_not_found", f"No import plan {import_id} for source {source!r}.")
@@ -440,7 +448,7 @@ def get_import(
         offset = int(decode_key_cursor(cursor, parts=1)[0]) if cursor else 0
     except (ValueError, TypeError):
         raise_invalid_cursor()
-    record = _existing(source, import_id)
+    record = _existing(source, import_id, as_read=True)
     log_safe(
         user_id=user.get("id"),
         action="directory.import_history_read",
@@ -473,7 +481,7 @@ def revert_import(
     _gate: None = Depends(require_directory),
     channel_header: Annotated[str | None, Header(alias="X-Agnes-Channel")] = None,
 ) -> ImportPlanOut:
-    """Make a new plan that brings `source` back to the state before an applied import: the rows it held then, as a `replace`. Nothing is written until the new plan is applied with `POST /sources/{source}/imports/{id}/apply`; the guards apply to it as to any plan, and applying it marks the original import `reverted`. Reverting the first import of a source plans the removal of the source, and reverting a source's removal plans bringing it back with its settings and place in the source order. `409 import_not_revertable` for an import that is not applied or was reverted already; `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Make a new plan that brings `source` back to the state before an applied import: the rows it held then, as a `replace`. Nothing is written until the new plan is applied with `POST /sources/{source}/imports/{id}/apply`; the guards apply to it as to any plan, and applying it marks the original import `reverted`. Reverting the first import of a source plans the removal of the source, and reverting a source's removal plans bringing it back with its settings and place in the source order. `409 import_not_revertable` for an import that is not applied, was reverted already, was discarded by the revert of an older import (revert that revert first), or belongs to a removed source whose removal is not reverted yet; `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     _existing(source, import_id, with_changes=False)
     try:
         record = plan_revert(

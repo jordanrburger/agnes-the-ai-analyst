@@ -5121,7 +5121,7 @@ admin edit. `GET /sources` lists the sources (generated and imported times, `ran
 the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
 in source order. `PATCH /sources/{source}` takes `rank` (moves an imported source to position N, 1 first, the others close up),
 `columns`, `stale_after_hours` (1 to 2160) and `mass_removal_threshold` (a percent, 1 to 100); `404 directory_source_not_found`,
-`422 directory_source_reserved`, `422 import_columns_invalid`, audited as `directory.source_rank`. `PATCH /people/{person}` sets admin edits for one person (`unit` with
+`422 directory_source_reserved`, `422 import_columns_invalid`, audited as `directory.source_rank` for a move and as `directory.source_settings` (with the changed fields) for settings, both rows when a request does both. `PATCH /people/{person}` sets admin edits for one person (`unit` with
 `unit_path`, `manager_email`, `title`, `name`, `hidden`, `reason` up to 500 characters; only the fields
 present are set and a present `null` says the field is empty); `{person}` is an email or a person id
 (`404 directory_person_not_found`, `422 directory_manager_invalid`), audited as `directory.person_set`.

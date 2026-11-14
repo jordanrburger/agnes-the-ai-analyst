@@ -767,7 +767,7 @@ def rank_directory_source(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectorySources:
-    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     from app.auth.directory_sync import source_admin
 
     if source_admin.kind_of(source) is not None:
@@ -776,12 +776,20 @@ def rank_directory_source(
         if not values and body.rank is None:
             raise _invalid("directory_source_nothing_to_set", "Send at least one setting of the source or a rank.")
         source_admin.update_source(source, values, body.rank)
-        log_safe(
-            user_id=user.get("id"),
-            action="directory.source_rank",
-            resource=RESOURCE,
-            params={"source": source, "fields": sorted(hr_fields | ({"rank"} if body.rank else set()))},
-        )
+        if hr_fields:
+            log_safe(
+                user_id=user.get("id"),
+                action="directory.source_settings",
+                resource=RESOURCE,
+                params={"source": source, "fields": sorted(hr_fields)},
+            )
+        if body.rank is not None:
+            log_safe(
+                user_id=user.get("id"),
+                action="directory.source_rank",
+                resource=RESOURCE,
+                params={"source": source, "rank": body.rank},
+            )
         return DirectorySources(sources=current_sources())
     reserved = reserved_source_error(source)
     if reserved:
@@ -809,12 +817,20 @@ def rank_directory_source(
         raise _source_not_found(source)
     if body.rank is not None and not repo.set_source_rank(source, body.rank):
         raise _source_not_found(source)
-    log_safe(
-        user_id=user.get("id"),
-        action="directory.source_rank",
-        resource=RESOURCE,
-        params={"source": source, "fields": sorted(spoken), **({"rank": body.rank} if body.rank else {})},
-    )
+    if settings:
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_settings",
+            resource=RESOURCE,
+            params={"source": source, "fields": sorted(settings)},
+        )
+    if body.rank is not None:
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_rank",
+            resource=RESOURCE,
+            params={"source": source, "rank": body.rank},
+        )
     return DirectorySources(sources=current_sources())
 
 

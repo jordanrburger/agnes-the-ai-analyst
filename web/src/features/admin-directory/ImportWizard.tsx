@@ -23,7 +23,7 @@ import {
   type PlanRequest,
 } from './api'
 import { UploadError, uploadRequest } from './importRequest'
-import { importOutcome, planCounts } from './importSummary'
+import { importOutcome, planCounts, revertOutcome } from './importSummary'
 import type { RevertTarget } from './revertTarget'
 
 const SOURCE_PATTERN = /^(?!admin$)(?!sync:).{1,64}$/s
@@ -224,6 +224,8 @@ export interface ImportWizardProps {
   onRevert?: (target: RevertTarget) => void
 }
 
+const EMAIL_REQUIRED = 'Choose the column that holds the email address.'
+
 export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: ImportWizardProps) {
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
@@ -273,6 +275,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
     ? [...Object.keys(mapping), ...(plan.summary.unmapped_columns ?? [])]
     : fileHeaders
   const chosen = (header: string) => draft[header] ?? mapping[header] ?? NOT_IMPORTED
+  const hasEmail = headers.some((header) => chosen(header) === 'email')
 
   const makePlan = async (next: PlanRequest) => {
     try {
@@ -316,8 +319,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
       const field = chosen(header)
       columns[header] = field === NOT_IMPORTED ? null : field
     }
-    if (!Object.values(columns).includes('email'))
-      return 'Choose the column that holds the email address.'
+    if (!Object.values(columns).includes('email')) return EMAIL_REQUIRED
     return makePlan({ ...request, columns })
   }
 
@@ -331,7 +333,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
     try {
       const done = await applyPlan(name, shown.plan_id, accepted)
       setApplied(done)
-      toast.success(importOutcome(done))
+      toast.success(revert ? revertOutcome(done) : importOutcome(done))
       void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
       void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
       return null
@@ -446,7 +448,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
 
   const doneBody = applied && (
     <>
-      <p>{importOutcome(applied)}</p>
+      <p>{revert ? revertOutcome(applied) : importOutcome(applied)}</p>
       {applied.summary.without_account > 0 && (
         <p>{`${pluralize(applied.summary.without_account, 'person', 'people')} without an account yet.`}</p>
       )}
@@ -486,7 +488,12 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
                 submitLabel: 'Read the file',
                 busyLabel: 'Reading…',
               },
-              { label: 'Columns', body: columnsStep, validate: mapColumns },
+              {
+                label: 'Columns',
+                body: columnsStep,
+                validate: mapColumns,
+                clearsError: (message: string) => message === EMAIL_REQUIRED && hasEmail,
+              },
               { label: 'Review', body: reviewStep },
             ]
       }
