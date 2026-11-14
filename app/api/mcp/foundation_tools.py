@@ -2494,20 +2494,16 @@ def feature_hidden_tool_names() -> frozenset[str]:
             hidden |= names
     try:
         from src.directory.resolve import directory_enabled
-        from src.directory.sync import directory_sync_enabled
         from src.people.switch import people_enabled
 
         people_on = people_enabled()
         directory_on = directory_enabled()
-        sync_on = directory_sync_enabled()
     except Exception:  # noqa: BLE001
-        people_on = directory_on = sync_on = False
+        people_on = directory_on = False
     if not directory_on:
         hidden |= DIRECTORY_TOOL_NAMES
     if not people_on:
-        hidden |= PEOPLE_TOOL_NAMES | CAPABILITIES_TOOL_NAMES
-    if not sync_on:
-        hidden |= DIRECTORY_SYNC_TOOL_NAMES
+        hidden |= PEOPLE_TOOL_NAMES | CAPABILITIES_TOOL_NAMES | DIRECTORY_SYNC_TOOL_NAMES
     try:
         from app.chat.user_memory import chat_user_memory_available
 

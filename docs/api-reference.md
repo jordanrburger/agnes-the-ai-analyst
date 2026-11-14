@@ -5158,7 +5158,7 @@ orphaned agents are Needs-you items in the admin queue. An import named `admin` 
 
 Directory sync (rollout switch `people`; while `people` is off both answer `409 people_disabled`. Reading from an
 identity provider is not released yet: there is no setting for it, both answer `409 directory_sync_unavailable`
-and the MCP tools are hidden). Once released, on an instance whose Group Source reads
+and so do the two MCP tools). Once released, on an instance whose Group Source reads
 people's groups from Microsoft Entra ID, Okta or Google Workspace, the per-user resync also reads each
 signed-in person's name, manager, title and unit from that provider (Entra `displayName`, Okta
 `displayName` or first and last name, Google `name.fullName`, no new permission) and stores it as source
