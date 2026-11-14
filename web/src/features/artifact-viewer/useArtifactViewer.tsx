@@ -1264,6 +1264,11 @@ export function useArtifactViewer(
           !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')
             ? () => askPresent({ auto: false })
             : undefined,
+        cursor: presence.roster
+          ? presence.roster.visibility === 'visible'
+            ? { label: 'Hide my cursor', onSelect: () => presence.choose('hidden') }
+            : { label: 'Show my cursor', onSelect: () => presence.choose('visible') }
+          : undefined,
         shownUrl: shownUrl(a),
         presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
         printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
