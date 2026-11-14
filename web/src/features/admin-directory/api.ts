@@ -167,6 +167,18 @@ export function unrecognisedHeaders(error: unknown): string[] | null {
   return Array.isArray(header) ? header.filter((h): h is string => typeof h === 'string') : null
 }
 
+export function guessedColumns(error: unknown): Record<string, string> {
+  const detail = error instanceof ApiError ? error.detail : null
+  const columns =
+    detail && typeof detail === 'object' ? (detail as { columns?: unknown }).columns : null
+  if (!columns || typeof columns !== 'object') return {}
+  return Object.fromEntries(
+    Object.entries(columns).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  )
+}
+
 export function directoryFailure(error: unknown): string {
   const message = serverMessage(error)
   if (!message) return humanError(error)

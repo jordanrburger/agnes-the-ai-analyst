@@ -266,6 +266,7 @@ def parse_csv(
             "import_email_column_missing",
             "No column holds the email address; map one to `email` with `columns`.",
             header=header,
+            columns=mapping,
         )
     spoken = set(mapping.values())
     records: list[tuple[dict[str, Any], set[str]]] = []

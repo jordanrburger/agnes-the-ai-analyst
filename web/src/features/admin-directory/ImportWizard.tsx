@@ -14,6 +14,7 @@ import {
   readPlan,
   revertImport,
   revertPlanKey,
+  guessedColumns,
   unrecognisedHeaders,
   type ImportChange,
   type ImportChangeKind,
@@ -279,7 +280,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
       if (unrecognised) {
         setPlan(null)
         setFileHeaders(unrecognised)
-        setDraft({})
+        setDraft(guessedColumns(failure))
         return null
       }
       return directoryFailure(failure)
