@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0559_issue_connector_filing"
+    "0559_issue_connector_filing",
+    "0560_issue_connector_feed"
   ],
-  "stamp": "0560_kr_share_stops"
+  "stamp": "0561_kr_share_stops"
 }

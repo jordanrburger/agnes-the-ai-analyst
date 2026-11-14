@@ -2567,7 +2567,7 @@ async def after_comment(
         await run_in_threadpool(announce_reply, row, author_id)
     else:
         await run_in_threadpool(close_reply_items, row["id"], author_id)
-        if not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
+        if not await run_in_threadpool(lambda: repo.tracker_holds(row["id"], bound_after=_tracker_bound_after())):
             background.add_task(notify_staff_reply, row, comment)
 
 
@@ -2620,7 +2620,15 @@ def _changed_meanwhile(row: dict) -> HTTPException:
     return _err(409, REFUSED_CHANGED, message.format(n=row["number"]), hint=hint)
 
 
-def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve, *, version: int | None = None) -> dict:
+def _resolve_report(
+    repo: Any,
+    row: dict,
+    actor: dict,
+    body: IssueResolve,
+    *,
+    version: int | None = None,
+    audited: bool = True,
+) -> dict:
     from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueChangedMeanwhile, IssueExternallyManaged
 
     try:
@@ -2673,9 +2681,12 @@ def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve, *, ve
         when = f" at {at}" if at else ""
         raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}")
 
+    if done is None:
+        raise _not_found(row["id"])
     from src.audit_helpers import log_safe
 
-    log_safe(user_id=actor.get("id"), action="issue.resolved", resource=row["id"], params={})
+    if audited:
+        log_safe(user_id=actor.get("id"), action="issue.resolved", resource=row["id"], params={})
     from app.services.issue_reply_notify import notify_resolved
     from app.services.issue_responders import RESOLVED, close_items
 

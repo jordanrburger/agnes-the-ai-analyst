@@ -46,7 +46,7 @@ wkProductJobs -> supportTracker "Fetches support changes for an instance the tra
 wkProductJobs -> apiIssues "Applies fetched support changes through the receiver's code" "in-process"
 wkProductJobs -> wkLlmClient "Voice-call summary" "in-process"
 wkProductJobs -> apiWalletAccess "Reconciles purchased access" "in-process"
-wkProductJobs -> appState "agent_job_protocol, agent_runs, historical scheduled-result messages and receipts, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, wallet and voice call rows" "SQL"
+wkProductJobs -> appState "agent_job_protocol, agent_runs, historical scheduled-result messages and receipts, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, the Issue Connector feed events it numbers and purges, wallet and voice call rows" "SQL"
 wkProductJobs -> evmChain "Reconciles purchases against the chain" "JSON-RPC over HTTPS"
 wkProductJobs -> x402Network "Refreshes the x402 discovery catalog" "HTTPS"
 wkProductJobs -> apiWalletPayments "Wallet reconcile, purchased-access notices and the x402 catalog sync" "in-process"

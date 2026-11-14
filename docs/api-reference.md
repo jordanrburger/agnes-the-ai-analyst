@@ -6247,6 +6247,10 @@ unconfigured, so a brief vault or database error does not unregister it).
 - /api/issue-connector/v1/me
 - /api/issue-connector/v1/reports
 - /api/issue-connector/v1/comments
+- /api/issue-connector/v1/resolve
+- /api/issue-connector/v1/feed
+- /api/issue-connector/v1/acks
+- /api/issue-connector/v1/links
 
 An Issue Connector is a program that carries issue reports between this instance
 and a chat or ticketing tool. Each connector is its own service account. It
@@ -6276,7 +6280,8 @@ credentials):
   `service_account_id`, `service_account_email`, `service_account_active`,
   `enabled`, `opens_threads`, `match_email_domains`, `filing_cap_per_min`,
   `comment_cap_per_min`, `filing_paused_at`, `filing_paused_reason`,
-  `cursor_epoch`, `last_feed_read_at`, `last_feed_position`, `created_at`,
+  `cursor_epoch`, `last_feed_read_at`, `last_feed_position`,
+  `unacked_events` (events in its feed it has not acked), `created_at`,
   `created_by`, `updated_at`. `404 connector_not_found`.
 - `PATCH /api/admin/issue-connectors/{connector_id}` — any of `name`,
   `enabled`, `opens_threads`, `match_email_domains` (replaces the list),
@@ -6328,6 +6333,16 @@ still answers the original.
   unknown_thread`, `409 message_id_taken` (the id is on another report, or is
   a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429
   rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`.
+- `POST /api/issue-connector/v1/resolve`: body `{thread_ref, actor, note?}`;
+  `actor` is a `poster`, `note` (up to 4,000 characters) is the resolution
+  note the reporter sees. Resolves the linked report in the actor's name and
+  answers `200 {report: {id, number, url, status}}`. The actor must match a
+  user here who responds to the report and did not file it, or `403
+  actor_cannot_resolve`. `404 unknown_thread`, `409 externally_managed` while
+  the support tracker holds the report, `409 already_resolved` (a retry treats
+  it as done), `409 changed_meanwhile` when the report moved to another
+  responder during the call. Audited as `issue.connector_resolved` under the connector's
+  service account, with the actor in `actor_user_id`.
 
 Caps count the last 60 seconds per connector: `filing_cap_per_min` new
 reports and `comment_cap_per_min` comments. Going over the filing cap again a
@@ -6338,6 +6353,57 @@ clears it. While the switch is on, `GET /api/issues/{issue_id}`, `GET
 name}` for a report linked to a connector's thread and, for staff and admins,
 `external_reporter: {name}` when the poster matched no user; each comment a
 connector posted carries `via: {name}`.
+
+- `GET /api/issue-connector/v1/feed?cursor=&limit=&wait=` — the events of the
+  connector's linked reports after `cursor`, oldest first: `{events, cursor,
+  more}`. `limit` is 1 to 200 (default 100); `wait` (0 to 25 seconds) holds
+  the answer until a first event arrives, and a connector that polls instead
+  loses nothing. No `cursor`, or `from=now`, answers an empty page with the
+  head cursor. The cursor is opaque. `400 invalid_cursor`; `410
+  cursor_expired` with `resync: true` after an admin resync or once events
+  past the cursor were deleted (after 7 days). To resync, take a head cursor
+  first, catch each thread up from `GET /links`, then read on from that
+  cursor. Delivery is at least once: a retry carries the same `event_id`.
+  Audited as `issue.connector_feed_read`.
+- `POST /api/issue-connector/v1/acks` — body `{acks: [{event_id | comment_id,
+  message_id, thread_ref?}]}`, up to 100: what the connector posted, each with
+  the id of the message it posted. `comment_id` acks a pending comment. An
+  acked comment counts as delivered, and a later `POST /comments` with that
+  message id is answered as an echo. A `thread.requested` ack carries the
+  `thread_ref` of the thread it opened and links the report to it. Answers
+  `{acked, rejected: [{index, error}], links: [{event_id, report_id, link_id,
+  status, responder, pending_comments, pending_more}]}`; `links` gives, for
+  each `thread.requested` ack, the report's status and responder and the
+  comments not yet delivered to that thread (up to 50). Acking again with the
+  same `message_id` changes nothing. Per-entry errors: `invalid_ack` (not
+  exactly one of `event_id` and `comment_id`), `unknown_event`,
+  `unknown_comment`, `thread_ref_required`, `message_id_taken`,
+  `thread_ref_taken`, `already_acked_differently`. Audited as
+  `issue.connector_acked`.
+- `GET /api/issue-connector/v1/links?after=&limit=` — `{data, has_more,
+  next_cursor}`, the connector's links whose report is open or was resolved
+  in the last 7 days, by link id, `limit` up to 100 (`after` is the previous
+  `next_cursor`). Each entry: `link_id`, `report: {id, number, title, status,
+  url}`, `thread_ref`, `role` (`origin` or `mirror`), `responder: {id, name,
+  kind}` or null, `pending_comments` (up to 50) and `pending_more`. The first
+  page also carries `thread_requests` (up to 100, with `thread_requests_more`):
+  the thread requests not acked yet, each `{event_id, occurred_at, report,
+  data}`, acked as its feed event would be. Audited as
+  `issue.connector_links_read`.
+
+An event is `{event_id, type, occurred_at, report: {id, number, url},
+thread_ref, data}`. A connector ignores a type it does not know.
+
+| `type` | `data` |
+|---|---|
+| `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count |
+| `status.changed` | `{from, to, note}`; `note` is the resolution note when `to` is `resolved` |
+| `responder.changed` | `{responder: {id, name, kind}}` |
+| `thread.requested` | `{title, body, reporter: {name}}`, with `thread_ref` null: open a thread for a report filed here, sent only to a connector with `opens_threads` |
+
+A pending comment has the shape of `comment.created`'s `data`. The feed leaves
+out a connector's own comments and everything about a report filed from a page
+that needs a right.
 
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 

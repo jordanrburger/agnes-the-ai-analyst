@@ -83,7 +83,7 @@ flowchart TB
   e_jira -->|"Pushes issue changes as signed webhooks"| e_agnes
   e_twilio -->|"Delivers phone calls as signed webhooks and media streams"| e_agnes
   e_supportTracker -->|"Pushes status changes of mirrored reports"| e_agnes
-  e_issueConnector -->|"Reads its own settings through the connector API"| e_agnes
+  e_issueConnector -->|"Files reports and comments, reads the feed of its linked reports and acks what…"| e_agnes
   e_agnes -->|"Object storage for the distribution mirror and artifacts"| e_aws
   e_agnes -->|"Entra ID and Microsoft Graph"| e_azure
   e_agnes -->|"Hosts the instance; BigQuery, Vertex AI, Cloud Storage"| e_gcp

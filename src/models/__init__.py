@@ -166,7 +166,14 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
-from src.models.issue_connectors import IssueConnector, IssueConnectorLink, IssueConnectorMessage, IssueConnectorPerson
+from src.models.issue_connectors import (
+    IssueConnector,
+    IssueConnectorEvent,
+    IssueConnectorFeedState,
+    IssueConnectorLink,
+    IssueConnectorMessage,
+    IssueConnectorPerson,
+)
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.support_pull_state import SupportPullState
 from src.models.issue_triage import IssueReleasedKey, IssueResponderMove, IssueTriage, IssueTriageRubric
@@ -577,6 +584,8 @@ __all__ = [
     "HomePin",
     "IssueReport",
     "IssueConnector",
+    "IssueConnectorEvent",
+    "IssueConnectorFeedState",
     "IssueConnectorLink",
     "IssueConnectorMessage",
     "IssueConnectorPerson",

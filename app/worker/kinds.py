@@ -1707,6 +1707,12 @@ def _run_artifact_visits_close(payload: dict) -> dict:
     return run_close_tick(service())
 
 
+def _run_issue_connector_maintenance(payload: dict) -> dict:
+    from src.issue_connector_feed import run_maintenance_job
+
+    return run_maintenance_job(payload)
+
+
 def _run_artifact_event_sequence(payload: dict) -> dict:
     from src.artifacts.events import run_sequence_job
 
@@ -3250,6 +3256,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-visits-close",
             handler=_run_artifact_visits_close,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="issue-connector-maintenance",
+            handler=_run_issue_connector_maintenance,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import logging
-
+import time
 import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -21,17 +22,36 @@ from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import pat_is_expired
 from app.auth.issue_connector import connector_error, connectors_off, require_issue_connector
 from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.db import SYSTEM_ADMIN_GROUP
+from src.issue_connector_feed import (
+    CursorExpired,
+    comment_view,
+    feed_bounds,
+    head_position,
+    links_page,
+    read_page,
+    record_feed_read,
+    report_url,
+    thread_requests,
+    thread_state,
+)
 from src.issue_connectors import (
+    ACKS_MAX,
     BODY_MAX_LENGTH,
     BREAKER_WINDOW_SECONDS,
     CAP_WINDOW_SECONDS,
     DEFAULT_COMMENT_CAP_PER_MIN,
     DEFAULT_FILING_CAP_PER_MIN,
+    FEED_LIMIT_DEFAULT,
+    FEED_LIMIT_MAX,
+    FEED_WAIT_MAX_SECONDS,
+    LINKS_LIMIT_MAX,
     MAX_CAP_PER_MIN,
     MAX_DOMAINS,
     NAME_MAX_LENGTH,
+    PENDING_COMMENTS_MAX,
     MAX_REQUEST_BYTES,
     MESSAGE_ID_MAX_LENGTH,
     POSTER_ID_MAX_LENGTH,
@@ -40,18 +60,22 @@ from src.issue_connectors import (
     SOURCE_SURFACE,
     THREAD_REF_MAX_LENGTH,
     CapReached,
+    InvalidCursor,
     InvalidDomain,
     connectors_on,
+    decode_cursor,
     default_title,
+    encode_cursor,
     match_poster,
     new_connector_id,
     new_link_id,
     normalize_domains,
     service_account_slug,
     violates,
+    withheld_from_connectors,
 )
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
-from src.repositories.issue_connectors_pg import ConnectorNameTaken
+from src.repositories.issue_connectors_pg import AckRefused, ConnectorNameTaken
 from src.service_accounts import SERVICE_ACCOUNT_EMAIL_DOMAIN, default_token_ttl_days
 
 SERVICE_ACCOUNT_PURPOSE = "Issue Connector"
@@ -148,6 +172,9 @@ class IssueConnectorResponse(BaseModel):
     cursor_epoch: int
     last_feed_read_at: datetime | None = None
     last_feed_position: int | None = None
+    unacked_events: int | None = Field(
+        default=None, description="Events in the connector's feed it has not acked yet; on list and show only."
+    )
     created_at: datetime
     created_by: str | None = None
     updated_at: datetime
@@ -314,15 +341,21 @@ def create_issue_connector(
 
 @admin_router.get("", response_model=IssueConnectorList)
 def list_issue_connectors(admin: dict = Depends(require_admin)) -> IssueConnectorList:
-    """Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds
-    them all, so `has_more` is false and `next_cursor` null."""
-    return IssueConnectorList(data=[IssueConnectorResponse(**row) for row in issue_connectors_repo().list_all()])
+    """Every Issue Connector, with its settings and health: enabled, filing paused, last feed read, unacked events.
+    One page holds them all, so `has_more` is false and `next_cursor` null."""
+    rows = issue_connectors_repo().list_all()
+    unacked = issue_connectors_repo().unacked_events([row["id"] for row in rows])
+    return IssueConnectorList(
+        data=[IssueConnectorResponse(**row, unacked_events=unacked.get(row["id"], 0)) for row in rows]
+    )
 
 
 @admin_router.get("/{connector_id}", response_model=IssueConnectorResponse)
 def get_issue_connector(connector_id: str, admin: dict = Depends(require_admin)) -> IssueConnectorResponse:
     """One Issue Connector: its settings, its service account and its health."""
-    return IssueConnectorResponse(**_connector_or_404(connector_id))
+    connector = _connector_or_404(connector_id)
+    unacked = issue_connectors_repo().unacked_events([connector_id])
+    return IssueConnectorResponse(**connector, unacked_events=unacked.get(connector_id, 0))
 
 
 @admin_router.patch("/{connector_id}", response_model=IssueConnectorResponse)
@@ -487,14 +520,9 @@ def _invalid(message: str) -> HTTPException:
 
 
 def _report_ref(row: dict[str, Any], base_url: str) -> ConnectorReportRef:
-    from urllib.parse import quote
-
     issue_id = str(row.get("issue_id") or row["id"])
     return ConnectorReportRef(
-        id=issue_id,
-        number=row.get("number"),
-        url=f"{base_url}/me/issues?report={quote(issue_id, safe='')}",
-        status=row["status"],
+        id=issue_id, number=row.get("number"), url=report_url(base_url, issue_id), status=row["status"]
     )
 
 
@@ -824,3 +852,379 @@ async def add_connector_comment(
         background.add_task(send_pending_participants, issue_id=row["id"])
     await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"])
     return ConnectorCommentAdded(comment_id=comment["id"])
+
+
+class ConnectorResolve(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_ref: str = Field(min_length=1, max_length=THREAD_REF_MAX_LENGTH)
+    actor: ConnectorPoster = Field(description="The person resolving; they must match a user who responds to it.")
+    note: str | None = Field(default=None, max_length=4000, description="The resolution note the reporter sees.")
+
+
+class ConnectorReportResolved(BaseModel):
+    report: ConnectorReportRef
+
+
+_RESOLVE_REFUSALS: dict[str, tuple[int, str, str]] = {
+    "issue_not_found": (404, "unknown_thread", "No report is linked to that thread for this connector."),
+    "externally_managed": (409, "externally_managed", "#{n} is with the support tracker, which sets its status."),
+    "already_resolved": (409, "already_resolved", "#{n} is already resolved."),
+    "changed_meanwhile": (409, "changed_meanwhile", "#{n} moved to another responder meanwhile."),
+}
+
+
+def _resolve_refusal(code: str, row: dict[str, Any]) -> HTTPException:
+    status, error, message = _RESOLVE_REFUSALS[code]
+    return connector_error(status, error, message.format(n=row.get("number")))
+
+
+def _resolve_target(
+    connector: dict[str, Any], payload: ConnectorResolve, repo: Any
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], int | None]:
+    from app.api.issues import _is_withheld, _tracker_bound_after
+    from src.issue_responders import active_rubric, responds_to
+    from src.repositories import issue_triage_repo
+
+    link = issue_connectors_repo().link_by_thread(connector["id"], payload.thread_ref)
+    row = repo.get(link["issue_id"]) if link else None
+    if link is None or row is None:
+        raise _resolve_refusal("issue_not_found", {})
+    rubric = active_rubric()
+    actor = match_poster(connector, payload.actor.email) if rubric is not None else None
+    triage = issue_triage_repo().get(row["id"]) if actor is not None else None
+    if (
+        rubric is None
+        or actor is None
+        or actor["id"] == row["created_by"]
+        or _is_withheld(row, actor)
+        or not responds_to(actor, triage, rubric)
+    ):
+        raise connector_error(
+            403, "actor_cannot_resolve", "Only a user of this instance who responds to the report can resolve it."
+        )
+    if repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
+        raise _resolve_refusal("externally_managed", row)
+    return link, row, actor, triage["version"] if triage else None
+
+
+@connector_router.post("/resolve", response_model=ConnectorReportResolved)
+@refreshes_admin_queue
+async def resolve_connector_report(
+    payload: ConnectorResolve,
+    request: Request,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorReportResolved:
+    """Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who
+    responds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.
+    `404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`
+    for a report resolved before, which a retry treats as done, `409 changed_meanwhile` for a report that moved to
+    another responder while it was being resolved."""
+    from app.api.issues import IssueResolve, _public_base_url, _resolve_report
+
+    link, row, actor, version = await run_in_threadpool(_resolve_target, connector, payload, repo)
+    note = IssueResolve(resolution_note=payload.note)
+    try:
+        done = await run_in_threadpool(_resolve_report, repo, row, actor, note, version=version, audited=False)
+    except HTTPException as refused:
+        code = str(refused.detail.get("error")) if isinstance(refused.detail, dict) else ""
+        if code in _RESOLVE_REFUSALS:
+            raise _resolve_refusal(code, row) from None
+        raise
+    log_safe(
+        user_id=connector["service_account_id"],
+        action="issue.connector_resolved",
+        resource=row["id"],
+        params={"connector_id": connector["id"], "link_id": link["id"], "actor_user_id": actor["id"]},
+    )
+    return ConnectorReportResolved(report=_report_ref(done, _public_base_url(request)))
+
+
+class ConnectorEventReport(BaseModel):
+    id: str
+    number: int | None = None
+    url: str
+
+
+class ConnectorEvent(BaseModel):
+    event_id: str
+    type: str = Field(description="comment.created, status.changed, responder.changed or thread.requested.")
+    occurred_at: datetime
+    report: ConnectorEventReport
+    thread_ref: str | None = None
+    data: dict[str, Any]
+
+
+class ConnectorFeedPage(BaseModel):
+    events: list[ConnectorEvent]
+    cursor: str = Field(description="Opaque; send it back as `cursor` to read on.")
+    more: bool
+
+
+class ConnectorAck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str | None = Field(default=None, min_length=1, max_length=64)
+    comment_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="In place of `event_id`: a pending comment from `GET /links` or a thread request's ack.",
+    )
+    message_id: str = Field(
+        min_length=1, max_length=MESSAGE_ID_MAX_LENGTH, description="The id of the message the connector posted."
+    )
+    thread_ref: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=THREAD_REF_MAX_LENGTH,
+        description="Required on a `thread.requested` ack: the thread the connector opened.",
+    )
+
+
+class ConnectorAcks(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    acks: list[ConnectorAck] = Field(min_length=1, max_length=ACKS_MAX)
+
+
+class ConnectorAckRejected(BaseModel):
+    index: int
+    error: str
+
+
+class ConnectorCommentView(BaseModel):
+    comment_id: str
+    body: str
+    author: dict[str, Any]
+    files: int
+    created_at: datetime
+
+
+class ConnectorAckLink(BaseModel):
+    event_id: str
+    report_id: str
+    link_id: str
+    status: str | None = None
+    responder: dict[str, Any] | None = None
+    pending_comments: list[ConnectorCommentView]
+    pending_more: bool
+
+
+class ConnectorAckResult(BaseModel):
+    acked: int
+    rejected: list[ConnectorAckRejected]
+    links: list[ConnectorAckLink]
+
+
+class ConnectorLinkReport(BaseModel):
+    id: str
+    number: int | None = None
+    title: str
+    status: str
+    url: str
+
+
+class ConnectorLinkEntry(BaseModel):
+    link_id: str
+    report: ConnectorLinkReport
+    thread_ref: str
+    role: str
+    responder: dict[str, Any] | None = None
+    pending_comments: list[ConnectorCommentView]
+    pending_more: bool
+
+
+class ConnectorThreadRequest(BaseModel):
+    event_id: str
+    occurred_at: datetime
+    report: ConnectorLinkReport
+    data: dict[str, Any]
+
+
+class ConnectorLinksPage(BaseModel):
+    data: list[ConnectorLinkEntry]
+    has_more: bool
+    next_cursor: str | None = None
+    thread_requests: list[ConnectorThreadRequest] = Field(
+        default_factory=list,
+        description="First page only: thread requests not acked yet, each to ack as its feed event would be.",
+    )
+    thread_requests_more: bool = False
+
+
+def _cursor_expired() -> HTTPException:
+    return HTTPException(
+        status_code=410,
+        detail={
+            "error": "cursor_expired",
+            "message": "This cursor has expired: catch up from GET /links, then read on from a new head cursor.",
+            "resync": True,
+        },
+    )
+
+
+def _invalid_cursor() -> HTTPException:
+    return connector_error(400, "invalid_cursor", "The cursor is not one this feed issued.")
+
+
+@connector_router.get("/feed", response_model=ConnectorFeedPage)
+async def read_connector_feed(
+    request: Request,
+    cursor: str | None = Query(default=None, max_length=512),
+    from_: str | None = Query(default=None, alias="from", pattern="^now$", description="`now` takes a head cursor."),
+    limit: int = Query(default=FEED_LIMIT_DEFAULT, ge=1, le=FEED_LIMIT_MAX),
+    wait: int = Query(default=0, ge=0, le=FEED_WAIT_MAX_SECONDS, description="Seconds to wait for a first event."),
+    connector: dict = Depends(require_issue_connector),
+) -> ConnectorFeedPage:
+    """The events of the connector's linked reports after `cursor`, oldest first. No cursor, or `from=now`, answers
+    an empty page with the head cursor. `400 invalid_cursor`; `410 cursor_expired` after an admin resync or once the
+    events past the cursor were purged (7 days): catch up from `GET /links` and read on from a new head cursor."""
+    from app.api.issues import _public_base_url
+
+    epoch = connector["cursor_epoch"]
+    if cursor is None or from_ is not None:
+        head = await run_in_threadpool(head_position)
+        await run_in_threadpool(record_feed_read, connector["id"], head)
+        return ConnectorFeedPage(events=[], cursor=encode_cursor(epoch, head), more=False)
+    try:
+        given_epoch, position = decode_cursor(cursor)
+    except InvalidCursor:
+        raise _invalid_cursor() from None
+    purged, head = await run_in_threadpool(feed_bounds)
+    if position > head:
+        raise _invalid_cursor()
+    if given_epoch != epoch or position < purged:
+        raise _cursor_expired()
+    base_url = _public_base_url(request)
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            events, position, more = await run_in_threadpool(
+                read_page, connector["id"], after=position, limit=limit, base_url=base_url
+            )
+        except CursorExpired:
+            raise _cursor_expired() from None
+        if events or more or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(1)
+    await run_in_threadpool(record_feed_read, connector["id"], position)
+    return ConnectorFeedPage(
+        events=[ConnectorEvent(**event) for event in events], cursor=encode_cursor(epoch, position), more=more
+    )
+
+
+def _ack_target(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] | str:
+    connectors = issue_connectors_repo()
+    if ack.event_id is not None:
+        event = connectors.visible_event(connector["id"], ack.event_id)
+        if event is None or withheld_from_connectors(event):
+            return "unknown_event"
+        if event["kind"] == "thread.requested" and ack.thread_ref is None:
+            return "thread_ref_required"
+        return {**event, "comment_id": (event["data"] or {}).get("comment_id")}
+    comment = connectors.visible_comment(connector["id"], str(ack.comment_id))
+    if comment is None or withheld_from_connectors(comment):
+        return "unknown_comment"
+    return {**comment, "kind": "comment", "event_id": None, "comment_id": ack.comment_id}
+
+
+def _ack_one(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] | str:
+    target = _ack_target(connector, ack)
+    if isinstance(target, str):
+        return target
+    try:
+        result = issue_connectors_repo().ack(
+            connector_id=connector["id"],
+            target=target,
+            message_id=ack.message_id,
+            thread_ref=ack.thread_ref,
+            new_link_id=new_link_id(),
+            pending_limit=PENDING_COMMENTS_MAX,
+        )
+    except AckRefused as refused:
+        return refused.code
+    except IntegrityError as exc:
+        for constraint, code in _ACK_CONFLICTS:
+            if violates(exc, constraint):
+                return code
+        raise
+    if target["kind"] == "thread.requested":
+        result = {**result, **thread_state(target["issue_id"])}
+    return {**result, "target": target}
+
+
+_ACK_CONFLICTS = (
+    ("pk_issue_connector_messages", "message_id_taken"),
+    ("uq_issue_connector_messages_event", "already_acked_differently"),
+    ("uq_issue_connector_links_thread", "thread_ref_taken"),
+    ("uq_issue_connector_links_issue", "already_acked_differently"),
+)
+
+
+@connector_router.post("/acks", response_model=ConnectorAckResult)
+def ack_connector_events(
+    payload: ConnectorAcks, connector: dict = Depends(require_issue_connector)
+) -> ConnectorAckResult:
+    """Tell Agnes what the connector posted, up to 100 a call: each entry names an `event_id` or a pending
+    `comment_id`, with the id of the message it posted, which then counts as delivered and is answered as an echo. A
+    `thread.requested` ack carries the `thread_ref` of the thread opened, creates that link, and answers the report's
+    status, responder and comments not yet delivered to it. Re-acking with the same message id is a no-op; per-entry
+    errors: `invalid_ack`, `unknown_event`, `unknown_comment`, `thread_ref_required`, `message_id_taken`,
+    `thread_ref_taken`, `already_acked_differently`."""
+    rejected: list[ConnectorAckRejected] = []
+    links: list[ConnectorAckLink] = []
+    acked = 0
+    for index, ack in enumerate(payload.acks):
+        if (ack.event_id is None) == (ack.comment_id is None):
+            rejected.append(ConnectorAckRejected(index=index, error="invalid_ack"))
+            continue
+        result = _ack_one(connector, ack)
+        if isinstance(result, str):
+            rejected.append(ConnectorAckRejected(index=index, error=result))
+            continue
+        acked += 1
+        if result["target"]["kind"] == "thread.requested":
+            links.append(
+                ConnectorAckLink(
+                    event_id=str(ack.event_id),
+                    report_id=result["target"]["issue_id"],
+                    link_id=result["link_id"],
+                    status=result["status"],
+                    responder=result["responder"],
+                    pending_comments=[ConnectorCommentView(**comment_view(c)) for c in result["pending"]],
+                    pending_more=result["pending_more"],
+                )
+            )
+    log_safe(
+        user_id=connector["service_account_id"],
+        action="issue.connector_acked",
+        resource=f"issue_connector:{connector['id']}",
+        params={"connector_id": connector["id"], "acked": acked, "rejected": len(rejected)},
+    )
+    return ConnectorAckResult(acked=acked, rejected=rejected, links=links)
+
+
+@connector_router.get("/links", response_model=ConnectorLinksPage)
+def list_connector_links(
+    request: Request,
+    after: str | None = Query(default=None, max_length=64, description="The `next_cursor` of the previous page."),
+    limit: int = Query(default=LINKS_LIMIT_MAX, ge=1, le=LINKS_LIMIT_MAX),
+    connector: dict = Depends(require_issue_connector),
+) -> ConnectorLinksPage:
+    """The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a
+    resync. Each carries the report, its responder and up to 50 comments not yet delivered to that link. The first
+    page also lists the thread requests the connector has not acked yet."""
+    from app.api.issues import _public_base_url
+
+    base_url = _public_base_url(request)
+    entries, next_after = links_page(connector["id"], after=after, limit=limit, base_url=base_url)
+    requests, requests_more = thread_requests(connector["id"], base_url=base_url) if after is None else ([], False)
+    return ConnectorLinksPage(
+        data=[ConnectorLinkEntry(**entry) for entry in entries],
+        has_more=next_after is not None,
+        next_cursor=next_after,
+        thread_requests=[ConnectorThreadRequest(**r) for r in requests],
+        thread_requests_more=requests_more,
+    )
