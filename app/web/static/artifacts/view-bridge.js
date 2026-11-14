@@ -183,6 +183,7 @@
     else if (message.type === "pub-present-stop") { stop(); }
     else if (message.type === "pub-nav-ready") { navigationReady = true; }
     else if (message.type === "pub-anchor") { reveal(message.anchor); }
+    else if (message.type === "pub-top") { attempt(function () { window.scrollTo(0, 0); }); }
     else if (message.type === "pub-present-key" && KEYS.indexOf(message.key) !== -1) { press(message.key); }
   });
 

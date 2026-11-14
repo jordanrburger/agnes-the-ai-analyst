@@ -156,6 +156,16 @@ function panelFor(hash: string): string | null {
   return PANEL_HASHES[hashKey(hash)] ?? null
 }
 
+function leftSection(oldUrl: string): boolean {
+  let hash = ''
+  try {
+    hash = new URL(oldUrl).hash
+  } catch {
+    return false
+  }
+  return !!hash && !shellHash(hashKey(hash)) && !!sectionHash(hash)
+}
+
 function shellHash(key: string): boolean {
   return (
     key in PANEL_HASHES ||
@@ -376,7 +386,11 @@ export function useArtifactViewer(
     setHighlight(false)
   }, [askedPage])
   useEffect(() => {
-    const onHash = () => {
+    const onHash = (event: HashChangeEvent) => {
+      if (!window.location.hash && leftSection(event.oldURL)) {
+        sendToFrame(frameRef.current, { type: 'pub-top' })
+        return
+      }
       const next = sheetTarget(window.location.hash)
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
@@ -993,6 +1007,7 @@ export function useArtifactViewer(
         else postToFrame({ type: 'pub-anchor', anchor: link.anchor })
       } else if (link.kind === 'clear') {
         window.history.pushState(null, '', `${here.pathname}${here.search}`)
+        postToFrame({ type: 'pub-top' })
       }
       return
     }
