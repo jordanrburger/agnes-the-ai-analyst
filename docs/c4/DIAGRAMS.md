@@ -61,6 +61,7 @@ flowchart TB
   e_replyMailbox["Reply mailbox<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_supportTracker["Support tracker<br/>[Software System]"]
+  e_issueConnector["Issue Connector<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_usageReceiver["Usage receiver<br/>[Software System]"]
   e_evmChain["EVM chain (Base)<br/>[Software System]"]
@@ -82,6 +83,7 @@ flowchart TB
   e_jira -->|"Pushes issue changes as signed webhooks"| e_agnes
   e_twilio -->|"Delivers phone calls as signed webhooks and media streams"| e_agnes
   e_supportTracker -->|"Pushes status changes of mirrored reports"| e_agnes
+  e_issueConnector -->|"Reads its own settings through the connector API"| e_agnes
   e_agnes -->|"Object storage for the distribution mirror and artifacts"| e_aws
   e_agnes -->|"Entra ID and Microsoft Graph"| e_azure
   e_agnes -->|"Hosts the instance; BigQuery, Vertex AI, Cloud Storage"| e_gcp
@@ -138,7 +140,7 @@ flowchart TB
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
-  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
+  class e_aws,e_azure,e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_jira,e_sharepoint,e_entra,e_googleWorkspace,e_oidcIdp,e_anthropic,e_vertex,e_geminiApi,e_openaiApi,e_openaiCompat,e_searchModels,e_llmDispatcher,e_llmGateway,e_geminiLive,e_objectStore,e_marketplaceRepos,e_gitHosts,e_duckdbExtensions,e_acmeCa,e_cdnjs,e_gravatar,e_embedProviders,e_huggingFaceHub,e_packageIndex,e_externalMcpServers,e_slack,e_msTeams,e_googleChat,e_telegram,e_twilio,e_apns,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver,e_evmChain,e_x402Network,e_e2b,e_clientApp,e_mcpClients external
   class e_analyst,e_businessUser,e_administrator person
   class e_agnes,e_workstation system
 ```
@@ -2161,6 +2163,7 @@ flowchart LR
   e_googleChat["Google Chat<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_supportTracker["Support tracker<br/>[Software System]"]
+  e_issueConnector["Issue Connector<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
   e_usageReceiver["Usage receiver<br/>[Software System]"]
   e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
@@ -2256,6 +2259,7 @@ flowchart LR
     end
   end
   e_supportTracker -->|"Status changes of mirrored reports [HTTPS + shared secret]"| e_apiIssues
+  e_issueConnector -->|"Connector API calls with a token carrying write:issue-connector [HTTPS +…"| e_apiIssues
   e_claudeCode -->|"OTLP logs and traces with a telemetry token [HTTPS]"| e_apiUsage
   e_scheduler -->|"run-* maintenance endpoints [HTTP + bearer]"| e_apiInstanceAdmin
   e_apiAppFactory -->|"Configures OTLP trace export [in-process]"| e_apiLlmObservability
@@ -2416,7 +2420,7 @@ flowchart LR
   class e_spaAdminData,e_spaCatalog,e_spaPersonal,e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiAudit,e_apiAuthProviders,e_apiIdentityApi,e_apiDirectory,e_apiPeople,e_apiRepositories,e_apiPolicies,e_apiSourceAccess,e_apiManifest,e_apiJiraConnector,e_apiDecisions,e_apiAgentsApi,e_apiStandingInstructions,e_apiBuilders,e_apiBroker,e_apiMcp,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiLlmObservability,e_apiProductEvents,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletPayments,e_apiVoice,e_apiWeb,e_apiChatClient,e_apiWebAssets,e_gwChatApi,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAuth,e_cliKnowledge,e_cliConverge,e_cliClients,e_cliMcp,e_cliAdminData,e_cliAdminContent,e_cliSupport component
   class e_claudeCode container
   class e_appState,e_analytics,e_stateDisk datastore
-  class e_googleChat,e_webhookReceivers,e_supportTracker,e_otlpCollector,e_usageReceiver external
+  class e_googleChat,e_webhookReceivers,e_supportTracker,e_issueConnector,e_otlpCollector,e_usageReceiver external
   class e_scheduler,e_appsRunner,e_coordination infra
 ```
 
