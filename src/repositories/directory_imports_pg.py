@@ -283,7 +283,12 @@ class DirectoryImportsPgRepository:
                               AND (CAST(:ts AS timestamptz) IS NULL OR (created_at, id) < (CAST(:ts AS timestamptz), :id))
                             ORDER BY created_at DESC, id DESC LIMIT :limit"""
                     ),
-                    {"source": source, "ts": after[0] if after else None, "id": after[1] if after else "", "limit": limit + 1},
+                    {
+                        "source": source,
+                        "ts": after[0] if after else None,
+                        "id": after[1] if after else "",
+                        "limit": limit + 1,
+                    },
                 )
                 .mappings()
                 .all()
@@ -423,7 +428,9 @@ class DirectoryImportsPgRepository:
     def before_state(self, import_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             blob = conn.execute(
-                sa.text("SELECT before_rows FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"),
+                sa.text(
+                    "SELECT before_rows FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"
+                ),
                 {"id": import_id},
             ).scalar()
         return _unpack(blob)

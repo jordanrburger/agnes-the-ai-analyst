@@ -356,8 +356,7 @@ def write_source_rows(
     elif removal_emails:
         conn.execute(
             sa.text(
-                "DELETE FROM directory_source_rows WHERE source = :source "
-                "AND person_id = ANY(CAST(:people AS text[]))"
+                "DELETE FROM directory_source_rows WHERE source = :source AND person_id = ANY(CAST(:people AS text[]))"
             ),
             {"source": source, "people": [held[e] for e in removal_emails]},
         )

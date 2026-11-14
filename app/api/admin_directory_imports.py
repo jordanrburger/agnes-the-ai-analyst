@@ -28,7 +28,7 @@ from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_curso
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.directory.import_parse import ImportParseError, ParsedImport, parse_csv, parse_json_rows, validate_columns
 from src.directory.import_service import effective_columns, plan_import, plan_removal, plan_revert, saved_columns
-from src.repositories import directory_imports_repo, directory_repo
+from src.repositories import directory_imports_repo
 from src.repositories.directory_imports_pg import DirectoryImportError
 from src.repositories.directory_pg import reserved_source_error
 
@@ -151,7 +151,9 @@ class ImportPlanRequest(BaseModel):
         description="Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.",
     )
     unit_path_separator: str | None = Field(
-        default=None, max_length=8, description="Splits a `unit_path` cell into levels; `/` when left out. Never applied to `unit`."
+        default=None,
+        max_length=8,
+        description="Splits a `unit_path` cell into levels; `/` when left out. Never applied to `unit`.",
     )
 
 
@@ -218,24 +220,36 @@ def require_admin_to_apply(
     return require_admin(user, conn)
 
 
-def _parse(source: str, body: ImportPlanRequest) -> tuple[ParsedImport, dict[str, str] | None]:
-    if (body.rows is None) == (body.csv is None):
+def _parse_input(
+    source: str,
+    *,
+    rows: list[dict[str, Any]] | None,
+    csv: str | None,
+    columns: dict[str, str] | None,
+    separator: str | None,
+) -> tuple[ParsedImport, dict[str, str] | None]:
+    if (rows is None) == (csv is None):
         raise HTTPException(
             status_code=422,
-            detail={"error": "import_body_invalid", "message": "Send either `rows` or `csv`, not both and not neither."},
+            detail={
+                "error": "import_body_invalid",
+                "message": "Send either `rows` or `csv`, not both and not neither.",
+            },
         )
     try:
-        explicit = validate_columns(body.columns) if body.columns else None
-        columns = effective_columns(source, explicit)
-        if body.csv is not None:
-            parsed = parse_csv(body.csv, columns=columns, unit_path_separator=body.unit_path_separator)
+        explicit = validate_columns(columns) if columns else None
+        mapping = effective_columns(source, explicit)
+        if csv is not None:
+            parsed = parse_csv(csv, columns=mapping, unit_path_separator=separator)
             return parsed, saved_columns(parsed)
-        parsed = parse_json_rows(body.rows or [], columns=columns, unit_path_separator=body.unit_path_separator)
+        parsed = parse_json_rows(rows or [], columns=mapping, unit_path_separator=separator)
         return parsed, explicit
     except ImportParseError as exc:
-        raise HTTPException(
-            status_code=422, detail={"error": exc.code, "message": exc.message, **exc.detail}
-        ) from exc
+        raise HTTPException(status_code=422, detail={"error": exc.code, "message": exc.message, **exc.detail}) from exc
+
+
+def _parse(source: str, body: ImportPlanRequest) -> tuple[ParsedImport, dict[str, str] | None]:
+    return _parse_input(source, rows=body.rows, csv=body.csv, columns=body.columns, separator=body.unit_path_separator)
 
 
 def _summary(record: dict[str, Any]) -> ImportSummary:
@@ -324,9 +338,7 @@ def _audit_refuse(user: dict, record: dict[str, Any], pending: list[dict[str, An
     _audit_plan(user, record, "directory.import_refuse", refused=[g["code"] for g in pending])
 
 
-def _apply(
-    import_id: str, user: dict, *, accept: list[str], idempotency_key: str | None
-) -> dict[str, Any]:
+def _apply(import_id: str, user: dict, *, accept: list[str], idempotency_key: str | None) -> dict[str, Any]:
     repo = directory_imports_repo()
     before = repo.get(import_id)
     try:
@@ -384,7 +396,9 @@ def list_imports(
     except ValueError:
         raise_invalid_cursor()
     items, has_more = directory_imports_repo().history(source, limit, after)
-    log_safe(user_id=user.get("id"), action="directory.import_history_read", resource=RESOURCE, params={"source": source})
+    log_safe(
+        user_id=user.get("id"), action="directory.import_history_read", resource=RESOURCE, params={"source": source}
+    )
     data = [
         ImportHistoryItem(
             plan_id=r["id"],
@@ -416,7 +430,9 @@ def list_imports(
 def _existing(source: str, import_id: str) -> dict[str, Any]:
     record = directory_imports_repo().get(import_id)
     if record is None or record["source"] != source:
-        raise _error(DirectoryImportError("import_plan_not_found", f"No import plan {import_id} for source {source!r}."))
+        raise _error(
+            DirectoryImportError("import_plan_not_found", f"No import plan {import_id} for source {source!r}.")
+        )
     return record
 
 
@@ -505,22 +521,24 @@ def run_shorthand(
     counts_only: bool,
 ) -> DirectoryImportResult | DirectoryJobImportResult | DirectoryImportDryRun:
     _reserved(source)
-    rows = [row.model_dump(exclude_unset=True) for row in body.rows]
-    try:
-        parsed = parse_json_rows(rows, columns=effective_columns(source, None))
-    except ImportParseError as exc:
-        raise HTTPException(
-            status_code=422, detail={"error": exc.code, "message": exc.message, **exc.detail}
-        ) from exc
+    parsed, save = _parse_input(
+        source,
+        rows=[row.model_dump(exclude_unset=True) for row in body.rows] if body.rows is not None else None,
+        csv=body.csv,
+        columns=body.columns,
+        separator=body.unit_path_separator,
+    )
     try:
         record = plan_import(
             source=source,
             mode=body.mode,
             parsed=parsed,
-            generated_at=body.generated_at,
+            generated_at=body.generated_at or datetime.now(UTC),
             created_by=user.get("id"),
             channel=channel,
             planned_by=user.get("planned_by_agent"),
+            save_columns=save,
+            unit_path_separator=body.unit_path_separator,
         )
     except DirectoryImportError as exc:
         raise _error(exc) from exc
@@ -567,7 +585,9 @@ def run_shorthand(
         "removed_count": summary["removed"],
     }
     if counts_only:
-        return DirectoryJobImportResult(**header, plan_id=applied["id"], no_change=bool(summary.get("no_change")), **counts)
+        return DirectoryJobImportResult(
+            **header, plan_id=applied["id"], no_change=bool(summary.get("no_change")), **counts
+        )
     removed, cut = _capped(_held_emails(record, "removed"))
     return DirectoryImportResult(
         **header,

@@ -46,8 +46,21 @@ class DirectoryRowIn(BaseModel):
 class DirectoryImport(BaseModel):
     """Every person one source knows. In the default mode `replace` it replaces what an earlier import from the same source stored."""
 
-    generated_at: datetime = Field(description="When the source produced the rows.")
-    rows: list[DirectoryRowIn] = Field(max_length=_MAX_ROWS)
+    generated_at: datetime | None = Field(
+        default=None, description="When the source produced the rows; the time of the request when left out."
+    )
+    rows: list[DirectoryRowIn] | None = Field(
+        default=None, max_length=_MAX_ROWS, description="The rows. Send `rows` or `csv`, not both."
+    )
+    csv: str | None = Field(
+        default=None, description="The text of a CSV file with a header row, read on the server like `rows`."
+    )
+    columns: dict[str, str] | None = Field(
+        default=None, description="Map from a CSV header to a field; the source's saved map when left out."
+    )
+    unit_path_separator: str | None = Field(
+        default=None, max_length=8, description="Splits a `unit_path` cell of the CSV into levels; `/` when left out."
+    )
     dry_run: bool = Field(
         default=False,
         description="Plan the import exactly as a real one would, write nothing and answer who would be added and removed.",
@@ -132,7 +145,9 @@ class DirectoryJobImportResult(DirectorySource):
 class DirectoryImportDryRun(BaseModel):
     source: str
     dry_run: Literal[True] = True
-    plan_id: str = Field(description="The plan this dry run made; apply it with `POST /sources/{source}/imports/{id}/apply`.")
+    plan_id: str = Field(
+        description="The plan this dry run made; apply it with `POST /sources/{source}/imports/{id}/apply`."
+    )
     guards: list[ImportGuard] = Field(default_factory=list, description="Guards that would refuse the import.")
     notices: list[ImportNotice] = Field(default_factory=list)
     would_add: int = Field(description="People the source does not hold today and the import names.")
@@ -147,7 +162,9 @@ class DirectoryImportDryRun(BaseModel):
 
 class DirectorySourceRemoved(BaseModel):
     source: str
-    plan_id: str = Field(description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`.")
+    plan_id: str = Field(
+        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`."
+    )
     removed_count: int
     removed_emails: list[str] = Field(description="Sorted, at most 200.")
     removed_truncated: bool
@@ -246,7 +263,10 @@ class DirectorySourcePatch(BaseModel):
     )
     stale_after_hours: int | None = Field(default=None, ge=1, le=2160)
     mass_removal_threshold: int | None = Field(
-        default=None, ge=1, le=100, description="Percent of the source's people an import may remove before it is refused."
+        default=None,
+        ge=1,
+        le=100,
+        description="Percent of the source's people an import may remove before it is refused.",
     )
 
 

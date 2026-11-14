@@ -103,11 +103,11 @@ def validate_columns(columns: dict[str, Any] | None) -> dict[str, str]:
 def map_headers(headers: list[str], columns: dict[str, str] | None) -> tuple[dict[str, str], list[str]]:
     explicit = columns or {}
     mapping: dict[str, str] = {}
-    claimed = set(explicit.values())
     for header in headers:
         key = header_key(header)
         if key in explicit:
             mapping[header] = explicit[key]
+    claimed = set(mapping.values())
     for header in headers:
         if header in mapping:
             continue

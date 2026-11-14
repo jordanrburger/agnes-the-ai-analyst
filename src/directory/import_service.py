@@ -115,7 +115,9 @@ def plan_removal(
     )
 
 
-def plan_revert(*, import_id: str, created_by: str | None, channel: str, planned_by: str | None = None) -> dict[str, Any]:
+def plan_revert(
+    *, import_id: str, created_by: str | None, channel: str, planned_by: str | None = None
+) -> dict[str, Any]:
     repo = directory_imports_repo()
     original = repo.get(import_id)
     if original is None:
@@ -129,7 +131,9 @@ def plan_revert(*, import_id: str, created_by: str | None, channel: str, planned
     source = original["source"]
     meta = before.get("meta")
     if meta is None:
-        return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id, planned_by=planned_by)
+        return plan_removal(
+            source=source, created_by=created_by, channel=channel, reverts=import_id, planned_by=planned_by
+        )
     state = repo.source_state(source)
     incoming = list(before["rows"])
     everyone = set(state.rows) | {r["email"] for r in incoming}

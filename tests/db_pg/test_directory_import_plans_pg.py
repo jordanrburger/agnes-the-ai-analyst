@@ -126,8 +126,10 @@ def test_the_same_file_twice_is_no_change_and_applying_twice_keeps_the_version(t
     assert again["no_change"] is True
     second = _apply(client, admin, again["plan_id"]).json()
     repeat = _apply(client, admin, again["plan_id"]).json()
-    assert done["summary"]["result"]["version"] == second["summary"]["result"]["version"] == (
-        repeat["summary"]["result"]["version"]
+    assert (
+        done["summary"]["result"]["version"]
+        == second["summary"]["result"]["version"]
+        == (repeat["summary"]["result"]["version"])
     )
     assert _apply(client, admin, first["plan_id"], key="k1").json()["plan_id"] == first["plan_id"]
 
