@@ -517,9 +517,14 @@ def _print_person(body: dict) -> None:
         path = " / ".join(
             record.get("unit_path") or [record["unit"]] if (record.get("unit_path") or record.get("unit")) else []
         )
+        filled = record.get("filled_from") or {}
+
+        def shown(field: str, value: str) -> str:
+            return f"{value} ({filled.get(field) or record['source']})" if value != "-" else value
+
         typer.echo(
-            f"  source {record['source']}: unit {path or '-'}, manager {record.get('manager_email') or '-'}, "
-            f"title {record.get('title') or '-'}, name {record.get('name') or '-'}"
+            f"  unit {shown('unit', path or '-')}, manager {shown('manager_email', record.get('manager_email') or '-')}, "
+            f"title {shown('title', record.get('title') or '-')}, name {shown('name', record.get('name') or '-')}"
         )
     for edit in body["edits"]:
         typer.echo(f"  admin edit: {_edit_text(edit)}")
