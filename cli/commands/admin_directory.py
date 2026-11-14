@@ -64,8 +64,14 @@ def _read_columns(path: Path) -> dict:
     except yaml.YAMLError as exc:
         typer.echo(f"Error: {path} is not valid YAML or JSON: {exc}", err=True)
         raise typer.Exit(1) from None
-    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
-        typer.echo("Error: the columns file must map a file header to a field, e.g. `Work Email: email`.", err=True)
+    if not isinstance(data, dict) or not all(
+        isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in data.items()
+    ):
+        typer.echo(
+            "Error: the columns file must map a file header to a field, e.g. `Work Email: email`, "
+            "or to `null` to leave the column out.",
+            err=True,
+        )
         raise typer.Exit(1)
     return data
 
@@ -163,7 +169,7 @@ def _accept_list(accept: list[str] | None, force: bool, plan: dict) -> list[str]
     return chosen
 
 
-@admin_directory_app.command("import")
+@admin_directory_app.command("import", rich_help_panel="Import")
 def import_rows(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
     source: str | None = typer.Option(None, "--source", help="Name of the directory the file came from, e.g. hr"),
@@ -233,7 +239,7 @@ def _sync_providers() -> list[dict]:
     return resp.json().get("providers", [])
 
 
-@admin_directory_app.command("sources")
+@admin_directory_app.command("sources", rich_help_panel="Import")
 def sources(
     order: str | None = typer.Option(
         None, "--order", help="Set the source order: imported source names, comma-separated, first wins a field first"
@@ -293,7 +299,73 @@ def sources(
         typer.echo(f"-. {provider['label']} sync ({provider['source']}): Not connected")
 
 
-@admin_directory_app.command("remove-source")
+_CLEARABLE = ("columns", "stale-after-hours", "mass-removal-threshold")
+
+
+@admin_directory_app.command("set-source", rich_help_panel="Import")
+def set_source(
+    source: str = typer.Argument(..., help="Name of the imported source to change"),
+    columns: Path | None = typer.Option(
+        None,
+        "--columns",
+        help="YAML or JSON file mapping file headers to fields; a header mapped to null is left out of every import",
+    ),
+    stale_after_hours: int | None = typer.Option(
+        None,
+        "--stale-after-hours",
+        min=1,
+        max=2160,
+        help="Mark the source STALE after this many hours without an import",
+    ),
+    mass_removal_threshold: int | None = typer.Option(
+        None,
+        "--mass-removal-threshold",
+        min=1,
+        max=100,
+        help="Percent of the source's people an import may remove before it is refused",
+    ),
+    clear: list[str] = typer.Option(
+        [], "--clear", help="Clear a saved setting: columns, stale-after-hours or mass-removal-threshold (repeatable)"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Change an imported source's column map, stale limit or mass-removal limit.
+
+    The settings apply to every later import of the source. --clear drops a saved setting, so the default applies again.
+    Move a source in the source order with `sources --order`.
+    """
+    body: dict = {}
+    if columns is not None:
+        body["columns"] = _read_columns(columns)
+    if stale_after_hours is not None:
+        body["stale_after_hours"] = stale_after_hours
+    if mass_removal_threshold is not None:
+        body["mass_removal_threshold"] = mass_removal_threshold
+    for name in clear:
+        if name not in _CLEARABLE:
+            typer.echo(f"Error: --clear takes one of {', '.join(_CLEARABLE)}.", err=True)
+            raise typer.Exit(1)
+        key = name.replace("-", "_")
+        if key in body:
+            typer.echo(f"Error: {name} is both set and cleared.", err=True)
+            raise typer.Exit(1)
+        body[key] = None
+    if not body:
+        typer.echo(
+            "Error: nothing to change; give --columns, --stale-after-hours, --mass-removal-threshold or --clear.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    resp = api_patch(f"{BASE}/sources/{quote(source, safe='')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    typer.echo(f"{source}: updated {', '.join(sorted(k.replace('_', '-') for k in body))}")
+
+
+@admin_directory_app.command("remove-source", rich_help_panel="Import")
 def remove_source(
     source: str = typer.Argument(..., help="Name of the imported source to remove"),
     yes: bool = typer.Option(False, "--yes", help="Do not ask for confirmation"),
@@ -334,7 +406,7 @@ def _named(ref: dict | None) -> str | None:
     return f"{name} ({email})" if name and email and name != email else email or name or None
 
 
-@admin_directory_app.command("corrections")
+@admin_directory_app.command("corrections", rich_help_panel="Reports")
 def corrections(
     show_all: bool = typer.Option(False, "--all", help="Also show applied and declined reports"),
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many reports to show, at most 200"),
@@ -375,7 +447,7 @@ def corrections(
     typer.echo("Decide with: agnes admin directory decide CORRECTION_ID apply|decline")
 
 
-@admin_directory_app.command("decide")
+@admin_directory_app.command("decide", rich_help_panel="Reports")
 def decide(
     correction_id: str = typer.Argument(..., help="The report's id"),
     decision: str = typer.Argument(..., help="apply or decline"),
@@ -392,7 +464,7 @@ def decide(
     typer.echo(f"{body['id']}: {body['state']} ({body['field']} of {body['about']['email']}: {body['proposed']})")
 
 
-@admin_directory_app.command("orphans")
+@admin_directory_app.command("orphans", rich_help_panel="Reports")
 def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
     """List agents whose owner was deactivated, with who could take each over."""
     resp = api_get(f"{BASE}/orphans")
@@ -557,10 +629,10 @@ def person_remove(
     _print_applied(applied)
 
 
-admin_directory_app.add_typer(person_app, name="person")
+admin_directory_app.add_typer(person_app, name="person", rich_help_panel="People")
 
 
-@admin_directory_app.command("differences")
+@admin_directory_app.command("differences", rich_help_panel="People")
 def differences(
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
@@ -602,7 +674,7 @@ def _print_aliases(result: dict) -> None:
         typer.echo(f"  Linked record: {record['source']} {record['external_id']} ({record['email']})")
 
 
-@admin_directory_app.command("unmatched")
+@admin_directory_app.command("unmatched", rich_help_panel="People")
 def unmatched(
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
@@ -631,7 +703,7 @@ def unmatched(
     typer.echo("Decide with: agnes admin directory link EMAIL --unmatched ID")
 
 
-@admin_directory_app.command("link")
+@admin_directory_app.command("link", rich_help_panel="People")
 def link(
     email: str = typer.Argument(..., help="The person's email (or directory person id)"),
     account: str | None = typer.Option(None, "--account", help="The Agnes account that is this person (id or email)"),
@@ -651,7 +723,7 @@ def link(
     _print_aliases(result)
 
 
-@admin_directory_app.command("unlink")
+@admin_directory_app.command("unlink", rich_help_panel="People")
 def unlink(
     email: str = typer.Argument(..., help="The person's email (or directory person id)"),
     unmatched_id: str | None = typer.Option(None, "--unmatched", help="Unlink this provider record instead"),
@@ -709,10 +781,10 @@ def alias_remove(
     _print_aliases(result)
 
 
-admin_directory_app.add_typer(alias_app, name="alias")
+admin_directory_app.add_typer(alias_app, name="alias", rich_help_panel="People")
 
 
-@admin_directory_app.command("departed")
+@admin_directory_app.command("departed", rich_help_panel="People")
 def departed(
     limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
@@ -751,7 +823,7 @@ def plan_show(
     plan_id: str = typer.Argument(..., help="The plan's id"),
     source: str = typer.Option(..., "--source", help="The source the plan belongs to"),
     kind: str | None = typer.Option(
-        None, "--kind", help="Only added, changed, removed, kept or without_account people"
+        None, "--kind", help="Only added, changed, removed or without_account (added or changed, no account) people"
     ),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many changes to fetch"),
     cursor: str | None = typer.Option(None, "--cursor", help="changes_cursor of the previous page"),
@@ -826,10 +898,10 @@ def plan_revert(
     typer.echo(f"Apply it with: agnes admin directory plan apply {plan['plan_id']} --source {source}")
 
 
-admin_directory_app.add_typer(plan_app, name="plan")
+admin_directory_app.add_typer(plan_app, name="plan", rich_help_panel="Import")
 
 
-@admin_directory_app.command("history")
+@admin_directory_app.command("history", rich_help_panel="Import")
 def history(
     source: str = typer.Argument(..., help="The imported source"),
     limit: int = typer.Option(20, "--limit", min=1, max=50, help="How many imports to show"),
@@ -861,4 +933,4 @@ def history(
         typer.echo(f"More: add --cursor {body['next_cursor']}")
 
 
-admin_directory_app.add_typer(admin_directory_sync_app, name="sync")
+admin_directory_app.add_typer(admin_directory_sync_app, name="sync", rich_help_panel="Sync")

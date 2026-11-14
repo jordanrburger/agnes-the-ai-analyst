@@ -29,6 +29,7 @@ _LIST_COLUMNS = (
     "created_at, applied_by, applied_at, reverts, idempotency_key, (before_rows IS NOT NULL) AS has_before, "
     "created_at + make_interval(hours => %d) AS expires_at" % PLAN_TTL_HOURS
 )
+_NO_CHANGE = "COALESCE(summary ->> 'no_change', 'false') = 'true'"
 _COLUMNS = _LIST_COLUMNS.replace("guards,", "changes, guards,", 1)
 
 
@@ -294,6 +295,31 @@ class DirectoryImportsPgRepository:
             )
         return [dict(r) for r in found]
 
+    def open_revert(self, reverts: str, *, base_version: int, created_by: str | None) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            self._expire(conn)
+            found = conn.execute(
+                sa.text(
+                    """SELECT id FROM directory_imports
+                       WHERE reverts = :reverts AND status = 'planned' AND base_version = :version
+                         AND created_by IS NOT DISTINCT FROM :by
+                       ORDER BY created_at DESC, id DESC LIMIT 1"""
+                ),
+                {"reverts": reverts, "version": base_version, "by": created_by},
+            ).scalar()
+            return self._load(conn, found) if found else None
+
+    def latest_removal(self, source: str) -> str | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    """SELECT id FROM directory_imports
+                       WHERE source = :source AND status = 'applied' AND summary ->> 'remove_source' = 'true'
+                       ORDER BY applied_at DESC NULLS LAST, id DESC LIMIT 1"""
+                ),
+                {"source": source},
+            ).scalar()
+
     def unmatched_emails(self, source: str) -> list[str]:
         with self._engine.connect() as conn:
             found = conn.execute(
@@ -385,13 +411,17 @@ class DirectoryImportsPgRepository:
                     "Accept every guard the plan lists to apply it: " + ", ".join(g["code"] for g in pending) + ".",
                     guards=pending,
                 )
-            before = {
-                "rows": [stored_row(r) for r in state.rows.values()],
-                "meta": _source_meta(conn, source),
-            }
             summary = dict(row["summary"])
-            generated_at = row["generated_at"]
             no_change = bool(summary.get("no_change"))
+            before = (
+                None
+                if no_change
+                else {
+                    "rows": [stored_row(r) for r in state.rows.values()],
+                    "meta": _source_meta(conn, source),
+                }
+            )
+            generated_at = row["generated_at"]
             result_header: dict[str, Any] | None = None
             if no_change:
                 header = _source_meta(conn, source) or {}
@@ -445,7 +475,7 @@ class DirectoryImportsPgRepository:
                 ),
                 {
                     "by": applied_by,
-                    "before": _pack(before),
+                    "before": _pack(before) if before is not None else None,
                     "key": idempotency_key,
                     "summary": json.dumps(summary, default=str),
                     "id": import_id,
@@ -456,11 +486,21 @@ class DirectoryImportsPgRepository:
                     sa.text("UPDATE directory_imports SET status = 'reverted' WHERE id = :id AND status = 'applied'"),
                     {"id": row["reverts"]},
                 )
+            if no_change:
+                conn.execute(
+                    sa.text(
+                        f"""DELETE FROM directory_imports WHERE source = :source AND id <> :id
+                              AND status IN ('applied','reverted') AND {_NO_CHANGE}"""
+                    ),
+                    {"source": source, "id": import_id},
+                )
             conn.execute(
                 sa.text(
-                    """DELETE FROM directory_imports WHERE source = :source AND status IN ('applied','reverted')
+                    f"""DELETE FROM directory_imports WHERE source = :source AND status IN ('applied','reverted')
+                         AND NOT ({_NO_CHANGE})
                          AND id NOT IN (SELECT id FROM directory_imports
                                         WHERE source = :source AND status IN ('applied','reverted')
+                                          AND NOT ({_NO_CHANGE})
                                         ORDER BY applied_at DESC NULLS LAST, id DESC LIMIT :keep)"""
                 ),
                 {"source": source, "keep": KEEP_APPLIED},

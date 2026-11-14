@@ -179,9 +179,7 @@ def _client() -> OktaClient:
     return _profile_client(cfg, signing_key)
 
 
-def _read_all(
-    client: OktaClient, search: str, deadline: float, sleep: Callable[[float], None]
-) -> list[ListedUser]:
+def _read_all(client: OktaClient, search: str, deadline: float, sleep: Callable[[float], None]) -> list[ListedUser]:
     params: dict[str, Any] = {"limit": "200", "search": search}
     users: list[ListedUser] = []
     for _ in range(MAX_PAGES):
@@ -213,7 +211,7 @@ def list_users(
             due_full = now - datetime.fromisoformat(full_at) >= FULL_EVERY
         except ValueError:
             due_full = True
-    search = f'lastUpdated gt "{EPOCH if due_full else since}"'
+    search = "lastUpdated gt " + json.dumps(EPOCH if due_full else since)
     try:
         users = _read_all(client, search, deadline, sleep)
     except retry.OutOfTime as exc:

@@ -18,7 +18,6 @@ import {
   correctionsKey,
   nextCorrectionsCursor,
   orphansKey,
-  removedSourcesKey,
   sourcesKey,
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
@@ -93,12 +92,13 @@ function AdminDirectoryRoute() {
   const [historyOf, setHistoryOf] = useState<string | null>(null)
   const [revertOf, setRevertOf] = useState<RevertTarget | null>(null)
 
-  const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
-  const removed = useQuery({ queryKey: removedSourcesKey, queryFn: client.removedSources })
-  const removedList = useMemo(
-    () => ({ ...removed, data: removed.data ? removedRows(removed.data) : undefined }),
-    [removed],
+  const sourceList = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
+  const sources = useMemo(() => ({ ...sourceList, data: sourceList.data?.sources }), [sourceList])
+  const removed = useMemo(
+    () => ({ ...sourceList, data: sourceList.data?.removed ?? [] }),
+    [sourceList],
   )
+  const removedList = useMemo(() => ({ ...removed, data: removedRows(removed.data) }), [removed])
   const peopleOn = bootstrap.flags?.guards.people === true
   const corrections = useInfiniteQuery({
     queryKey: correctionsKey,

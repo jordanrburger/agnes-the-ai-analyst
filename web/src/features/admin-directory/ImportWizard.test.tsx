@@ -187,6 +187,9 @@ describe('ImportWizard', () => {
     )
     const user = userEvent.setup()
     await screen.findByText(/also discards the 2 later imports of hr/)
+    expect(
+      screen.getByText(/column map, stale limit and mass-removal limit of hr go back/),
+    ).toBeTruthy()
     expect(calls[0]).toMatchObject({
       method: 'POST',
       path: '/api/admin/directory/sources/hr/imports/i1/revert',

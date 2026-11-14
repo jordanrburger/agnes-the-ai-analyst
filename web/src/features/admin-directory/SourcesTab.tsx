@@ -26,6 +26,7 @@ export function SourcesTab({
   onRemove: (row: SourceRow) => void
 }) {
   const { term, setTerm } = useUrlSearchTerm()
+  const removedSearch = useUrlSearchTerm('removed')
   const queryClient = useQueryClient()
   const move = useMutation({
     mutationFn: ({ row, position }: { row: SourceRow; position: number }) =>
@@ -101,8 +102,8 @@ export function SourcesTab({
           search={{
             label: 'Search removed sources',
             placeholder: 'Search removed sources…',
-            value: term,
-            onChange: setTerm,
+            value: removedSearch.term,
+            onChange: removedSearch.setTerm,
             searchText: (row: RemovedRow) => [row.name],
           }}
           count={{ noun: 'removed source' }}

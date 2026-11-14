@@ -13,7 +13,8 @@ const STATUS: Record<ImportHistoryItem['status'], string> = {
 }
 
 function describe(item: ImportHistoryItem): string {
-  const { added, changed, removed } = item.summary
+  const { added, changed, removed, no_change } = item.summary
+  if (no_change) return `${item.mode} via ${item.channel} · no change`
   const undo = item.reverts ? ', undoes an earlier import' : ''
   return `${item.mode} via ${item.channel}${undo} · +${added} ~${changed} −${removed}`
 }

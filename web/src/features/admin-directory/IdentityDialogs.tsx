@@ -1,6 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import { placeErrors } from '../../api/errorMessages'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
@@ -63,6 +64,11 @@ export function LinkRecordDialog({
           <Button
             type="button"
             disabled={link.isPending || person.trim() === ''}
+            disabledReason={
+              !link.isPending && person.trim() === ''
+                ? 'Enter the person’s email or id first'
+                : undefined
+            }
             isLoading={link.isPending}
             onClick={() => {
               setError(undefined)
@@ -97,13 +103,19 @@ export function PersonDialog({
   const [current, setCurrent] = useState<DirectoryPersonOut | null>(null)
   const [alias, setAlias] = useState('')
   const [account, setAccount] = useState('')
-  const [error, setError] = useState<string | undefined>()
+  const [failure, setFailure] = useState<unknown>(null)
   const accepted = (answer: DirectoryPersonOut) => {
     setCurrent(answer)
-    setError(undefined)
+    setFailure(null)
     refresh()
   }
-  const failed = (failure: unknown) => setError(identityFailure(failure))
+  const failed = (error: unknown) => setFailure(error)
+  const placed = placeErrors(failure, {
+    alias: ['directory_alias_taken', 'directory_alias_invalid'],
+    account: ['directory_user_not_found', 'directory_user_already_linked'],
+  })
+  const aliasError = placed.at('alias') ? identityFailure(failure) : undefined
+  const accountError = placed.at('account') ? identityFailure(failure) : undefined
   const add = useMutation({
     mutationFn: () => addAlias(person, alias.trim()),
     meta: { success: { inPlace: true }, errorShownInline: true },
@@ -155,7 +167,7 @@ export function PersonDialog({
       title={`Aliases and account of ${person}`}
       body="An alias is another address that reaches this person: a former email or a second address a file or a provider uses."
       initialFocusId={aliasId}
-      error={error}
+      error={placed.rest ? identityFailure(failure) : undefined}
       onDismiss={() => {
         if (!busy) onClose()
       }}
@@ -165,7 +177,7 @@ export function PersonDialog({
         </Button>
       }
     >
-      <FormGroup>
+      <FormGroup state={aliasError ? 'error' : 'default'}>
         <Label htmlFor={aliasId}>Add an alias</Label>
         <div className="tw:flex tw:gap-2">
           <TextInput
@@ -178,12 +190,14 @@ export function PersonDialog({
             type="button"
             variant="secondary"
             disabled={busy || alias.trim() === ''}
+            disabledReason={!busy && alias.trim() === '' ? 'Type the address first' : undefined}
             isLoading={add.isPending}
             onClick={() => add.mutate()}
           >
             Add
           </Button>
         </div>
+        {aliasError && <FormGroup.Error role="alert">{aliasError}</FormGroup.Error>}
         <FormGroup.Help>
           {aliases === null
             ? 'Aliases already on file show here after you add or remove one.'
@@ -211,7 +225,7 @@ export function PersonDialog({
           </ul>
         )}
       </FormGroup>
-      <FormGroup>
+      <FormGroup state={accountError ? 'error' : 'default'}>
         <Label htmlFor={linkedUser ? undefined : accountId}>Agnes account</Label>
         {linkedUser ? (
           <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
@@ -239,6 +253,9 @@ export function PersonDialog({
               type="button"
               variant="secondary"
               disabled={busy || account.trim() === ''}
+              disabledReason={
+                !busy && account.trim() === '' ? 'Type the account id or email first' : undefined
+              }
               isLoading={attach.isPending}
               onClick={() => attach.mutate()}
             >
@@ -246,6 +263,7 @@ export function PersonDialog({
             </Button>
           </div>
         )}
+        {accountError && <FormGroup.Error role="alert">{accountError}</FormGroup.Error>}
       </FormGroup>
       {current?.linked && current.linked.length > 0 && (
         <FormGroup>
