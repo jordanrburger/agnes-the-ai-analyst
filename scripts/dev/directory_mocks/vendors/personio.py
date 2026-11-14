@@ -33,7 +33,9 @@ def problem(status: int, title: str, detail: str, headers: dict[str, str] | None
     body = {
         "personio_trace_id": str(uuid.uuid4()),
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "errors": [{"title": title, "detail": detail, "type": f"https://developer.personio.de/errors/{status}", "_meta": {}}],
+        "errors": [
+            {"title": title, "detail": detail, "type": f"https://developer.personio.de/errors/{status}", "_meta": {}}
+        ],
     }
     return common.json_response(status, body, headers, content_type=PROBLEM)
 
@@ -151,7 +153,10 @@ def _token(mock: Mock, body: bytes, headers: dict[str, str]) -> Response:
         return problem(400, "Bad Request", "grant_type must be client_credentials.")
     if not data.get("client_id") or not data.get("client_secret"):
         return problem(401, "Unauthorized", "client_id and client_secret are required.")
-    if mock.flags["personio"].get("bad_permission") and mock.flags["personio"]["bad_permission"].get("stage") == "token":
+    if (
+        mock.flags["personio"].get("bad_permission")
+        and mock.flags["personio"]["bad_permission"].get("stage") == "token"
+    ):
         return problem(401, "Unauthorized", "The client credentials are invalid.")
     token = secrets.token_urlsafe(48)
     mock.tokens["personio"].add(token)
@@ -181,7 +186,9 @@ def _persons(mock: Mock, query: dict[str, str], base: str) -> Response:
         if stamp is not None:
             people = [p for p in people if (p.updated > stamp if newer else p.updated < stamp)]
     people.sort(key=lambda p: p.personio_id)
-    return _paged([render_person(world, p) for p in people], query, base, "/v2/persons", mock.flags["personio"], PERSONS_LIMIT)
+    return _paged(
+        [render_person(world, p) for p in people], query, base, "/v2/persons", mock.flags["personio"], PERSONS_LIMIT
+    )
 
 
 def _employments(mock: Mock, person: Person, query: dict[str, str], base: str, single: str | None) -> Response:
@@ -190,7 +197,9 @@ def _employments(mock: Mock, person: Person, query: dict[str, str], base: str, s
         if single != person.employment_id:
             return problem(404, "Not Found", "Employment not found")
         return common.json_response(200, {"_data": rows[0]})
-    return _paged(rows, query, base, f"/v2/persons/{person.personio_id}/employments", mock.flags["personio"], PERSONS_LIMIT)
+    return _paged(
+        rows, query, base, f"/v2/persons/{person.personio_id}/employments", mock.flags["personio"], PERSONS_LIMIT
+    )
 
 
 def _org_units(mock: Mock, query: dict[str, str], base: str) -> Response:

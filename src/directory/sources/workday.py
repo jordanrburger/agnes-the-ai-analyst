@@ -341,8 +341,6 @@ def list_workers(
                     merged[row.key] = row
             rows = list(merged.values())
             cursor_out = {"through": now.isoformat(), "full_at": full_at.isoformat()}
-        return HrListing(
-            rows=rows, full=full, cursor=json.dumps(cursor_out), complete=full, requests=client.requests
-        )
+        return HrListing(rows=rows, full=full, cursor=json.dumps(cursor_out), complete=full, requests=client.requests)
     finally:
         client.close()

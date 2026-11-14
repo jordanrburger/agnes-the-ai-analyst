@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
 
 import httpx
 
@@ -211,3 +210,75 @@ def clean_row_text(row: HrRow) -> HrRow:
         manager_email=row.manager_email,
         aliases=row.aliases,
     )
+
+
+ALLOWED_KEYS = {
+    "hris:workday": (
+        "kind",
+        "base_url",
+        "tenant",
+        "username",
+        "interval_minutes",
+        "rank",
+        "show_future_hires",
+        "request_budget",
+    ),
+    "hris:personio": (
+        "kind",
+        "base_url",
+        "client_id",
+        "company_id",
+        "rank",
+        "delivery",
+        "daily_check_at",
+        "show_future_hires",
+        "request_budget",
+    ),
+    "scim": ("kind", "rank", "rate_limit_per_minute"),
+}
+REQUIRED_KEYS = {
+    "hris:workday": ("base_url", "tenant", "username"),
+    "hris:personio": ("client_id",),
+    "scim": (),
+}
+
+
+def validate_source_settings(name: str, settings: object) -> tuple[str, str] | None:
+    import re
+
+    if (error := source_name_error(name)) is not None:
+        return "name", error
+    if not isinstance(settings, dict):
+        return "", "a source's settings must be an object"
+    kind = settings.get("kind")
+    if kind not in ALLOWED_KEYS:
+        return "kind", f"kind must be one of {', '.join(ALLOWED_KEYS)}"
+    for key, value in settings.items():
+        if key not in ALLOWED_KEYS[kind]:
+            return key, f"{key} is not a setting of a {kind} source; use {', '.join(ALLOWED_KEYS[kind])}"
+        if value is None:
+            continue
+        if key == "base_url" and (error := base_url_error(value)):
+            return key, error.replace("base_url", key)
+        if key in ("interval_minutes", "request_budget", "rate_limit_per_minute") and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+        ):
+            return key, f"{key} must be a whole number from 1"
+        if key == "interval_minutes" and not 5 <= value <= 10080:
+            return key, "interval_minutes must be a whole number from 5 to 10080"
+        if key == "rank" and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+            return key, "rank must be a whole number from 1"
+        if key == "delivery" and value not in DELIVERIES:
+            return key, f"delivery must be one of {', '.join(DELIVERIES)}"
+        if key == "daily_check_at" and not (isinstance(value, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value)):
+            return key, "daily_check_at must be a UTC time like 03:00"
+        if key == "show_future_hires" and not isinstance(value, bool):
+            return key, "show_future_hires must be true or false"
+        if key in ("tenant", "username", "client_id", "company_id") and (
+            not isinstance(value, (str, int))
+            or isinstance(value, bool)
+            or len(str(value)) > 200
+            or not str(value).strip()
+        ):
+            return key, f"{key} must be a short text"
+    return None

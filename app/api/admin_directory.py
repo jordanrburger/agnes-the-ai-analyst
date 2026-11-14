@@ -162,8 +162,9 @@ class DirectoryImportDryRun(BaseModel):
 
 class DirectorySourceRemoved(BaseModel):
     source: str
-    plan_id: str = Field(
-        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`."
+    plan_id: str | None = Field(
+        default=None,
+        description="The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for an HR or SCIM source, which is removed for good.",
     )
     removed_count: int
     removed_emails: list[str] = Field(description="Sorted, at most 200.")
@@ -291,6 +292,16 @@ class DirectorySourcePatch(BaseModel):
         le=100,
         description="Percent of the source's people an import may remove before it is refused.",
     )
+    base_url: str | None = Field(default=None, max_length=300, description="HR source: HTTPS address of the vendor's API.")
+    tenant: str | None = Field(default=None, max_length=120, description="Workday source: the tenant name.")
+    username: str | None = Field(default=None, max_length=200, description="Workday source: the Integration System User, `name@tenant`.")
+    client_id: str | None = Field(default=None, max_length=200, description="Personio source: the API client id.")
+    company_id: str | None = Field(default=None, max_length=60, description="Personio source: the company id.")
+    interval_minutes: int | None = Field(default=None, ge=5, le=10080, description="Workday source: minutes between reads.")
+    delivery: Literal["webhook", "daily"] | None = Field(default=None, description="Personio source: `webhook` or `daily`.")
+    daily_check_at: str | None = Field(default=None, max_length=5, description="Personio source: the UTC time of the daily check.")
+    show_future_hires: bool | None = Field(default=None, description="HR source: show people before their start date.")
+    request_budget: int | None = Field(default=None, ge=10, le=1000000, description="HR source: most requests one read may use.")
 
 
 def _capped(emails: list[str]) -> tuple[list[str], bool]:
@@ -738,6 +749,21 @@ def rank_directory_source(
     _gate: None = Depends(require_directory),
 ) -> DirectorySources:
     """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    from app.auth.directory_sync import source_admin
+
+    if source_admin.kind_of(source) is not None:
+        hr_fields = body.model_fields_set - {"columns", "stale_after_hours", "mass_removal_threshold", "rank"}
+        values = {name: getattr(body, name) for name in hr_fields}
+        if not values and body.rank is None:
+            raise _invalid("directory_source_nothing_to_set", "Send at least one setting of the source or a rank.")
+        source_admin.update_source(source, values, body.rank)
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_rank",
+            resource=RESOURCE,
+            params={"source": source, "fields": sorted(hr_fields | ({"rank"} if body.rank else set()))},
+        )
+        return DirectorySources(sources=current_sources())
     reserved = reserved_source_error(source)
     if reserved:
         raise HTTPException(

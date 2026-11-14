@@ -195,10 +195,16 @@ def _pe(mock: Mock, name: str, params: dict) -> dict[str, Any]:
     hooks = mock.webhooks
     person = _target(mock, params, 7)
     if name == "pe_webhook_events":
-        sent = sum(hooks.emit(event, person) for event in ("person.created", "person.updated", "employment.updated", "person.deleted"))
+        sent = sum(
+            hooks.emit(event, person)
+            for event in ("person.created", "person.updated", "employment.updated", "person.deleted")
+        )
         return {"person": person.key, "deliveries": sent}
     if name == "pe_webhook_burst":
-        return {"person": person.key, "deliveries": hooks.emit("person.updated", person, repeat=int(params.get("count", 30)))}
+        return {
+            "person": person.key,
+            "deliveries": hooks.emit("person.updated", person, repeat=int(params.get("count", 30))),
+        }
     if name == "pe_webhook_duplicate":
         return {"person": person.key, "deliveries": hooks.emit("person.updated", person, twice_with_new_timestamp=True)}
     if name == "pe_webhook_retry":
@@ -215,9 +221,7 @@ def _pe(mock: Mock, name: str, params: dict) -> dict[str, Any]:
     if name == "pe_webhook_rotation":
         rotated = 0
         for subscription in hooks.subscriptions.values():
-            subscription["previous"].append(
-                {**subscription["active"], "expires": hooks._now() + timedelta(days=7)}
-            )
+            subscription["previous"].append({**subscription["active"], "expires": hooks._now() + timedelta(days=7)})
             subscription["active"] = hooks._new_secret()
             rotated += 1
         return {"rotated": rotated, "deliveries": hooks.emit("person.updated", person)}

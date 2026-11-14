@@ -296,6 +296,7 @@ __all__ = [
     "directory_repo",
     "directory_imports_repo",
     "directory_hr_repo",
+    "directory_scim_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
@@ -1204,6 +1205,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "directory_hr": {
         PG: ("src.repositories.directory_hr_pg", "DirectoryHrPgRepository"),
+    },
+    "directory_scim": {
+        PG: ("src.repositories.directory_scim_pg", "DirectoryScimPgRepository"),
     },
     "source_user_credentials": {
         PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
@@ -2418,6 +2422,10 @@ def directory_imports_repo() -> Any:
 
 def directory_hr_repo() -> Any:
     return _build("directory_hr")
+
+
+def directory_scim_repo() -> Any:
+    return _build("directory_scim")
 
 
 def source_user_credentials_repo() -> Any:

@@ -27,15 +27,16 @@ PERSONIO_SOURCE = {
 }
 
 
-def write_settings(tmp_path, *, grace: int = 30, sources: dict | None = None) -> None:
+def write_settings(tmp_path, *, grace: int = 30, sources: dict | None = None, public_url: str | None = None) -> None:
     from app import instance_config
 
     directory: dict = {"sync": {"enabled": True, "departure_grace_days": grace}}
     if sources:
         directory["sources"] = sources
-    (tmp_path / "state" / "instance.yaml").write_text(
-        yaml.dump({"features": {"people": True}, "directory": directory})
-    )
+    config: dict = {"features": {"people": True}, "directory": directory}
+    if public_url:
+        config["server"] = {"public_url": public_url}
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump(config))
     instance_config._instance_config = None
 
 
@@ -43,9 +44,10 @@ class HrWorld:
     def __init__(self, client, token, mock, engine, tmp_path, sleeps, sources):
         self.client, self.token, self.mock, self.engine = client, token, mock, engine
         self.tmp_path, self.sleeps, self.sources = tmp_path, sleeps, sources
+        self.public_url = None
 
     def configure(self, *, grace: int = 30) -> None:
-        write_settings(self.tmp_path, grace=grace, sources=self.sources)
+        write_settings(self.tmp_path, grace=grace, sources=self.sources, public_url=self.public_url)
 
     def sweep(self, name: str, **kwargs) -> dict:
         from app.auth.directory_sync import hr_sweep
@@ -74,18 +76,22 @@ class HrWorld:
         return self.rows("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=email)[0]["status"]
 
     def row_of(self, source: str, email: str):
-        rows = self.rows("SELECT * FROM directory_source_rows WHERE source = :s AND lower(email) = :e", s=source, e=email)
+        rows = self.rows(
+            "SELECT * FROM directory_source_rows WHERE source = :s AND lower(email) = :e", s=source, e=email
+        )
         return rows[0] if rows else None
 
 
-def hr_world_fixture(tmp_path, monkeypatch, pg_engine, sources: dict, secrets: dict[str, str]):
+def hr_world_fixture(
+    tmp_path, monkeypatch, pg_engine, sources: dict, secrets: dict[str, str], public_url: str | None = None
+):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     from app.auth.directory_sync import hr_sweep
     from src.directory.sources import hr, personio
     from src.repositories import system_secrets_repo
 
     client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    write_settings(tmp_path, sources=sources)
+    write_settings(tmp_path, sources=sources, public_url=public_url)
     mock = Mock(control_secret="x")
     http = mock_client(mock)
     for name, value in secrets.items():

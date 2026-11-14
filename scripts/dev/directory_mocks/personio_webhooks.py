@@ -152,7 +152,9 @@ class Webhooks:
             if method == "GET":
                 return common.json_response(200, {"_data": self._public(subscription, False)})
         if action == "signing-secret" and method == "POST":
-            subscription["previous"].append({**subscription["active"], "expires": self._now() + timedelta(days=GRACE_DAYS)})
+            subscription["previous"].append(
+                {**subscription["active"], "expires": self._now() + timedelta(days=GRACE_DAYS)}
+            )
             subscription["active"] = self._new_secret()
             return common.json_response(200, {"_data": self._public(subscription, True)})
         if action == "ping" and method == "POST":
@@ -160,7 +162,9 @@ class Webhooks:
         if action == "redelivery" and method == "POST":
             return self._redeliver(subscription, body)
         if action == "events" and method == "GET":
-            return common.json_response(200, {"_data": list(self.events.get(subscription["id"], [])), "_meta": {"links": {}}})
+            return common.json_response(
+                200, {"_data": list(self.events.get(subscription["id"], [])), "_meta": {"links": {}}}
+            )
         return problem(404, "Not Found", "No such webhook operation")
 
     def _create(self, body: bytes) -> Response:
@@ -207,7 +211,13 @@ class Webhooks:
                 subscription[name] = data[name]
         return common.json_response(200, {"_data": self._public(subscription, False)})
 
-    def envelope(self, event_name: str, payload: dict[str, Any], subscription: dict[str, Any], occurred_at: datetime | None = None) -> bytes:
+    def envelope(
+        self,
+        event_name: str,
+        payload: dict[str, Any],
+        subscription: dict[str, Any],
+        occurred_at: datetime | None = None,
+    ) -> bytes:
         body = {
             "company_id": COMPANY_ID,
             "occurred_at": iso(occurred_at or self._now()),
@@ -250,10 +260,20 @@ class Webhooks:
         while attempts < MAX_ATTEMPTS:
             attempts += 1
             headers = self.headers_for(
-                subscription, body, secret=secret, timestamp=timestamp if (attempts == 1 or not self.resign_retries) else None
+                subscription,
+                body,
+                secret=secret,
+                timestamp=timestamp if (attempts == 1 or not self.resign_retries) else None,
             )
             status = self.sender(subscription["url"], headers, body) if self.sender else 0
-            self._log({"webhook": subscription["id"], "attempt": attempts, "status": status, "timestamp": headers["X-Personio-Webhook-Timestamp"]})
+            self._log(
+                {
+                    "webhook": subscription["id"],
+                    "attempt": attempts,
+                    "status": status,
+                    "timestamp": headers["X-Personio-Webhook-Timestamp"],
+                }
+            )
             retry = status == 0 or (500 <= status < 600 and status != 501)
             if not retry or attempts >= MAX_ATTEMPTS:
                 break
@@ -281,7 +301,13 @@ class Webhooks:
         record = self.deliver(subscription, body)
         return common.json_response(
             200,
-            {"_data": {"is_delivered": record["is_delivered"], "status_code": record["status_code"], "attempts": record["attempts"]}},
+            {
+                "_data": {
+                    "is_delivered": record["is_delivered"],
+                    "status_code": record["status_code"],
+                    "attempts": record["attempts"],
+                }
+            },
         )
 
     def _redeliver(self, subscription: dict[str, Any], body: bytes) -> Response:

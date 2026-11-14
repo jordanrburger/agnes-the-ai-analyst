@@ -1209,6 +1209,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "directory_unit": "Read A Unit Of The Directory",
     "admin_directory_sync_status": "Read The Directory Sync Status",
     "admin_directory_sync_run": "Run The Directory Sync Now",
+    "admin_directory_source_test": "Test A Directory Source",
+    "admin_directory_source_sweep": "Read A Directory Source Now",
     "directory_search": "Search People And Agents In The Directory",
     "directory_units": "Read The Units Of The Directory",
     "directory_reporting_lines": "Read The Reporting Lines",

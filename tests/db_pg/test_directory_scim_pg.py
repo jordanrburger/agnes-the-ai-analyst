@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from scripts.dev.directory_mocks.scim_driver import ScimDriver
+from scripts.dev.directory_mocks.world import World
+
+from ._hr_util import write_settings
+from ._parity_sweep_util import build_seeded_client
+
+pytestmark = pytest.mark.pg_only
+
+SCIM = "/scim/v2"
+
+
+class Scim:
+    def __init__(self, client, admin_token, engine, tmp_path):
+        self.client, self.admin_token, self.engine, self.tmp_path = client, admin_token, engine, tmp_path
+        self.world = World()
+        self.token: str | None = None
+
+    def admin(self, method: str, path: str, **kwargs):
+        return self.client.request(method, path, headers={"Authorization": f"Bearer {self.admin_token}"}, **kwargs)
+
+    def add_source(self, name: str) -> str:
+        created = self.admin("POST", "/api/admin/directory/sources", json={"name": name, "kind": "scim"})
+        assert created.status_code == 201, created.text
+        issued = self.admin("POST", f"/api/admin/directory/sources/{name}/scim-token", json={})
+        assert issued.status_code == 201, issued.text
+        self.token = issued.json()["token"]
+        return self.token
+
+    def call(self, method: str, path: str, body=None, params=None, token: str | None = None):
+        headers = {"Authorization": f"Bearer {token or self.token}"}
+        return self.client.request(method, SCIM + path, json=body, params=params, headers=headers)
+
+    def send(self, method: str, path: str, body, params):
+        response = self.call(method, path, body, params)
+        return response.status_code, (response.json() if response.content else {})
+
+    def driver(self, flavour: str) -> ScimDriver:
+        return ScimDriver(flavour, self.send, self.world)
+
+    def scalar(self, query: str, **params):
+        with self.engine.connect() as conn:
+            return conn.execute(sa.text(query), params).scalar()
+
+    def rows(self, query: str, **params):
+        with self.engine.connect() as conn:
+            return conn.execute(sa.text(query), params).mappings().all()
+
+
+@pytest.fixture
+def scim(tmp_path, monkeypatch, pg_engine):
+    from src.directory import scim as scim_module
+
+    client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    write_settings(tmp_path)
+    scim_module.reset_limits()
+    return Scim(client, token, pg_engine, tmp_path)
+
+
+def test_entra_creates_ten_with_managers_finds_them_deactivates_one_and_deletes_one_from_this_source_only(scim):
+    scim.add_source("entra-scim")
+    driver = scim.driver("entra")
+    assert driver.create_all(10) and len(driver.ids) == 10
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources") == 10
+    assert scim.scalar("SELECT count(*) FROM directory_source_rows WHERE source = 'entra-scim'") == 10
+    assert scim.scalar("SELECT count(*) FROM user_org_attributes WHERE manager_email IS NOT NULL") == 9
+    assert scim.scalar("SELECT rank FROM org_sources WHERE source = 'entra-scim'") >= 1
+
+    people = driver.people(10)
+    found = scim.call("GET", "/Users", params={"filter": f'userName eq "{people[4].email.upper()}"'})
+    assert found.status_code == 200 and found.headers["content-type"].startswith("application/scim+json")
+    body = found.json()
+    assert (body["totalResults"], len(body["Resources"]), body["startIndex"]) == (1, 1, 1)
+    assert isinstance(body["itemsPerPage"], int)
+    assert body["Resources"][0]["id"] == driver.ids[people[4].key]
+    assert (
+        scim.call("GET", "/Users", params={"filter": 'userName eq "nobody@lumen-labs.example"'}).json()["totalResults"]
+        == 0
+    )
+
+    leaver = people[9]
+    assert driver.deactivate(leaver) == 200
+    shown = scim.call("GET", f"/Users/{driver.ids[leaver.key]}")
+    assert shown.status_code == 200 and shown.json()["active"] is False
+    status = scim.rows("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=leaver.email)[0][
+        "status"
+    ]
+    assert status == "departed"
+
+    kept = people[5]
+    from src.repositories import directory_repo
+
+    directory_repo().replace_source(
+        source="hr-file",
+        generated_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+        rows=[{"email": kept.email, "title": "Filed Title", "present_fields": ["title"]}],
+        imported_by=None,
+    )
+    assert driver.delete(kept) == 204
+    assert scim.call("GET", f"/Users/{driver.ids[kept.key]}").status_code == 404
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources") == 9
+    assert scim.scalar("SELECT count(*) FROM directory_source_rows WHERE source = 'hr-file'") == 1
+    visible = scim.rows("SELECT title FROM user_org_attributes WHERE email = :e", e=kept.email)
+    assert visible and visible[0]["title"] == "Filed Title"
+    assert scim.call("GET", "/Users", params={"count": "3"}).json()["itemsPerPage"] == 3
+
+
+def test_okta_looks_up_with_count_replaces_with_put_and_a_duplicate_user_name_is_a_409(scim):
+    scim.add_source("okta-scim")
+    driver = scim.driver("okta")
+    assert driver.create_all(4)
+    person = driver.people(4)[3]
+    assert driver.lookup(person.email)[0]["userName"] == person.email
+    status, data = driver.send("POST", "/Users", driver.user_body(person), None)
+    assert status == 409
+    assert data["status"] == "409" and data["scimType"] == "uniqueness"
+    assert data["schemas"] == ["urn:ietf:params:scim:api:messages:2.0:Error"]
+
+    assert driver.patch_title(person, "Principal Engineer") == 200
+    assert scim.call("GET", f"/Users/{driver.ids[person.key]}").json()["title"] == "Principal Engineer"
+    assert driver.deactivate(person) == 200
+    stored = scim.rows(
+        "SELECT employment_status FROM directory_source_rows WHERE source = 'okta-scim' AND lower(email) = :e",
+        e=person.email,
+    )
+    assert stored[0]["employment_status"] == "terminated"
+    reactivated = driver.user_body(person)
+    status, _ = scim.send("PUT", f"/Users/{driver.ids[person.key]}", reactivated, None)
+    assert status == 200
+    assert (
+        scim.rows("SELECT status FROM directory_people WHERE lower(primary_email) = :e", e=person.email)[0]["status"]
+        == "active"
+    )
+    manager_as_string = driver.user_body(driver.people(4)[2])[
+        "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+    ]["manager"]
+    assert isinstance(manager_as_string, str)
+    never_deleted = [c for c in driver.calls if c["method"] == "DELETE"]
+    assert never_deleted == []
+
+
+def test_errors_use_the_scim_schema_and_the_token_works_nowhere_else(scim):
+    scim.add_source("errors-scim")
+    assert scim.call("GET", "/Users/not-a-uuid").status_code == 404
+    unknown = scim.call("GET", "/Users/6f1c1d0e-0000-4000-8000-000000000000")
+    assert unknown.status_code == 404 and unknown.json()["status"] == "404"
+    bad_filter = scim.call("GET", "/Users", params={"filter": 'title eq "x" or active eq true'})
+    assert bad_filter.status_code == 400 and bad_filter.json()["scimType"] == "invalidFilter"
+    bad_op = scim.call("PATCH", "/Users/6f1c1d0e-0000-4000-8000-000000000000", {"Operations": [{"op": "bogus"}]})
+    assert bad_op.status_code in (400, 404)
+    missing_name = scim.call("POST", "/Users", {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"]})
+    assert missing_name.status_code == 400 and missing_name.json()["scimType"] == "invalidValue"
+    anonymous = scim.client.get(SCIM + "/Users")
+    assert anonymous.status_code == 401 and anonymous.json()["status"] == "401"
+    assert "Bearer" in anonymous.headers["www-authenticate"]
+    assert scim.client.get(SCIM + "/Users", headers={"Authorization": f"Bearer {scim.admin_token}"}).status_code == 401
+
+    other = scim.client.get("/api/admin/directory/sources", headers={"Authorization": f"Bearer {scim.token}"})
+    assert other.status_code == 401
+
+    config = scim.call("GET", "/ServiceProviderConfig").json()
+    assert config["patch"]["supported"] is True and "etag" in config and config["filter"]["maxResults"] == 200
+    assert scim.call("GET", "/Groups").json()["totalResults"] == 0
+    assert scim.call("GET", "/Schemas").json()["totalResults"] == 2
+    assert scim.call("GET", "/ResourceTypes").json()["Resources"][0]["id"] == "User"
+
+
+def test_a_rate_limit_per_token_answers_in_the_scim_error_schema(scim):
+    scim.add_source("limited-scim")
+    scim.admin("PATCH", "/api/admin/directory/sources/limited-scim", json={"rank": 1})
+    from app.api.admin import _overlay_write_lock, _write_overlay_sections
+    from app.instance_config import reset_cache
+
+    with _overlay_write_lock:
+        _write_overlay_sections(
+            scim.tmp_path / "state" / "instance.yaml",
+            {"directory": {"sources": {"limited-scim": {"rate_limit_per_minute": 3}}}},
+        )
+        reset_cache()
+    statuses = [scim.call("GET", "/Groups").status_code for _ in range(5)]
+    assert statuses[:3] == [200, 200, 200] and statuses[3:] == [429, 429]
+    limited = scim.call("GET", "/Groups")
+    assert limited.json()["status"] == "429" and int(limited.headers["retry-after"]) >= 1
+
+
+def test_issuing_a_new_token_revokes_the_old_one_and_audits_each_write(scim):
+    first = scim.add_source("rotate-scim")
+    second = scim.admin(
+        "POST", "/api/admin/directory/sources/rotate-scim/scim-token", json={"expires_in_days": 30}
+    ).json()
+    assert scim.call("GET", "/Groups", token=first).status_code == 401
+    assert scim.call("GET", "/Groups", token=second["token"]).status_code == 200
+    assert second["scope"] == "directory-scim:rotate-scim"
+    created = scim.call(
+        "POST", "/Users", {"userName": "new.person@lumen-labs.example", "active": True}, token=second["token"]
+    )
+    assert created.status_code == 201 and created.headers["location"].endswith(created.json()["id"])
+    actions = [r["action"] for r in scim.rows("SELECT action FROM audit_log")]
+    assert actions.count("directory.scim_write") == 1
+    assert "directory.scim_token_issue" in actions and "directory.source_add" in actions

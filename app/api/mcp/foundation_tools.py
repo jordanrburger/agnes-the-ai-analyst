@@ -1201,6 +1201,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_unit",
     "admin_directory_sync_status",
     "admin_directory_sync_run",
+    "admin_directory_source_test",
+    "admin_directory_source_sweep",
     "directory_search",
     "directory_units",
     "directory_reporting_lines",
@@ -2269,7 +2271,14 @@ PEOPLE_TOOL_NAMES = frozenset(
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset({"directory_person", "directory_unit"})
-DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
+DIRECTORY_SYNC_TOOL_NAMES = frozenset(
+    {
+        "admin_directory_sync_status",
+        "admin_directory_sync_run",
+        "admin_directory_source_test",
+        "admin_directory_source_sweep",
+    }
+)
 CAPABILITIES_TOOL_NAMES = frozenset(
     {
         "record_help",
@@ -9040,6 +9049,38 @@ def register_foundation_tools(
         body = {"provider": provider.strip() or None, "limit": limit, "email": email.strip() or None}
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}/api/admin/directory/sync/run", headers=headers_fn(), json=body, timeout=90)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_test(source: str) -> dict:
+        """Try an HR or SCIM directory source without storing anything (admin only): five people are read from the HR system, or a SCIM source answers its endpoint and how many users were pushed.
+
+        Args:
+            source: The name of the Workday, Personio or SCIM source.
+
+        Answers ``ok``; ``people`` (``key``, ``name``, ``email``, ``title``, ``unit``, ``status``, ``start_date``, ``end_date``) and ``requests``; on a failure ``ok`` is false and ``error`` carries ``code``, ``message`` (the vendor's own words) and ``missing_scope`` (the permission to grant). Mirrors ``POST /api/admin/directory/sources/{source}/test`` and ``agnes admin directory source test``. 404 ``directory_source_not_found`` for an unknown source. Adding a source, setting its secret, issuing a SCIM token and registering a webhook are not tools: they handle secrets, so use the web page or the CLI.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/test", headers=headers_fn(), timeout=90
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_sweep(source: str) -> dict:
+        """Read an HR directory source in full now, outside its schedule (admin only): everyone is read, new people are added, renames, leavers, leave and future hires are followed, and people are paired by employee id, then work email, then alias; ambiguous ones wait under Review > Unmatched.
+
+        Args:
+            source: The name of the Workday or Personio source.
+
+        Answers ``read``, ``created``, ``updated``, ``unchanged``, ``unmatched``, ``gone``, ``departed``, ``failed``, ``blocked`` (a missing permission), ``missing_scope`` and ``message`` (the vendor's words). Mirrors ``POST /api/admin/directory/sources/{source}/sweep`` and ``agnes admin directory source sweep``. 404 ``directory_source_not_found`` for a source that is not an HR source; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep", headers=headers_fn(), timeout=120
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

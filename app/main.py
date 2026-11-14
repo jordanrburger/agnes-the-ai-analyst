@@ -803,6 +803,7 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_directory import router as admin_directory_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
+from app.api.admin_directory_sources import router as admin_directory_sources_router
 from app.api.admin_directory_sync import router as admin_directory_sync_router
 from app.api.admin_people import router as admin_people_router
 from app.api.admin_doctor import router as admin_doctor_router
@@ -1096,6 +1097,9 @@ from app.api.setup_advanced import router as setup_advanced_router
 from app.api.setup_install import router as setup_install_router
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
 from app.api.directory_webhooks import router as directory_webhooks_router
+from app.api.scim import router as scim_router
+from app.api.scim import scim_error_handler
+from src.directory.scim import ScimError
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
 from app.api.slack import router as slack_router
@@ -3569,6 +3573,7 @@ def create_app() -> FastAPI:
 
     app.state.limiter = _auth_rate_limiter
     app.add_exception_handler(_AuthRateLimitExceeded, _auth_rate_limit_handler)
+    app.add_exception_handler(ScimError, scim_error_handler)
 
     # Session middleware (required for OAuth state)
     from app.secrets import get_session_secret
@@ -4190,6 +4195,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_directory_router)
     app.include_router(admin_directory_imports_router)
     app.include_router(directory_import_job_router)
+    app.include_router(admin_directory_sources_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
     app.include_router(directory_router)
@@ -4203,6 +4209,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sharepoint_access_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(directory_webhooks_router)
+    app.include_router(scim_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
     app.include_router(admin_graph_router)

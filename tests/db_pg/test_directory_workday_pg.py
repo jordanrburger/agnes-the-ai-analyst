@@ -132,9 +132,7 @@ def test_a_worker_pairs_with_the_identity_provider_by_employee_id_and_shared_ema
     applied = directory_repo().apply_listed("sync:okta", [listed])
     assert applied["unmatched"] == 0 and applied["created"] == 0
     assert world.scalar("SELECT count(*) FROM directory_people") == 65
-    holder = world.scalar(
-        "SELECT person_id FROM directory_identities WHERE kind = 'okta' AND value = '00uOktaAda'"
-    )
+    holder = world.scalar("SELECT person_id FROM directory_identities WHERE kind = 'okta' AND value = '00uOktaAda'")
     assert holder == world.scalar(
         "SELECT person_id FROM directory_identities WHERE kind = 'workday' AND value = :v", v=person.employee_id
     )

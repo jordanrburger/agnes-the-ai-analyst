@@ -61,7 +61,9 @@ def _lister(kind: str):
     return personio.list_people
 
 
-def listing(settings: HrSettings, cursor: str | None, *, force_full: bool, deadline: float, limit: int | None = None) -> HrListing:
+def listing(
+    settings: HrSettings, cursor: str | None, *, force_full: bool, deadline: float, limit: int | None = None
+) -> HrListing:
     if settings.base_url_invalid:
         raise HrError("bad_base_url", "base_url must be an https:// address without credentials.")
     return _lister(settings.kind)(

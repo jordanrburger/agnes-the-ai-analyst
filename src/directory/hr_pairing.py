@@ -36,9 +36,7 @@ def _merged(row: HrRow, manager_email: str | None) -> dict[str, Any]:
     }
 
 
-def pair_person(
-    conn: sa.Connection, source: str, kind: str, row: HrRow, merged: dict[str, Any]
-) -> Applied:
+def pair_person(conn: sa.Connection, source: str, kind: str, row: HrRow, merged: dict[str, Any]) -> Applied:
     identity = IDENTITY_KIND[kind]
     person_id = _holder(conn, identity, row.key)
     created = False
@@ -124,7 +122,9 @@ def write_source_row(conn: sa.Connection, source: str, person_id: str, row: HrRo
     }
     ids = {"key": row.key, **row.external_ids}
     conn.execute(
-        sa.text("DELETE FROM directory_source_rows WHERE source = :s AND person_id <> :p AND external_ids ->> 'key' = :k"),
+        sa.text(
+            "DELETE FROM directory_source_rows WHERE source = :s AND person_id <> :p AND external_ids ->> 'key' = :k"
+        ),
         {"s": source, "p": person_id, "k": row.key},
     )
     conn.execute(

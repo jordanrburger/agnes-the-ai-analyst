@@ -166,7 +166,11 @@ def _error(exc: DirectoryImportError) -> HTTPException:
 
 
 def _reserved(source: str) -> None:
+    from app.auth.directory_sync import source_admin
+
     reserved = reserved_source_error(source)
+    if reserved is None and source_admin.kind_of(source) is not None:
+        reserved = f"the source {source!r} is an HR or SCIM source, not an import"
     if reserved:
         raise HTTPException(status_code=422, detail={"error": "directory_source_reserved", "message": reserved})
 
@@ -589,6 +593,24 @@ def remove_directory_source(
     channel_header: Annotated[str | None, Header(alias="X-Agnes-Channel")] = None,
 ) -> DirectorySourceRemoved:
     """Remove an imported source and the people it holds as an import plan that applies at once, with the same effect as an import that no longer lists any of them: each person leaves the directory unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. The removal is explicit, so the `mass_removal` guard does not apply, and it can be reverted with `POST /sources/{source}/imports/{plan_id}/revert` (which brings back the people, the settings and the place in the order). Answers `plan_id`, `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    from app.auth.directory_sync import source_admin
+
+    if source_admin.kind_of(source) is not None:
+        gone = source_admin.remove_source(source)
+        emails, truncated = _capped(gone["removed_emails"])
+        log_safe(
+            user_id=user.get("id"),
+            action="directory.source_remove",
+            resource=RESOURCE,
+            params={"source": source, "kind": gone.get("kind"), "removed_count": len(gone["removed_emails"])},
+        )
+        return DirectorySourceRemoved(
+            source=source,
+            plan_id=None,
+            removed_count=len(gone["removed_emails"]),
+            removed_emails=emails,
+            removed_truncated=truncated,
+        )
     _reserved(source)
     channel = _channel(user, channel_header)
     try:

@@ -59,7 +59,9 @@ class DirectoryHrPgRepository:
 
     def name_taken(self, source: str) -> bool:
         with self._engine.connect() as conn:
-            return conn.execute(sa.text("SELECT 1 FROM org_sources WHERE source = :s"), {"s": source}).first() is not None
+            return (
+                conn.execute(sa.text("SELECT 1 FROM org_sources WHERE source = :s"), {"s": source}).first() is not None
+            )
 
     def ensure_source(self, source: str, kind: str, config_ref: str | None = None) -> bool:
         with self._engine.begin() as conn:
@@ -114,6 +116,7 @@ class DirectoryHrPgRepository:
             "departed": [],
             "returned": [],
             "seen": set(),
+            "people": {},
         }
         for start in range(0, max(len(cleaned), 1), batch_size):
             chunk = cleaned[start : start + batch_size]
@@ -134,6 +137,7 @@ class DirectoryHrPgRepository:
                         tally["unmatched"] += 1
                         continue
                     write_source_row(conn, source, applied.person_id, row, manager)
+                    tally["people"][row.key] = applied.person_id
                     touched |= applied.touched
                     tally["created"] += int(applied.created)
                     tally["renamed"] += int(applied.renamed_from is not None)
@@ -238,6 +242,22 @@ class DirectoryHrPgRepository:
             _write_import_counts(conn, source)
         return bool(marked)
 
+    def remove_person_row(self, source: str, person_id: str, identity_value: str | None = None) -> None:
+        with self._engine.begin() as conn:
+            lock_all(conn)
+            conn.execute(
+                sa.text("DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p"),
+                {"s": source, "p": person_id},
+            )
+            if identity_value:
+                conn.execute(
+                    sa.text("DELETE FROM directory_identities WHERE kind = 'scim' AND value = :v"),
+                    {"v": identity_value},
+                )
+            recompute_departure(conn, {person_id})
+            derive(conn, {person_id}, locked=True)
+            _write_import_counts(conn, source)
+
     def stored_keys(self, source: str) -> set[str]:
         with self._engine.connect() as conn:
             return {
@@ -287,7 +307,15 @@ class DirectoryHrPgRepository:
                          duplicate_count = directory_source_events.duplicate_count + 1
                        RETURNING (xmax = 0) AS inserted"""
                 ),
-                {"s": source, "h": body_sha256, "n": event_name, "o": occurred_at, "p": person_ref, "k": key_ids, "out": outcome},
+                {
+                    "s": source,
+                    "h": body_sha256,
+                    "n": event_name,
+                    "o": occurred_at,
+                    "p": person_ref,
+                    "k": key_ids,
+                    "out": outcome,
+                },
             ).scalar_one()
             if inserted:
                 conn.execute(
@@ -334,7 +362,8 @@ class DirectoryHrPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE org_sources SET webhook_id = :w, webhook_registered_at = CASE WHEN :w IS NULL THEN NULL ELSE now() END "
+                    "UPDATE org_sources SET webhook_id = CAST(:w AS varchar), "
+                    "webhook_registered_at = CASE WHEN CAST(:w AS varchar) IS NULL THEN NULL ELSE now() END "
                     "WHERE source = :s"
                 ),
                 {"s": source, "w": webhook_id},
@@ -347,5 +376,6 @@ class DirectoryHrPgRepository:
     def unmatched_count(self, source: str) -> int:
         with self._engine.connect() as conn:
             return conn.execute(
-                sa.text("SELECT count(*) FROM directory_unmatched WHERE source = :s AND person_id IS NULL"), {"s": source}
+                sa.text("SELECT count(*) FROM directory_unmatched WHERE source = :s AND person_id IS NULL"),
+                {"s": source},
             ).scalar_one()

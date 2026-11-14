@@ -72,7 +72,9 @@ def test_hr_and_scim_sources_leave_on_a_downgrade_and_people_held_elsewhere_stay
                 {"p": pid, "e": email, "f": '{"title": "Principal"}', "x": '{"wid": "w1"}'},
             )
             conn.execute(
-                sa.text("INSERT INTO directory_identities (person_id, kind, value, source) VALUES (:p, 'workday', :v, 'workday')"),
+                sa.text(
+                    "INSERT INTO directory_identities (person_id, kind, value, source) VALUES (:p, 'workday', :v, 'workday')"
+                ),
                 {"p": pid, "v": "LL-" + pid},
             )
         conn.execute(
@@ -94,9 +96,17 @@ def test_hr_and_scim_sources_leave_on_a_downgrade_and_people_held_elsewhere_stay
     assert _count(pg_engine, "SELECT count(*) FROM org_sources WHERE source IN ('workday', 'okta-scim')") == 0
     assert _count(pg_engine, "SELECT count(*) FROM directory_people WHERE id = 'p-both'") == 1
     assert _count(pg_engine, "SELECT count(*) FROM directory_people WHERE id = 'p-hr-only'") == 0
-    assert _count(pg_engine, "SELECT count(*) FROM directory_identities WHERE kind IN ('workday', 'personio', 'scim')") == 0
+    assert (
+        _count(pg_engine, "SELECT count(*) FROM directory_identities WHERE kind IN ('workday', 'personio', 'scim')")
+        == 0
+    )
     assert _count(pg_engine, "SELECT count(*) FROM directory_source_rows WHERE source = 'hr-import'") == 1
-    assert _count(pg_engine, "SELECT count(*) FROM user_org_attributes WHERE email = 'ada@x.example' AND title = 'Engineer'") == 1
+    assert (
+        _count(
+            pg_engine, "SELECT count(*) FROM user_org_attributes WHERE email = 'ada@x.example' AND title = 'Engineer'"
+        )
+        == 1
+    )
     assert _count(pg_engine, "SELECT count(*) FROM user_org_attributes WHERE email = 'bob@x.example'") == 0
     for table in ("directory_scim_resources", "directory_source_events"):
         with pg_engine.connect() as conn:

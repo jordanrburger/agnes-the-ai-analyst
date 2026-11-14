@@ -54,7 +54,10 @@ def test_personio_token_expiry_and_webhook_subscription():
         json={"url": "https://agnes.example/hook", "enabled_events": ["person.updated", "ping"], "status": "ENABLED"},
     )
     assert created.status_code == 201
-    assert client.post(f"{HOST}/v2/webhooks", headers=headers, json={"url": "https://agnes.example/hook"}).status_code == 409
+    assert (
+        client.post(f"{HOST}/v2/webhooks", headers=headers, json={"url": "https://agnes.example/hook"}).status_code
+        == 409
+    )
     assert client.post(f"{HOST}/v2/webhooks", headers=headers, json={"url": "http://x.example"}).status_code == 422
     assert client.post(f"{HOST}/v2/webhooks", headers=headers, json={"url": "https://10.1.1.1/x"}).status_code == 422
     secret = created.json()["_data"]["signing"]["active_secret"]["value"]

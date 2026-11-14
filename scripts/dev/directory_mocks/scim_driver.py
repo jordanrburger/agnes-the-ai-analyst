@@ -114,7 +114,10 @@ class ScimDriver:
     def deactivate(self, person: Person) -> int:
         scim_id = self.ids[person.key]
         if self.flavour == "entra":
-            body = {"schemas": [PATCH_OP], "Operations": [{"op": self._op("replace"), "path": "active", "value": "False"}]}
+            body = {
+                "schemas": [PATCH_OP],
+                "Operations": [{"op": self._op("replace"), "path": "active", "value": "False"}],
+            }
             return self._call("PATCH", f"/Users/{scim_id}", body)[0]
         body = self.user_body(person)
         body["active"] = False

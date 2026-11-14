@@ -160,9 +160,7 @@ def _select(world: World, criteria) -> list[Person]:
     if updated_from or updated_through:
         lower = parse_time(updated_from) if updated_from else None
         upper = parse_time(updated_through) if updated_through else None
-        return [
-            p for p in workers if (lower is None or p.updated >= lower) and (upper is None or p.updated <= upper)
-        ]
+        return [p for p in workers if (lower is None or p.updated >= lower) and (upper is None or p.updated <= upper)]
     if effective_from or effective_through:
         lower_day = effective_from[:10] if effective_from else None
         upper_day = effective_through[:10] if effective_through else None

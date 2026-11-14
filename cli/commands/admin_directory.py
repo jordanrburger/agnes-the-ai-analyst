@@ -9,6 +9,7 @@ import typer
 import yaml
 
 from cli.client import api_delete, api_get, api_patch, api_post
+from cli.commands.admin_directory_source import admin_directory_source_app
 from cli.commands.admin_directory_sync import admin_directory_sync_app
 from cli.lib.user_input import read_user_text
 
@@ -862,3 +863,4 @@ def history(
 
 
 admin_directory_app.add_typer(admin_directory_sync_app, name="sync")
+admin_directory_app.add_typer(admin_directory_source_app, name="source")

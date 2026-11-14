@@ -43,7 +43,9 @@ def _subscribe(world) -> str:
         "/v2/webhooks",
         {},
         headers,
-        json.dumps({"url": HOOK_URL, "enabled_events": ["person.updated", "person.deleted", "ping"], "status": "ENABLED"}).encode(),
+        json.dumps(
+            {"url": HOOK_URL, "enabled_events": ["person.updated", "person.deleted", "ping"], "status": "ENABLED"}
+        ).encode(),
     )
     assert status == 201
     secret = json.loads(body)["_data"]["signing"]["active_secret"]["value"]
@@ -114,7 +116,10 @@ def test_an_expired_token_is_refreshed_and_a_problem_json_error_names_the_trace(
     failed = world.sweep("personio", force_full=True)
     assert failed["failed"] == 1 and failed["blocked"] == 1
     assert "Forbidden" in failed["message"] and "trace " in failed["message"]
-    assert world.rows("SELECT last_error FROM org_sources WHERE source = 'personio'")[0]["last_error"] == "permission_missing"
+    assert (
+        world.rows("SELECT last_error FROM org_sources WHERE source = 'personio'")[0]["last_error"]
+        == "permission_missing"
+    )
 
 
 def test_leave_and_a_future_hire_follow_the_employment_status(world):
@@ -159,7 +164,9 @@ def test_a_bad_signature_a_stale_timestamp_and_an_unknown_source_get_401_and_cha
     assert [d[2] for d in world.deliveries] == [401, 401]
     assert world.scalar("SELECT count(*) FROM directory_source_events") == 0
     assert _queued(world) == []
-    other = world.client.post("/api/directory/sources/nobody/webhook", content=world.deliveries[0][1], headers=world.deliveries[0][0])
+    other = world.client.post(
+        "/api/directory/sources/nobody/webhook", content=world.deliveries[0][1], headers=world.deliveries[0][0]
+    )
     assert other.status_code == 401 and other.json() == {"error": "invalid_signature"}
     actions = [r["action"] for r in world.rows("SELECT action FROM audit_log")]
     assert actions.count("directory.source_event_rejected") == 1

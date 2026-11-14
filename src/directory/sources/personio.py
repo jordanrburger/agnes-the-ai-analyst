@@ -114,7 +114,9 @@ class PersonioClient:
             self._token = token
             return token
 
-    def request(self, method: str, path: str, *, params: dict | None = None, body: dict | None = None) -> httpx.Response:
+    def request(
+        self, method: str, path: str, *, params: dict | None = None, body: dict | None = None
+    ) -> httpx.Response:
         url = path if path.startswith("https://") else f"{self.base}{path}"
         response = self._send(
             method,
@@ -311,7 +313,9 @@ def list_people(
         rows = []
         for person in people:
             if client.requests > settings.request_budget:
-                raise HrError("budget_exceeded", "The request budget for this source is used up; the next run continues.")
+                raise HrError(
+                    "budget_exceeded", "The request budget for this source is used up; the next run continues."
+                )
             employments = read_employments(client, call, str(person["id"]))
             rows.append(build_row(person, employments, units, today, settings.show_future_hires))
         cursor_out = None
@@ -319,7 +323,13 @@ def list_people(
             cursor_out = json.dumps(
                 {"through": now.isoformat(), "full_at": (now if full else full_at or now).isoformat()}
             )
-        return HrListing(rows=rows, full=full and limit is None, cursor=cursor_out, complete=full and limit is None, requests=client.requests)
+        return HrListing(
+            rows=rows,
+            full=full and limit is None,
+            cursor=cursor_out,
+            complete=full and limit is None,
+            requests=client.requests,
+        )
     finally:
         client.close()
 

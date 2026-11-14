@@ -3161,7 +3161,11 @@ export interface paths {
          */
         get: operations["list_directory_sources_api_admin_directory_sources_get"];
         put?: never;
-        post?: never;
+        /**
+         * Add Directory Source
+         * @description Add an HR system (`hris:workday`, `hris:personio`) or a SCIM endpoint (`scim`) as a directory source. The settings are written to `directory.sources.<name>` in the instance configuration, read on every call; `secret`, when sent, goes to the vault and is never returned (set or replace it later with `PUT /sources/{name}/secret`). A new HR source goes first in the source order, a SCIM source last; reorder with `PATCH /sources/{source}`. Nothing is read until you `test` or `sweep` it or the schedule runs, which needs `directory.sync.enabled`. `422 directory_source_invalid` names the field to fix; `409 directory_source_exists` for a name that is taken; `409 vault_not_ready` when the instance cannot store secrets. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["add_directory_source_api_admin_directory_sources_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3175,7 +3179,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Directory Source
+         * @description One HR or SCIM source: its settings, whether its secrets are set (never the secrets), when it last read and the last error in the vendor's own words, and for Personio the webhook and the deliveries of the last 24 hours (`accepted`, `duplicate`, `ignored`), for SCIM the endpoint and how many users were pushed. `404 directory_source_not_found` for any other source. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["get_directory_source_api_admin_directory_sources__source__get"];
         /**
          * Replace Directory Source
          * @description Plan and apply an import of `source` in one call, the shorthand for `POST /sources/{source}/imports` followed by `POST /sources/{source}/imports/{id}/apply`. `rows` give each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name; every row is stored, keyed by email, whether or not that person has an account yet, and `unmatched_emails` lists the ones without an account today. `mode` is `replace` (default: the rows are everyone the source holds), `upsert` or `delete` (see the plan route). The answer says how many people were added (`added_count`), kept (`kept_count`) and who left (`removed_count`, `removed_emails` sorted and at most 200, `removed_truncated` when cut), and carries `plan_id`, `no_change` and `notices`. Guards are always on: an import that names nobody with an email, removes more than 20 percent of the source's people (more than 10; the source's `mass_removal_threshold` replaces the 20), carries an older `generated_at` than the stored one, or has rows with no valid email is refused with `409 import_guard_not_accepted`, which lists the guards and the `plan_id`; nothing changes. Send the guard codes in `accept` to import anyway, or apply the kept plan with `POST /sources/{source}/imports/{id}/apply`. With `dry_run: true` the import is planned and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count`, the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`), the `guards` that would refuse it and the `plan_id`. Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
@@ -3275,6 +3283,110 @@ export interface paths {
          */
         post: operations["revert_import_api_admin_directory_sources__source__imports__import_id__revert_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/scim-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue Scim Token
+         * @description Issue the bearer token an identity provider uses at this SCIM source's endpoint (`scim_endpoint`, the SCIM connector URL). The token is shown once and cannot be read again; issuing a new one revokes the earlier one of this source. It belongs to a service account made for the source and works at `/scim/v2` only, for this source only. `expires_in_days` is 365 unless set (1 to 730). `404 directory_source_not_found` for a source that is not a SCIM source. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["issue_scim_token_api_admin_directory_sources__source__scim_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Directory Source Secret
+         * @description Set or replace the secret of a Workday or Personio source: the Integration System User's password or Personio's client secret. Write-only: it goes to the vault, no route returns it. `404 directory_source_not_found` for a source that is not an HR source; `409 vault_not_ready` when the instance cannot store secrets. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        put: operations["set_directory_source_secret_api_admin_directory_sources__source__secret_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sweep Directory Source
+         * @description Read an HR source in full now, outside the schedule (Personio: the daily check): everyone is read, new people are added, renames, leavers, leave and future hires are followed, people no longer listed become leavers, and people are paired by employee id, then work email, then alias; ambiguous ones wait under Review > Unmatched. Answers how many people were read, created, updated, left unchanged, no longer found (`gone`) and failed; a failure carries the vendor's words in `message`, and a missing permission is `blocked` with `missing_scope`. `404 directory_source_not_found` for a source that is not an HR source. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.
+         */
+        post: operations["sweep_directory_source_api_admin_directory_sources__source__sweep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Directory Source
+         * @description Try a source without storing anything: read five people from the HR system and answer them with their status and dates, or on failure answer `ok: false` with the vendor's own error text (`error.message`), the error code and the permission to grant (`error.missing_scope`). A SCIM source answers its endpoint and how many users were pushed. Answers `200` either way; `404 directory_source_not_found` for an unknown source. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["test_directory_source_api_admin_directory_sources__source__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register Directory Webhook
+         * @description Register Agnes's receiver with Personio for this source (needs the client credentials to carry `personio:webhooks:write`): Personio is given `server.public_url` plus `/api/directory/sources/{name}/webhook` and the eight person and employment events, and returns the signing secret once, which goes straight to the vault. Then Personio is asked to ping the receiver and the answer (`is_delivered`, `status_code`) is returned. `422 webhook_unreachable` when Personio refuses the address (not HTTPS, or a private host): set `delivery` to `daily` instead. `409 webhook_exists` when one is registered, `409 public_url_missing` without `server.public_url`, `409 secret_missing` without the client secret. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["register_directory_webhook_api_admin_directory_sources__source__webhook_post"];
+        /**
+         * Remove Directory Webhook
+         * @description Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. `removed` is false when none was registered. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        delete: operations["remove_directory_webhook_api_admin_directory_sources__source__webhook_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -22787,6 +22899,26 @@ export interface paths {
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/sources/{name}/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Directory Webhook
+         * @description Receive a signed Personio webhook delivery for the HR source `name`. The caller is Personio, not a person: admission is the `X-Personio-Webhook-Signature` header, an HMAC-SHA256 of `{X-Personio-Webhook-Timestamp}.{raw body}` under the source's webhook signing secret (two comma-separated entries while the secret is rotating), with a timestamp no more than 5 minutes old. The body is read to at most 256 KiB (`413` beyond), and is parsed only after the signature passed. A source that does not exist, is not a Personio source in `webhook` delivery mode or has no signing secret answers `401` like a bad signature. A malformed body after a valid signature answers `400`. An accepted delivery answers `202` and re-reads the one person in the background; the same body twice is answered `202` and counted as a duplicate; `ping` and unknown event names are accepted and not acted on. A failure on our side answers `503`, which Personio retries.
+         */
+        post: operations["receive_directory_webhook_api_directory_sources__name__webhook_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -60954,11 +61086,178 @@ export interface components {
              */
             version: number;
         };
+        /** DirectorySourceConfig */
+        DirectorySourceConfig: {
+            /** Base Url */
+            base_url?: string | null;
+            /** Client Id */
+            client_id?: string | null;
+            /** Company Id */
+            company_id?: string | null;
+            /** Daily Check At */
+            daily_check_at?: string | null;
+            /** Delivery */
+            delivery?: string | null;
+            /**
+             * Events 24H
+             * @description Webhook deliveries of the last 24 hours: `accepted`, `duplicate` and `ignored`.
+             */
+            events_24h?: {
+                [key: string]: number;
+            };
+            /** Interval Minutes */
+            interval_minutes?: number | null;
+            /** Kind */
+            kind: string;
+            /** Last Check At */
+            last_check_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Error Message */
+            last_error_message?: string | null;
+            /** Last Event At */
+            last_event_at?: string | null;
+            /** Last Ping At */
+            last_ping_at?: string | null;
+            /** Last Sweep At */
+            last_sweep_at?: string | null;
+            /** Missing Scope */
+            missing_scope?: string | null;
+            /** Name */
+            name: string;
+            /** Rank */
+            rank?: number | null;
+            /** Request Budget */
+            request_budget?: number | null;
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /**
+             * Scim Endpoint
+             * @description SCIM sources: the base URL to give the identity provider.
+             */
+            scim_endpoint?: string | null;
+            /**
+             * Scim Users
+             * @description SCIM sources: how many users the identity provider pushed.
+             */
+            scim_users?: number | null;
+            /**
+             * Secret Set
+             * @description Whether the vault holds the client secret or password.
+             */
+            secret_set: boolean;
+            /**
+             * Show Future Hires
+             * @default false
+             */
+            show_future_hires: boolean;
+            /** Tenant */
+            tenant?: string | null;
+            /**
+             * Unmatched
+             * @default 0
+             */
+            unmatched: number;
+            /** Username */
+            username?: string | null;
+            /** Webhook Id */
+            webhook_id?: string | null;
+            /** Webhook Registered At */
+            webhook_registered_at?: string | null;
+            /**
+             * Webhook Secret Set
+             * @description Whether the vault holds the webhook signing secret.
+             */
+            webhook_secret_set: boolean;
+        };
+        /**
+         * DirectorySourceCreate
+         * @description A new HR or SCIM source. `name` is the source's name in the source order (lowercase letters, digits and hyphens). The other fields depend on `kind`: Workday needs `base_url` (the tenant's web services host), `tenant` and `username` (the Integration System User, `name@tenant`); Personio needs `client_id` and may set `company_id`, `delivery` and `daily_check_at`; SCIM needs nothing more. `secret` is the Integration System User's password or Personio's client secret; it is stored in the vault and never returned.
+         */
+        DirectorySourceCreate: {
+            /**
+             * Base Url
+             * @description HTTPS address of the vendor's API; Workday requires it, Personio defaults to its public API.
+             */
+            base_url?: string | null;
+            /**
+             * Client Id
+             * @description Personio API client id.
+             */
+            client_id?: string | null;
+            /**
+             * Company Id
+             * @description Personio company id; when set, a webhook delivery for another company is refused.
+             */
+            company_id?: string | null;
+            /**
+             * Daily Check At
+             * @description Personio only: the UTC time of the daily check, `03:00` when unset.
+             */
+            daily_check_at?: string | null;
+            /**
+             * Delivery
+             * @description Personio only: `webhook` (signed webhooks plus a daily check, the default) or `daily` (the daily check only).
+             */
+            delivery?: ("webhook" | "daily") | null;
+            /**
+             * Interval Minutes
+             * @description Workday only: minutes between reads, 360 when unset.
+             */
+            interval_minutes?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "hris:workday" | "hris:personio" | "scim";
+            /** Name */
+            name: string;
+            /** Rank */
+            rank?: number | null;
+            /**
+             * Request Budget
+             * @description Most requests one read may use.
+             */
+            request_budget?: number | null;
+            /**
+             * Secret
+             * @description Write-only; see `PUT /sources/{name}/secret`.
+             */
+            secret?: string | null;
+            /**
+             * Show Future Hires
+             * @description Show people before their start date; off when unset.
+             */
+            show_future_hires?: boolean | null;
+            /**
+             * Tenant
+             * @description Workday tenant name.
+             */
+            tenant?: string | null;
+            /**
+             * Username
+             * @description Workday Integration System User, written `name@tenant`.
+             */
+            username?: string | null;
+        };
         /**
          * DirectorySourcePatch
          * @description Settings of one imported source. Only the fields present in the body are changed; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`.
          */
         DirectorySourcePatch: {
+            /**
+             * Base Url
+             * @description HR source: HTTPS address of the vendor's API.
+             */
+            base_url?: string | null;
+            /**
+             * Client Id
+             * @description Personio source: the API client id.
+             */
+            client_id?: string | null;
             /**
              * Columns
              * @description Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.
@@ -60966,6 +61265,26 @@ export interface components {
             columns?: {
                 [key: string]: string | null;
             } | null;
+            /**
+             * Company Id
+             * @description Personio source: the company id.
+             */
+            company_id?: string | null;
+            /**
+             * Daily Check At
+             * @description Personio source: the UTC time of the daily check.
+             */
+            daily_check_at?: string | null;
+            /**
+             * Delivery
+             * @description Personio source: `webhook` or `daily`.
+             */
+            delivery?: ("webhook" | "daily") | null;
+            /**
+             * Interval Minutes
+             * @description Workday source: minutes between reads.
+             */
+            interval_minutes?: number | null;
             /**
              * Mass Removal Threshold
              * @description Percent of the source's people an import may remove before it is refused.
@@ -60976,16 +61295,36 @@ export interface components {
              * @description The new 1-based position among the imported sources.
              */
             rank?: number | null;
+            /**
+             * Request Budget
+             * @description HR source: most requests one read may use.
+             */
+            request_budget?: number | null;
+            /**
+             * Show Future Hires
+             * @description HR source: show people before their start date.
+             */
+            show_future_hires?: boolean | null;
             /** Stale After Hours */
             stale_after_hours?: number | null;
+            /**
+             * Tenant
+             * @description Workday source: the tenant name.
+             */
+            tenant?: string | null;
+            /**
+             * Username
+             * @description Workday source: the Integration System User, `name@tenant`.
+             */
+            username?: string | null;
         };
         /** DirectorySourceRemoved */
         DirectorySourceRemoved: {
             /**
              * Plan Id
-             * @description The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`.
+             * @description The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for an HR or SCIM source, which is removed for good.
              */
-            plan_id: string;
+            plan_id?: string | null;
             /** Removed Count */
             removed_count: number;
             /**
@@ -60997,6 +61336,112 @@ export interface components {
             removed_truncated: boolean;
             /** Source */
             source: string;
+        };
+        /** DirectorySourceSecret */
+        DirectorySourceSecret: {
+            /**
+             * Secret
+             * @description The Integration System User password or the Personio client secret.
+             */
+            secret: string;
+        };
+        /** DirectorySourceSecretSet */
+        DirectorySourceSecretSet: {
+            /** Name */
+            name: string;
+            /** Secret Set */
+            secret_set: boolean;
+        };
+        /** DirectorySourceSweep */
+        DirectorySourceSweep: {
+            /**
+             * Blocked
+             * @default 0
+             */
+            blocked: number;
+            /**
+             * Created
+             * @default 0
+             */
+            created: number;
+            /**
+             * Departed
+             * @default 0
+             */
+            departed: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Full
+             * @default false
+             */
+            full: boolean;
+            /**
+             * Gone
+             * @default 0
+             */
+            gone: number;
+            /** Kind */
+            kind: string;
+            /** Message */
+            message?: string | null;
+            /** Missing Scope */
+            missing_scope?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Read
+             * @default 0
+             */
+            read: number;
+            /**
+             * Timed Out
+             * @default false
+             */
+            timed_out: boolean;
+            /**
+             * Unchanged
+             * @default 0
+             */
+            unchanged: number;
+            /**
+             * Unmatched
+             * @default 0
+             */
+            unmatched: number;
+            /**
+             * Updated
+             * @default 0
+             */
+            updated: number;
+        };
+        /** DirectorySourceTest */
+        DirectorySourceTest: {
+            /** @description When `ok` is false: the vendor's own error text in `message`, and the permission to grant in `missing_scope`. */
+            error?: components["schemas"]["TestError"] | null;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * People
+             * @description Up to five people read from the source; nothing is stored.
+             */
+            people?: components["schemas"]["TestedPerson"][];
+            /**
+             * Requests
+             * @default 0
+             */
+            requests: number;
+            /** Scim Endpoint */
+            scim_endpoint?: string | null;
+            /** Scim Users */
+            scim_users?: number | null;
         };
         /** DirectorySources */
         DirectorySources: {
@@ -61220,6 +61665,28 @@ export interface components {
             has_more: boolean;
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** DirectoryWebhookRegistered */
+        DirectoryWebhookRegistered: {
+            /** Is Delivered */
+            is_delivered?: boolean | null;
+            /** Message */
+            message?: string | null;
+            /** Name */
+            name: string;
+            /** Status Code */
+            status_code?: number | null;
+            /** Url */
+            url: string;
+            /** Webhook Id */
+            webhook_id: string;
+        };
+        /** DirectoryWebhookRemoved */
+        DirectoryWebhookRemoved: {
+            /** Name */
+            name: string;
+            /** Removed */
+            removed: boolean;
         };
         /**
          * DisablePluginRequest
@@ -82577,6 +83044,40 @@ export interface components {
             /** Timezone */
             timezone: string;
         };
+        /** ScimTokenIn */
+        ScimTokenIn: {
+            /**
+             * Expires In Days
+             * @default 365
+             */
+            expires_in_days: number;
+        };
+        /** ScimTokenOut */
+        ScimTokenOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Note */
+            note: string;
+            /**
+             * Scim Endpoint
+             * @description Base URL to give the identity provider as the SCIM connector URL.
+             */
+            scim_endpoint: string;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
+            /**
+             * Token
+             * @description The bearer token; shown once and never retrievable again.
+             */
+            token: string;
+            /** Token Id */
+            token_id: string;
+        };
         /**
          * ScopeCollectionRef
          * @description The collection a scope maps to — same trio ``_scope_out`` projects.
@@ -90321,6 +90822,15 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** TestError */
+        TestError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message?: string | null;
+            /** Missing Scope */
+            missing_scope?: string | null;
+        };
         /** TestResult */
         TestResult: {
             /** Message */
@@ -90364,6 +90874,25 @@ export interface components {
              * @description The saved run whose step outputs seed the test run.
              */
             seed_run_id?: string | null;
+        };
+        /** TestedPerson */
+        TestedPerson: {
+            /** Email */
+            email?: string | null;
+            /** End Date */
+            end_date?: string | null;
+            /** Key */
+            key: string;
+            /** Name */
+            name?: string | null;
+            /** Start Date */
+            start_date?: string | null;
+            /** Status */
+            status: string;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string[] | null;
         };
         /** ThemeRow */
         ThemeRow: {
@@ -102519,6 +103048,103 @@ export interface operations {
             };
         };
     };
+    add_directory_source_api_admin_directory_sources_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectorySourceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceConfig"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_directory_source_api_admin_directory_sources__source__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the HR or SCIM source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceConfig"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     replace_directory_source_api_admin_directory_sources__source__put: {
         parameters: {
             query?: never;
@@ -102913,6 +103539,302 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportPlanOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_scim_token_api_admin_directory_sources__source__scim_token_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the SCIM source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ScimTokenIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScimTokenOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_directory_source_secret_api_admin_directory_sources__source__secret_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the Workday or Personio source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectorySourceSecret"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceSecretSet"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sweep_directory_source_api_admin_directory_sources__source__sweep_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the HR source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceSweep"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_directory_source_api_admin_directory_sources__source__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the HR or SCIM source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySourceTest"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_directory_webhook_api_admin_directory_sources__source__webhook_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the Personio source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryWebhookRegistered"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_directory_webhook_api_admin_directory_sources__source__webhook_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the Personio source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryWebhookRemoved"];
                 };
             };
             /** @description Not authenticated */
@@ -145025,6 +145947,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_directory_webhook_api_directory_sources__name__webhook_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
             /** @description Validation Error */
             422: {
