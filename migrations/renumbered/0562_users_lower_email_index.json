@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0558_issue_connectors"
+    "0558_issue_connectors",
+    "0559_issue_connector_filing"
   ],
-  "stamp": "0563_users_lower_email_index"
+  "stamp": "0564_users_lower_email_index"
 }

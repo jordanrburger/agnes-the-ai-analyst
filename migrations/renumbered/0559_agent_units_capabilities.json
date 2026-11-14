@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0558_issue_connectors"
+    "0558_issue_connectors",
+    "0559_issue_connector_filing"
   ],
-  "stamp": "0560_agent_units_capabilities"
+  "stamp": "0561_agent_units_capabilities"
 }
