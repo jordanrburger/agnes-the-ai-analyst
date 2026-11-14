@@ -1,0 +1,429 @@
+from __future__ import annotations
+
+import gzip
+import json
+import uuid
+from collections.abc import Collection, Iterable
+from datetime import datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+from src.directory.import_plan import Plan, SourceState, stored_row, unaccepted
+from src.repositories.directory_pg import (
+    _lock_all,
+    _ranked_imports,
+    _renumber_imports,
+    drop_source,
+    reserved_source_error,
+    write_source_rows,
+)
+
+KEEP_APPLIED = 20
+PLAN_TTL_HOURS = 24
+STALE_PLAN_DAYS = 7
+APPLIABLE = ("planned", "refused")
+
+_LIST_COLUMNS = (
+    "id, source, mode, status, base_version, content_sha256, generated_at, summary, guards, created_by, channel, "
+    "created_at, applied_by, applied_at, reverts, idempotency_key, (before_rows IS NOT NULL) AS has_before, "
+    "created_at + make_interval(hours => %d) AS expires_at" % PLAN_TTL_HOURS
+)
+_COLUMNS = _LIST_COLUMNS.replace("guards,", "changes, guards,", 1)
+
+
+class DirectoryImportError(Exception):
+    def __init__(self, code: str, message: str, **detail: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.detail = detail
+
+
+def _pack(value: Any) -> bytes:
+    return gzip.compress(json.dumps(value, default=str, sort_keys=True).encode())
+
+
+def _unpack(blob: Any) -> Any:
+    return json.loads(gzip.decompress(bytes(blob)).decode()) if blob is not None else None
+
+
+def _source_meta(conn: sa.Connection, source: str) -> dict[str, Any] | None:
+    found = (
+        conn.execute(
+            sa.text(
+                """SELECT generated_at, imported_by, rank, version, columns, stale_after_hours, mass_removal_threshold
+                   FROM org_sources WHERE source = :source AND kind = 'import'"""
+            ),
+            {"source": source},
+        )
+        .mappings()
+        .first()
+    )
+    if found is None:
+        return None
+    meta = dict(found)
+    meta["generated_at"] = meta["generated_at"].isoformat() if meta["generated_at"] else None
+    return meta
+
+
+def _source_rows(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
+    return {
+        r[0]: {"email": r[0], "fields": r[1] or {}, "present_fields": list(r[2] or [])}
+        for r in conn.execute(
+            sa.text("SELECT email, fields, present_fields FROM directory_source_rows WHERE source = :source"),
+            {"source": source},
+        ).all()
+    }
+
+
+def _state(conn: sa.Connection, source: str) -> SourceState:
+    meta = _source_meta(conn, source)
+    if meta is None:
+        return SourceState()
+    return SourceState(
+        exists=True,
+        version=int(meta["version"] or 0),
+        generated_at=datetime.fromisoformat(meta["generated_at"]) if meta["generated_at"] else None,
+        mass_removal_threshold=meta["mass_removal_threshold"],
+        rows=_source_rows(conn, source),
+        columns=meta["columns"],
+    )
+
+
+def _restore_meta(conn: sa.Connection, source: str, meta: dict[str, Any], *, recreated: bool) -> None:
+    conn.execute(
+        sa.text(
+            """UPDATE org_sources SET
+                 columns = CAST(:columns AS jsonb),
+                 stale_after_hours = :stale,
+                 mass_removal_threshold = :threshold,
+                 generated_at = COALESCE(CAST(:generated_at AS timestamptz), generated_at)
+               WHERE source = :source"""
+        ),
+        {
+            "source": source,
+            "columns": json.dumps(meta["columns"]) if meta.get("columns") is not None else None,
+            "stale": meta.get("stale_after_hours"),
+            "threshold": meta.get("mass_removal_threshold"),
+            "generated_at": meta.get("generated_at"),
+        },
+    )
+    wanted = meta.get("rank")
+    if recreated and wanted:
+        ordered = _ranked_imports(conn)
+        if source in ordered:
+            ordered.remove(source)
+            ordered.insert(min(max(int(wanted), 1), len(ordered) + 1) - 1, source)
+            _renumber_imports(conn, ordered)
+
+
+def _public(row: dict[str, Any]) -> dict[str, Any]:
+    return dict(row)
+
+
+class DirectoryImportsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+
+    def source_state(self, source: str) -> SourceState:
+        with self._engine.connect() as conn:
+            return _state(conn, source)
+
+    def held_elsewhere(self, source: str, emails: Collection[str]) -> set[str]:
+        if not emails:
+            return set()
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    """SELECT DISTINCT lower(p.primary_email) FROM directory_people p
+                       WHERE lower(p.primary_email) = ANY(CAST(:emails AS text[]))
+                         AND (EXISTS (SELECT 1 FROM directory_source_rows r
+                                      WHERE r.person_id = p.id AND r.source <> :source)
+                              OR EXISTS (SELECT 1 FROM directory_admin_edits e
+                                         WHERE e.person_id = p.id AND e.field <> 'hidden')
+                              OR EXISTS (SELECT 1 FROM directory_sync_rows s WHERE s.person_id = p.id))"""
+                ),
+                {"emails": sorted(emails), "source": source},
+            ).all()
+        return {r[0] for r in found}
+
+    def agent_owners(self, emails: Collection[str]) -> dict[str, int]:
+        if not emails:
+            return {}
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    """SELECT lower(u.email), count(*) FROM agents a JOIN users u ON u.id = a.owner_user_id
+                       WHERE a.deleted_at IS NULL AND lower(u.email) = ANY(CAST(:emails AS text[]))
+                       GROUP BY 1"""
+                ),
+                {"emails": sorted(emails)},
+            ).all()
+        return {r[0]: int(r[1]) for r in found}
+
+    def known_emails(self, emails: Collection[str]) -> set[str]:
+        if not emails:
+            return set()
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    """SELECT lower(value) FROM directory_identities
+                       WHERE kind IN ('email','alias') AND lower(value) = ANY(CAST(:emails AS text[]))
+                       UNION SELECT lower(email) FROM users WHERE lower(email) = ANY(CAST(:emails AS text[]))"""
+                ),
+                {"emails": sorted(emails)},
+            ).all()
+        return {r[0] for r in found}
+
+    def account_emails(self, emails: Iterable[str]) -> set[str]:
+        wanted = sorted(set(emails))
+        if not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text("SELECT lower(email) FROM users WHERE lower(email) = ANY(CAST(:emails AS text[]))"),
+                {"emails": wanted},
+            ).all()
+        return {r[0] for r in found}
+
+    def create(
+        self,
+        *,
+        source: str,
+        plan: Plan,
+        state: SourceState,
+        generated_at: datetime | None,
+        created_by: str | None,
+        channel: str,
+        summary_extra: dict[str, Any] | None = None,
+        payload_extra: dict[str, Any] | None = None,
+        reverts: str | None = None,
+        status: str = "planned",
+    ) -> dict[str, Any]:
+        reserved = reserved_source_error(source)
+        if reserved:
+            raise ValueError(reserved)
+        import_id = uuid.uuid4().hex
+        summary = {**plan.summary, **(summary_extra or {}), "notices": plan.notices}
+        payload = {"rows": plan.rows, "removals": plan.removals, **(payload_extra or {})}
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO directory_imports
+                         (id, source, mode, status, base_version, content_sha256, generated_at, summary, changes,
+                          guards, incoming_rows, created_by, channel, reverts)
+                       VALUES (:id, :source, :mode, :status, :base_version, :sha, CAST(:generated_at AS timestamptz),
+                               CAST(:summary AS jsonb), CAST(:changes AS jsonb), CAST(:guards AS jsonb), :rows,
+                               :created_by, :channel, :reverts)"""
+                ),
+                {
+                    "id": import_id,
+                    "source": source,
+                    "mode": plan.mode,
+                    "status": status,
+                    "base_version": state.version,
+                    "sha": plan.content_sha256,
+                    "generated_at": generated_at,
+                    "summary": json.dumps(summary, default=str),
+                    "changes": json.dumps(plan.changes, default=str),
+                    "guards": json.dumps(plan.guards, default=str),
+                    "rows": _pack(payload),
+                    "created_by": created_by,
+                    "channel": channel,
+                    "reverts": reverts,
+                },
+            )
+            conn.execute(
+                sa.text(
+                    "DELETE FROM directory_imports WHERE source = :source AND status IN ('planned','expired','refused') "
+                    "AND created_at < now() - make_interval(days => :days)"
+                ),
+                {"source": source, "days": STALE_PLAN_DAYS},
+            )
+            return self._load(conn, import_id) or {}
+
+    def _expire(self, conn: sa.Connection, import_id: str | None = None) -> None:
+        conn.execute(
+            sa.text(
+                """UPDATE directory_imports SET status = 'expired', incoming_rows = NULL
+                   WHERE status IN ('planned','refused') AND created_at < now() - make_interval(hours => :hours)
+                     AND (CAST(:id AS varchar) IS NULL OR id = :id)"""
+            ),
+            {"hours": PLAN_TTL_HOURS, "id": import_id},
+        )
+
+    def _load(self, conn: sa.Connection, import_id: str, *, lock: bool = False) -> dict[str, Any] | None:
+        self._expire(conn, import_id)
+        found = (
+            conn.execute(
+                sa.text(f"SELECT {_COLUMNS} FROM directory_imports WHERE id = :id{' FOR UPDATE' if lock else ''}"),
+                {"id": import_id},
+            )
+            .mappings()
+            .first()
+        )
+        return _public(found) if found is not None else None
+
+    def get(self, import_id: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            return self._load(conn, import_id)
+
+    def history(
+        self, source: str, limit: int, after: tuple[str, str] | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
+        with self._engine.begin() as conn:
+            self._expire(conn)
+            found = (
+                conn.execute(
+                    sa.text(
+                        f"""SELECT {_LIST_COLUMNS} FROM directory_imports
+                            WHERE source = :source
+                              AND (CAST(:ts AS timestamptz) IS NULL OR (created_at, id) < (CAST(:ts AS timestamptz), :id))
+                            ORDER BY created_at DESC, id DESC LIMIT :limit"""
+                    ),
+                    {"source": source, "ts": after[0] if after else None, "id": after[1] if after else "", "limit": limit + 1},
+                )
+                .mappings()
+                .all()
+            )
+        items = [_public(r) for r in found]
+        return items[:limit], len(items) > limit
+
+    def apply(
+        self,
+        import_id: str,
+        *,
+        applied_by: str | None,
+        accept: Collection[str],
+        idempotency_key: str | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            row = self._load(conn, import_id, lock=True)
+            if row is None:
+                raise DirectoryImportError("import_plan_not_found", "No import plan has that id.")
+            if idempotency_key:
+                earlier = conn.execute(
+                    sa.text(
+                        "SELECT id FROM directory_imports WHERE source = :source AND idempotency_key = :key "
+                        "AND status IN ('applied','reverted')"
+                    ),
+                    {"source": row["source"], "key": idempotency_key},
+                ).scalar()
+                if earlier:
+                    return self._load(conn, earlier) or row
+            if row["status"] in ("applied", "reverted"):
+                return row
+            if row["status"] == "expired":
+                raise DirectoryImportError(
+                    "import_plan_expired",
+                    f"Plan {import_id} expired after {PLAN_TTL_HOURS} hours; plan the import again.",
+                )
+            source = row["source"]
+            state = _state(conn, source)
+            if state.version != row["base_version"]:
+                raise DirectoryImportError(
+                    "import_plan_stale",
+                    f"The source {source!r} changed since plan {import_id} was made; plan the import again.",
+                    base_version=row["base_version"],
+                    version=state.version,
+                )
+            pending = unaccepted(row["guards"], accept)
+            if pending:
+                raise DirectoryImportError(
+                    "import_guard_not_accepted",
+                    "Accept every guard the plan lists to apply it: " + ", ".join(g["code"] for g in pending) + ".",
+                    guards=pending,
+                )
+            payload = _unpack(
+                conn.execute(
+                    sa.text("SELECT incoming_rows FROM directory_imports WHERE id = :id"), {"id": import_id}
+                ).scalar()
+            ) or {"rows": [], "removals": []}
+            before = {
+                "rows": [stored_row(r) for r in state.rows.values()],
+                "meta": _source_meta(conn, source),
+            }
+            summary = dict(row["summary"])
+            generated_at = row["generated_at"]
+            no_change = bool(summary.get("no_change"))
+            result_header: dict[str, Any] | None = None
+            if no_change:
+                header = _source_meta(conn, source) or {}
+                result_header = {"version": header.get("version", state.version)}
+            elif payload.get("remove_source"):
+                drop_source(conn, source)
+                result_header = {"version": 0}
+            else:
+                written = write_source_rows(
+                    conn,
+                    source=source,
+                    generated_at=generated_at,
+                    rows=payload["rows"],
+                    imported_by=applied_by,
+                    replace=row["mode"] == "replace",
+                    removals=payload["removals"],
+                )
+                result_header = {
+                    "version": written["version"],
+                    "row_count": written["row_count"],
+                    "matched_count": written["matched_count"],
+                    "unmatched_count": written["unmatched_count"],
+                }
+                columns = payload.get("columns")
+                if columns is not None:
+                    conn.execute(
+                        sa.text("UPDATE org_sources SET columns = CAST(:columns AS jsonb) WHERE source = :source"),
+                        {"columns": json.dumps(columns), "source": source},
+                    )
+                if payload.get("restore"):
+                    _restore_meta(conn, source, payload["restore"], recreated=not state.exists)
+            summary["result"] = result_header
+            summary["accepted"] = sorted(set(accept) & {g["code"] for g in row["guards"]})
+            conn.execute(
+                sa.text(
+                    """UPDATE directory_imports SET status = 'applied', applied_by = :by, applied_at = now(),
+                         before_rows = :before, incoming_rows = NULL, idempotency_key = :key,
+                         summary = CAST(:summary AS jsonb)
+                       WHERE id = :id"""
+                ),
+                {
+                    "by": applied_by,
+                    "before": _pack(before),
+                    "key": idempotency_key,
+                    "summary": json.dumps(summary, default=str),
+                    "id": import_id,
+                },
+            )
+            if row["reverts"]:
+                conn.execute(
+                    sa.text("UPDATE directory_imports SET status = 'reverted' WHERE id = :id AND status = 'applied'"),
+                    {"id": row["reverts"]},
+                )
+            conn.execute(
+                sa.text(
+                    """DELETE FROM directory_imports WHERE source = :source AND status IN ('applied','reverted')
+                         AND id NOT IN (SELECT id FROM directory_imports
+                                        WHERE source = :source AND status IN ('applied','reverted')
+                                        ORDER BY applied_at DESC NULLS LAST, id DESC LIMIT :keep)"""
+                ),
+                {"source": source, "keep": KEEP_APPLIED},
+            )
+            return self._load(conn, import_id) or row
+
+    def mark_refused(self, import_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE directory_imports SET status = 'refused' WHERE id = :id AND status = 'planned'"),
+                {"id": import_id},
+            )
+
+    def before_state(self, import_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            blob = conn.execute(
+                sa.text("SELECT before_rows FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"),
+                {"id": import_id},
+            ).scalar()
+        return _unpack(blob)

@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from src.directory.import_parse import ParsedImport
+from src.directory.import_plan import (
+    EMPTY,
+    INVALID_EMAIL,
+    MASS_REMOVAL,
+    OLDER_SNAPSHOT,
+    build_plan,
+)
+from src.repositories import directory_imports_repo
+from src.repositories.directory_imports_pg import DirectoryImportError
+
+
+def effective_columns(source: str, explicit: dict[str, Any] | None) -> dict[str, Any] | None:
+    if explicit:
+        return explicit
+    return directory_imports_repo().source_state(source).columns
+
+
+def saved_columns(parsed: ParsedImport) -> dict[str, str]:
+    return {h.strip().lower(): f for h, f in parsed.columns.items()}
+
+
+def plan_import(
+    *,
+    source: str,
+    mode: str,
+    parsed: ParsedImport,
+    generated_at: datetime | None,
+    created_by: str | None,
+    channel: str,
+    planned_by: str | None = None,
+    save_columns: dict[str, str] | None = None,
+    unit_path_separator: str | None = None,
+    status: str = "planned",
+) -> dict[str, Any]:
+    repo = directory_imports_repo()
+    state = repo.source_state(source)
+    if mode == "delete" and not state.exists:
+        raise DirectoryImportError("directory_source_not_found", f"No imported source named {source!r}.")
+    incoming = {r["email"] for r in parsed.rows}
+    current = set(state.rows)
+    everyone = incoming | current
+    managers = {r["manager_email"] for r in parsed.rows if r.get("manager_email")} - everyone
+    plan = build_plan(
+        source=source,
+        mode=mode,
+        incoming=parsed.rows,
+        generated_at=generated_at,
+        state=state,
+        accounts=repo.account_emails(everyone),
+        invalid_emails=parsed.invalid_emails,
+        duplicates=parsed.duplicates,
+        held_elsewhere=repo.held_elsewhere(source, everyone),
+        agent_owners=repo.agent_owners(current - incoming) if mode != "upsert" else {},
+        known_emails=repo.known_emails(managers),
+    )
+    extra: dict[str, Any] = {
+        "columns": parsed.columns,
+        "unmapped_columns": parsed.unmapped,
+        "unit_path_separator": unit_path_separator,
+        "blank_rows": parsed.blank_rows,
+    }
+    if planned_by:
+        extra["planned_by"] = planned_by
+    return repo.create(
+        source=source,
+        plan=plan,
+        state=state,
+        generated_at=generated_at,
+        created_by=created_by,
+        channel=channel,
+        summary_extra=extra,
+        payload_extra={"columns": save_columns},
+        status=status,
+    )
+
+
+def plan_removal(
+    *, source: str, created_by: str | None, channel: str, reverts: str | None = None, planned_by: str | None = None
+) -> dict[str, Any]:
+    repo = directory_imports_repo()
+    state = repo.source_state(source)
+    if not state.exists:
+        raise DirectoryImportError("directory_source_not_found", f"No imported source named {source!r}.")
+    everyone = set(state.rows)
+    plan = build_plan(
+        source=source,
+        mode="delete",
+        incoming=[{"email": e, "present_fields": []} for e in sorted(everyone)],
+        generated_at=None,
+        state=state,
+        accounts=repo.account_emails(everyone),
+        held_elsewhere=repo.held_elsewhere(source, everyone),
+        agent_owners=repo.agent_owners(everyone),
+        skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL),
+    )
+    extra: dict[str, Any] = {"remove_source": True}
+    if planned_by:
+        extra["planned_by"] = planned_by
+    return repo.create(
+        source=source,
+        plan=plan,
+        state=state,
+        generated_at=None,
+        created_by=created_by,
+        channel=channel,
+        summary_extra=extra,
+        payload_extra={"remove_source": True},
+        reverts=reverts,
+    )
+
+
+def plan_revert(*, import_id: str, created_by: str | None, channel: str, planned_by: str | None = None) -> dict[str, Any]:
+    repo = directory_imports_repo()
+    original = repo.get(import_id)
+    if original is None:
+        raise DirectoryImportError("import_plan_not_found", "No import plan has that id.")
+    before = repo.before_state(import_id) if original["status"] == "applied" else None
+    if before is None:
+        raise DirectoryImportError(
+            "import_not_revertable",
+            f"Import {import_id} is {original['status']}; only an applied import that was not reverted can be reverted.",
+        )
+    source = original["source"]
+    meta = before.get("meta")
+    if meta is None:
+        return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id, planned_by=planned_by)
+    state = repo.source_state(source)
+    incoming = list(before["rows"])
+    everyone = set(state.rows) | {r["email"] for r in incoming}
+    generated_at = datetime.fromisoformat(meta["generated_at"]) if meta.get("generated_at") else datetime.now(UTC)
+    plan = build_plan(
+        source=source,
+        mode="replace",
+        incoming=incoming,
+        generated_at=generated_at,
+        state=state,
+        accounts=repo.account_emails(everyone),
+        held_elsewhere=repo.held_elsewhere(source, everyone),
+        agent_owners=repo.agent_owners(set(state.rows) - {r["email"] for r in incoming}),
+        skip_guards=(EMPTY, OLDER_SNAPSHOT, INVALID_EMAIL),
+    )
+    extra: dict[str, Any] = {"reverts": import_id}
+    if planned_by:
+        extra["planned_by"] = planned_by
+    return repo.create(
+        source=source,
+        plan=plan,
+        state=state,
+        generated_at=generated_at,
+        created_by=created_by,
+        channel=channel,
+        summary_extra=extra,
+        payload_extra={"restore": meta},
+        reverts=import_id,
+    )

@@ -31,7 +31,8 @@ from src.user_identity import normalize_email
 
 _SOURCE_COLUMNS = (
     "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, "
-    "kind, last_error, last_error_at, missing_scope, renamed_from, rank, version"
+    "kind, last_error, last_error_at, missing_scope, renamed_from, rank, version, columns, stale_after_hours, "
+    "mass_removal_threshold"
 )
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
@@ -291,6 +292,128 @@ def _ranked_imports(conn: sa.Connection) -> list[str]:
     ]
 
 
+def drop_source(conn: sa.Connection, source: str) -> list[str] | None:
+    exists = conn.execute(
+        sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
+    ).first()
+    if exists is None:
+        return None
+    removed = conn.execute(
+        sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id"),
+        {"source": source},
+    ).all()
+    derive(conn, {r[1] for r in removed}, locked=True)
+    conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
+    _renumber_imports(conn, _ranked_imports(conn))
+    return sorted(r[0] for r in removed)
+
+
+def write_source_rows(
+    conn: sa.Connection,
+    *,
+    source: str,
+    generated_at: datetime | None,
+    rows: list[dict[str, Any]],
+    imported_by: str | None,
+    replace: bool,
+    removals: Iterable[str] = (),
+) -> dict[str, Any]:
+    conn.execute(
+        sa.text(
+            """INSERT INTO org_sources
+                 (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
+                  kind, rank, version)
+               VALUES (:source, COALESCE(CAST(:generated_at AS timestamptz), now()), now(), :imported_by, 0, 0, 0, 'import',
+                       COALESCE((SELECT max(rank) FROM org_sources WHERE kind = 'import'), 0) + 1, 1)
+               ON CONFLICT (source) DO UPDATE SET
+                 generated_at = COALESCE(CAST(:generated_at AS timestamptz), org_sources.generated_at),
+                 imported_at = EXCLUDED.imported_at,
+                 imported_by = EXCLUDED.imported_by,
+                 rank = COALESCE(org_sources.rank, EXCLUDED.rank),
+                 version = org_sources.version + 1"""
+        ),
+        {"source": source, "generated_at": generated_at, "imported_by": imported_by},
+    )
+    held = {
+        r[0]: r[1]
+        for r in conn.execute(
+            sa.text("SELECT email, person_id FROM directory_source_rows WHERE source = :source"),
+            {"source": source},
+        ).all()
+    }
+    incoming_emails = sorted({r["email"] for r in rows})
+    removal_emails = sorted({e for e in removals if e in held})
+    people = _people_for_emails(conn, incoming_emails)
+    kept_people = sorted({people[e] for e in incoming_emails})
+    if replace:
+        conn.execute(
+            sa.text(
+                "DELETE FROM directory_source_rows WHERE source = :source "
+                "AND NOT (person_id = ANY(CAST(:people AS text[])))"
+            ),
+            {"source": source, "people": kept_people},
+        )
+    elif removal_emails:
+        conn.execute(
+            sa.text(
+                "DELETE FROM directory_source_rows WHERE source = :source "
+                "AND person_id = ANY(CAST(:people AS text[]))"
+            ),
+            {"source": source, "people": [held[e] for e in removal_emails]},
+        )
+    if rows:
+        conn.execute(
+            sa.text(
+                """INSERT INTO directory_source_rows
+                     (source, person_id, email, fields, present_fields, generated_at, imported_at)
+                   VALUES (:source, :person_id, :email, CAST(:fields AS jsonb),
+                           CAST(:present AS text[]), COALESCE(CAST(:generated_at AS timestamptz), now()), now())
+                   ON CONFLICT (source, person_id) DO UPDATE SET
+                     email = EXCLUDED.email,
+                     fields = EXCLUDED.fields,
+                     present_fields = EXCLUDED.present_fields,
+                     generated_at = EXCLUDED.generated_at,
+                     imported_at = EXCLUDED.imported_at"""
+            ),
+            [
+                {
+                    "source": source,
+                    "person_id": people[r["email"]],
+                    "email": r["email"],
+                    "fields": json.dumps(
+                        {
+                            "unit": r.get("unit"),
+                            "unit_path": r.get("unit_path") or None,
+                            "manager_email": r.get("manager_email"),
+                            "title": r.get("title"),
+                            "name": r.get("name"),
+                        }
+                    ),
+                    "present": sorted(set(r.get("present_fields", SYNC_FIELDS)) & set(SYNC_FIELDS)),
+                    "generated_at": generated_at,
+                }
+                for r in sorted(rows, key=lambda r: r["email"])
+            ],
+        )
+    affected = set(held.values()) | set(kept_people)
+    derive(conn, affected, locked=True)
+    _write_import_counts(conn, source)
+    header = (
+        conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE source = :source"), {"source": source})
+        .mappings()
+        .one()
+    )
+    incoming = set(incoming_emails)
+    previous = set(held)
+    gone = (previous - incoming) if replace else set(removal_emails)
+    return {
+        **dict(header),
+        "removed_emails": sorted(gone),
+        "added_count": len(incoming - previous),
+        "kept_count": len(incoming & previous),
+    }
+
+
 class DirectoryPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -308,90 +431,9 @@ class DirectoryPgRepository:
             raise ValueError(reserved)
         with self._engine.begin() as conn:
             _lock_all(conn)
-            conn.execute(
-                sa.text(
-                    """INSERT INTO org_sources
-                         (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
-                          kind, rank, version)
-                       VALUES (:source, :generated_at, now(), :imported_by, 0, 0, 0, 'import',
-                               COALESCE((SELECT max(rank) FROM org_sources WHERE kind = 'import'), 0) + 1, 1)
-                       ON CONFLICT (source) DO UPDATE SET
-                         generated_at = EXCLUDED.generated_at,
-                         imported_at = EXCLUDED.imported_at,
-                         imported_by = EXCLUDED.imported_by,
-                         rank = COALESCE(org_sources.rank, EXCLUDED.rank),
-                         version = org_sources.version + 1"""
-                ),
-                {"source": source, "generated_at": generated_at, "imported_by": imported_by},
+            return write_source_rows(
+                conn, source=source, generated_at=generated_at, rows=rows, imported_by=imported_by, replace=True
             )
-            held = {
-                r[0]: r[1]
-                for r in conn.execute(
-                    sa.text("SELECT email, person_id FROM directory_source_rows WHERE source = :source"),
-                    {"source": source},
-                ).all()
-            }
-            incoming_emails = sorted({r["email"] for r in rows})
-            people = _people_for_emails(conn, incoming_emails)
-            kept_people = sorted({people[e] for e in incoming_emails})
-            conn.execute(
-                sa.text(
-                    "DELETE FROM directory_source_rows WHERE source = :source "
-                    "AND NOT (person_id = ANY(CAST(:people AS text[])))"
-                ),
-                {"source": source, "people": kept_people},
-            )
-            if rows:
-                conn.execute(
-                    sa.text(
-                        """INSERT INTO directory_source_rows
-                             (source, person_id, email, fields, present_fields, generated_at, imported_at)
-                           VALUES (:source, :person_id, :email, CAST(:fields AS jsonb),
-                                   CAST(:present AS text[]), :generated_at, now())
-                           ON CONFLICT (source, person_id) DO UPDATE SET
-                             email = EXCLUDED.email,
-                             fields = EXCLUDED.fields,
-                             present_fields = EXCLUDED.present_fields,
-                             generated_at = EXCLUDED.generated_at,
-                             imported_at = EXCLUDED.imported_at"""
-                    ),
-                    [
-                        {
-                            "source": source,
-                            "person_id": people[r["email"]],
-                            "email": r["email"],
-                            "fields": json.dumps(
-                                {
-                                    "unit": r.get("unit"),
-                                    "unit_path": r.get("unit_path") or None,
-                                    "manager_email": r.get("manager_email"),
-                                    "title": r.get("title"),
-                                    "name": r.get("name"),
-                                }
-                            ),
-                            "present": sorted(set(r.get("present_fields", SYNC_FIELDS)) & set(SYNC_FIELDS)),
-                            "generated_at": generated_at,
-                        }
-                        for r in sorted(rows, key=lambda r: r["email"])
-                    ],
-                )
-            derive(conn, set(held.values()) | set(kept_people), locked=True)
-            _write_import_counts(conn, source)
-            header = (
-                conn.execute(
-                    sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE source = :source"), {"source": source}
-                )
-                .mappings()
-                .one()
-            )
-        incoming = set(incoming_emails)
-        previous = set(held)
-        return {
-            **dict(header),
-            "removed_emails": sorted(previous - incoming),
-            "added_count": len(incoming - previous),
-            "kept_count": len(incoming & previous),
-        }
 
     def source_emails(self, source: str) -> list[str]:
         with self._engine.connect() as conn:
@@ -407,19 +449,8 @@ class DirectoryPgRepository:
             raise ValueError(reserved)
         with self._engine.begin() as conn:
             _lock_all(conn)
-            exists = conn.execute(
-                sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
-            ).first()
-            if exists is None:
-                return None
-            removed = conn.execute(
-                sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id"),
-                {"source": source},
-            ).all()
-            derive(conn, {r[1] for r in removed}, locked=True)
-            conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
-            _renumber_imports(conn, _ranked_imports(conn))
-        return {"source": source, "removed_emails": sorted(r[0] for r in removed)}
+            removed = drop_source(conn, source)
+        return None if removed is None else {"source": source, "removed_emails": removed}
 
     def list_sources(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -804,6 +835,29 @@ class DirectoryPgRepository:
                 if len(batch) < _EDIT_BATCH:
                     break
         return found[:limit], len(found) > limit
+
+    def set_source_settings(self, source: str, values: dict[str, Any]) -> bool:
+        allowed = {"columns", "stale_after_hours", "mass_removal_threshold"}
+        chosen = {k: v for k, v in values.items() if k in allowed}
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            exists = conn.execute(
+                sa.text("SELECT 1 FROM org_sources WHERE source = :source AND kind = 'import'"), {"source": source}
+            ).first()
+            if exists is None:
+                return False
+            assignments = []
+            params: dict[str, Any] = {"source": source}
+            for name, value in chosen.items():
+                if name == "columns":
+                    assignments.append("columns = CAST(:columns AS jsonb)")
+                    params["columns"] = json.dumps(value) if value is not None else None
+                else:
+                    assignments.append(f"{name} = :{name}")
+                    params[name] = value
+            if assignments:
+                conn.execute(sa.text(f"UPDATE org_sources SET {', '.join(assignments)} WHERE source = :source"), params)
+        return True
 
     def set_source_rank(self, source: str, rank: int) -> bool:
         with self._engine.begin() as conn:
