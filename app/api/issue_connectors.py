@@ -3,11 +3,18 @@ from __future__ import annotations
 import logging
 
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 
 from app.api.tokens import MAX_PAT_TTL_DAYS, CreateTokenRequest, mint_pat
 from app.auth.access import require_admin
@@ -18,19 +25,38 @@ from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
 from src.audit_helpers import log_safe
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connectors import (
+    BODY_MAX_LENGTH,
+    BREAKER_WINDOW_SECONDS,
+    CAP_WINDOW_SECONDS,
     DEFAULT_COMMENT_CAP_PER_MIN,
     DEFAULT_FILING_CAP_PER_MIN,
     MAX_CAP_PER_MIN,
     MAX_DOMAINS,
     NAME_MAX_LENGTH,
+    MAX_REQUEST_BYTES,
+    MESSAGE_ID_MAX_LENGTH,
+    POSTER_ID_MAX_LENGTH,
+    POSTER_NAME_MAX_LENGTH,
+    REPORT_TITLE_MAX_LENGTH,
+    SOURCE_SURFACE,
+    THREAD_REF_MAX_LENGTH,
     InvalidDomain,
     connectors_on,
+    default_title,
+    match_poster,
     new_connector_id,
     normalize_domains,
     service_account_slug,
 )
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
-from src.repositories.issue_connectors_pg import ConnectorNameTaken
+from src.repositories.issue_connectors_pg import (
+    ConnectorNameTaken,
+    insert_inbound_message,
+    insert_link,
+    new_link_id,
+    upsert_person,
+    violates,
+)
 from src.service_accounts import SERVICE_ACCOUNT_EMAIL_DOMAIN, default_token_ttl_days
 
 SERVICE_ACCOUNT_PURPOSE = "Issue Connector"
@@ -47,8 +73,39 @@ admin_router = APIRouter(
     tags=["issue-connectors"],
     dependencies=[Depends(require_admin), Depends(_require_connectors_on)],
 )
+
+
+class _ConnectorRoute(APIRoute):
+    def get_route_handler(self) -> Any:
+        handler = super().get_route_handler()
+
+        async def answer(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                keep = ("loc", "msg", "type")
+                errors = [{k: error[k] for k in keep if k in error} for error in exc.errors()]
+                detail = {"error": "invalid_payload", "message": "The request body is not valid.", "errors": errors}
+                return JSONResponse(status_code=400, content=jsonable_encoder({"detail": detail}))
+
+        return answer
+
+
+async def _json_body(request: Request) -> None:
+    if request.method not in ("POST", "PUT", "PATCH"):
+        return
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type != "application/json":
+        raise connector_error(415, "unsupported_media_type", "Send the request body as application/json.")
+    if len(await request.body()) > MAX_REQUEST_BYTES:
+        raise connector_error(413, "payload_too_large", "The request body is over 1 MiB.")
+
+
 connector_router = APIRouter(
-    prefix="/api/issue-connector/v1", tags=["issue-connector"], dependencies=[Depends(require_issue_connector)]
+    prefix="/api/issue-connector/v1",
+    tags=["issue-connector"],
+    dependencies=[Depends(require_issue_connector), Depends(_json_body)],
+    route_class=_ConnectorRoute,
 )
 
 _CAP = Field(default=None, ge=1, le=MAX_CAP_PER_MIN)
@@ -342,3 +399,371 @@ def resync_issue_connector(connector_id: str, admin: dict = Depends(require_admi
 def issue_connector_me(connector: dict = Depends(require_issue_connector)) -> IssueConnectorMe:
     """The calling connector's own settings and caps."""
     return IssueConnectorMe(**connector)
+
+
+class ConnectorPoster(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str = Field(min_length=1, max_length=POSTER_ID_MAX_LENGTH, description="The connector's own user id.")
+    name: str = Field(min_length=1, max_length=POSTER_NAME_MAX_LENGTH)
+    email: str | None = Field(
+        default=None,
+        max_length=320,
+        description="Matched to a user of this instance only when its domain is on the connector's list.",
+    )
+
+
+class ConnectorReportCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_ref: str = Field(min_length=1, max_length=THREAD_REF_MAX_LENGTH, description="The filing's idempotency key.")
+    message_id: str = Field(min_length=1, max_length=MESSAGE_ID_MAX_LENGTH)
+    poster: ConnectorPoster
+    title: str | None = Field(default=None, max_length=REPORT_TITLE_MAX_LENGTH)
+    body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
+    context: dict[str, Any] | None = None
+
+
+class ConnectorReportRef(BaseModel):
+    id: str
+    number: int | None = None
+    url: str
+    status: str
+
+
+class ConnectorReportFiled(BaseModel):
+    report: ConnectorReportRef
+    link_id: str
+    replayed: bool = False
+
+
+class ConnectorCommentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_ref: str | None = Field(default=None, min_length=1, max_length=THREAD_REF_MAX_LENGTH)
+    report_id: str | None = Field(
+        default=None, min_length=1, max_length=64, description="The report's id, in place of `thread_ref`."
+    )
+    message_id: str = Field(
+        min_length=1, max_length=MESSAGE_ID_MAX_LENGTH, description="The comment's idempotency key."
+    )
+    poster: ConnectorPoster
+    body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
+
+
+class ConnectorCommentAdded(BaseModel):
+    comment_id: str | None = None
+    replayed: bool = False
+    echo: bool = False
+
+
+def _issues_repo() -> Any:
+    from app.api.issues import _issues_repo as resolve
+
+    return resolve()
+
+
+def _invalid(message: str) -> HTTPException:
+    return connector_error(400, "invalid_payload", message)
+
+
+def _report_ref(row: dict[str, Any], base_url: str) -> ConnectorReportRef:
+    from urllib.parse import quote
+
+    issue_id = str(row.get("issue_id") or row["id"])
+    return ConnectorReportRef(
+        id=issue_id,
+        number=row.get("number"),
+        url=f"{base_url}/me/issues?report={quote(issue_id, safe='')}",
+        status=row["status"],
+    )
+
+
+def _rate_limited(retry_after: int, message: str) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail={"error": "rate_limited", "message": message},
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def _over_cap(connector: dict[str, Any], kind: str, cap: int) -> int | None:
+    count, oldest_age = issue_connectors_repo().recent_writes(connector["id"], kind, window_seconds=CAP_WINDOW_SECONDS)
+    if count < cap:
+        return None
+    return max(1, int(CAP_WINDOW_SECONDS - (oldest_age or 0.0)) + 1)
+
+
+def _notify_paused(connector: dict[str, Any]) -> None:
+    from app.notifications import admin_recipients, publish_notification
+
+    payload = {
+        "kind": "issue_connector_paused",
+        "event_key": f"issue_connector_paused:{connector['id']}",
+        "title": f"Issue Connector {connector['name']} stopped filing reports",
+        "body": "It went over its filing cap twice within ten minutes. Resume filing once its operator has fixed it.",
+        "url": "/admin/issues",
+        "target_type": "issue_connector",
+        "target_id": connector["id"],
+    }
+    for admin in admin_recipients():
+        publish_notification(admin["id"], payload, reopen=True)
+
+
+def _check_filing_cap(connector: dict[str, Any]) -> None:
+    retry_after = _over_cap(connector, "filing", connector["filing_cap_per_min"])
+    if retry_after is None:
+        return
+    paused = issue_connectors_repo().record_filing_overrun(
+        connector["id"], within_seconds=BREAKER_WINDOW_SECONDS, reason="over the filing cap twice"
+    )
+    if paused:
+        _notify_paused(connector)
+        log_safe(
+            user_id=connector["service_account_id"],
+            action="issue_connector.filing_paused",
+            resource=f"issue_connector:{connector['id']}",
+            params={"connector_id": connector["id"], "cap": connector["filing_cap_per_min"]},
+        )
+    raise _rate_limited(
+        retry_after, f"Over this connector's cap of {connector['filing_cap_per_min']} reports a minute."
+    )
+
+
+def _poster_writer(connector: dict[str, Any], payload: Any, matched: dict[str, Any] | None) -> Callable[[Any], None]:
+    def write(conn: Any) -> None:
+        upsert_person(
+            conn,
+            connector_id=connector["id"],
+            external_user_id=payload.poster.user_id,
+            display_name=payload.poster.name.strip() or payload.poster.user_id,
+            email=(payload.poster.email or "").strip().lower() or None,
+            matched_user_id=matched["id"] if matched else None,
+        )
+
+    return write
+
+
+def _filed_replay(connector: dict[str, Any], thread_ref: str, base_url: str) -> ConnectorReportFiled | None:
+    link = issue_connectors_repo().link_by_thread(connector["id"], thread_ref)
+    if link is None:
+        return None
+    return ConnectorReportFiled(report=_report_ref(link, base_url), link_id=link["id"], replayed=True)
+
+
+def _connector_context(connector: dict[str, Any], given: dict[str, Any] | None, request: Request) -> dict[str, Any]:
+    from app.api.issues import _cap_context, _server_context
+
+    client = {k: v for k, v in (_cap_context(given) or {}).items() if k != "connector"}
+    server = {k: v for k, v in _server_context(request).items() if v}
+    return {**client, "connector": connector["name"], **server}
+
+
+@connector_router.post("/reports", status_code=201, response_model=ConnectorReportFiled)
+async def file_connector_report(
+    payload: ConnectorReportCreate,
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorReportFiled:
+    """File a report from a new thread, in the poster's name when they match a user of this instance and as an
+    external reporter otherwise. `thread_ref` is the idempotency key: a repeat answers 200 with the first report and
+    `replayed: true`. `409 filing_paused` while the filing breaker holds; `429 rate_limited` over the filing cap."""
+    from app.api.issues import _clean, _public_base_url, file_report
+
+    base_url = _public_base_url(request)
+    replay = await run_in_threadpool(_filed_replay, connector, payload.thread_ref, base_url)
+    if replay is not None:
+        response.status_code = 200
+        return replay
+    if connector["filing_paused_at"] is not None:
+        raise connector_error(409, "filing_paused", "An admin has to resume filing for this connector.")
+    await run_in_threadpool(_check_filing_cap, connector)
+    body = _clean(payload.body)
+    if body is None:
+        raise _invalid("body is required.")
+    title = _clean(payload.title) or default_title(body)
+    matched = await run_in_threadpool(match_poster, connector, payload.poster.email)
+    link_id = new_link_id()
+    remember_poster = _poster_writer(connector, payload, matched)
+
+    def write(conn: Any, issue_id: str) -> None:
+        remember_poster(conn)
+        insert_link(
+            conn,
+            link_id=link_id,
+            issue_id=issue_id,
+            connector_id=connector["id"],
+            role="origin",
+            thread_ref=payload.thread_ref,
+            reporter_external_user_id=payload.poster.user_id,
+        )
+        insert_inbound_message(
+            conn, connector_id=connector["id"], message_id=payload.message_id, issue_id=issue_id, comment_id=None
+        )
+
+    def file() -> dict[str, Any]:
+        return file_report(
+            repo,
+            background,
+            base_url=base_url,
+            in_transaction=write,
+            title=title,
+            body=body,
+            kind="bug",
+            created_by=matched["id"] if matched else connector["service_account_id"],
+            created_by_email=matched["email"] if matched else None,
+            source_surface=SOURCE_SURFACE,
+            page_url=None,
+            context=_connector_context(connector, payload.context, request),
+        )
+
+    try:
+        row = await run_in_threadpool(file)
+    except IntegrityError as exc:
+        if violates(exc, "uq_issue_connector_links_thread"):
+            replay = await run_in_threadpool(_filed_replay, connector, payload.thread_ref, base_url)
+            if replay is not None:
+                response.status_code = 200
+                return replay
+        if violates(exc, "pk_issue_connector_messages"):
+            raise connector_error(
+                409, "message_id_taken", "That message_id is already on another report or comment."
+            ) from None
+        raise
+    log_safe(
+        user_id=connector["service_account_id"],
+        action="issue.connector_report_filed",
+        resource=row["id"],
+        params={"connector_id": connector["id"], "link_id": link_id, "matched": matched is not None},
+    )
+    return ConnectorReportFiled(report=_report_ref(row, base_url), link_id=link_id)
+
+
+def _comment_author(
+    connector: dict[str, Any], link: dict[str, Any], row: dict[str, Any], payload: ConnectorCommentCreate
+) -> tuple[dict[str, Any] | None, str]:
+    from app.api.issues import _responds_to
+
+    matched = match_poster(connector, payload.poster.email)
+    if matched is not None:
+        if matched["id"] == row["created_by"]:
+            return matched, "reporter"
+        return matched, "admin" if _responds_to(row, matched) else "participant"
+    external_reporter = (
+        row["created_by"] == connector["service_account_id"]
+        and link.get("reporter_external_user_id") == payload.poster.user_id
+    )
+    return None, "reporter" if external_reporter else "participant"
+
+
+def _join_as_participant(repo: Any, row: dict[str, Any], connector: dict[str, Any], user_id: str) -> bool:
+    from src.issue_participants import MAX_PARTICIPANTS, may_see, participants_on
+    from src.repositories.issue_reports_pg import IssueParticipantIsReporter, IssueParticipantsFull
+
+    if not participants_on() or not may_see(row, user_id):
+        return False
+    try:
+        return bool(
+            repo.add_participant(row["id"], user_id, added_by=connector["service_account_id"], cap=MAX_PARTICIPANTS)
+        )
+    except (IssueParticipantIsReporter, IssueParticipantsFull):
+        return False
+
+
+def _comment_replay(connector: dict[str, Any], message_id: str) -> ConnectorCommentAdded | None:
+    known = issue_connectors_repo().message(connector["id"], message_id)
+    if known is None:
+        return None
+    if known["direction"] == "out":
+        return ConnectorCommentAdded(echo=True)
+    return ConnectorCommentAdded(comment_id=known["comment_id"], replayed=True)
+
+
+def _thread_link(connector: dict[str, Any], payload: ConnectorCommentCreate) -> dict[str, Any] | None:
+    connectors = issue_connectors_repo()
+    if payload.thread_ref is not None:
+        return connectors.link_by_thread(connector["id"], payload.thread_ref)
+    return connectors.link_by_issue(connector["id"], str(payload.report_id))
+
+
+@connector_router.post("/comments", status_code=201, response_model=ConnectorCommentAdded)
+async def add_connector_comment(
+    payload: ConnectorCommentCreate,
+    response: Response,
+    background: BackgroundTasks,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorCommentAdded:
+    """Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat
+    answers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with
+    `echo: true` and stores nothing. `404 unknown_thread`, `409 replies_closed`, `409 marked_duplicate`,
+    `429 rate_limited`."""
+    from app.api.issues import _add_comment, _clean, _responder_team, after_comment
+
+    if (payload.thread_ref is None) == (payload.report_id is None):
+        raise _invalid("Name the thread with exactly one of thread_ref or report_id.")
+    replay = await run_in_threadpool(_comment_replay, connector, payload.message_id)
+    if replay is not None:
+        response.status_code = 200
+        return replay
+    link = await run_in_threadpool(_thread_link, connector, payload)
+    row = await run_in_threadpool(repo.get, link["issue_id"]) if link else None
+    if link is None or row is None:
+        raise connector_error(404, "unknown_thread", "No report is linked to that thread for this connector.")
+    retry_after = await run_in_threadpool(_over_cap, connector, "comment", connector["comment_cap_per_min"])
+    if retry_after is not None:
+        raise _rate_limited(
+            retry_after, f"Over this connector's cap of {connector['comment_cap_per_min']} comments a minute."
+        )
+    body = _clean(payload.body)
+    if body is None:
+        raise _invalid("body is required.")
+    matched, kind = await run_in_threadpool(_comment_author, connector, link, row, payload)
+    remember_poster = _poster_writer(connector, payload, matched)
+
+    def write(conn: Any, comment_id: str) -> None:
+        remember_poster(conn)
+        insert_inbound_message(
+            conn, connector_id=connector["id"], message_id=payload.message_id, issue_id=row["id"], comment_id=comment_id
+        )
+
+    def add() -> dict[str, Any]:
+        return _add_comment(
+            repo,
+            row["id"],
+            author_id=matched["id"] if matched else None,
+            author_email=matched["email"] if matched else None,
+            author_kind=kind,
+            author_team=_responder_team(row) if kind == "admin" else None,
+            author_display_name=None if matched else payload.poster.name.strip(),
+            body=body,
+            in_transaction=write,
+        )
+
+    try:
+        comment = await run_in_threadpool(add)
+    except IntegrityError as exc:
+        if violates(exc, "pk_issue_connector_messages"):
+            replay = await run_in_threadpool(_comment_replay, connector, payload.message_id)
+            if replay is not None:
+                response.status_code = 200
+                return replay
+        raise
+    log_safe(
+        user_id=connector["service_account_id"],
+        action="issue.connector_comment_added",
+        resource=row["id"],
+        params={"connector_id": connector["id"], "comment_id": comment["id"], "author_kind": kind},
+    )
+    if matched is not None and kind == "participant":
+        if await run_in_threadpool(_join_as_participant, repo, row, connector, matched["id"]):
+            from app.services.issue_reply_notify import notify_participant_added
+            from app.services.support_sender import send_pending_participants
+
+            background.add_task(notify_participant_added, row, matched["id"])
+            background.add_task(send_pending_participants, issue_id=row["id"])
+    await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"])
+    return ConnectorCommentAdded(comment_id=comment["id"])

@@ -161,8 +161,18 @@ function recentErrors(detail: IssueDetail): string[] {
   })
 }
 
+function viaSuffix(via: { name: string } | null | undefined): string {
+  return via ? ' via ' + via.name : ''
+}
+
 function authorName(comment: IssueComment): string {
-  return comment.author_display_name || comment.author_email || comment.author_id || '—'
+  const who = comment.author_display_name || comment.author_email || comment.author_id || '—'
+  return who + viaSuffix(comment.via)
+}
+
+function reporterName(detail: IssueDetail): string {
+  const who = detail.external_reporter?.name || detail.created_by_email || detail.created_by || '—'
+  return who + viaSuffix(detail.via)
 }
 
 function RemovedFile({ name }: { name: string }) {
@@ -440,7 +450,7 @@ export function IssueDetailSheetBody({
 
         {reply && (
           <p id="iss-detail-reporter" style={REPORTER}>
-            {'Reported by ' + (detail.created_by_email || detail.created_by || '—')}
+            {'Reported by ' + reporterName(detail)}
           </p>
         )}
 

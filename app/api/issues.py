@@ -468,6 +468,18 @@ class IssueAttachmentRef(BaseModel):
     filename: str
 
 
+class IssueCommentVia(BaseModel):
+    name: str = Field(description="The Issue Connector the comment or report came through.")
+
+
+class IssueVia(IssueCommentVia):
+    connector_id: str
+
+
+class IssueExternalReporter(BaseModel):
+    name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
+
+
 class IssueComment(BaseModel):
     """One comment in a report's thread, with the files uploaded onto it.
 
@@ -496,6 +508,7 @@ class IssueComment(BaseModel):
     removed_attachments: list[IssueAttachmentRef] = []
     unavailable_attachments: list[IssueAttachmentRef] = []
     pending_attachments: list[IssueAttachmentRef] = []
+    via: IssueCommentVia | None = Field(default=None, description="Set when an Issue Connector posted the comment.")
 
 
 class IssueParticipantView(BaseModel):
@@ -570,6 +583,13 @@ class IssueDetail(IssueQueueRow):
         description="What the caller can do now with the report waiting on its reporter: `mark` an open report, "
         "`undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it "
         "is resolved.",
+    )
+    via: IssueVia | None = Field(
+        default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
+    )
+    external_reporter: IssueExternalReporter | None = Field(
+        default=None,
+        description="Who filed it through an Issue Connector when they matched no user here. Staff and admins only.",
     )
     session_analysis_conversations: list[SessionAnalysisConversation] | None = Field(
         default=None,
@@ -1378,7 +1398,11 @@ async def create_issue(
     page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
     screenshot = await _chat_screenshot(request, user, body.screenshot_file) if body.screenshot_file else None
-    row = repo.create(
+    row = file_report(
+        repo,
+        background,
+        base_url=_public_base_url(request),
+        expect_screenshot=bool(body.expect_screenshot),
         title=title,
         body=_clean(body.body),
         kind=body.kind,
@@ -1387,10 +1411,6 @@ async def create_issue(
         source_surface=_surface(request),
         page_url=page_url,
         context=context,
-        # Persisted, because the send queue is the other reader: without it a
-        # worker tick cannot tell a report awaiting an upload from any other
-        # and files the ticket bare, losing the screenshot for good.
-        screenshot_expected=bool(body.expect_screenshot),
     )
 
     from src.audit_helpers import log_safe
@@ -1410,7 +1430,22 @@ async def create_issue(
             resource=row["id"],
             params={"bytes": len(screenshot), "source": "chat_file"},
         )
-    base_url = _public_base_url(request)
+    return row
+
+
+def file_report(
+    repo: Any,
+    background: BackgroundTasks,
+    *,
+    base_url: str,
+    expect_screenshot: bool = False,
+    in_transaction: Any = None,
+    **fields: Any,
+) -> dict:
+    """File one report and schedule its operator and support mirror. ``POST /api/issues`` and an Issue
+    Connector's ``POST /reports`` both file through here, so triage, the tracker send and the webhook match."""
+    hook = {"in_transaction": in_transaction} if in_transaction is not None else {}
+    row = repo.create(**fields, screenshot_expected=expect_screenshot, **hook)
 
     async def _mirror() -> None:
         """Post the operator summary once, from the report's CURRENT state.
@@ -1443,7 +1478,7 @@ async def create_issue(
         from app.services.issue_notifier import notify_issue_filed
         from app.services.support_sender import deliver_report
 
-        loop_deadline = anyio.current_time() + _SCREENSHOT_WAIT_SEC if body.expect_screenshot else 0.0
+        loop_deadline = anyio.current_time() + _SCREENSHOT_WAIT_SEC if expect_screenshot else 0.0
         current = row
         while True:
             fresh = await anyio.to_thread.run_sync(lambda: repo.get(row["id"]))
@@ -1454,7 +1489,7 @@ async def create_issue(
                 break
             await anyio.sleep(_SCREENSHOT_POLL_SEC)
         # Did the wait give up on a screenshot that is still coming?
-        screenshot_pending = bool(body.expect_screenshot) and not current.get("screenshot_path")
+        screenshot_pending = bool(expect_screenshot) and not current.get("screenshot_path")
 
         # Bounded so the SUPPORT send below still happens. `notify_issue_filed`
         # swallows its own failures, but `mark_webhook_delivered` is a database
@@ -2166,6 +2201,10 @@ async def get_issue(
     duplicate_of = repo.duplicate_of(row["id"])
     if duplicate_of is not None and not _sees(repo, duplicate_of["id"], user):
         duplicate_of = {"id": None, "number": duplicate_of["number"], "can_open": False}
+    via, external_reporter, comment_via = _connector_view(row, staff=admin or triage is not None)
+    for comment in comments:
+        if comment["id"] in comment_via:
+            comment["via"] = {"name": comment_via[comment["id"]]}
     return {
         **row,
         "comments": comments,
@@ -2177,7 +2216,28 @@ async def get_issue(
         "duplicate_of": duplicate_of,
         "awaiting_reporter": _awaiting_action(repo, row) if admin or triage is not None else None,
         "session_analysis_conversations": _session_analysis_conversations(row, user),
+        "via": via,
+        "external_reporter": external_reporter,
     }
+
+
+def _connector_view(row: dict, *, staff: bool) -> tuple[dict | None, dict | None, dict[str, str]]:
+    from src.issue_connectors import connectors_on
+
+    if not connectors_on():
+        return None, None, {}
+    from src.repositories import issue_connectors_repo
+
+    found = issue_connectors_repo().via(row["id"])
+    link = found["link"]
+    if link is None:
+        return None, None, found["comments"]
+    external = staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]
+    return (
+        {"connector_id": link["connector_id"], "name": link["name"]},
+        {"name": link["reporter_name"]} if external else None,
+        found["comments"],
+    )
 
 
 def _session_analysis_conversations(row: dict, user: Any) -> list[dict] | None:
@@ -2450,6 +2510,15 @@ async def add_comment(
             params={"comment_id": comment["id"], "bytes": upload["size_bytes"], "source": "chat_file"},
         )
 
+    await after_comment(background, repo, row, comment, kind=kind, author_id=author_id)
+    return {**comment, "uploads": uploads}
+
+
+async def after_comment(
+    background: BackgroundTasks, repo: Any, row: dict, comment: dict, *, kind: str, author_id: str | None
+) -> None:
+    """What every new comment written here sets off: the tracker send, the awaiting and reply items and the
+    staff-reply notice. The comment route and an Issue Connector's ``POST /comments`` share it."""
     # Mirror this reply to the support tracker, in the background: the
     # comment is stored either way, and a tracker that is slow or down must
     # not delay or fail the 201 they are waiting on.
@@ -2479,7 +2548,6 @@ async def add_comment(
         await run_in_threadpool(close_reply_items, row["id"], author_id)
         if not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
             background.add_task(notify_staff_reply, row, comment)
-    return {**comment, "uploads": uploads}
 
 
 @router.get("/api/admin/issues", response_model=IssueQueueEnvelope)

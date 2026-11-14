@@ -1129,6 +1129,39 @@ success), and warns while that error stands; the support bundle and
 `agnes doctor` carry the same. Saving `support.inbound: pull` is refused while
 the switch is off.
 
+## Issue connectors
+
+An Issue Connector files reports and comments from a chat or ticketing tool's
+threads, behind the `issue_connectors` switch; its routes are in the
+[API reference](api-reference.md#issue-connector-api). A report it files is
+linked to the thread in `issue_connector_links`, beside the support tracker's
+own link on the report, so the tracker sees an ordinary report and ordinary
+comments. Filing runs the same path as `POST /api/issues`: triage, the tracker
+send and the operator webhook.
+
+A poster is known by the connector's own user id (`issue_connector_people`).
+They are matched to a user here only when they sent an email whose domain is on
+the connector's `match_email_domains`, an active person has that email, and
+that person is not an admin. The match is made again on every call.
+
+| Poster | Report filed as | Comment written as |
+|---|---|---|
+| Matched, filed the report | that user | `reporter`, that user |
+| Matched, responds to the report | | `admin`, that user |
+| Any other matched user | | `participant`, that user, added as a participant while participants are on and the report has room |
+| Unmatched, filed the report (the external reporter) | the connector's service account, no email | `reporter`, the name the connector sent |
+| Any other unmatched poster | | `participant`, the name the connector sent |
+
+An external reporter's report reaches the support tracker with
+`reporter.email: null`, so the tracker creates no customer account for an
+address only the connector vouches for. Staff see the poster's name on the
+report, and every report and comment a connector made shows "via" and its name.
+
+Each message a connector sends is recorded once per connector by its
+`message_id` (`issue_connector_messages`). A repeat is a replay and answers the
+first result. A `message_id` the connector was given for a post it made from
+this instance is an echo: it is answered and stored nothing.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the

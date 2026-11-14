@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -1429,6 +1429,7 @@ class IssueReportsPgRepository:
         page_url: str | None,
         context: dict[str, Any] | None,
         screenshot_expected: bool = False,
+        in_transaction: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         """File one report.
 
@@ -1476,6 +1477,8 @@ class IssueReportsPgRepository:
             )
             if triage is not None:
                 write_initial_triage(conn, issue_id, triage)
+            if in_transaction is not None:
+                in_transaction(conn, issue_id)
         if triage is not None and triage.state == "waiting":
             from src.repositories.jobs_pg import notify_job_waiters
 
@@ -1496,9 +1499,11 @@ class IssueReportsPgRepository:
         author_kind: str,
         body: str,
         author_team: str | None = None,
+        author_display_name: str | None = None,
         attachments_expected: int = 0,
         replies_on_closed: bool = False,
         reopens_awaiting: bool = False,
+        in_transaction: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -1540,9 +1545,10 @@ class IssueReportsPgRepository:
                 sa.text(
                     """
                     INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
-                                                author_team, body, attachments_expected, created_at)
-                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team, :body,
-                            :attachments_expected, clock_timestamp())
+                                                author_team, author_display_name, body, attachments_expected,
+                                                created_at)
+                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team,
+                            :author_display_name, :body, :attachments_expected, clock_timestamp())
                     """
                 ),
                 {
@@ -1553,10 +1559,13 @@ class IssueReportsPgRepository:
                     "author_email": author_email,
                     "author_kind": author_kind,
                     "author_team": author_team,
+                    "author_display_name": author_display_name,
                     "body": body,
                     "attachments_expected": int(attachments_expected),
                 },
             )
+            if in_transaction is not None:
+                in_transaction(conn, comment_id)
             conn.execute(
                 sa.text(
                     "UPDATE issue_reports SET last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
