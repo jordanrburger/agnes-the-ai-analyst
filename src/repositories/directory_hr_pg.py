@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -283,10 +282,13 @@ class DirectoryHrPgRepository:
                 sa.text(
                     """INSERT INTO directory_source_events
                          (source, body_sha256, event_name, occurred_at, person_ref, key_ids, outcome)
-                       VALUES (:s, :h, :n, :o, :p, :k, :out) ON CONFLICT DO NOTHING"""
+                       VALUES (:s, :h, :n, :o, :p, :k, :out)
+                       ON CONFLICT (source, body_sha256) DO UPDATE SET
+                         duplicate_count = directory_source_events.duplicate_count + 1
+                       RETURNING (xmax = 0) AS inserted"""
                 ),
                 {"s": source, "h": body_sha256, "n": event_name, "o": occurred_at, "p": person_ref, "k": key_ids, "out": outcome},
-            ).rowcount
+            ).scalar_one()
             if inserted:
                 conn.execute(
                     sa.text(
@@ -298,17 +300,28 @@ class DirectoryHrPgRepository:
                 )
         return bool(inserted)
 
+    def forget_event(self, source: str, body_sha256: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM directory_source_events WHERE source = :s AND body_sha256 = :h"),
+                {"s": source, "h": body_sha256},
+            )
+
     def event_counts(self, source: str, hours: int = 24) -> dict[str, int]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT outcome, count(*) FROM directory_source_events "
+                    "SELECT outcome, count(*), COALESCE(sum(duplicate_count), 0) FROM directory_source_events "
                     "WHERE source = :s AND received_at > now() - make_interval(hours => :h) GROUP BY outcome"
                 ),
                 {"s": source, "h": hours},
             ).all()
-        counts = Counter({r[0]: r[1] for r in rows})
-        return {k: counts.get(k, 0) for k in ("accepted", "duplicate", "ignored")}
+        counts = {r[0]: int(r[1]) for r in rows}
+        return {
+            "accepted": counts.get("accepted", 0),
+            "ignored": counts.get("ignored", 0),
+            "duplicate": sum(int(r[2]) for r in rows),
+        }
 
     def purge_events(self) -> int:
         with self._engine.begin() as conn:

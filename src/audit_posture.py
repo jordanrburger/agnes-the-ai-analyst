@@ -364,6 +364,7 @@ POSTURE: dict[str, str] = {
     # "POST /webhooks/jira" below. Declared here only to satisfy the
     # mutating-route posture ratchet.
     "POST /api/webhooks/sharepoint/{connection_id}": "webhook.sharepoint_received",
+    "POST /api/directory/sources/{name}/webhook": "directory.source_event",
     # SharePoint ACL mirroring (2026-08-30 plan, Task 5) — admin "sync now"
     # trigger. Handler writes nothing itself; the fallback middleware emits
     # this cataloged action on its behalf (src/audit_events.py CATALOG).
@@ -3351,6 +3352,7 @@ JOB_POSTURE: dict[str, str] = {
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
     "directory-sweep": "job.run",
+    "directory-source-event": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

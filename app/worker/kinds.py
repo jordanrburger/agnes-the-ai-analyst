@@ -2581,6 +2581,12 @@ def _run_directory_sweep(payload: dict) -> dict:
     return run_directory_sweep(payload)
 
 
+def _run_directory_source_event(payload: dict) -> dict:
+    from app.worker.kinds_directory_sweep import run_directory_source_event
+
+    return run_directory_source_event(payload)
+
+
 def _run_computers_idle_sweep(payload: dict) -> dict:
     from app.worker.kinds_computers_sweep import run_computers_idle_sweep
 
@@ -3380,6 +3386,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DIRECTORY_SWEEP_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="directory-source-event",
+            handler=_run_directory_source_event,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
         )
     )
     register_kind(

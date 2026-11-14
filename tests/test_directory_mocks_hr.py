@@ -63,3 +63,14 @@ def test_personio_token_expiry_and_webhook_subscription():
     assert hdrs["X-Personio-Webhook-Signature"] == sign(secret, hdrs["X-Personio-Webhook-Timestamp"], body)
     mock.scenario("token_expired", "personio", {})
     assert client.get(f"{HOST}/v2/persons", headers=headers).status_code == 401
+
+
+def test_the_verifier_accepts_the_published_vector_and_rejects_anything_else():
+    from src.directory.sources.personio_events import signature_valid
+
+    body = b'{"event":"ping"}'
+    assert signature_valid(SECRET, "2026-06-24T15:00:00Z", body, EXPECTED)
+    assert signature_valid(SECRET, "2026-06-24T15:00:00Z", body, "0" * 64 + "," + EXPECTED.upper())
+    assert not signature_valid(SECRET, "2026-06-24T15:00:01Z", body, EXPECTED)
+    assert not signature_valid(SECRET, "2026-06-24T15:00:00Z", body + b" ", EXPECTED)
+    assert not signature_valid(SECRET, "2026-06-24T15:00:00Z", body, "")

@@ -82,6 +82,7 @@ UPGRADE = (
         key_ids varchar,
         received_at timestamptz NOT NULL DEFAULT now(),
         outcome varchar NOT NULL,
+        duplicate_count integer NOT NULL DEFAULT 0,
         PRIMARY KEY (source, body_sha256),
         CONSTRAINT ck_directory_source_events_outcome CHECK (outcome IN ('accepted','duplicate','ignored'))
     )""",

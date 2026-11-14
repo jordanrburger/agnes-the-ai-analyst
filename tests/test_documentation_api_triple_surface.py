@@ -4505,6 +4505,11 @@ _EXEMPT: dict[str, str] = {
         "what it writes is already visible through `agnes issue show` / the issue MCP "
         "tools, which read the same rows"
     ),
+    "/api/directory/sources/{name}/webhook": (
+        "Personio webhook receiver for an HR directory source — system-to-system, verified by the "
+        "delivery's HMAC signature in the handler body, never a session/PAT; same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id}. No analyst CLI/MCP analogue — Personio is the only caller."
+    ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver (validation handshake + "
         "notification delivery) for a SharePoint connection — system-to-system, "
