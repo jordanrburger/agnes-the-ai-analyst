@@ -484,7 +484,7 @@ Behind the people switch and locked until the scheduled sync is released: three 
   - → `entra` Microsoft Entra ID — User profile and manager [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta user profile [HTTPS]
   - → `googleWorkspace` Google Workspace — Directory users.get [HTTPS]
-  - → `appState` App state — directory_sync_rows, user_org_attributes and org_sources [SQL]
+  - → `appState` App state — directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]
 - Used by:
   - ← `apiGroupSync` Identity-provider group sync — Runs the directory read on the same staleness check [in-process]
 
@@ -589,7 +589,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
 Where people sit in the company: /api/directory/person and /api/directory/unit for everyone signed in, and /api/admin/directory/sources, where an admin imports every person one source knows (Unit and the units above it, manager, title), replacing what that source imported before, and lists the sources. src/directory/resolve.py turns the rows into a person or a Unit and names each account's Unit for the Activity center. A row an admin applied from a Correction Report has source admin, and no import overwrites or deletes it. It describes the organization and never changes who may reach what. Behind the directory switch; Postgres-only.
 
 - Uses:
-  - → `appState` App state — org_sources and user_org_attributes; reads users [SQL]
+  - → `appState` App state — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — The directory switch [in-process]
   - → `apiPeople` People API — While the people switch is on, enriches a person with their Job Description, agents, help counts and what else they own, and hides a hidden person from everyone else [in-process]
 - Used by:
@@ -3522,7 +3522,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiTelemetry` Metrics, logging and debug panels — Queued-job gauge [SQL]
   - ← `apiAuthProviders` Sign-in providers — Users and Everyone membership, OAuth clients, login audit rows [SQL]
   - ← `apiGroupSync` Identity-provider group sync — Source-owned groups, memberships and sync snapshots [SQL]
-  - ← `apiDirectorySync` Directory sync — directory_sync_rows, user_org_attributes and org_sources [SQL]
+  - ← `apiDirectorySync` Directory sync — directory_sync_rows, directory_people, user_org_attributes and org_sources [SQL]
   - ← `apiPatResolver` Caller resolution — Token hashes, users, session participants and agents [SQL]
   - ← `apiAccess` Access gates — user_groups, memberships and resource_grants [SQL]
   - ← `apiIdentityApi` Users, groups and tokens API — Users, groups, members, grants and tokens [SQL]
@@ -3587,7 +3587,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
   - ← `apiSharedKnowledge` Shared With Me API — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
-  - ← `apiDirectory` Directory API — org_sources and user_org_attributes; reads users [SQL]
+  - ← `apiDirectory` Directory API — org_sources, directory_source_rows, directory_imports, directory_admin_edits and directory_people, and the user_org_attributes read model derived from them; reads users [SQL]
   - ← `apiPeople` People API — job_descriptions, help_records, directory_corrections, agent_units, capabilities and capability_evidence; agents.parent_agent_id, agents.unit_path and agent_contacts.is_backup; reads users, agents, group members and grants [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — The admin queue counts open directory_corrections and agents whose owner was deactivated [SQL]
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]

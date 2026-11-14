@@ -105,6 +105,28 @@ class TestPeopleSearchAndJobDescription:
         assert names("Zebulon") == []
         users_repo().create(id="zeb1", email="zeb@test.com", name="Zebulon")
         assert names("Zebulon") == ["Zebulon"]
+
+    def test_an_exact_name_or_email_ranks_before_a_name_prefix_and_other_matches(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+        users_repo().create(id="fc1", email="fc@test.com", name="Finance Controller")
+        users_repo().create(id="fc2", email="fcj@test.com", name="Finance Controller Junior")
+        users_repo().create(id="zed1", email="zed@test.com", name="Zed")
+        users_repo().create(id="zed2", email="xzed@test.com", name="Aaron")
+
+        def keys(q):
+            body = client.get("/api/directory/people", params={"q": q}, headers=_auth(analyst)).json()
+            return [i["key"] for i in body["data"]]
+
+        assert keys("finance controller")[:3] == ["fc@test.com", "fcj@test.com", "analyst@test.com"]
+        assert keys("  FINANCE   controller ")[0] == "fc@test.com"
+        assert keys("zed@test.com") == ["zed@test.com", "xzed@test.com"]
+
     def test_responsibilities_rank_first_accents_fold_and_views_narrow(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         _seed_directory(client, admin_token)
@@ -970,7 +992,7 @@ class TestCorrectionsAndOrphans:
 
         assert _import(client, admin_token, hr_rows[1:]).status_code == 200
         card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
-        assert (card["in_directory"], card["manager_email"]) == (False, None)
+        assert (card["in_directory"], card["manager_email"]) == (True, "carol@test.com")
 
         kinds = [n["kind"] for n in notifications_inbox_repo().list_for_user("analyst1")]
         assert "directory_correction_decided" in kinds

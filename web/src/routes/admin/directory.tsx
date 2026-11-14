@@ -24,7 +24,15 @@ import {
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
 import { DirectorySettings } from '../../features/admin-directory/DirectorySettings'
-import { ImportDialog } from '../../features/admin-directory/ImportDialog'
+import { ImportHistoryPanel } from '../../features/admin-directory/ImportHistoryPanel'
+import { ImportWizard } from '../../features/admin-directory/ImportWizard'
+import type { RevertTarget } from '../../features/admin-directory/revertTarget'
+import {
+  REMOVED_META,
+  removedColumns,
+  removedRows,
+  type RemovedRow,
+} from '../../features/admin-directory/removedSources'
 import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceDialog'
 import {
   directorySourceRows,
@@ -81,12 +89,21 @@ function AdminDirectoryRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDirectoryApi(api), [api])
   const { term, setTerm } = useUrlSearchTerm()
+  const { term: removedTerm, setTerm: setRemovedTerm } = useUrlSearchTerm('removed')
   const [reviewing, setReviewing] = useState(false)
   const [transferring, setTransferring] = useState(false)
   const [importing, setImporting] = useState(false)
   const [removing, setRemoving] = useState<SourceRow | null>(null)
+  const [historyOf, setHistoryOf] = useState<string | null>(null)
+  const [revertOf, setRevertOf] = useState<RevertTarget | null>(null)
 
-  const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
+  const sourceList = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
+  const sources = useMemo(() => ({ ...sourceList, data: sourceList.data?.sources }), [sourceList])
+  const removed = useMemo(
+    () => ({ ...sourceList, data: sourceList.data?.removed ?? [] }),
+    [sourceList],
+  )
+  const removedList = useMemo(() => ({ ...removed, data: removedRows(removed.data) }), [removed])
   const peopleOn = bootstrap.flags?.guards.people === true
   const corrections = useInfiniteQuery({
     queryKey: correctionsKey,
@@ -214,8 +231,11 @@ function AdminDirectoryRoute() {
               rowKey: (row) => row.key,
               rowActions: {
                 label: (row: SourceRow) => `Actions for ${row.name}`,
-                menu: (row: SourceRow) =>
-                  row.removable
+                menu: (row: SourceRow) => [
+                  ...(row.history
+                    ? [{ label: 'History', onSelect: () => setHistoryOf(row.key) }]
+                    : []),
+                  ...(row.removable
                     ? [
                         {
                           label: 'Remove source',
@@ -223,7 +243,8 @@ function AdminDirectoryRoute() {
                           onSelect: () => setRemoving(row),
                         },
                       ]
-                    : [],
+                    : []),
+                ],
               },
               messages: {
                 loading: 'Loading sources…',
@@ -232,11 +253,66 @@ function AdminDirectoryRoute() {
               },
             }}
           />
+          {removed.data.length > 0 && (
+            <IndexSection
+              anchorId="removed-sources"
+              title="Removed sources"
+              meta={REMOVED_META}
+              query={removedList}
+              toolbarLabel="Search removed sources"
+              search={{
+                label: 'Search removed sources',
+                placeholder: 'Search removed sources…',
+                value: removedTerm,
+                onChange: setRemovedTerm,
+                searchText: (row: RemovedRow) => [row.name],
+              }}
+              count={{ noun: 'removed source' }}
+              nothingFound="No removed sources match this search."
+              body={{
+                columns: removedColumns(),
+                rowKey: (row: RemovedRow) => row.key,
+                rowActions: {
+                  label: (row: RemovedRow) => `Actions for ${row.name}`,
+                  menu: (row: RemovedRow) => [
+                    { label: 'History', onSelect: () => setHistoryOf(row.key) },
+                  ],
+                },
+                messages: {
+                  loading: 'Loading removed sources…',
+                  empty: '',
+                  failed: 'The removed sources did not load. Reload the page to try again.',
+                },
+              }}
+            />
+          )}
           <DirectorySettings api={api} />
         </>
       }
     >
-      {importing && <ImportDialog onClose={() => setImporting(false)} />}
+      <ImportWizard
+        key={revertOf ? `revert-${revertOf.importId}` : 'import'}
+        open={importing || revertOf !== null}
+        onOpenChange={(open) => {
+          setImporting(open)
+          if (!open) setRevertOf(null)
+        }}
+        revert={revertOf}
+        onRevert={(target) => {
+          setImporting(false)
+          setRevertOf(target)
+        }}
+      />
+      {historyOf && (
+        <ImportHistoryPanel
+          source={historyOf}
+          onClose={() => setHistoryOf(null)}
+          onRevert={(target) => {
+            setHistoryOf(null)
+            setRevertOf(target)
+          }}
+        />
+      )}
       {removing && (
         <RemoveSourceDialog
           source={removing.key}
