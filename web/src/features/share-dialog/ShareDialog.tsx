@@ -13,7 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
-import { dialogOpener } from '../../patterns/DialogShell'
+import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton } from '../../patterns'
 import {
   addGroup,
@@ -202,6 +202,7 @@ export function ShareDialog({
   const summary = model ? changeSummary(model) : null
   const dirty = Boolean(summary?.dirty) || extraDirty
   const unsaved = dirty || Boolean(draftNote)
+  useDiscardGuard({ open: true, dirty: unsaved })
   const footerText = summary?.dirty
     ? extraDirty
       ? `${summary.text} Link and comment changes save too.`
