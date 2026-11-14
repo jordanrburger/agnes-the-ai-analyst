@@ -33,6 +33,9 @@ import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, ContentBlock, ImageContent, TextContent
 
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
+
 DEFAULT_MAX_OUTPUT_CHARS = 100_000
 MAX_OUTPUT_CHARS_ENV = "AGNES_MCP_MAX_OUTPUT_CHARS"
 
@@ -1693,36 +1696,29 @@ def require_path_segment(value: object, label: str = "value") -> str:
 
 def resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
     by_id = {g["id"] for g in available}
-    by_key = {str(g["key"]).lower(): g["id"] for g in available if g.get("key")}
-    by_name: dict[str, set[str]] = {}
-    for g in available:
-        by_name.setdefault(g["name"].lower(), set()).add(g["id"])
     resolved: list[str] = []
     unknown: list[str] = []
     ambiguous: list[str] = []
+    clashing: dict[str, Mapping[str, Any]] = {}
     for raw in names:
-        lowered = raw.lower()
-        if raw in by_id:
-            resolved.append(raw)
-        elif raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
+        if raw.strip().lower() == _EVERYONE_SENTINEL and _EVERYONE_SENTINEL in by_id:
             resolved.append(_EVERYONE_SENTINEL)
-        elif lowered in by_key:
-            resolved.append(by_key[lowered])
-        elif len(by_name.get(lowered, ())) == 1:
-            resolved.extend(by_name[lowered])
-        elif lowered in by_name:
+            continue
+        try:
+            match = match_group(raw, available)
+        except AmbiguousGroup as exc:
             ambiguous.append(raw)
-        else:
+            clashing.update({str(g["id"]): g for g in exc.matches})
+            continue
+        if match is None:
             unknown.append(raw)
+        else:
+            resolved.append(match)
     if ambiguous:
-        clashing = {a.lower() for a in ambiguous}
-        matches = ", ".join(
-            f"{g['name']} (id {g['id']})"
-            for g in sorted(available, key=lambda g: g["name"])
-            if g["name"].lower() in clashing
+        raise ValueError(
+            f"group name(s) {ambiguous} match more than one group; use an id instead: "
+            f"{describe_groups(clashing.values())}"
         )
-        raise ValueError(f"group name(s) {ambiguous} match more than one group; use an id instead: {matches}")
     if unknown:
-        known = ", ".join(f"{g['name']} (id {g['id']})" for g in sorted(available, key=lambda g: g["name"]))
-        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {known}")
+        raise ValueError(f"unknown group(s) {unknown}; use one of these names or ids: {describe_groups(available)}")
     return resolved

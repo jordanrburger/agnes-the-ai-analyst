@@ -10,7 +10,10 @@ import { pluralize } from '../../patterns/pluralize'
 const NOUN = { one: 'group', other: 'groups' }
 
 export interface GroupPickerProps {
-  groups: (Pick<Group, 'id' | 'name' | 'member_count'> & { display_name?: string | null })[]
+  groups: (Pick<Group, 'id' | 'name' | 'member_count'> & {
+    display_name?: string | null
+    directory_name?: string | null
+  })[]
   chosen: Record<string, Requirement>
   disabled: boolean
   onChange: (chosen: Record<string, Requirement>) => void
@@ -38,7 +41,10 @@ export function GroupPicker({
     )
   const visible = term.trim()
     ? groups.filter((group) =>
-        matchesAllTerms(`${group.display_name || group.name} ${group.name}`, term.trim()),
+        matchesAllTerms(
+          [group.display_name || group.name, group.directory_name ?? '', group.name],
+          term.trim(),
+        ),
       )
     : groups
   const set = (id: string, requirement: Requirement | null) => {

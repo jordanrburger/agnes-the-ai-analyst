@@ -21,6 +21,7 @@ export type RowValues = Readonly<Record<string, string>>
 export interface EditableChoice {
   value: string
   label: string
+  detail?: string
 }
 
 type Validate = (value: string, values: RowValues, all: readonly RowValues[]) => string | undefined
@@ -42,6 +43,7 @@ export type EditableColumn =
   | (EditableColumnBase & {
       kind: 'multi'
       options: readonly EditableChoice[]
+      loading?: boolean
       placeholder?: string
       allowCreate?: boolean
       validate?: Validate
@@ -49,20 +51,50 @@ export type EditableColumn =
   | (EditableColumnBase & { kind: 'toggle' })
   | (EditableColumnBase & { kind: 'text'; placeholder?: string; validate?: Validate })
 
-const MULTI_SEPARATOR = ', '
+const MULTI_SEPARATOR = '\n'
 
-function multiValues(value: string): string[] {
+export function multiValues(value: string): string[] {
   return value
-    .split(',')
+    .split(MULTI_SEPARATOR)
     .map((part) => part.trim())
     .filter(Boolean)
 }
 
-function namesNoOption(options: readonly EditableChoice[]) {
+export function multiPicker(options: readonly EditableChoice[]) {
+  const byValue = new Map(options.map((option) => [option.value, option]))
   const taken = new Set(
-    options.flatMap((option) => [option.value, option.label]).map((name) => name.toLowerCase()),
+    options
+      .flatMap((option) => [option.value, option.label, option.detail ?? ''])
+      .filter(Boolean)
+      .map((name) => name.toLowerCase()),
   )
-  return (query: string) => !taken.has(query.trim().toLowerCase())
+  const label = (item: string) => byValue.get(item)?.label ?? item
+  return {
+    items: options.map((option) => option.value),
+    filter: (item: string, query: string) => {
+      const option = byValue.get(item)
+      return matchesAllTerms(
+        option ? [option.label, option.detail ?? '', option.value] : item,
+        query,
+      )
+    },
+    canCreate: (query: string) => !taken.has(query.trim().toLowerCase()),
+    queryToCreateValue: (query: string) => query.trim(),
+    createSeparator: null,
+    itemToStringLabel: label,
+    itemToChipLabel: label,
+    itemToLabel: (item: string) => {
+      const option = byValue.get(item)
+      return option?.detail ? (
+        <span className="tw:flex tw:flex-col">
+          <span>{option.label}</span>
+          <span className="tw:text-xs tw:text-muted-foreground">{option.detail}</span>
+        </span>
+      ) : (
+        label(item)
+      )
+    },
+  }
 }
 
 const TOGGLE_ON = 'true'
@@ -437,27 +469,19 @@ export function EditableRows<R>({
                           </span>
                         )
                         if (column.kind === 'multi') {
-                          const picked = enabled ? multiValues(value) : []
-                          const labels = new Map(
-                            column.options.map((option) => [option.value, option.label]),
-                          )
-                          const items = [
-                            ...column.options.map((option) => option.value),
-                            ...picked.filter((item) => !labels.has(item)),
-                          ]
                           return (
                             <Table.Cell key={column.id}>
                               <MultiCombobox<string>
+                                {...multiPicker(column.options)}
                                 aria-label={cellLabel}
+                                aria-invalid={error ? true : undefined}
                                 aria-describedby={error ? errorId : undefined}
+                                state={error ? 'error' : 'default'}
                                 placeholder={column.placeholder}
-                                items={items}
-                                value={picked}
+                                value={enabled ? multiValues(value) : []}
                                 disabled={cellDisabled}
-                                allowCreate={column.allowCreate}
-                                canCreate={namesNoOption(column.options)}
-                                queryToCreateValue={(query) => query.trim()}
-                                itemToStringLabel={(item) => labels.get(item) ?? item}
+                                isLoading={column.loading}
+                                allowCreate={column.allowCreate && !column.loading}
                                 onValueChange={(next) =>
                                   setCell(row, values, column.id, next.join(MULTI_SEPARATOR))
                                 }

@@ -110,7 +110,7 @@ function asText(value: unknown, labels?: Record<string, string>): string {
     }
   } else text = JSON.stringify(value, null, 2)
   for (const [key, label] of Object.entries(labels ?? {}))
-    text = text.split(JSON.stringify(key)).join(JSON.stringify(label))
+    text = text.split(JSON.stringify(key)).join(JSON.stringify(`${label} (${key})`))
   return text
 }
 

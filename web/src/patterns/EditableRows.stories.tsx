@@ -378,8 +378,8 @@ export const IndependentRowActions: Story = {
 }
 
 const AUDIENCE_GROUPS: EditableChoice[] = [
-  { value: 'okta:00g1abcd', label: 'Finance' },
-  { value: 'okta:00g2efgh', label: 'Sales' },
+  { value: 'okta:00g1abcd', label: 'Finance', detail: 'team_finance' },
+  { value: 'okta:00g2efgh', label: 'Sales', detail: 'team_sales' },
   { value: 'support', label: 'Support' },
 ]
 
@@ -405,7 +405,7 @@ export const MultiValueColumn: Story = {
   render: () => (
     <EditableRows<ColumnMask>
       label="Column masks"
-      rows={[{ key: 'email', column: 'email', groups: 'okta:00g1abcd, support' }]}
+      rows={[{ key: 'email', column: 'email', groups: 'okta:00g1abcd\nsupport' }]}
       rowKey={(row) => row.key}
       rowLabel={(row) => row.column}
       columns={MASK_COLUMNS}

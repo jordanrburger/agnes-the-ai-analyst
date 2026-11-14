@@ -20490,6 +20490,7 @@ def _policy_preview_matrix_personas(
 
     if families in ("group_sets", "both"):
         group_sets, truncated = _policy_preview_group_set_personas(table_id, max_group_sets=max_group_sets)
+        set_labels = group_labels.labels_for(g for groups in group_sets for g in groups)
         for groups in group_sets:
             key = tuple(groups)
             if key in seen_group_tuples:
@@ -20498,19 +20499,25 @@ def _policy_preview_matrix_personas(
             personas.append(
                 {
                     "kind": "group_set",
-                    "label": ", ".join(group_labels.group_label(g) for g in groups) if groups else "(no groups)",
+                    "label": ", ".join(set_labels.get(g, g) for g in groups) if groups else "(no groups)",
                     "groups": list(groups),
                 }
             )
 
     if families in ("policy_groups", "both"):
-        for literal_group in _policy_preview_referenced_group_literals(policy_sql):
+        literal_groups = list(_policy_preview_referenced_group_literals(policy_sql))
+        literal_labels = group_labels.labels_for(literal_groups)
+        for literal_group in literal_groups:
             key = (literal_group,)
             if key in seen_group_tuples:
                 continue
             seen_group_tuples.add(key)
             personas.append(
-                {"kind": "policy_group", "label": group_labels.group_label(literal_group), "groups": [literal_group]}
+                {
+                    "kind": "policy_group",
+                    "label": literal_labels.get(literal_group, literal_group),
+                    "groups": [literal_group],
+                }
             )
         if () not in seen_group_tuples:
             seen_group_tuples.add(())
@@ -21303,7 +21310,9 @@ def preview_table_policy_all_groups(
             detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
         )
 
-    group_names = [g["name"] for g in user_groups_repo().list_all()]
+    group_rows = user_groups_repo().list_all()
+    group_names = [g["name"] for g in group_rows]
+    shown = {g["name"]: group_labels.group_label(g) for g in group_rows}
 
     native = _policy_preview_native(row, user, bq, policy_sql, referenced)
     if native is not None:
@@ -21335,7 +21344,7 @@ def preview_table_policy_all_groups(
             "groups": [
                 {
                     "group": g,
-                    "label": group_labels.group_label(g),
+                    "label": shown.get(g, g),
                     "rows_visible": None if r.error is not None else int(r.rows_visible or 0),
                     "error": (
                         _policy_preview_failed_detail(r.error, table_id=table_id, group=g)
@@ -21381,7 +21390,7 @@ def preview_table_policy_all_groups(
                 results.append(
                     {
                         "group": group_name,
-                        "label": group_labels.group_label(group_name),
+                        "label": shown.get(group_name, group_name),
                         "rows_visible": None,
                         "error": _policy_preview_failed_detail(exc, table_id=table_id, group=group_name),
                     }
@@ -21390,7 +21399,7 @@ def preview_table_policy_all_groups(
             results.append(
                 {
                     "group": group_name,
-                    "label": group_labels.group_label(group_name),
+                    "label": shown.get(group_name, group_name),
                     "rows_visible": int(rows_visible),
                     "error": None,
                 }

@@ -74,10 +74,11 @@ def resolve_simulate_preview_ctx(user_id: Optional[str]) -> Optional[dict]:
         groups = list(user_group_members_repo().list_group_names_for_user(user_id))
     except Exception:  # noqa: BLE001
         groups = []
+    labels = group_labels.labels_for(groups)
     return {
         "user_id": user_id,
         "name": person.get("name") or person.get("email") or user_id,
-        "groups": [group_labels.group_label(g) for g in groups if g],
+        "groups": [labels[g] for g in groups if g],
         "back_href": f"/admin/users/{quote(user_id, safe='')}#library",
     }
 

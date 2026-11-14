@@ -6,15 +6,26 @@
   agents and templates, data packages, collections and files, memory and its review,
   the wallet, service accounts, data app collaborators, table policy previews, required
   telemetry and the audit log. Hovering a group on the user list shows its full
-  directory name; `agnes admin groups list`, `agnes data-apps collaborators ls` and
-  `agnes admin usage telemetry required` show the name next to the key. The stored
+  directory name; `agnes admin group list`, `agnes app collaborators ls` and
+  `agnes admin telemetry required` show the name next to the key. The stored
   group key is unchanged, so access policies, grants and settings keep working, the
   CLI and MCP tools still accept either the name or the key, and a policy's own SQL
-  still names the key.
+  still names the key. A synced group whose name would read as a built-in group is
+  shown with its source, for example "Everyone (Okta)".
 
 ### Changed
 - **Groups are picked by name where an admin used to type their keys:** the groups a
   table policy mask reveals to, the groups a policy preview runs as, and the
   "Groups that must send session telemetry" and "Groups that keep their own knowledge"
   settings. Each still stores the group's key, and typing a group's name picks that
-  group instead of storing the typed text.
+  group instead of storing the typed text. The pickers also find a group by its full
+  directory name or its key, and show that name or key under groups that share a
+  shown name.
+- **A group name that two groups share is refused instead of picking one.** Sharing
+  through `agnes app share --group`, the MCP sharing tools, an agent's sharing
+  setting and the `agnes admin group` and `grant` commands accept a group's ID, its
+  key or its shown name; when the name fits more than one group they stop and list
+  each group's key and ID. An `agnes` CLI older than this release finds a synced
+  group by its shown name or ID, no longer by its key, until it is upgraded.
+- **Group pickers list groups in the order of the names they show**, and
+  `GET /api/admin/groups` returns each synced group's `directory_name`.

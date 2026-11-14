@@ -337,9 +337,9 @@ def visible_share_group_names(granted: set[str], user_id: str, *, can_share: boo
     try:
         if not can_share:
             named &= set(user_group_members_repo().list_groups_for_user(user_id))
-        return sorted(
-            (group_labels.group_label(n) for n in user_groups_repo().list_names_by_ids(named)), key=str.casefold
-        )
+        names = user_groups_repo().list_names_by_ids(named)
+        labels = group_labels.labels_for(names)
+        return sorted((labels[n] for n in names), key=str.casefold)
     except Exception:
         logger.warning("visible_share_group_names failed", exc_info=True)
         return []

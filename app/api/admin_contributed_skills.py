@@ -20,6 +20,7 @@ from app.auth.group_sources import group_labels
 from app.utils import get_marketplaces_dir
 from src.marketplace import _lock, _refresh_plugin_cache
 from src.repositories import resource_grants_repo
+from src.request_memo import request_memo_scope
 from src.skill_contribution import (
     CONTRIBUTED_MARKETPLACE_SLUG,
     SkillContributionError,
@@ -69,7 +70,7 @@ def post_contributed_skill(
     return result
 
 
-@router.get("/api/admin/contributed-skills")
+@router.get("/api/admin/contributed-skills", dependencies=[Depends(request_memo_scope)])
 def list_contributed_skills(
     user: dict = Depends(require_admin),
 ) -> Dict[str, Any]:

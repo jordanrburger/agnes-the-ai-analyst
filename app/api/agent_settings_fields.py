@@ -11,6 +11,7 @@ from typing import Any, Literal
 from fastapi import BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.group_refs import AmbiguousGroup, describe, match_group
 from src.repositories import (
     agent_execution_profiles_repo,
     agent_pauses_repo,
@@ -341,20 +342,32 @@ def _share_read(agent: dict[str, Any]) -> list[str]:
     return sorted(current_share_group_ids("agent", str(agent["id"])))
 
 
-def _share_targets(owner_id: str) -> dict[str, str]:
+def _share_refs(owner_id: str) -> list[dict[str, str]]:
     from app.auth.elevation import admin_reach
     from app.services.library_sharing import share_targets
 
-    return {t.id: t.name for t in share_targets(owner_id, is_admin=admin_reach(owner_id))}
+    return [
+        {"id": t.id, "name": t.name, "key": t.key or t.name}
+        for t in share_targets(owner_id, is_admin=admin_reach(owner_id))
+    ]
+
+
+def _share_targets(owner_id: str) -> dict[str, str]:
+    return {ref["id"]: ref["name"] for ref in _share_refs(owner_id)}
 
 
 def _share_plan(requested: Any, current: Any, agent: dict[str, Any]) -> list[str]:
-    targets = _share_targets(str(agent["owner_user_id"]))
-    by_name = {name.casefold(): target_id for target_id, name in targets.items()}
+    refs = _share_refs(str(agent["owner_user_id"]))
     out: set[str] = set()
     for item in requested or []:
         text = str(item).strip()
-        target = text if text in targets or text in (current or []) else by_name.get(text.casefold())
+        try:
+            target = text if text in (current or []) else match_group(text, refs)
+        except AmbiguousGroup as exc:
+            raise _refused(
+                "group_not_shareable",
+                f"{text!r} names more than one group you can share with; use an id instead: {describe(exc.matches)}",
+            ) from None
         if target is None:
             raise _refused("group_not_shareable", f"{text!r} is not a group you can share with")
         out.add(target)

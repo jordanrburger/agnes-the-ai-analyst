@@ -15,6 +15,7 @@ import {
 } from '../../patterns'
 import type { PolicyClient, PolicyColumn } from './policyApi'
 import {
+  GROUPS_FAILED,
   MASKS,
   maskOptions,
   maskTakesGroups,
@@ -86,6 +87,7 @@ function maskColumns(
   columns: PolicyColumn[],
   remote: boolean,
   groups: readonly EditableChoice[],
+  groupsLoading: boolean,
 ): EditableColumn[] {
   const byName = new Map(columns.map((c) => [c.name, c]))
   return [
@@ -120,6 +122,7 @@ function maskColumns(
       header: 'Reveal to groups',
       placeholder: 'Add a group',
       options: groups,
+      loading: groupsLoading,
       allowCreate: true,
       enabledWhen: (values) => maskTakesGroups(values.mask ?? ''),
     },
@@ -210,13 +213,13 @@ export function PolicyRules({
     queryKey: ['admin-tables', 'policy', 'groups'],
     queryFn: () => client.groups(),
   })
-  const groupNames = useMemo(() => (groups.data ?? []).map((group) => group.name), [groups.data])
   const groupChoices = useMemo(
-    () => (groups.data ?? []).map((group) => ({ value: group.name, label: group.label })),
-    [groups.data],
-  )
-  const groupLabels = useMemo(
-    () => Object.fromEntries((groups.data ?? []).map((group) => [group.name, group.label])),
+    () =>
+      (groups.data ?? []).map((group) => ({
+        value: group.name,
+        label: group.label,
+        detail: group.detail,
+      })),
     [groups.data],
   )
   const [combine, setCombine] = useState(applied.combine)
@@ -350,12 +353,13 @@ export function PolicyRules({
         title="Column masks"
         description="Mask a column for callers who shouldn't see it as-is. Unmasked columns pass through unchanged."
       >
+        {groups.isError ? <Note tone="neutral">{GROUPS_FAILED}</Note> : null}
         <EditableRows<Keyed<MaskCells>>
           label="Column masks"
           rows={maskRows}
           rowKey={(row) => row.key}
           rowLabel={(row) => row.values.column || 'new mask'}
-          columns={maskColumns(list, remote, groupChoices)}
+          columns={maskColumns(list, remote, groupChoices, groups.isPending)}
           initial={(row) => ({ ...row.values })}
           empty="No masks: every column passes through unchanged."
           add={{
@@ -383,8 +387,7 @@ export function PolicyRules({
           info={byName.get(row.values.column)}
           remote={remote}
           tiers={tiersOf(row.key)}
-          groups={groupNames}
-          groupLabels={groupLabels}
+          groups={groupChoices}
           groupsLoading={groups.isPending}
           groupsFailed={groups.isError}
           lockedReason={locked ? 'Row policies are not available for this table.' : undefined}

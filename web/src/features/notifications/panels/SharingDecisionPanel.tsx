@@ -69,7 +69,8 @@ export function SharingDecisionPanel({
   const targetList = targets.data ?? []
   const target = wantsEveryone
     ? targetList.find((t) => t.is_everyone)
-    : targetList.find((t) => t.name.toLowerCase() === wanted)
+    : (targetList.find((t) => t.name.toLowerCase() === wanted) ??
+      targetList.find((t) => (t.key ?? '').toLowerCase() === wanted))
   const targetIds = wantsEveryone ? ['everyone', target?.id ?? ''] : [target?.id ?? '']
   const declines = state.data?.declined ?? []
   const decline =

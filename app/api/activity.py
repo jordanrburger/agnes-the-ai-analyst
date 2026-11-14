@@ -37,6 +37,7 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
+from src.request_memo import request_memo_scope
 
 router = APIRouter(prefix="/api/admin/activity", tags=["activity"])
 
@@ -117,7 +118,7 @@ class ActivitySyncResponse(BaseModel):
     rows: list[dict[str, Any]]
 
 
-@router.get("", response_model=ActivityTimelineResponse)
+@router.get("", response_model=ActivityTimelineResponse, dependencies=[Depends(request_memo_scope)])
 def activity_timeline(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: str | None = None,

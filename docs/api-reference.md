@@ -1436,7 +1436,7 @@ With super admin mode on: `…/activity` needs Audit log access; `…/sessions` 
 
 With super admin mode on, adding or removing members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access (`…/members`, `/api/admin/users/{user_id}/memberships`), and renaming or deleting such a group, need a super admin (`403 super_admin_required`). The group name "Super Admin" is reserved, in any letter case, in both states: creating or renaming a group to it is `409`.
 
-- /api/admin/groups
+- /api/admin/groups — `GET` lists the groups ordered by `display_name`, the name people see; `name` is the stored group key, and `directory_name` is the group's full name in Okta or Microsoft Entra ID for a group synced from there (otherwise null).
 - /api/admin/groups/reach
 - /api/admin/groups/member-search
 - /api/admin/groups/{group_id}

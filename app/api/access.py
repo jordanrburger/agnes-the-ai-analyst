@@ -103,6 +103,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.request_memo import request_memo_scope
 from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 from src.source_anchors import is_anchor_collection
@@ -758,6 +759,7 @@ class GroupResponse(BaseModel):
     # `name`) and for unmapped system rows.
     mapped_email: str | None = None
     display_name: str = ""
+    directory_name: str | None = None
     super_admin_only: bool = False
 
 
@@ -888,6 +890,7 @@ def _group_to_response(
         owner=_owner_label(g.get("owner_id")),
         mapped_email=_mapped_email(g),
         display_name=_display_name(g),
+        directory_name=group_labels.directory_name(g),
         super_admin_only=super_admin_only,
     )
 
@@ -926,7 +929,8 @@ def list_groups(
     locked_ids = frozenset() if viewer_super else protected_group_ids(groups)
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
-    return [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
+    shown = [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
+    return sorted(shown, key=lambda g: ((g.display_name or g.name).casefold(), g.name))
 
 
 @router.get("/groups/reach", response_model=dict)
@@ -1508,8 +1512,8 @@ def _parsed_access_level(resource_type: str, raw: str | None) -> str | None:
         ) from None
 
 
-@router.get("/grants", response_model=list[GrantResponse])
-async def list_grants(
+@router.get("/grants", response_model=list[GrantResponse], dependencies=[Depends(request_memo_scope)])
+def list_grants(
     resource_type: str | None = None,
     group_id: str | None = None,
     user: dict = Depends(require_admin),

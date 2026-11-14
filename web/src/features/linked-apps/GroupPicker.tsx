@@ -26,7 +26,10 @@ export function GroupPicker({ groups, chosen, disabled, onChange }: GroupPickerP
     )
   const visible = term.trim()
     ? groups.filter((group) =>
-        matchesAllTerms(`${group.display_name || group.name} ${group.name}`, term.trim()),
+        matchesAllTerms(
+          [group.display_name || group.name, group.directory_name ?? '', group.name],
+          term.trim(),
+        ),
       )
     : groups
   const toggle = (id: string, on: boolean) => {

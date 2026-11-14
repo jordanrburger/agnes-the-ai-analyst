@@ -13,6 +13,36 @@ export type PolicyRevision = Schemas['PolicyRevision']
 export type PolicyCompileBody = Schemas['PolicyCompileRequest']
 export type Persona = { as_user: string } | { as_groups: string[] }
 
+export interface PolicyGroup {
+  name: string
+  label: string
+  detail?: string
+}
+
+export function policyGroups(rows: readonly Schemas['GroupResponse'][]): PolicyGroup[] {
+  const named = rows.map((group) => ({
+    name: group.name,
+    label: group.display_name || group.name,
+    directory: group.directory_name ?? '',
+  }))
+  const shared = new Set<string>()
+  const seen = new Set<string>()
+  for (const { label } of named) {
+    const folded = label.toLowerCase()
+    if (seen.has(folded)) shared.add(folded)
+    seen.add(folded)
+  }
+  return named.map(({ name, label, directory }) => {
+    const detail =
+      directory && directory.toLowerCase() !== label.toLowerCase()
+        ? directory
+        : shared.has(label.toLowerCase()) && name !== label
+          ? name
+          : undefined
+    return detail ? { name, label, detail } : { name, label }
+  })
+}
+
 export function policyApi(api: ApiClient) {
   const path = (table_id: string) => ({ params: { path: { table_id } } })
   const update = (table_id: string, body: Omit<Schemas['UpdateTableRequest'], 'confirm_widen'>) =>
@@ -23,11 +53,8 @@ export function policyApi(api: ApiClient) {
       }),
     )
   return {
-    groups: async (): Promise<{ name: string; label: string }[]> =>
-      (await unwrap(api.GET('/api/admin/groups'))).map((group) => ({
-        name: group.name,
-        label: group.display_name || group.name,
-      })),
+    groups: async (): Promise<PolicyGroup[]> =>
+      policyGroups(await unwrap(api.GET('/api/admin/groups'))),
     columns: (table_id: string) =>
       unwrap(api.GET('/api/admin/registry/{table_id}/policy/columns', path(table_id))),
     compile: (table_id: string, body: PolicyCompileBody) =>

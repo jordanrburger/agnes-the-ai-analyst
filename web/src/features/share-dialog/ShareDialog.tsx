@@ -21,6 +21,7 @@ import {
   applyAct,
   audienceCount,
   availableGroups,
+  sharedGroupNames,
   buildRows,
   changeSummary,
   clearedDeclines,
@@ -209,6 +210,7 @@ export function ShareDialog({
         ? 'All changes saved.'
         : (summary?.text ?? '')
   const options = model ? availableGroups(model, query) : []
+  const sharedNames = sharedGroupNames(model?.groups ?? [])
 
   useEffect(() => {
     const want = focusAfter.current
@@ -509,6 +511,13 @@ export function ShareDialog({
                             <span>Everyone</span>
                             <span className="tw:text-xs" style={{ color: C.textMuted }}>
                               Every account, including people who join later
+                            </span>
+                          </span>
+                        ) : g.key && g.key !== g.name && sharedNames.has(g.name.toLowerCase()) ? (
+                          <span className="tw:flex tw:flex-col">
+                            <span>{g.name}</span>
+                            <span className="tw:text-xs" style={{ color: C.textMuted }}>
+                              {g.key}
                             </span>
                           </span>
                         ) : (

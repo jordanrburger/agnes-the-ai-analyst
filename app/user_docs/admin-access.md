@@ -66,6 +66,11 @@ labels each member with its source:
   reaches {{ brand }} within about 15 minutes whichever way the person
   signs in. A Microsoft group is shown by its name in Entra, like an
   Okta group, and search also finds it by its key `entra:<object id>`.
+  A synced group whose name would read as one of the built-in groups is
+  shown with its source, for example "Everyone (Okta)". Where two groups
+  are shown by the same name, pickers add the directory name or the key
+  under each, and a command or agent that names a group by a shared name is
+  refused and told the keys and IDs to use instead.
 - **Google groups managed by an admin**: when your instance has this turned
   on, an admin sets up Google Workspace group sync on
   [Instance settings](/admin/server-config), with a service-account key

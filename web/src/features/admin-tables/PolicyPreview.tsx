@@ -7,10 +7,11 @@ import {
   ResultTable,
   SidePanelSection,
   StateView,
+  multiPicker,
   type ResultCell,
 } from '../../patterns'
 import type { PolicyClient } from './policyApi'
-import { personaOf, previewTable } from './policyModel'
+import { GROUPS_FAILED, personaOf, previewTable } from './policyModel'
 import { errorText } from './register'
 
 import { pluralWord, pluralize } from '../../patterns/pluralize'
@@ -38,16 +39,16 @@ export function PolicyPreview({
     queryKey: ['admin-tables', 'policy', 'groups'],
     queryFn: () => client.groups(),
   })
-  const labels = useMemo(
-    () => new Map((known.data ?? []).map((group) => [group.name, group.label])),
+  const picker = useMemo(
+    () =>
+      multiPicker(
+        (known.data ?? []).map((group) => ({
+          value: group.name,
+          label: group.label,
+          detail: group.detail,
+        })),
+      ),
     [known.data],
-  )
-  const groupItems = useMemo(
-    () => [
-      ...(known.data ?? []).map((group) => group.name),
-      ...groups.filter((g) => !labels.has(g)),
-    ],
-    [known.data, groups, labels],
   )
   const single = useMutation({
     mutationFn: (persona: NonNullable<ReturnType<typeof personaOf>>) =>
@@ -59,7 +60,7 @@ export function PolicyPreview({
     meta: { errorShownInline: true },
   })
   const run = () => {
-    const persona = personaOf(email, groups.join(', '))
+    const persona = personaOf(email, groups)
     setMissing(!persona)
     if (persona) single.mutate(persona)
   }
@@ -89,24 +90,16 @@ export function PolicyPreview({
           <div className="tw:flex tw:flex-col tw:gap-1">
             <Label htmlFor="policy-preview-groups">Or groups</Label>
             <MultiCombobox<string>
+              {...picker}
               id="policy-preview-groups"
               aria-label="Groups to preview as"
               placeholder="Add a group"
-              items={groupItems}
               value={groups}
               isLoading={known.isPending}
-              allowCreate
-              canCreate={(query) => {
-                const typed = query.trim().toLowerCase()
-                return !(known.data ?? []).some(
-                  (group) =>
-                    group.name.toLowerCase() === typed || group.label.toLowerCase() === typed,
-                )
-              }}
-              queryToCreateValue={(query) => query.trim()}
-              itemToStringLabel={(group) => labels.get(group) ?? group}
+              allowCreate={!known.isPending}
               onValueChange={setGroups}
             />
+            {known.isError ? <Note tone="neutral">{GROUPS_FAILED}</Note> : null}
           </div>
           <div>
             <Button type="button" onClick={run} isLoading={single.isPending}>

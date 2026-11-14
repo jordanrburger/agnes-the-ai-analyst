@@ -63185,6 +63185,8 @@ export interface components {
             created_by?: string | null;
             /** Description */
             description?: string | null;
+            /** Directory Name */
+            directory_name?: string | null;
             /**
              * Display Name
              * @default

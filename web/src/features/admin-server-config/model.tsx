@@ -26,6 +26,7 @@ import {
   CARD_COPY,
   DOMAIN,
   EXAMPLES,
+  GROUP_LISTS,
   OPTION_LABELS,
   OWN_WORK_MODEL,
   SHOWS_IN,
@@ -80,6 +81,21 @@ function controlOf(s: ApiSetting): SettingControl | undefined {
   return c && (CONTROLS as readonly string[]).includes(c) ? (c as SettingControl) : undefined
 }
 
+function savedAs(s: ApiSetting, known: readonly string[]): (value: string) => string {
+  if (!GROUP_LISTS[s.key]?.anyCase) return (value) => value
+  const byFolded = new Map(known.map((value) => [value.toLowerCase(), value]))
+  return (value) => byFolded.get(value.toLowerCase()) ?? value
+}
+
+function unknownValues(s: ApiSetting, known: readonly string[]): string[] {
+  if (typeof s.value === 'string') return s.value && !known.includes(s.value) ? [s.value] : []
+  if (!GROUP_LISTS[s.key] || !Array.isArray(s.value)) return []
+  const same = savedAs(s, known)
+  return s.value.filter(
+    (value): value is string => typeof value === 'string' && !known.includes(same(value)),
+  )
+}
+
 function optionsOf(s: ApiSetting) {
   const labels = s.option_labels ?? {}
   const hidden = ALIAS_OPTIONS[s.key] ?? []
@@ -87,9 +103,7 @@ function optionsOf(s: ApiSetting) {
     (v) => !hidden.includes(v) || v === s.value,
   )
   if (!values.length) return undefined
-  const unknown = (
-    Array.isArray(s.value) ? s.value : typeof s.value === 'string' && s.value ? [s.value] : []
-  ).filter((value): value is string => typeof value === 'string' && !values.includes(value))
+  const unknown = unknownValues(s, values)
   values.push(...unknown)
   return values.map((value) => {
     if (unknown.includes(value))
@@ -141,6 +155,12 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
+    if (GROUP_LISTS[s.key]) {
+      item.allowNone = true
+      const same = savedAs(s, Object.keys(s.option_labels ?? {}))
+      if (Array.isArray(item.value))
+        item.value = item.value.map((value) => (typeof value === 'string' ? same(value) : value))
+    }
     if (item.control === 'upload' && UPLOADS[s.key]) item.upload = UPLOADS[s.key]
     if (!listed) return item
     if (s.key === 'ai.model') return { ...item, ...OWN_WORK_MODEL }

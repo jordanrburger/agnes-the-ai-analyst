@@ -123,6 +123,8 @@ from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
 from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
+from src.group_refs import AmbiguousGroup, match_group
+from src.group_refs import describe as describe_groups
 
 SizeChoice = Enum("SizeChoice", {name: name for name in sizes.SIZES}, type=str)
 DeployModeChoice = Enum("DeployModeChoice", {"prod": "prod", "dev": "dev"}, type=str)
@@ -1638,30 +1640,27 @@ def _resolve_group_ids(names: list[str], groups: list[dict]) -> list[str]:
     """Resolve each ``--group`` value to a group id — a raw id as-is, a name
     case-insensitively. Unknown values fail loudly, listing what IS available,
     rather than silently dropping an audience the caller asked for."""
-    by_id = {g["id"] for g in groups}
-    by_key = {str(g["key"]).lower(): g["id"] for g in groups if g.get("key")}
-    by_name: dict[str, set[str]] = {}
-    for g in groups:
-        by_name.setdefault(g["name"].lower(), set()).add(g["id"])
     resolved: list[str] = []
     unknown: list[str] = []
     ambiguous: list[str] = []
+    clashing: dict[str, dict] = {}
     for raw in names:
-        lowered = raw.lower()
-        if raw in by_id:
-            resolved.append(raw)
-        elif lowered in by_key:
-            resolved.append(by_key[lowered])
-        elif len(by_name.get(lowered, ())) == 1:
-            resolved.extend(by_name[lowered])
-        elif lowered in by_name:
+        try:
+            match = match_group(raw, groups)
+        except AmbiguousGroup as exc:
             ambiguous.append(raw)
-        else:
+            clashing.update({str(g["id"]): dict(g) for g in exc.matches})
+            continue
+        if match is None:
             unknown.append(raw)
+        else:
+            resolved.append(match)
     if ambiguous:
-        clashing = {a.lower() for a in ambiguous}
-        matches = ", ".join(sorted(f"{g['name']} (id {g['id']})" for g in groups if g["name"].lower() in clashing))
-        typer.echo(f"Group name(s) {', '.join(ambiguous)} match more than one group; use an id: {matches}", err=True)
+        typer.echo(
+            f"Group name(s) {', '.join(ambiguous)} match more than one group; use an id: "
+            f"{describe_groups(clashing.values())}",
+            err=True,
+        )
         raise typer.Exit(1)
     if unknown:
         available = ", ".join(sorted(g["name"] for g in groups))

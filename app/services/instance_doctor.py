@@ -258,7 +258,9 @@ def check_chat_grant(app) -> dict:
     from src.repositories import resource_grants_repo
 
     grants = resource_grants_repo().list_all(resource_type="chat")
-    holders = sorted({group_labels.group_label(g["group_name"]) for g in grants if g.get("resource_id") == "chat"})
+    holders = sorted(
+        set(group_labels.labels_for(g["group_name"] for g in grants if g.get("resource_id") == "chat").values())
+    )
     if holders:
         return _row("chat-grant", "ok", "chat is granted to group(s): " + ", ".join(holders))
     return _row(
