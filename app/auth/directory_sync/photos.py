@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 MAX_BYTES = 2_000_000
 CACHE_SECONDS = 3600
+MISSING_SECONDS = 600
 CACHE_ENTRIES = 512
 IMAGE_TYPES = ("image/jpeg", "image/png", "image/gif", "image/webp")
 
@@ -27,6 +28,7 @@ class Photo:
 
 _lock = threading.Lock()
 _cache: OrderedDict[str, tuple[float, Photo]] = OrderedDict()
+_missing: OrderedDict[tuple[str, str], float] = OrderedDict()
 
 
 def etag_of(content: bytes) -> str:
@@ -51,9 +53,30 @@ def remember(person_id: str, photo: Photo) -> None:
             _cache.popitem(last=False)
 
 
+def known_missing(person_id: str, provider: str) -> bool:
+    key = (person_id, provider)
+    with _lock:
+        since = _missing.get(key)
+        if since is None:
+            return False
+        if time.monotonic() - since > MISSING_SECONDS:
+            del _missing[key]
+            return False
+        return True
+
+
+def remember_missing(person_id: str, provider: str) -> None:
+    with _lock:
+        _missing[(person_id, provider)] = time.monotonic()
+        _missing.move_to_end((person_id, provider))
+        while len(_missing) > CACHE_ENTRIES:
+            _missing.popitem(last=False)
+
+
 def forget_all() -> None:
     with _lock:
         _cache.clear()
+        _missing.clear()
 
 
 def _checked(content: bytes, content_type: str) -> Photo | None:
@@ -80,8 +103,12 @@ def load(person_id: str, sources: list[dict]) -> Photo | None:
         provider = str(source["source"]).removeprefix("sync:")
         if provider not in ("entra", "google"):
             continue
+        if known_missing(person_id, provider):
+            continue
         photo = fetch(provider, str(source["external_id"]), str(source["email"]))
-        if photo is not None:
+        if photo is None:
+            remember_missing(person_id, provider)
+        else:
             if photo.etag != source.get("photo_etag"):
                 directory_repo().set_photo_etag(source["source"], str(source["external_id"]), photo.etag)
             remember(person_id, photo)

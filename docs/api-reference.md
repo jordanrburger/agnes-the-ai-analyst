@@ -5127,7 +5127,7 @@ present are set and a present `null` says the field is empty); `{person}` is an 
 (`404 directory_person_not_found`, `422 directory_manager_invalid`), audited as `directory.person_set`.
 `DELETE /people/{person}/edits/{field}` releases one edit so the field follows the sources again
 (`404 directory_edit_not_found`), audited as `directory.edit_release`. Both answer the person's derived
-`record` and their `edits`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
+`record` and their `edits`. `GET /people/{person}` reads the same person without changing anything, with their `aliases` and `linked` provider records (`404 directory_person_not_found`), audited as `directory.person_record_read`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
 from what the sources alone would give, with `admin_value`, `source_value` and `source` (`data`,
 `has_more`, `next_cursor`), audited as `directory.differences_read`. `GET /unmatched?limit=&cursor=` lists the identity-provider
 records directory sync could not pair with exactly one person (`id`, `provider`, `external_id`, `email`, `reason`: `duplicate_email`,
@@ -5142,7 +5142,7 @@ answers carry `aliases` and the `linked` provider records. `GET /departed?limit=
 left, newest first, with `departed_at`, `grace_ends_at`, `past_grace` and what each provider says (`providers`), audited as
 `directory.departed_read`. `GET /api/directory/people/{person}/photo` serves a person's photo from the provider that reports them
 (Entra Graph `/users/{id}/photo/$value`, Google `thumbnailPhotoUrl`; Okta has none) with an `ETag` and `304` for `If-None-Match`; `{person}` is an
-email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
+email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). A person without a photo is remembered per process for 10 minutes, so the provider is not asked again and the answer is `404` at once. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
@@ -5153,9 +5153,9 @@ email or a person id, `404 directory_photo_not_found`, and it is behind the Peop
 source in its precedence, with the sync state of each identity provider; `--order` sets the source order),
 `agnes admin directory person set EMAIL [--title T] [--unit U] [--unit-path A/B/C] [--manager EMAIL] [--name N]
 [--hidden|--visible] [--reason R]`, `agnes admin directory person release EMAIL FIELD`, `agnes admin directory
-differences`, `agnes admin directory unmatched`, `agnes admin directory link EMAIL [--account USER] [--unmatched ID]`, `agnes admin directory
+differences`, `agnes admin directory person show EMAIL [--json]`, `agnes admin directory unmatched`, `agnes admin directory link EMAIL [--account USER] [--unmatched ID]`, `agnes admin directory
 unlink EMAIL [--unmatched ID]`, `agnes admin directory alias add|remove EMAIL ALIAS`, `agnes admin directory departed` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
-`admin_directory_person_release`, `admin_directory_differences`, `admin_directory_unmatched`, `admin_directory_link`, `admin_directory_unlink`,
+`admin_directory_person_release`, `admin_directory_person_get`, `admin_directory_differences`, `admin_directory_unmatched`, `admin_directory_link`, `admin_directory_unlink`,
 `admin_directory_alias_add`, `admin_directory_alias_remove`, `admin_directory_departed`, `admin_directory_source_rank`, `admin_directory_sources`,
 `admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`, `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_source_update` and `admin_directory_source_remove`, hidden while the
 directory is off and refused for anyone who is not an admin.

@@ -5153,6 +5153,9 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.alias": AuditEvent(
         "directory.alias", "mutation", "An admin added or removed an alias address of a person in the directory."
     ),
+    "directory.person_record_read": AuditEvent(
+        "directory.person_record_read", "read", "An admin read one person's directory record, aliases and links."
+    ),
     "directory.unmatched_read": AuditEvent(
         "directory.unmatched_read", "read", "An admin read the provider records waiting for a decision."
     ),

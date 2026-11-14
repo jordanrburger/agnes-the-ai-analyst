@@ -1216,6 +1216,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_orphans",
     "admin_directory_person_set",
     "admin_directory_person_release",
+    "admin_directory_person_get",
     "admin_directory_differences",
     "admin_directory_unmatched",
     "admin_directory_link",
@@ -2254,6 +2255,7 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_orphans",
         "admin_directory_person_set",
         "admin_directory_person_release",
+        "admin_directory_person_get",
         "admin_directory_differences",
         "admin_directory_unmatched",
         "admin_directory_link",
@@ -9259,6 +9261,22 @@ def register_foundation_tools(
                 f"{base_url}/api/admin/directory/people/{_path_segment(email)}/edits/{_path_segment(wanted)}",
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_person_get(email: str) -> dict:
+        """One person's directory record (admin only): the ``record`` the directory shows now, their admin ``edits``, their ``aliases`` and the provider records linked to them in ``linked`` (``id``, ``source``, ``external_id``, ``email``).
+
+        Args:
+            email: The person's email, or their directory person id.
+
+        Mirrors ``GET /api/admin/directory/people/{person}`` and ``agnes admin directory person show``. 404 ``directory_person_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}", headers=headers_fn(), timeout=30
             )
             _raise_for_status_with_detail(r)
             return r.json()

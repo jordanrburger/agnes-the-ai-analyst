@@ -587,6 +587,24 @@ _RELEASE_FIELDS = {
 }
 
 
+@person_app.command("show")
+def person_show(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show one person's directory record, admin edits, aliases and linked records."""
+    resp = api_get(f"{BASE}/people/{quote(email, safe='')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(result["email"])
+    _print_person(result)
+    _print_aliases(result)
+
+
 @person_app.command("release")
 def person_release(
     email: str = typer.Argument(..., help="The person's email (or directory person id)"),

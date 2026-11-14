@@ -374,6 +374,11 @@ source's value again. Over REST these are `PATCH /api/admin/directory/people/{pe
 `admin_directory_person_set`, `admin_directory_person_release` and
 `admin_directory_differences`. Each is recorded in the audit log.
 
+`agnes admin directory person show ana@example.com` reads one person's record, admin
+edits, aliases and linked provider records without changing anything (`--json` for the
+full answer). It is `GET /api/admin/directory/people/{person}` and the tool
+`admin_directory_person_get`, recorded as `directory.person_record_read`.
+
 ## Check what people see
 
 - `agnes admin directory sources` lists every source in the order it wins:
@@ -586,7 +591,8 @@ When the provider has a photo, People shows it: `GET
 /api/directory/people/{person}/photo` fetches it from Entra (`ProfilePhoto.Read.All`)
 or Google (`thumbnailPhotoUrl`) and serves it through {{ brand }} with an
 `ETag`, so a browser never contacts the provider. Okta has no photo. A person
-without one shows their initials.
+without one shows their initials, and {{ brand }} does not ask the provider again
+for ten minutes.
 
 [Admin → Directory](/admin/directory) lists each provider among the sources,
 after the imports: how many people it reported, when its last sweep finished and
@@ -843,6 +849,7 @@ The REST calls behind the commands, documented in the
 | `POST /api/directory/sources/{name}/webhook` | Personio | The signed webhook receiver |
 | `/scim/v2/Users`, `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, `/Groups` | an identity provider with a SCIM token | SCIM 2.0 (RFC 7644) |
 | `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order (`rank`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
+| `GET /api/admin/directory/people/{person}` | admins | Read one person's record, edits, aliases and linked records |
 | `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
 | `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
 | `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |
