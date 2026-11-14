@@ -3384,7 +3384,7 @@ export interface paths {
         post: operations["register_directory_webhook_api_admin_directory_sources__source__webhook_post"];
         /**
          * Remove Directory Webhook
-         * @description Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. `removed` is false when none was registered. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. Answers `204` whether or not one was registered. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         delete: operations["remove_directory_webhook_api_admin_directory_sources__source__webhook_delete"];
         options?: never;
@@ -61681,13 +61681,6 @@ export interface components {
             /** Webhook Id */
             webhook_id: string;
         };
-        /** DirectoryWebhookRemoved */
-        DirectoryWebhookRemoved: {
-            /** Name */
-            name: string;
-            /** Removed */
-            removed: boolean;
-        };
         /**
          * DisablePluginRequest
          * @description Optional body of the disable endpoint.
@@ -103829,13 +103822,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["DirectoryWebhookRemoved"];
-                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

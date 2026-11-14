@@ -275,9 +275,9 @@ def webhook_register(name: str = typer.Argument(..., help="Name of the Personio 
 def webhook_remove(name: str = typer.Argument(..., help="Name of the Personio source")) -> None:
     """Remove the webhook; the daily check keeps working."""
     resp = api_delete(_path(name, "/webhook"))
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _fail(resp)
-    typer.echo("The webhook was removed." if resp.json()["removed"] else "No webhook was registered.")
+    typer.echo("The webhook is removed.")
 
 
 admin_directory_source_app.add_typer(webhook_app, name="webhook")

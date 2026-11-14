@@ -59186,24 +59186,6 @@
         "title": "DirectoryWebhookRegistered",
         "type": "object"
       },
-      "DirectoryWebhookRemoved": {
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "removed": {
-            "title": "Removed",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "name",
-          "removed"
-        ],
-        "title": "DirectoryWebhookRemoved",
-        "type": "object"
-      },
       "DisablePluginRequest": {
         "description": "Optional body of the disable endpoint.\n\n``revoke_grants=True`` turns the disable into a one-action retirement:\nevery ``marketplace_plugin`` grant on the plugin is deleted in the same\ncall. Without it (or with no body at all \u2014 the pre-existing call shape)\ngrants are left intact, so a later re-enable restores the plugin for the\nsame groups.",
         "properties": {
@@ -169634,7 +169616,7 @@
     },
     "/api/admin/directory/sources/{source}/webhook": {
       "delete": {
-        "description": "Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. `removed` is false when none was registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. Answers `204` whether or not one was registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "remove_directory_webhook_api_admin_directory_sources__source__webhook_delete",
         "parameters": [
           {
@@ -169666,14 +169648,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DirectoryWebhookRemoved"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {

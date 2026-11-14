@@ -157,6 +157,8 @@ _PATH_RE = re.compile(r"^(?P<attr>[^\[\]]+?)(?:\[(?P<filter>[^\]]*)\])?(?:\.(?P<
 
 def _split_path(path: str) -> tuple[str, str | None, str | None]:
     text = path.strip()
+    if len(text) > 200:
+        raise ScimError(400, "The path is too long.", "invalidPath")
     prefix = ""
     if text.lower().startswith(ENTERPRISE_LOWER + ":"):
         prefix = "enterprise."

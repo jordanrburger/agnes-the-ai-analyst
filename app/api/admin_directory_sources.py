@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.admin_directory_sync import require_directory_sync
@@ -189,11 +190,6 @@ class DirectoryWebhookRegistered(BaseModel):
     is_delivered: bool | None = None
     status_code: int | None = None
     message: str | None = None
-
-
-class DirectoryWebhookRemoved(BaseModel):
-    name: str
-    removed: bool
 
 
 def _hr_source_or_404(name: str, kinds: tuple[str, ...] = (*HR_KINDS, SCIM_KIND)) -> dict[str, Any]:
@@ -457,13 +453,13 @@ async def register_directory_webhook(
     return result
 
 
-@router.delete("/sources/{source}/webhook", response_model=DirectoryWebhookRemoved)
+@router.delete("/sources/{source}/webhook", status_code=204)
 async def remove_directory_webhook(
     source: SourceName = Path(description="Name of the Personio source."),
     user: dict = Depends(require_admin),
     _g: None = Depends(_gate),
-) -> DirectoryWebhookRemoved:
-    """Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. `removed` is false when none was registered. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+) -> Response:
+    """Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. Answers `204` whether or not one was registered. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     _hr_source_or_404(source, ("hris:personio",))
 
     def work() -> bool:
@@ -479,7 +475,7 @@ async def remove_directory_webhook(
         resource=RESOURCE,
         params={"source": source, "removed": removed},
     )
-    return DirectoryWebhookRemoved(name=source, removed=removed)
+    return Response(status_code=204)
 
 
 def _hr_http(error: HrError) -> HTTPException:

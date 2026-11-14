@@ -141,7 +141,7 @@ def test_a_personio_webhook_is_registered_pinged_and_removed_and_a_scim_source_c
     assert _admin(world, "POST", f"{SOURCES}/personio/webhook").status_code == 409
 
     gone = _admin(world, "DELETE", f"{SOURCES}/personio/webhook")
-    assert gone.status_code == 200 and gone.json()["removed"] is True
+    assert gone.status_code == 204
     assert world.mock.webhooks.subscriptions == {}
     late = world.client.post(
         "/api/directory/sources/personio/webhook",
