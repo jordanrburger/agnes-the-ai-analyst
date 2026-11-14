@@ -1,1 +1,1 @@
-{"file": "tests/db_pg/test_alembic_0549_directory_sync_roundtrip.py", "exception": "bug"}
+{"file": "tests/db_pg/test_alembic_0561_directory_sync_roundtrip.py", "exception": "bug"}
