@@ -5093,13 +5093,22 @@ CATALOG: dict[str, AuditEvent] = {
         "The Kai agent engine's E2B API key presence was read (never a value).",
     ),
     "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
-    "directory.import": AuditEvent(
-        "directory.import", "mutation", "An admin replaced what one source knows about where people sit."
+    "directory.import_plan": AuditEvent(
+        "directory.import_plan",
+        "mutation",
+        "An import of one directory source was planned; nothing was written to the directory.",
     ),
-    "directory.import_dry_run": AuditEvent(
-        "directory.import_dry_run",
-        "read",
-        "An admin previewed what importing a file would add and remove for one source; nothing was written.",
+    "directory.import_apply": AuditEvent(
+        "directory.import_apply", "mutation", "An import plan was applied to one directory source."
+    ),
+    "directory.import_refuse": AuditEvent(
+        "directory.import_refuse", "mutation", "An import was refused because a guard tripped and was not accepted."
+    ),
+    "directory.import_revert": AuditEvent(
+        "directory.import_revert", "mutation", "A plan to undo an applied import of one directory source was made."
+    ),
+    "directory.import_history_read": AuditEvent(
+        "directory.import_history_read", "read", "An admin read the import history or one import plan of a source."
     ),
     "directory.source_remove": AuditEvent(
         "directory.source_remove", "mutation", "An admin removed an imported source and the people it held."

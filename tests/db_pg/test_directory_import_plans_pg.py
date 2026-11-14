@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import yaml
+
+from ._parity_sweep_util import build_seeded_client
+
+BASE = "/api/admin/directory/sources"
+OLD = "2026-11-01T08:00:00Z"
+NEW = "2026-11-10T08:00:00Z"
+
+
+def _client(tmp_path, monkeypatch, pg_engine):
+    from app import instance_config
+
+    client, token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    (tmp_path / "state" / "instance.yaml").write_text(
+        yaml.dump({"features": {"service_accounts_v2": True, "directory": True}})
+    )
+    instance_config._instance_config = None
+    return client, {"Authorization": f"Bearer {token}"}
+
+
+def _rows(count: int, unit: str = "Sales") -> list[dict]:
+    return [{"email": f"p{i}@example.com", "unit": unit, "title": f"T{i}"} for i in range(count)]
+
+
+def _plan(client, admin, source="hr", **body):
+    return client.post(f"{BASE}/{source}/imports", json={"generated_at": NEW, **body}, headers=admin)
+
+
+def _apply(client, admin, plan_id, source="hr", accept=(), key=None):
+    headers = {**admin, **({"Idempotency-Key": key} if key else {})}
+    return client.post(f"{BASE}/{source}/imports/{plan_id}/apply", json={"accept": list(accept)}, headers=headers)
+
+
+def _held(client, admin, source="hr") -> int | None:
+    sources = client.get(BASE, headers=admin).json()["sources"]
+    return next((s["row_count"] for s in sources if s["source"] == source), None)
+
+
+def _job_token(client, admin, scope: str, slug: str) -> dict:
+    account = client.post("/api/admin/service-accounts", json={"name": slug, "slug": slug}, headers=admin).json()
+    minted = client.post(
+        f"/api/admin/service-accounts/{account['id']}/tokens", json={"name": "ci", "scopes": [scope]}, headers=admin
+    )
+    assert minted.status_code == 201, minted.text
+    return {"Authorization": f"Bearer {minted.json()['token']}"}
+
+
+def test_a_truncated_export_is_refused_then_accepted_then_reverted(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(65)}, headers=admin).status_code == 200
+
+    refused = client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(12)}, headers=admin)
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert detail["error"] == "import_guard_not_accepted"
+    assert detail["guards"][0]["code"] == "mass_removal"
+    assert (detail["guards"][0]["detail"]["would_remove"], detail["guards"][0]["detail"]["current_rows"]) == (53, 65)
+    assert _held(client, admin) == 65
+
+    planned = _plan(client, admin, rows=_rows(12))
+    assert planned.status_code == 201
+    plan = planned.json()
+    assert (plan["summary"]["removed"], plan["guards"][0]["accept"]) == (53, "mass_removal")
+    blocked = _apply(client, admin, plan["plan_id"])
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["error"] == "import_guard_not_accepted"
+
+    applied = _apply(client, admin, plan["plan_id"], accept=["mass_removal"])
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["status"] == "applied"
+    assert _held(client, admin) == 12
+
+    reverted = client.post(f"{BASE}/hr/imports/{plan['plan_id']}/revert", headers=admin)
+    assert reverted.status_code == 201, reverted.text
+    assert reverted.json()["summary"]["added"] == 53
+    assert _apply(client, admin, reverted.json()["plan_id"]).status_code == 200
+    assert _held(client, admin) == 65
+    history = client.get(f"{BASE}/hr/imports", headers=admin).json()["data"]
+    assert [h["status"] for h in history if h["plan_id"] == plan["plan_id"]] == ["reverted"]
+
+
+def test_an_older_file_is_refused_until_the_guard_is_accepted(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(5)}, headers=admin).status_code == 200
+
+    older = {"generated_at": OLD, "rows": _rows(5, "Ops")}
+    refused = client.put(f"{BASE}/hr", json=older, headers=admin)
+    assert refused.status_code == 409
+    assert [g["code"] for g in refused.json()["detail"]["guards"]] == ["older_snapshot"]
+    accepted = client.put(f"{BASE}/hr", json={**older, "accept": ["older_snapshot"]}, headers=admin)
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_csv_headers_units_and_the_path_separator_are_read_on_the_server(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    text = "﻿Email,Unit\nann@example.com,Sales/Marketing\n"
+    plan = _plan(client, admin, csv=text).json()
+    assert _apply(client, admin, plan["plan_id"]).status_code == 200
+    added = _plan(
+        client,
+        admin,
+        source="lms",
+        csv="email,unit_path\nbob@example.com,R&D > Platform\n",
+        unit_path_separator=">",
+    )
+    assert added.status_code == 201, added.text
+    assert _apply(client, admin, added.json()["plan_id"], source="lms").status_code == 200
+
+    from src.repositories import directory_repo
+
+    ann = directory_repo().get("ann@example.com")
+    bob = directory_repo().get("bob@example.com")
+    assert (ann["unit"], ann["unit_path"]) == ("Sales/Marketing", None)
+    assert bob["unit_path"] == ["R&D", "Platform"]
+    saved = next(s for s in client.get(BASE, headers=admin).json()["sources"] if s["source"] == "hr")
+    assert saved["columns"] == {"email": "email", "unit": "unit"}
+
+
+def test_the_same_file_twice_is_no_change_and_applying_twice_keeps_the_version(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    first = _plan(client, admin, rows=_rows(3)).json()
+    done = _apply(client, admin, first["plan_id"], key="k1").json()
+    again = _plan(client, admin, rows=_rows(3)).json()
+    assert again["no_change"] is True
+    second = _apply(client, admin, again["plan_id"]).json()
+    repeat = _apply(client, admin, again["plan_id"]).json()
+    assert done["summary"]["result"]["version"] == second["summary"]["result"]["version"] == (
+        repeat["summary"]["result"]["version"]
+    )
+    assert _apply(client, admin, first["plan_id"], key="k1").json()["plan_id"] == first["plan_id"]
+
+
+def test_upsert_changes_one_person_and_delete_removes_one_from_one_source(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(4)}, headers=admin).status_code == 200
+    assert client.put(f"{BASE}/lms", json={"generated_at": NEW, "rows": _rows(2)}, headers=admin).status_code == 200
+
+    upsert = _plan(client, admin, mode="upsert", rows=[{"email": "p1@example.com", "title": "Chief"}]).json()
+    assert (upsert["summary"]["changed"], upsert["summary"]["removed"], upsert["summary"]["unchanged"]) == (1, 0, 3)
+    assert _apply(client, admin, upsert["plan_id"]).status_code == 200
+    assert _held(client, admin) == 4
+
+    delete = _plan(client, admin, mode="delete", rows=[{"email": "p0@example.com"}]).json()
+    assert delete["summary"]["removed"] == 1
+    assert _apply(client, admin, delete["plan_id"]).status_code == 200
+    assert (_held(client, admin), _held(client, admin, "lms")) == (3, 2)
+
+
+def test_the_job_route_needs_the_source_scope_and_leaves_a_job_in_the_history(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    job = _job_token(client, admin, "directory-import:hr", "hr-job")
+    body = {"generated_at": NEW, "rows": _rows(3)}
+
+    applied = client.put("/api/directory/sources/hr", json=body, headers=job)
+    assert applied.status_code == 200, applied.text
+    assert "unmatched_emails" not in applied.json()
+    assert client.put("/api/directory/sources/hr", json=body, headers=admin).status_code == 403
+    other = _job_token(client, admin, "directory-import:lms", "lms-job")
+    assert client.put("/api/directory/sources/hr", json=body, headers=other).status_code in (401, 403)
+
+    history = client.get(f"{BASE}/hr/imports", headers=admin).json()["data"]
+    assert [(h["channel"], h["status"]) for h in history] == [("job", "applied")]
