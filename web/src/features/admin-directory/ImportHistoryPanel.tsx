@@ -1,7 +1,7 @@
 import { Alert, Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { FactList, SidePanel, Timestamp, type Fact } from '../../patterns'
+import { FactList, SidePanel, StateView, Timestamp, type Fact } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import {
@@ -95,7 +95,7 @@ export function ImportHistoryPanel({ source, onClose }: { source: string; onClos
       subtitle="The last 20 applied imports. Revert brings the source back to what it held before."
     >
       {error && <Alert variant="error">{error}</Alert>}
-      {history.isPending && <p>Loading…</p>}
+      {history.isPending && <StateView state="loading" message="Loading the history…" />}
       {history.isError && <Alert variant="error">The history did not load.</Alert>}
       {history.isSuccess && items.length === 0 && <p>No imports of {source} yet.</p>}
       {facts.length > 0 && (

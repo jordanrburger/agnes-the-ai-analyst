@@ -5157,6 +5157,10 @@ mapping from a customer's own export to these fields is done before the import, 
 
 - /api/admin/directory/sources
 - /api/admin/directory/sources/{source}
+- /api/admin/directory/sources/{source}/imports
+- /api/admin/directory/sources/{source}/imports/{import_id}
+- /api/admin/directory/sources/{source}/imports/{import_id}/apply
+- /api/admin/directory/sources/{source}/imports/{import_id}/revert
 - /api/admin/directory/people/{person}
 - /api/admin/directory/people/{person}/edits/{field}
 - /api/admin/directory/differences

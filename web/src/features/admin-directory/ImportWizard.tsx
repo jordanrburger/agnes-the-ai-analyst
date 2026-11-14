@@ -2,7 +2,7 @@ import { Alert, Button, Checkbox, FileUpload, FormGroup, Label, Select } from '@
 import { Upload } from '@keboola/design/icons'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { FactList, PanelSteps, Segmented, type Fact } from '../../patterns'
+import { FactList, PanelSteps, Segmented, StateView, type Fact } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
@@ -96,7 +96,7 @@ function ChangesList({
     getNextPageParam: (last) => (last.has_more_changes ? (last.changes_cursor ?? null) : null),
   })
   const changes = query.data?.pages.flatMap((page) => page.changes ?? []) ?? []
-  if (query.isPending) return <p>Loading…</p>
+  if (query.isPending) return <StateView state="loading" message="Loading the changes…" />
   if (query.isError) return <Alert variant="error">The changes did not load.</Alert>
   if (changes.length === 0) return <p>Nobody.</p>
   return (
