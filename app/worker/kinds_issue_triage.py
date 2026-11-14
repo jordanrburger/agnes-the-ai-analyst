@@ -99,9 +99,16 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
     if not assigned:
         return {"skipped": "not_waiting"}
     if assigned.held:
+        _refresh_admin_queue()
         return {"state": state, "responder_id": responder.id, "held": True}
     _route(report, responder, assigned.version)
     return {"state": state, "responder_id": responder.id}
+
+
+def _refresh_admin_queue() -> None:
+    from app.services.admin_queue_notify import refresh_waiting_counts
+
+    refresh_waiting_counts()
 
 
 def _route(report: dict[str, Any], responder: Responder, version: int) -> None:
@@ -129,9 +136,7 @@ def route(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         responder = resolve_responder(load_rubric(), triage["responder_id"])
     _route(report, responder, int(triage["version"]))
-    from app.services.admin_queue_notify import refresh_waiting_counts
-
-    refresh_waiting_counts()
+    _refresh_admin_queue()
     return {"routed": responder.id}
 
 
