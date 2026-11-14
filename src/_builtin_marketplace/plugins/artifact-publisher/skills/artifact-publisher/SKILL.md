@@ -32,6 +32,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | skill `artifact-live-data` | the numbers must update after publishing (a dashboard, a per-reader view) |
 | skill `artifact-content-systems` | the user asks for a kind of document (design proposal, data report, findings report, strategy brief, living register, runbook, company strategy, product feature, end-to-end test plan, or a Store content system), or the artifact already carries one |
 | skill `artifact-collaboration` | reviewing someone else's artifact, working through the comments on your own, mentioning a person, linking to a comment, recording decisions |
+| skill `artifact-outreach` | sending it to someone outside the organisation (a prospect, client or partner): guest invitations, public or password links, UTM links, who read it, proposals, SOWs, offers, contracts |
 
 ## Choose the surface
 
@@ -372,7 +373,7 @@ form hand an answer to the reader's confirmation window (see *Feedback form*).
 and never repeat it back. It needs at least 8 characters; if the user's is
 shorter, ask them for a longer one. Passwords protect public links only; Editors
 read without it. People outside Agnes can read a public
-link but cannot comment; to let a named outsider comment, invite them as a guest (see *Sending an artifact to a prospect*).
+link but cannot comment; to let a named outsider comment, invite them as a guest (skill `artifact-outreach`).
 
 **Access requests.** A signed-in person who opens a link they cannot read lands
 on the web request page and asks there; when the instance enables it, the page
@@ -382,52 +383,11 @@ list|approve|decline` or the MCP tools `artifact_access_requests` and
 `artifact_access_request_decide`. An agent cannot send an access request on
 someone's behalf.
 
-## Sending an artifact to a prospect (a guest outside Agnes)
+## Sending an artifact outside the organisation
 
-When the user wants to send an artifact to someone outside the organisation and
-know who they are and what they do with it (a prospect, a client on a proposal
-or SOW, a partner), invite them as a **guest** instead of making the link
-public. A guest gets this one artifact only, signs in with a code emailed to
-them (no password, no Agnes account), and everything they do carries their name:
-their reads are recorded under it and their comments and form answers are
-signed "Name (guest)". A public link cannot tell you who read it and cannot be
-commented on.
-
-The instance must have the `artifact_guests` switch on, email (SMTP) and a
-reader host configured; otherwise inviting is refused with the reason. Guests
-only work on artifacts without live data.
-
-```bash
-agnes artifact guests invite ID prospect@example.com --name "Jana Novak" --role commenter --days 30
-agnes artifact guests list ID          # role, access end, last sign-in, who invited
-agnes artifact guests extend ID prospect@example.com --days 30
-agnes artifact guests role ID prospect@example.com reader
-agnes artifact guests remove ID prospect@example.com --yes   # access ends at once; comments stay
-```
-
-- **Roles:** `reader` reads only (never comments, even when comments are open);
-  `commenter` reads, comments, replies and answers the artifact's form. Pick
-  `commenter` when the prospect should answer questions or comment.
-- **Validity:** 1 to 365 days, default 30; `extend` adds days to the current
-  end.
-- The invitation email names the user, the artifact and the access end, says
-  reads are recorded, and links to the sign-in page. Tell the user the prospect
-  will receive an email from Agnes; never send the link or a code yourself.
-- **What the prospect sees:** comments follow `comments_visible` — with it on,
-  the prospect reads the whole discussion, earlier and resolved threads too.
-  Before inviting, check it and, if colleagues discuss internally on this
-  artifact, suggest `artifact_settings(id, comments_visible=False)` so the
-  prospect sees only their own threads.
-- **Following them:** `guests list` shows their last sign-in; the artifact's
-  readers list (Editors only) shows each guest read by name; comments and form
-  answers arrive as usual and can be watched with `artifact_watch_add`.
-- **Who may do it:** an Editor of the artifact, as themselves. Inviting, changing
-  the role or extending runs only from the person's own CLI or the Share dialog,
-  never from the MCP tool (`artifact_guests` is list-only) or the web chat
-  assistant. Removing is allowed to any Editor.
-- Ask the user before inviting: confirm the email address, the name shown to
-  others, the role and the validity. Each address can be invited at most a few
-  times a day per artifact.
+To send an artifact to a prospect, client or partner (a proposal, SOW, offer,
+contract draft, questionnaire or marketing page), invite them as a guest or
+build a tracked public link, and follow who read it: read skill `artifact-outreach`.
 
 ## Handing an artifact to someone else
 

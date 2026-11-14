@@ -60,6 +60,7 @@ def test_builtin_plugin_skills_are_discoverable():
             "artifact-collaboration",
             "artifact-content-systems",
             "artifact-live-data",
+            "artifact-outreach",
             "artifact-publisher",
         ],
     }
