@@ -4,6 +4,7 @@ import logging
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from sqlalchemy import event
@@ -16,6 +17,8 @@ TTL_SECONDS = 30.0
 GENERATION_KEY = "people:snapshot:gen"
 GENERATION_TTL_SECONDS = 30 * 24 * 3600
 COMMITTED_FLAG = "people_snapshot_committed"
+GENERATION_READ_TIMEOUT_SECONDS = 0.25
+GENERATION_BACKOFF_SECONDS = 30.0
 
 _WRITES = re.compile(
     r"^\s*(insert|update|delete|truncate|merge|copy)\b.*\b(users|user_org_attributes|job_descriptions|org_sources|directory_\w+)\b",
@@ -34,13 +37,25 @@ def _engine() -> Any | None:
     return getattr(repo, "_engine", None) or getattr(repo, "engine", None)
 
 
-def _shared_generation() -> int | None:
-    try:
-        from app.coordination import coordination
+_reader = ThreadPoolExecutor(max_workers=2, thread_name_prefix="people-snapshot-generation")
+_unavailable_until = 0.0
 
-        return coordination().incr(GENERATION_KEY, amount=0, ttl_s=GENERATION_TTL_SECONDS)
+
+def _read_shared_generation() -> int:
+    from app.coordination import coordination
+
+    return coordination().incr(GENERATION_KEY, amount=0, ttl_s=GENERATION_TTL_SECONDS)
+
+
+def _shared_generation() -> int | None:
+    global _unavailable_until
+    if time.monotonic() < _unavailable_until:
+        return None
+    try:
+        return _reader.submit(_read_shared_generation).result(timeout=GENERATION_READ_TIMEOUT_SECONDS)
     except Exception:
-        logger.warning("people snapshot generation unavailable; reading uncached", exc_info=True)
+        _unavailable_until = time.monotonic() + GENERATION_BACKOFF_SECONDS
+        logger.warning("people snapshot generation unavailable; serving the snapshot by its TTL", exc_info=True)
         return None
 
 
@@ -112,33 +127,39 @@ def invalidate() -> None:
         _entries.clear()
 
 
-def load(name: str, loader: Callable[[], Any]) -> Any:
+def load_many(loaders: dict[str, Callable[[], Any]]) -> dict[str, Any]:
     engine = _engine()
     if engine is None:
-        return loader()
+        return {name: loader() for name, loader in loaders.items()}
     shared = _shared_generation()
-    if shared is None:
-        return loader()
+    found: dict[str, Any] = {}
     with _lock:
         entry = _entries.get(id(engine))
         if entry is not None and (
-            entry["engine"] is not engine or entry["shared"] != shared or time.monotonic() - entry["at"] >= TTL_SECONDS
+            entry["engine"] is not engine
+            or (shared is not None and entry["shared"] != shared)
+            or time.monotonic() - entry["at"] >= TTL_SECONDS
         ):
             _entries.pop(id(engine), None)
             entry = None
-        if entry is not None and name in entry["values"]:
-            return entry["values"][name]
+        if entry is not None:
+            found = {name: entry["values"][name] for name in loaders if name in entry["values"]}
         started = _generation
-    value = loader()
-    with _lock:
-        if started == _generation:
-            entry = _entries.get(id(engine))
-            if entry is None or entry["shared"] != shared:
-                entry = _entries[id(engine)] = {
-                    "engine": engine,
-                    "at": time.monotonic(),
-                    "shared": shared,
-                    "values": {},
-                }
-            entry["values"][name] = value
-    return value
+    missing = {name: loader() for name, loader in loaders.items() if name not in found}
+    if missing:
+        with _lock:
+            if started == _generation:
+                entry = _entries.get(id(engine))
+                if entry is None or entry["shared"] != shared:
+                    entry = _entries[id(engine)] = {
+                        "engine": engine,
+                        "at": time.monotonic(),
+                        "shared": shared,
+                        "values": {},
+                    }
+                entry["values"].update(missing)
+    return {**found, **missing}
+
+
+def load(name: str, loader: Callable[[], Any]) -> Any:
+    return load_many({name: loader})[name]
