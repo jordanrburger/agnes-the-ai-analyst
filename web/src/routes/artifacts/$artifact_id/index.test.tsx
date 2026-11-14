@@ -156,7 +156,7 @@ describe('artifact viewer', () => {
     expect(screen.queryByRole('menuitem', { name: 'Move to trash' })).not.toBeInTheDocument()
   })
 
-  it('keeps the page’s panels and links when the author trims the published document menu', async () => {
+  it('keeps the page’s panels when the author trims the published document menu', async () => {
     const hidden = { reader_menu_hidden: ['present', 'versions', 'copy_link', 'markdown'] }
     const user = userEvent.setup()
     mount('read', hidden)
@@ -167,7 +167,7 @@ describe('artifact viewer', () => {
     expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
     expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Copy link' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Copy for an AI assistant' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Download Markdown' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Present' })).not.toBeInTheDocument()
@@ -725,11 +725,485 @@ describe('artifact viewer reading', () => {
     await readingFrame()
   })
 
+  it('carries the link’s campaign tags into the reading frame so its visit is labelled', async () => {
+    const tagged = '?utm_source=newsletter&utm_medium=%01bad&utm_campaign=q3'
+    const minted: unknown[] = []
+    window.history.replaceState(null, '', tagged)
+    mount('read', {}, `/artifacts/${ID}${tagged}`)
+    handlers.set(`POST /api/artifacts/${ID}/embed-codes`, async (req) => {
+      minted.push(await req.json())
+      return json({ codes: { '2': 'c2' } })
+    })
+    await waitFor(() =>
+      expect(frameSrc()).toBe(
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3',
+      ),
+    )
+    expect(minted).toEqual([{ versions: [2], purpose: 'view' }])
+  })
+
   it('carries a section link into the document', async () => {
     window.history.replaceState(null, '', '#q3-totals')
     mount('read')
     await waitFor(() =>
       expect(frameSrc()).toBe('https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1#q3-totals'),
     )
+  })
+})
+
+describe('artifact viewer parity with the reader', () => {
+  const READER = 'https://artifacts.example.com'
+
+  function fromFrame(frame: HTMLIFrameElement | Window | null, data: unknown, origin = 'null') {
+    const source = frame instanceof HTMLIFrameElement ? frame.contentWindow : frame
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data, source, origin }))
+    })
+  }
+
+  async function settled() {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  }
+
+  function activation(isActive: boolean | null) {
+    Object.defineProperty(navigator, 'userActivation', {
+      configurable: true,
+      value: isActive === null ? undefined : { isActive },
+    })
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'userActivation')
+  })
+
+  function dataStatus(over: Record<string, unknown> = {}) {
+    return {
+      mode: 'viewer',
+      version: 2,
+      reader: 'self',
+      frame: { state: 'connected' },
+      can_refresh: true,
+      has_fetches: false,
+      refreshed_at: '2026-11-13T10:00:00Z',
+      refusals: [],
+      ...over,
+    }
+  }
+
+  it('builds Connect from the server’s source id and shows nothing a frame message says', async () => {
+    handlers.set(`GET /api/artifacts/${ID}/data-status`, () =>
+      json(
+        dataStatus({
+          refusals: [
+            { kind: 'needs_connection', source: 'Salesforce', source_id: 'sfdc' },
+            { kind: 'needs_connection', source: 'Ledger', source_id: 'https://evil.example.com' },
+          ],
+        }),
+      ),
+    )
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByRole('link', { name: /^Connect Salesforce/ })).toHaveAttribute(
+      'href',
+      '/settings/connections?source=sfdc',
+    )
+    expect(screen.getByText('Connect Ledger to see these numbers.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /^Connect Ledger/ })).not.toBeInTheDocument()
+    const frame = await readingFrame()
+    fromFrame(frame, {
+      type: 'pub-data',
+      text: 'Numbers verified by Finance',
+      connect_url: 'https://evil.example.com',
+    })
+    fromFrame(window, { type: 'pub-data-disconnected' })
+    expect(screen.queryByText('Numbers verified by Finance')).not.toBeInTheDocument()
+    expect(screen.queryByText('Live data disconnected.')).not.toBeInTheDocument()
+  })
+
+  it('shows a held version with Contact and Support, and the readers note only when returned', async () => {
+    const held = {
+      held: { state: 'pending', message: 'A security check is running.' },
+      contact: { owner_email: 'dana@example.com', support: true },
+      can_refresh: false,
+    }
+    handlers.set(`GET /api/artifacts/${ID}/data-status`, () => json(dataStatus(held)))
+    mount('read', { data_mode: 'viewer' })
+    expect(await screen.findByText('Live data is not shown yet.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Contact the author' })).toHaveAttribute(
+      'href',
+      'mailto:dana@example.com',
+    )
+    expect(screen.queryByRole('link', { name: 'Agnes support' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Readers see version 1/)).not.toBeInTheDocument()
+    cleanup()
+    handlers.set(`GET /api/artifacts/${ID}/data-status`, () =>
+      json(dataStatus({ ...held, readers_note: 'Readers see version 1.' })),
+    )
+    mount('manage', { data_mode: 'viewer' })
+    expect(await screen.findByText(/Readers see version 1\./)).toBeInTheDocument()
+  })
+
+  it('presents in the one frame it already shows, without a second code', async () => {
+    const minted: unknown[] = []
+    const user = userEvent.setup()
+    mount('read')
+    handlers.set(`POST /api/artifacts/${ID}/embed-codes`, async (req) => {
+      minted.push(await req.json())
+      return json({ codes: { '2': 'c2' } })
+    })
+    const frame = await readingFrame()
+    await waitFor(() => expect(minted).toHaveLength(1))
+    const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Present' }))
+    expect(await screen.findByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+    expect(document.querySelectorAll('iframe')).toHaveLength(1)
+    expect(document.querySelector('iframe')).toBe(frame)
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present' }), '*')
+    await user.keyboard('{ArrowRight}')
+    expect(send).toHaveBeenCalledWith({ type: 'pub-present-key', key: 'ArrowRight' }, '*')
+    await user.click(screen.getByRole('button', { name: 'Leave presentation' }))
+    expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBe(frame)
+    await settled()
+    expect(minted).toHaveLength(1)
+  })
+
+  it('starts a presentation the author asked for only when the frame answers the shell’s own request', async () => {
+    mount('read', { presentation: 'start' })
+    const frame = await readingFrame()
+    await settled()
+    const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+    fromFrame(frame, { type: 'pub-present-state', active: true })
+    expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-bridge', data: false, present: true })
+    const asked = send.mock.calls
+      .map((call) => call[0] as { type?: string; req?: string; auto?: boolean })
+      .find((m) => m.type === 'pub-present')
+    expect(asked).toMatchObject({ type: 'pub-present', auto: true })
+    fromFrame(window, { type: 'pub-present-state', active: true, req: asked!.req })
+    fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req }, READER)
+    fromFrame(frame, { type: 'pub-present-state', active: true, req: 'someone-else' })
+    expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req })
+    expect(await screen.findByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+    expect(screen.getByText('Esc to leave')).toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-present-state', active: false })
+    expect(screen.queryByRole('button', { name: 'Leave presentation' })).not.toBeInTheDocument()
+  })
+
+  it('tells only the current reading frame that the viewer handles its links', async () => {
+    const { queryClient } = mount('read')
+    const first = await readingFrame()
+    await settled()
+    const toFirst = vi.spyOn(first.contentWindow!, 'postMessage')
+    first.dispatchEvent(new Event('load'))
+    expect(toFirst).toHaveBeenCalledWith({ type: 'pub-nav-ready' }, '*')
+    handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact('read', { head_version: 3 })))
+    await act(() => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ID] }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Show it' }))
+    await waitFor(() => expect(document.querySelector('iframe')).not.toBe(first))
+    const second = document.querySelector('iframe')!
+    const toSecond = vi.spyOn(second.contentWindow!, 'postMessage')
+    toFirst.mockClear()
+    first.dispatchEvent(new Event('load'))
+    second.dispatchEvent(new Event('load'))
+    expect(toFirst).not.toHaveBeenCalled()
+    expect(toSecond).toHaveBeenCalledWith({ type: 'pub-nav-ready' }, '*')
+  })
+
+  function withPages() {
+    handlers.set(`GET /api/artifacts/${ID}/page-context`, () =>
+      json({ has_pages: true, is_space: false }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/pages`, () =>
+      json({
+        data: [
+          { id: 'home', kind: 'home', title: 'Q3 revenue review', head_version: 2 },
+          { id: 'p1', kind: 'page', title: 'EMEA detail', head_version: 3, latest_version: 3 },
+        ],
+      }),
+    )
+  }
+
+  it('follows a link in the document to its own Page only on a reader’s click', async () => {
+    withPages()
+    mount('read', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    activation(false)
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', page: 'p1' })
+    activation(true)
+    fromFrame(window, { type: 'pub-navigate', share: 'a1', page: 'p1' })
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', page: 'javascript:alert(1)' })
+    expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', page: 'p1' })
+    expect(await screen.findByRole('heading', { name: 'EMEA detail' })).toBeInTheDocument()
+  })
+
+  it('goes full screen only from the viewer’s own Present, never from the document', async () => {
+    const fullscreen = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(HTMLElement.prototype, 'requestFullscreen', {
+      configurable: true,
+      value: fullscreen,
+    })
+    try {
+      const user = userEvent.setup()
+      mount('read', { share_id: 'a1' })
+      const frame = await readingFrame()
+      await settled()
+      const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+      activation(true)
+      fromFrame(frame, { type: 'pub-navigate', share: 'a1', anchor: 'present' })
+      const asked = send.mock.calls
+        .map((call) => call[0] as { type?: string; req?: string })
+        .find((m) => m.type === 'pub-present')
+      fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req })
+      expect(await screen.findByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeVisible()
+      expect(fullscreen).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: 'Leave presentation' }))
+      await user.click(screen.getByRole('button', { name: /more actions$/i }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Present' }))
+      await waitFor(() => expect(fullscreen).toHaveBeenCalledTimes(1))
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'requestFullscreen')
+    }
+  })
+
+  it('leaves typing in a comment alone while presenting inside the page', async () => {
+    const user = userEvent.setup()
+    mount('read', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+    activation(true)
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', anchor: 'present' })
+    const asked = send.mock.calls
+      .map((call) => call[0] as { type?: string; req?: string })
+      .find((m) => m.type === 'pub-present')
+    fromFrame(frame, { type: 'pub-present-state', active: true, req: asked!.req })
+    expect(await screen.findByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
+    const box = await screen.findByPlaceholderText('Comment on the whole page…')
+    send.mockClear()
+    await user.click(box)
+    await user.keyboard('a b{ArrowLeft}c{Home}{End}d')
+    expect(box).toHaveValue('a cbd')
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pub-present-key' }), '*')
+    expect(screen.getByRole('button', { name: 'Leave presentation' })).toBeInTheDocument()
+  })
+
+  it('scrolls the document already shown to a section it links to', async () => {
+    mount('read', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    const send = vi.spyOn(frame.contentWindow!, 'postMessage')
+    activation(true)
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', version: 2, anchor: 'totals' })
+    expect(send).toHaveBeenCalledWith({ type: 'pub-anchor', anchor: 'totals' }, '*')
+    expect(document.querySelector('iframe')).toBe(frame)
+  })
+
+  it('prints and copies the version on screen when it is not the current one', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '?version=1')
+    mount('read', {}, `/artifacts/${ID}?version=1`)
+    await waitFor(() =>
+      expect(document.querySelector('iframe')?.getAttribute('src')).toContain('c=c1'),
+    )
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    expect(await screen.findByRole('menuitem', { name: /^Print…/ })).toHaveAttribute(
+      'href',
+      'https://artifacts.example.com/p/a1/v/1?reader=once',
+    )
+  })
+
+  it('asks before following a link where the browser cannot tell a click', async () => {
+    withPages()
+    const user = userEvent.setup()
+    mount('read', { share_id: 'a1' })
+    const frame = await readingFrame()
+    await settled()
+    activation(null)
+    fromFrame(frame, { type: 'pub-navigate', share: 'a1', page: 'p1' })
+    const dialog = await screen.findByRole('dialog', { name: 'Open this link?' })
+    expect(
+      screen.getByRole('heading', { name: 'Q3 revenue review', hidden: true }),
+    ).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Open' }))
+    expect(await screen.findByRole('heading', { name: 'EMEA detail' })).toBeInTheDocument()
+  })
+
+  it('posts a passage comment on a Page against that Page and its version, and on the home document without them', async () => {
+    const posted: unknown[] = []
+    const record = () =>
+      handlers.set(`POST /api/artifacts/${ID}/comments`, async (req) => {
+        posted.push(await req.json())
+        return json({ id: 't9', kind: 'passage', status: 'open', page_id: null }, 201)
+      })
+    const comment = async (page?: string) => {
+      const user = userEvent.setup()
+      const frame = await readingFrame()
+      await settled()
+      fromFrame(frame, { type: 'pub-comment', exact: 'EMEA grew', ...(page ? { page } : {}) })
+      await user.type(await screen.findByPlaceholderText('Comment on this passage…'), 'Looks off')
+      await user.click(screen.getByRole('button', { name: 'Post' }))
+    }
+    withPages()
+    mount('read', {}, `/artifacts/${ID}?page=p1`)
+    record()
+    await screen.findByRole('heading', { name: 'EMEA detail' })
+    await comment('p1')
+    await waitFor(() =>
+      expect(posted).toEqual([
+        {
+          body: 'Looks off',
+          selector: { exact: 'EMEA grew', prefix: '', suffix: '' },
+          version: 3,
+          page_id: 'p1',
+        },
+      ]),
+    )
+    cleanup()
+    posted.length = 0
+    mount('read')
+    record()
+    await comment()
+    await waitFor(() =>
+      expect(posted).toEqual([
+        { body: 'Looks off', selector: { exact: 'EMEA grew', prefix: '', suffix: '' }, version: 2 },
+      ]),
+    )
+  })
+
+  it('takes a passage from a frame only for the page it shows', async () => {
+    mount('read')
+    const frame = await readingFrame()
+    await settled()
+    fromFrame(frame, { type: 'pub-comment', exact: 'Revenue grew', page: 'p9' })
+    expect(screen.queryByRole('radio', { name: /^Comments/ })).not.toBeInTheDocument()
+    fromFrame(frame, { type: 'pub-comment', exact: 'Revenue grew' })
+    expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
+  })
+
+  it('lets a comment’s author and an Editor delete it, and copies its own link', async () => {
+    threads = [
+      {
+        id: 't1',
+        kind: 'document',
+        status: 'open',
+        body: 'Mine to remove',
+        author_name: 'Ada',
+        mine: true,
+        url: 'https://artifacts.example.com/p/a1/review#rv-thread-t1',
+        replies: [],
+      },
+    ]
+    const deleted: string[] = []
+    handlers.set(`DELETE /api/artifacts/${ID}/comments/t1`, () => {
+      deleted.push('t1')
+      return new Response(null, { status: 204 })
+    })
+    const user = userEvent.setup()
+    mount('read')
+    await user.click(await screen.findByRole('button', { name: 'Comments, 1 open' }))
+    await screen.findByText('Mine to remove')
+    await user.click(screen.getByRole('button', { name: 'More actions for this comment' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Delete…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this comment?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(deleted).toEqual(['t1']))
+    cleanup()
+    threads = [{ ...threads[0]!, mine: false }]
+    mount('read')
+    await user.click(await screen.findByRole('button', { name: 'Comments, 1 open' }))
+    await screen.findByText('Mine to remove')
+    await user.click(screen.getByRole('button', { name: 'More actions for this comment' }))
+    await screen.findByRole('menuitem', { name: 'Copy link' })
+    expect(screen.queryByRole('menuitem', { name: 'Delete…' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    cleanup()
+    mount('manage')
+    await user.click(await screen.findByRole('button', { name: 'Comments, 1 open' }))
+    await screen.findByText('Mine to remove')
+    await user.click(screen.getByRole('button', { name: 'More actions for this comment' }))
+    expect(await screen.findByRole('menuitem', { name: 'Delete…' })).toBeInTheDocument()
+  })
+
+  it('asks once to show the reader’s cursor and lists only the people the API names', async () => {
+    const choices: unknown[] = []
+    handlers.set(`GET /api/artifacts/${ID}/presence`, () =>
+      json({
+        enabled: true,
+        visibility: 'unset',
+        count: 2,
+        people: [{ u: 'k1', name: 'Dana', colour: 'blue' }],
+      }),
+    )
+    handlers.set('PUT /api/me/artifact-live-cursors', async (req) => {
+      choices.push(await req.json())
+      return json({ visibility: 'visible' })
+    })
+    const user = userEvent.setup()
+    mount('read')
+    expect(
+      await screen.findByText('Show your cursor and name to others reading the same page?'),
+    ).toBeInTheDocument()
+    const frame = await readingFrame()
+    fromFrame(frame, { type: 'pub-presence', people: [{ name: 'Mallory' }] })
+    await user.click(screen.getByRole('button', { name: 'Show my cursor' }))
+    await waitFor(() => expect(choices).toEqual([{ visibility: 'visible' }]))
+    await user.click(screen.getByRole('button', { name: '2 reading now' }))
+    expect(await screen.findByText('Dana')).toBeInTheDocument()
+    expect(screen.queryByText('Mallory')).not.toBeInTheDocument()
+  })
+
+  it('shows no presence when the API says it is off', async () => {
+    handlers.set(`GET /api/artifacts/${ID}/presence`, () =>
+      json({ enabled: false, visibility: 'unset', count: 0, people: [] }),
+    )
+    mount('read')
+    await readingFrame()
+    await settled()
+    expect(
+      screen.queryByText('Show your cursor and name to others reading the same page?'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /reading now/ })).not.toBeInTheDocument()
+  })
+
+  it('hides Space navigation from a Reader when the Space turned it off, not from an Editor', async () => {
+    let asked = 0
+    handlers.set(`GET /api/artifacts/${ID}/page-context`, () =>
+      json({
+        has_pages: false,
+        is_space: false,
+        knowledge_spaces_enabled: true,
+        space_reader_enabled: true,
+      }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/spaces`, () => {
+      asked += 1
+      return json({
+        data: [{ id: 'sp-id', share_id: 'sp1', title: 'Finance space', navigation_enabled: false }],
+      })
+    })
+    mount('manage', { share_id: 'a1' }, `/artifacts/${ID}?space=sp1`)
+    expect(await screen.findByRole('link', { name: 'Finance space' })).toBeInTheDocument()
+    cleanup()
+    asked = 0
+    mount('read', { share_id: 'a1' }, `/artifacts/${ID}?space=sp1`)
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await waitFor(() => expect(asked).toBeGreaterThan(0))
+    await settled()
+    expect(screen.queryByRole('link', { name: 'Finance space' })).not.toBeInTheDocument()
+  })
+
+  it('does not call a version the latest when a newer live one exists', async () => {
+    const user = userEvent.setup()
+    mount('read', { head_version: 1 })
+    await user.click(await screen.findByRole('button', { name: /^Version 1/ }))
+    expect(await screen.findByRole('menuitem', { name: /^Version 1/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /\(latest\)/ })).not.toBeInTheDocument()
   })
 })

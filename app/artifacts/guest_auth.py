@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fastapi import Request
 
 from app.artifacts.reader_auth import (
@@ -38,7 +40,7 @@ def resolve_guest(request: Request, artifact: dict) -> GuestPrincipal | None:
         return None
     if member_present(request):
         return None
-    return live_principal(
+    principal = live_principal(
         artifact,
         guest_id=claims.guest_id,
         artifact_id=claims.artifact_id,
@@ -46,6 +48,7 @@ def resolve_guest(request: Request, artifact: dict) -> GuestPrincipal | None:
         epoch=claims.epoch,
         session_id=claims.session_id,
     )
+    return None if principal is None else replace(principal, session_expires_s=claims.expires_s)
 
 
 __all__ = ["GUEST_COOKIE", "guest_claims", "member_present", "resolve_guest"]

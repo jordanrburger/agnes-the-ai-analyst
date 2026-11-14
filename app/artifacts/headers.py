@@ -278,6 +278,7 @@ def embed_csp(
     ask: bool = False,
     assets: str | None = None,
     google_frames: bool = False,
+    presence: bool = False,
 ) -> str:
     """The content policy for ``/p/{share_id}/v/{n}/embed``.
 
@@ -296,6 +297,9 @@ def embed_csp(
     """
     policy = content_csp(asset_origin, assets=assets, google_frames=google_frames)
     connect = asset_origin if asset_origin and ask else "'none'"
+    socket_origin = _socket_origin(asset_origin) if asset_origin and ask and presence else None
+    if socket_origin:
+        connect = f"{asset_origin} {socket_origin}"
     policy = _CONNECT_SRC_RE.sub(f"connect-src {connect}", policy)
     ancestors = parent_origin or "'none'"
     return policy.replace("frame-ancestors 'none'", f"frame-ancestors {ancestors}")

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -111,6 +112,26 @@ describe('sharing for people who are not the owner', () => {
   it('leaves the list to the Share dialog for the owner', () => {
     wrap(reach(true))
     expect(screen.queryByText('Groups with access')).toBeNull()
+  })
+
+  it('gives an Editor who is not the owner a way to the guests, and no Share', async () => {
+    const onGuests = vi.fn()
+    wrap(
+      <ReachSection
+        ctx={ctx}
+        owner={false}
+        manage
+        trashed={false}
+        isAdmin={false}
+        groups={groups}
+        onShare={vi.fn()}
+        onData={vi.fn()}
+        onGuests={onGuests}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Share…' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Manage guests…' }))
+    expect(onGuests).toHaveBeenCalledTimes(1)
   })
 })
 

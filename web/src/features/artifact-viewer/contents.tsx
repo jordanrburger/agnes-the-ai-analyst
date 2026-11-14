@@ -14,6 +14,7 @@ export interface SpaceTrailStep {
   id: string
   shareId: string
   title: string
+  navigation: boolean
 }
 
 export interface SpaceSearch {
@@ -44,7 +45,12 @@ export function useSpaceTrail(
           const parents = await client.spaces(child)
           const parent = parents.data.find((p) => p.share_id === share)
           if (!parent) break
-          steps.unshift({ id: parent.id, shareId: parent.share_id!, title: parent.title })
+          steps.unshift({
+            id: parent.id,
+            shareId: parent.share_id!,
+            title: parent.title,
+            navigation: parent.navigation_enabled !== false,
+          })
           child = parent.id
         } catch {
           break

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -295,3 +297,157 @@ def test_staying_never_opens_an_artifact_the_reader_lost(hosts, viewer_switch):
     reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
     _revoke()
     assert reader.get(f"/p/{SHARE}", headers=CROSS_SITE, follow_redirects=False).status_code != 200
+
+
+def _target(response) -> tuple[str, dict[str, str]]:
+    parts = urlsplit(response.headers["location"])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")), dict(parse_qsl(parts.query))
+
+
+SPACE_QUERY = (
+    "space=spaceA&space_path=root1,spaceA&space_position=120&space_offset=20&space_limit=10&space_q=q1"
+    "&utm_source=news&utm_foo=x"
+)
+SPACE_KEPT = {
+    "space": "spaceA",
+    "space_path": "root1,spaceA",
+    "space_position": "120",
+    "space_offset": "20",
+    "space_limit": "10",
+    "space_q": "q1",
+    "utm_source": "news",
+}
+
+
+def test_member_forward_keeps_the_space_trail_and_campaign_tags(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}/pages/research?{SPACE_QUERY}", headers=TAB, follow_redirects=False)
+    assert response.status_code == 302
+    assert _target(response) == (f"{MAIN_URL}/artifacts/{ID}", {"page": "research", **SPACE_KEPT})
+
+
+@pytest.mark.parametrize(
+    ("query", "kept"),
+    [
+        ("space=../evil&space_path=a,../evil", {}),
+        ("space=https://evil.example&space_position=1", {}),
+        ("space=spaceA&space=spaceB", {}),
+        ("space_path=root1&space_position=4", {}),
+        ("space=spaceA&space_path=root1,other", {"space": "spaceA"}),
+        ("space=spaceA&space_path=a,b,c,d,e,f,g,h,spaceA", {"space": "spaceA"}),
+        ("space=spaceA&space_path=x,x,spaceA", {"space": "spaceA"}),
+        ("space=spaceA&space_position=-1&space_limit=0&space_offset=999999", {"space": "spaceA"}),
+        ("space=spaceA&space_q=" + "q" * 201, {"space": "spaceA"}),
+    ],
+)
+def test_member_forward_drops_malformed_space_context(hosts, viewer_switch, query, kept):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    response = reader.get(f"/p/{SHARE}?{query}", headers=TAB, follow_redirects=False)
+    assert _target(response) == (f"{MAIN_URL}/artifacts/{ID}", kept)
+
+
+def test_anonymous_member_probe_carries_the_space_trail(hosts, reader_state):
+    reader = _public_reader(hosts, reader_state, member=True)
+    response = reader.get(f"/p/{SHARE}?{SPACE_QUERY}", headers=TAB, follow_redirects=False)
+    assert _target(response) == (f"{MAIN_URL}/artifacts/open", {"share": SHARE, **SPACE_KEPT})
+
+
+def test_open_carries_the_space_trail_to_the_viewer_and_back_to_the_reader(hosts, reader_state):
+    reader_state["artifact"]["visibility"] = "public"
+    url = f"/artifacts/open?share={SHARE}&{SPACE_QUERY}"
+    member = hosts["signed_in"].get(url, follow_redirects=False)
+    assert _target(member) == (f"/artifacts/{ID}", SPACE_KEPT)
+    stranger = hosts["main"].get(url, follow_redirects=False)
+    assert _target(stranger) == (f"{_fx.BASE_URL}/p/{SHARE}", {"reader": "1", **SPACE_KEPT})
+
+
+@pytest.mark.parametrize("value", ["//evil.example", "https://evil.example/x", "/\\evil.example"])
+def test_forward_and_open_never_leave_the_instance(hosts, viewer_switch, value):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    params = {"space": value, "space_path": value, "utm_source": value}
+    forward = reader.get(f"/p/{SHARE}", params=params, headers=TAB, follow_redirects=False)
+    assert _target(forward)[0] == f"{MAIN_URL}/artifacts/{ID}"
+    probe = hosts["signed_in"].get(
+        "/artifacts/open", params={"share": SHARE, "page": value, **params}, follow_redirects=False
+    )
+    assert _target(probe)[0] == f"/artifacts/{ID}"
+    assert "space" not in _target(probe)[1]
+
+
+@pytest.mark.parametrize("anchor", ["methods", "present=3", "rv-thread-pct_1"])
+def test_sign_in_hop_keeps_a_section_and_a_slide(hosts, viewer_switch, anchor):
+    viewer_switch["on"] = False
+    back = _handoff_back(hosts, f"{SHARE}:{anchor}")
+    assert back.headers["location"] == f"/p/{SHARE}#{anchor}"
+
+
+@pytest.mark.parametrize("suffix", ["", "/v/1"])
+def test_print_once_serves_the_document_without_choosing_the_reader(hosts, viewer_switch, suffix):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    printed = reader.get(f"/p/{SHARE}{suffix}?reader=once", headers=CROSS_SITE, follow_redirects=False)
+    assert printed.status_code == 200
+    assert printed.headers["content-type"].startswith("text/html")
+    assert not any("pub_stay" in cookie for cookie in printed.headers.get_list("set-cookie"))
+    assert reader.get(f"/p/{SHARE}", headers=CROSS_SITE, follow_redirects=False).status_code == 302
+
+
+def test_print_once_does_not_renew_a_stay(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.cookies.set(STAY_COOKIE, "1")
+    printed = reader.get(f"/p/{SHARE}?reader=once", headers=CROSS_SITE, follow_redirects=False)
+    assert printed.status_code == 200
+    assert not _sets_stay(printed)
+
+
+def test_print_once_on_a_public_link_skips_the_guest_reader(hosts, reader_state):
+    reader = _public_reader(hosts, reader_state, member=False)
+    guest = reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False)
+    printed = reader.get(f"/p/{SHARE}/v/1?reader=once", headers=TAB, follow_redirects=False)
+    assert 'class="gr-bar"' in guest.text
+    assert printed.status_code == 200
+    assert 'class="gr-bar"' not in printed.text
+    assert not any("pub_stay" in cookie for cookie in printed.headers.get_list("set-cookie"))
+
+
+NAVIGATION = {**TAB, "Sec-Fetch-User": "?1"}
+
+
+@pytest.fixture
+def follows(monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr("src.artifacts.follows.follow_on_open", lambda **kw: calls.append(kw))
+    return calls
+
+
+def test_opening_the_head_document_follows_on_its_forward(hosts, viewer_switch, follows):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    follows.clear()
+    response = reader.get(f"/p/{SHARE}", headers=NAVIGATION, follow_redirects=False)
+    assert _target(response)[0] == f"{MAIN_URL}/artifacts/{ID}"
+    [call] = follows
+    assert call["headers"]["sec-fetch-user"] == "?1"
+    assert call["read_only"] is False and str(call["artifact"]["id"]) == ID
+
+
+@pytest.mark.parametrize("suffix", ["/v/1", "/pages/research", "/review", "?reader=1", "/versions?format=html"])
+def test_other_forwards_do_not_follow(hosts, viewer_switch, follows, suffix):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    follows.clear()
+    response = reader.get(f"/p/{SHARE}{suffix}", headers=NAVIGATION, follow_redirects=False)
+    assert response.status_code == 302
+    assert follows == []
+
+
+@pytest.mark.parametrize("home_mode", ["index", "authored"])
+def test_a_space_head_follows_on_its_forward_whatever_its_home(hosts, viewer_switch, follows, monkeypatch, home_mode):
+    class _Spaces:
+        def get(self, artifact_id):
+            return {"artifact_id": artifact_id, "home_mode": home_mode}
+
+    reader = _signed_in_reader(hosts, viewer_switch)
+    follows.clear()
+    monkeypatch.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: True)
+    monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: _Spaces())
+    response = reader.get(f"/p/{SHARE}", headers=NAVIGATION, follow_redirects=False)
+    assert _target(response)[0] == f"{MAIN_URL}/artifacts/{ID}"
+    assert follows
