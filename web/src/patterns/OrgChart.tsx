@@ -438,7 +438,8 @@ function focusVisible(element: Element): boolean {
 
 function paletteOf(element: Element): ExportPalette {
   const style = getComputedStyle(element)
-  const read = (name: string, fallback = 'currentColor') => style.getPropertyValue(name).trim() || fallback
+  const read = (name: string, fallback = 'currentColor') =>
+    style.getPropertyValue(name).trim() || fallback
   return {
     background: read('--ds-surface-sunken', 'none'),
     surface: read('--ds-surface'),
