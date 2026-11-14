@@ -1315,7 +1315,7 @@ class IssueReportsPgRepository:
                         "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
                         "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
                         "AND m.move = :awaited) AS awaited_at, "
-                        "t.responder_id, t.responder_kind "
+                        "t.responder_id, t.responder_kind, t.version "
                         "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :id"
                     ),
                     {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},
@@ -1765,6 +1765,7 @@ class IssueReportsPgRepository:
         ``external_updated_at`` is compared, never ``updated_at`` — see the
         column's note in ``src/models/issue_reports.py``.
         """
+        declined_version: int | None = None
         with self._engine.begin() as conn:
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
@@ -1926,13 +1927,15 @@ class IssueReportsPgRepository:
                 )
             if applied and decline is not None and released_key is not None:
                 self._detach(conn, issue_id, history_key=released_key)
-                record_decline(conn, issue_id, released_key, decline, from_responder_id=from_responder_id)
+                declined_version = record_decline(
+                    conn, issue_id, released_key, decline, from_responder_id=from_responder_id
+                )
                 outcome["declined"] = True
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
-        if outcome["declined"] and decline is not None:
-            self._announce_decline(issue_id, decline)
+        if outcome["declined"] and decline is not None and declined_version is not None:
+            self._announce_decline(issue_id, decline, declined_version)
         elif (outcome.get("current") or {}).get("status") == "resolved":
             from app.services.issue_responders import RESOLVED, close_items
 
@@ -1953,13 +1956,12 @@ class IssueReportsPgRepository:
             is not None
         )
 
-    def _announce_decline(self, issue_id: str, decline: Decline) -> None:
+    def _announce_decline(self, issue_id: str, decline: Decline, version: int) -> None:
         from app.services.issue_responders import announce_assignment
-        from src.repositories import issue_triage_repo
 
-        row, triage = self.get(issue_id), issue_triage_repo().get(issue_id)
-        if row is not None and triage is not None:
-            announce_assignment(row, decline.responder, int(triage["version"]))
+        row = self.get(issue_id)
+        if row is not None:
+            announce_assignment(row, decline.responder, version)
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:
