@@ -13,6 +13,7 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
+import { TeamFocus } from './FocusView'
 import { PersonFace } from './PeopleTable'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
 import type { CapabilityDialogMode } from './CapabilityDialog'
@@ -21,12 +22,10 @@ import {
   askHref,
   firstName,
   needsWord,
-  personHref,
   personName,
   personStatusLabel,
   type AlsoOwnsItem,
   type DirectoryPerson,
-  type DirectoryPersonCard,
   type PersonAgent,
   alsoOwnsEmpty,
 } from './model'
@@ -111,20 +110,6 @@ const OWNS_KIND: Record<AlsoOwnsItem['kind'], { kind: ResourceKind; glyph?: Kind
   metric: { kind: 'metric' },
   decision_domain: { kind: 'memory', glyph: 'definitions' },
   curated_domain: { kind: 'memory' },
-}
-
-function teamRow(card: DirectoryPersonCard, role?: string) {
-  const sub = [role, card.title].filter(Boolean).join(' · ')
-  return (
-    <ListRow
-      key={card.email}
-      href={personHref(card.email)}
-      mark={<PersonFace person={card} size={32} />}
-      size="large"
-      title={personName(card)}
-      sub={sub || undefined}
-    />
-  )
 }
 
 function agentSub(agent: PersonAgent, names: ReadonlyMap<string, string>): string {
@@ -263,12 +248,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
       id: 'team',
       title: 'Team',
       frame: false,
-      body: (
-        <>
-          {person.manager && teamRow(person.manager, 'Reports to')}
-          {person.reports.map((report) => teamRow(report))}
-        </>
-      ),
+      body: <TeamFocus person={person} />,
     })
   if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
     sections.push({

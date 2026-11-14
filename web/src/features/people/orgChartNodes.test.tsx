@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { mergeLines, type LinesNode } from './model'
-import { counts } from './LinesTree'
 import { chartCounts, chartNote, chartSub, toChartTree } from './orgChartNodes'
 
 function line(id: string, parent: string | null, count: number, extra: Partial<LinesNode> = {}) {
@@ -65,20 +64,16 @@ describe('chart node mapping', () => {
     })
     expect(chartCounts(boss)).toBe('8 reports · 5 agents')
     expect(chartNote(boss, false)).toBe('+ 8 reports · 5 agents')
-    expect(counts(boss)).toBe('8 direct reports · 5 agents')
     const direct = line('person:two', null, 3, { reports_count: 1, agent_count: 2 })
     expect(chartCounts(direct)).toBe('1 report · 2 agents')
-    expect(counts(direct)).toBe('1 direct report · 2 agents')
     const onlyAgents = line('person:solo', null, 0, { reports_count: 0, agent_count: 3 })
     expect(chartCounts(onlyAgents)).toBe('3 agents')
-    expect(counts(onlyAgents)).toBe('3 agents')
     expect(chartNote(onlyAgents, false)).toBe('+ 3 agents')
   })
 
   it('falls back to the reports and the in-all number when the agents are not shown', () => {
     const hidden = line('person:ana', null, 5, { descendants_count: 26, agent_count: null })
     expect(chartCounts(hidden)).toBe('5 reports · 26 in all')
-    expect(counts(hidden)).toBe('5 direct reports · 26 in all')
     const none = line('person:zed', null, 4, { agent_count: 0, descendants_count: 9 })
     expect(chartCounts(none)).toBe('4 reports · 9 in all')
   })
