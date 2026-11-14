@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from scripts.dev.directory_mocks.common import VENDORS
+from scripts.dev.directory_mocks.personio_webhooks import http_sender
 from scripts.dev.directory_mocks.state import Mock
 
 MAX_BODY = 1_000_000
@@ -77,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
         print("a control secret is required: --control-secret or --control-secret-file", file=sys.stderr)
         return 2
     mock = Mock(control_secret=secret)
+    mock.webhooks.sender = http_sender
+    mock.webhooks.background = True
     server = ThreadingHTTPServer((args.host, args.port), make_handler(mock))
     print(f"directory mocks listening on {args.host}:{args.port}", flush=True)
     try:
