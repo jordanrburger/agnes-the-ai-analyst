@@ -2646,6 +2646,11 @@ _EXEMPT: dict[str, str] = {
         "the Issue Connector API (#7448): a connector adds a thread message to a linked report with its own scoped "
         "token. The caller is a machine; people comment through `agnes issue comment` and issue_comment"
     ),
+    "/api/issue-connector/v1/resolve": (
+        "the Issue Connector API (#7448): a connector resolves a linked report in a responder's name with its own "
+        "scoped token. The caller is a machine; responders resolve through `agnes issue resolve` and "
+        "resolve_assigned_issue"
+    ),
     "/api/admin/service-accounts/{service_account_id}/bound-apps": (
         "UI support for the service account's Deactivate and Delete dialogs "
         "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "

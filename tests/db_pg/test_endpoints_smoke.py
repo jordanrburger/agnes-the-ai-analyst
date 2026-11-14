@@ -2076,6 +2076,9 @@ class TestIssueConnectorsSmoke:
         assert filed.status_code == 201, filed.text
         comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
         assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
+        resolve = {"thread_ref": "T1", "actor": poster}
+        refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
+        assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
         for path in ("/api/admin/issue-connectors", "/api/admin/issues", "/api/health/detailed"):
             refused = client.get(path, headers=token)
             assert refused.status_code == 401, (path, refused.text)
@@ -2131,6 +2134,7 @@ class TestIssueConnectorsSmoke:
             ("GET", "/api/issue-connector/v1/me"),
             ("POST", "/api/issue-connector/v1/reports"),
             ("POST", "/api/issue-connector/v1/comments"),
+            ("POST", "/api/issue-connector/v1/resolve"),
         ):
             r = client.request(method, path, json={"name": "x"} if method != "GET" else None, headers=admin)
             assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", (method, path, r.text)

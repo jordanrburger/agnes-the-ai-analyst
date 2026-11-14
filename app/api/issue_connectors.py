@@ -21,6 +21,7 @@ from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import pat_is_expired
 from app.auth.issue_connector import connector_error, connectors_off, require_issue_connector
 from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connectors import (
@@ -824,3 +825,90 @@ async def add_connector_comment(
         background.add_task(send_pending_participants, issue_id=row["id"])
     await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"])
     return ConnectorCommentAdded(comment_id=comment["id"])
+
+
+class ConnectorResolve(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_ref: str = Field(min_length=1, max_length=THREAD_REF_MAX_LENGTH)
+    actor: ConnectorPoster = Field(description="The person resolving; they must match a user who responds to it.")
+    note: str | None = Field(default=None, max_length=4000, description="The resolution note the reporter sees.")
+
+
+class ConnectorReportResolved(BaseModel):
+    report: ConnectorReportRef
+
+
+_RESOLVE_REFUSALS: dict[str, tuple[int, str, str]] = {
+    "issue_not_found": (404, "unknown_thread", "No report is linked to that thread for this connector."),
+    "externally_managed": (409, "externally_managed", "#{n} is with the support tracker, which sets its status."),
+    "already_resolved": (409, "already_resolved", "#{n} is already resolved."),
+    "changed_meanwhile": (409, "changed_meanwhile", "#{n} moved to another responder meanwhile."),
+}
+
+
+def _resolve_refusal(code: str, row: dict[str, Any]) -> HTTPException:
+    status, error, message = _RESOLVE_REFUSALS[code]
+    return connector_error(status, error, message.format(n=row.get("number")))
+
+
+def _resolve_target(
+    connector: dict[str, Any], payload: ConnectorResolve, repo: Any
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], int | None]:
+    from app.api.issues import _is_withheld, _tracker_bound_after
+    from src.issue_responders import active_rubric, responds_to
+    from src.repositories import issue_triage_repo
+
+    link = issue_connectors_repo().link_by_thread(connector["id"], payload.thread_ref)
+    row = repo.get(link["issue_id"]) if link else None
+    if link is None or row is None:
+        raise _resolve_refusal("issue_not_found", {})
+    rubric = active_rubric()
+    actor = match_poster(connector, payload.actor.email) if rubric is not None else None
+    triage = issue_triage_repo().get(row["id"]) if actor is not None else None
+    if (
+        rubric is None
+        or actor is None
+        or actor["id"] == row["created_by"]
+        or _is_withheld(row, actor)
+        or not responds_to(actor, triage, rubric)
+    ):
+        raise connector_error(
+            403, "actor_cannot_resolve", "Only a user of this instance who responds to the report can resolve it."
+        )
+    if repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
+        raise _resolve_refusal("externally_managed", row)
+    return link, row, actor, triage["version"] if triage else None
+
+
+@connector_router.post("/resolve", response_model=ConnectorReportResolved)
+@refreshes_admin_queue
+async def resolve_connector_report(
+    payload: ConnectorResolve,
+    request: Request,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorReportResolved:
+    """Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who
+    responds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.
+    `404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`
+    for a report resolved before, which a retry treats as done, `409 changed_meanwhile` for a report that moved to
+    another responder while it was being resolved."""
+    from app.api.issues import IssueResolve, _public_base_url, _resolve_report
+
+    link, row, actor, version = await run_in_threadpool(_resolve_target, connector, payload, repo)
+    note = IssueResolve(resolution_note=payload.note)
+    try:
+        done = await run_in_threadpool(_resolve_report, repo, row, actor, note, version=version, audited=False)
+    except HTTPException as refused:
+        code = str(refused.detail.get("error")) if isinstance(refused.detail, dict) else ""
+        if code in _RESOLVE_REFUSALS:
+            raise _resolve_refusal(code, row) from None
+        raise
+    log_safe(
+        user_id=connector["service_account_id"],
+        action="issue.connector_resolved",
+        resource=row["id"],
+        params={"connector_id": connector["id"], "link_id": link["id"], "actor_user_id": actor["id"]},
+    )
+    return ConnectorReportResolved(report=_report_ref(done, _public_base_url(request)))

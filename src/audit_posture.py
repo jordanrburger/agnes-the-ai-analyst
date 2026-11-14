@@ -1188,6 +1188,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/issue-connectors/{connector_id}/resync": "issue_connector.resync",
     "POST /api/issue-connector/v1/reports": "issue.connector_report_filed",
     "POST /api/issue-connector/v1/comments": "issue.connector_comment_added",
+    "POST /api/issue-connector/v1/resolve": "issue.connector_resolved",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",

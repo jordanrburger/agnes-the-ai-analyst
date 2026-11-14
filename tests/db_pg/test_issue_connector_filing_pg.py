@@ -7,6 +7,7 @@ pytestmark = pytest.mark.pg_only
 
 REPORTS = "/api/issue-connector/v1/reports"
 COMMENTS = "/api/issue-connector/v1/comments"
+RESOLVE = "/api/issue-connector/v1/resolve"
 
 
 def _auth(token: str) -> dict:
@@ -281,10 +282,65 @@ def test_over_the_filing_cap_then_the_breaker(env):
     assert issue_connectors_repo().get(connector_id)["filing_paused_at"] is None
 
 
+def _resolve(env, actor, thread="T1"):
+    return env["client"].post(
+        RESOLVE, json={"thread_ref": thread, "actor": actor, "note": "Fixed"}, headers=env["token"]
+    )
+
+
+def test_only_a_responder_resolves_and_the_move_names_them(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from app.worker.kinds_issue_triage import run
+    from src.db_pg import get_engine
+
+    _responders_on(env, monkeypatch)
+    member = {"user_id": "UR", "name": "Member", "email": "member@test.com"}
+    issue_id = _file(env).json()["report"]["id"]
+    own_id = _file(env, thread="T2", message="M2", poster=member).json()["report"]["id"]
+    run({"issue_id": issue_id})
+    run({"issue_id": own_id})
+
+    refused = [
+        (member, "T2"),
+        ({"user_id": "U1", "name": "Ana Outside"}, "T1"),
+        ({"user_id": "UO", "name": "Other", "email": "other@test.com"}, "T1"),
+    ]
+    for actor, thread in refused:
+        r = _resolve(env, actor, thread)
+        assert r.status_code == 403 and r.json()["detail"]["error"] == "actor_cannot_resolve", (actor, r.text)
+
+    done = _resolve(env, member)
+    assert done.status_code == 200 and done.json()["report"]["status"] == "resolved", done.text
+    again = _resolve(env, member)
+    assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
+    detail = _detail(env, issue_id)
+    assert detail["resolved_by"] == "member@test.com" and detail["resolution_note"] == "Fixed"
+    with get_engine().connect() as conn:
+        move = conn.execute(
+            sa.text("SELECT actor_id FROM issue_responder_moves WHERE issue_id = :i AND move = 'resolve'"),
+            {"i": issue_id},
+        ).scalar_one()
+        audit = conn.execute(
+            sa.text("SELECT user_id, params FROM audit_log WHERE resource = :i AND action LIKE 'issue.%resolved'"),
+            {"i": issue_id},
+        ).all()
+    assert move == "member1"
+    assert [(a.user_id, a.params["actor_user_id"]) for a in audit] == [
+        (env["connector"]["service_account_id"], "member1")
+    ]
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_key = 'SUP-1' WHERE id = :i"), {"i": issue_id})
+    held = _resolve(env, member)
+    assert held.status_code == 409 and held.json()["detail"]["error"] == "externally_managed", held.text
+
+
 def test_switched_off_every_new_route_answers_404(env):
     issue_id = _file(env).json()["report"]["id"]
     env["flags"](issue_connectors=False)
     assert _file(env, thread="T5", message="M5").status_code == 404
     assert _say(env, "M6", {"user_id": "U1", "name": "Ana"}).status_code == 404
+    assert _resolve(env, {"user_id": "U1", "name": "Ana"}).status_code == 404
     detail = env["client"].get(f"/api/issues/{issue_id}", headers=env["admin"]).json()
     assert detail["via"] is None and detail["external_reporter"] is None

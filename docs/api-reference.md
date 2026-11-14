@@ -6247,6 +6247,7 @@ unconfigured, so a brief vault or database error does not unregister it).
 - /api/issue-connector/v1/me
 - /api/issue-connector/v1/reports
 - /api/issue-connector/v1/comments
+- /api/issue-connector/v1/resolve
 
 An Issue Connector is a program that carries issue reports between this instance
 and a chat or ticketing tool. Each connector is its own service account. It
@@ -6328,6 +6329,16 @@ still answers the original.
   unknown_thread`, `409 message_id_taken` (the id is on another report, or is
   a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429
   rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`.
+- `POST /api/issue-connector/v1/resolve`: body `{thread_ref, actor, note?}`;
+  `actor` is a `poster`, `note` (up to 4,000 characters) is the resolution
+  note the reporter sees. Resolves the linked report in the actor's name and
+  answers `200 {report: {id, number, url, status}}`. The actor must match a
+  user here who responds to the report and did not file it, or `403
+  actor_cannot_resolve`. `404 unknown_thread`, `409 externally_managed` while
+  the support tracker holds the report, `409 already_resolved` (a retry treats
+  it as done), `409 changed_meanwhile` when the report moved to another
+  responder during the call. Audited as `issue.connector_resolved` under the connector's
+  service account, with the actor in `actor_user_id`.
 
 Caps count the last 60 seconds per connector: `filing_cap_per_min` new
 reports and `comment_cap_per_min` comments. Going over the filing cap again a
