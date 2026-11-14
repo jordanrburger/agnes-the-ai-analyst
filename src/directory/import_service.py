@@ -21,8 +21,10 @@ def effective_columns(source: str, explicit: dict[str, Any] | None) -> dict[str,
     return directory_imports_repo().source_state(source).columns
 
 
-def saved_columns(parsed: ParsedImport) -> dict[str, str]:
-    return {h.strip().lower(): f for h, f in parsed.columns.items()}
+def saved_columns(parsed: ParsedImport) -> dict[str, str | None]:
+    saved: dict[str, str | None] = {h.strip().lower(): f for h, f in parsed.columns.items()}
+    saved.update({h.strip().lower(): None for h in parsed.ignored})
+    return saved
 
 
 def plan_import(
@@ -33,7 +35,7 @@ def plan_import(
     generated_at: datetime | None,
     created_by: str | None,
     channel: str,
-    save_columns: dict[str, str] | None = None,
+    save_columns: dict[str, str | None] | None = None,
     unit_path_separator: str | None = None,
     status: str = "planned",
 ) -> dict[str, Any]:

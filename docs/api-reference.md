@@ -5142,7 +5142,7 @@ source in its precedence, with the sync state of each identity provider; `--orde
 [--hidden|--visible] [--reason R]`, `agnes admin directory person release EMAIL FIELD`, `agnes admin directory
 differences` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
 `admin_directory_person_release`, `admin_directory_differences`, `admin_directory_source_rank`, `admin_directory_sources`,
-`admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert` and `admin_directory_source_remove`, hidden while the
+`admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`, `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_source_update` and `admin_directory_source_remove`, hidden while the
 directory is off and refused for anyone who is not an admin.
 
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting

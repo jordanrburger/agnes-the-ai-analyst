@@ -241,7 +241,9 @@ Only an admin plans and applies an import; an agent run is refused.
 Only an admin can apply it: an agent gets `403` with "Ask an admin to apply
 plan ‹id›". Over MCP the tools are `admin_directory_import_plan`,
 `admin_directory_import_apply`, `admin_directory_import_revert`,
-`admin_directory_sources` and `admin_directory_source_remove`.
+`admin_directory_import_history`, `admin_directory_import_get`,
+`admin_directory_sources`, `admin_directory_source_update` and
+`admin_directory_source_remove`.
 
 ### Column map and separators
 
@@ -258,6 +260,12 @@ Without it the server uses the map saved on the source, then the usual names
 `full name` and similar). The map used is saved on the source when a plan is
 applied, so the next upload from the same system needs none. Set or clear it
 yourself with `PATCH /api/admin/directory/sources/{source}` and `columns`.
+A header mapped to `null` is left out of every import and is not guessed back
+from its name; the wizard sends this for a column you mark **Not imported**. A
+map that names a header the file does not have, or a file with the same header
+twice, is refused with `422 import_columns_invalid` or `422
+import_header_duplicate`, naming the header. A file over 32 MB is refused with
+`413 import_too_large`.
 `--unit-path-separator '>'` splits a `unit_path` cell such as `R&D > Platform`
 into two levels; the default is `/`.
 
@@ -498,7 +506,7 @@ The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_corrections`, `admin_directory_correction_decide` and
 `admin_directory_orphans`, and for admin edits and the source order
 `admin_directory_person_set`, `admin_directory_person_release`,
-`admin_directory_differences` and `admin_directory_source_rank`, and for imports the five tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
+`admin_directory_differences` and `admin_directory_source_rank`, and for imports the tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
 

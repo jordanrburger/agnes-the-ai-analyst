@@ -13,7 +13,7 @@ from src.audit_helpers import log_safe
 from src.directory.derive import HIDDEN_FIELD
 from src.directory.import_parse import ImportParseError, validate_columns
 from src.people.corrections import is_email_address
-from src.repositories import directory_repo, users_repo
+from src.repositories import directory_imports_repo, directory_repo, users_repo
 from src.repositories.directory_pg import reserved_source_error
 from src.user_identity import normalize_email
 
@@ -55,8 +55,8 @@ class DirectoryImport(BaseModel):
     csv: str | None = Field(
         default=None, description="The text of a CSV file with a header row, read on the server like `rows`."
     )
-    columns: dict[str, str] | None = Field(
-        default=None, description="Map from a CSV header to a field; the source's saved map when left out."
+    columns: dict[str, str | None] | None = Field(
+        default=None, description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out."
     )
     unit_path_separator: str | None = Field(
         default=None, max_length=8, description="Splits a `unit_path` cell of the CSV into levels; `/` when left out."
@@ -93,8 +93,8 @@ class DirectorySource(BaseModel):
         default=None, description="Position in the source order, 1 first; only imported sources have one."
     )
     version: int = Field(default=0, description="How many times the source was imported.")
-    columns: dict[str, str] | None = Field(
-        default=None, description="The saved map from a file header to a field, used when an upload names none."
+    columns: dict[str, str | None] | None = Field(
+        default=None, description="The saved map from a file header to a field (`null`: left out), used when an upload names none."
     )
     stale_after_hours: int | None = Field(
         default=None, description="Hours after the last import when the source counts as stale; `null` means never."
@@ -170,8 +170,18 @@ class DirectorySourceRemoved(BaseModel):
     removed_truncated: bool
 
 
+class RemovedDirectorySource(BaseModel):
+    source: str
+    plan_id: str = Field(description="The import that removed the source; revert it to bring the source back.")
+    removed_at: datetime | None = None
+
+
 class DirectorySources(BaseModel):
     sources: list[DirectorySource]
+    removed: list[RemovedDirectorySource] = Field(
+        default_factory=list,
+        description="Sources that were removed and whose removal can still be reverted from their history.",
+    )
 
 
 def _clean(value: str | None) -> str | None:
@@ -257,9 +267,9 @@ class DirectorySourcePatch(BaseModel):
     """Settings of one imported source. Only the fields present in the body are changed; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`."""
 
     rank: int | None = Field(default=None, ge=1, description="The new 1-based position among the imported sources.")
-    columns: dict[str, str] | None = Field(
+    columns: dict[str, str | None] | None = Field(
         default=None,
-        description="Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`.",
+        description="Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.",
     )
     stale_after_hours: int | None = Field(default=None, ge=1, le=2160)
     mass_removal_threshold: int | None = Field(
@@ -283,7 +293,8 @@ def list_directory_sources(
     """The sources the directory was imported from, one row each, imported sources first in source order (`rank` 1 wins a field first): when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). `admin` counts the people with an admin edit. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     sources = current_sources()
     log_safe(user_id=user.get("id"), action="directory.sources_read", resource=RESOURCE)
-    return DirectorySources(sources=sources)
+    removed = [RemovedDirectorySource(**r) for r in directory_imports_repo().removed_sources()]
+    return DirectorySources(sources=sources, removed=removed)
 
 
 def _stale(row: dict[str, Any]) -> bool:

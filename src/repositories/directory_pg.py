@@ -401,7 +401,10 @@ def write_source_rows(
                 for r in sorted(rows, key=lambda r: r["email"])
             ],
         )
-    affected = set(held.values()) | set(kept_people)
+    if replace:
+        affected = set(held.values()) | set(kept_people)
+    else:
+        affected = {held[e] for e in removal_emails} | set(kept_people)
     derive(conn, affected, locked=True)
     _write_import_counts(conn, source)
     header = (

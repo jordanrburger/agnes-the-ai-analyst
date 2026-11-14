@@ -6,7 +6,9 @@
   four-step import wizard (Upload, Columns, Review, Done) and a per-source History with a Stale badge. The CLI uploads the raw file
   (`agnes admin directory import --mode replace|upsert|delete --columns map.yaml --accept CODE`, `plan show|apply|revert`, `history`,
   `person remove`), and MCP gets `admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`,
-  `admin_directory_sources` and `admin_directory_source_remove`.
+  `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_sources`, `admin_directory_source_update` and
+  `admin_directory_source_remove`. An import that changes nothing still marks the source as fresh, so a nightly identical file never
+  shows it as Stale, and a column marked Not imported stays out.
 - **A scheduled job can refresh one directory source with a token that can do nothing else.** Mint a service account token with the scope
   `directory-import:<source>` and run `agnes directory import FILE --source <source>`; the guards apply and the import shows in the
   history as a job.

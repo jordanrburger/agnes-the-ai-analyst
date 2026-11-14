@@ -1214,7 +1214,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_person_release",
     "admin_directory_differences",
     "admin_directory_source_rank",
+    "admin_directory_source_update",
     "admin_directory_import_plan",
+    "admin_directory_import_get",
+    "admin_directory_import_history",
     "admin_directory_import_apply",
     "admin_directory_import_revert",
     "admin_directory_sources",
@@ -2243,7 +2246,10 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_person_release",
         "admin_directory_differences",
         "admin_directory_source_rank",
+        "admin_directory_source_update",
         "admin_directory_import_plan",
+        "admin_directory_import_get",
+        "admin_directory_import_history",
         "admin_directory_import_apply",
         "admin_directory_import_revert",
         "admin_directory_sources",
@@ -9202,6 +9208,90 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False)
+    async def admin_directory_source_update(
+        source: str,
+        columns: dict[str, str | None] | None = None,
+        stale_after_hours: int | None = None,
+        mass_removal_threshold: int | None = None,
+    ) -> dict:
+        """Change the settings of an imported directory source (admin only): the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``admin_directory_sources`` lists it.
+            columns: Map from a file header (any case) to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out of every import.
+            stale_after_hours: 1 to 2160, or ``0`` to clear.
+            mass_removal_threshold: 1 to 100 percent, or ``0`` to clear (20 percent applies).
+
+        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
+        """
+        body: dict[str, Any] = {}
+        if columns is not None:
+            body["columns"] = columns or None
+        if stale_after_hours is not None:
+            body["stale_after_hours"] = stale_after_hours or None
+        if mass_removal_threshold is not None:
+            body["mass_removal_threshold"] = mass_removal_threshold or None
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_history(source: str, limit: int = 20, cursor: str = "") -> dict:
+        """The imports of one directory source, newest first (admin only): each plan with its status (``planned``, ``applied``, ``refused``, ``expired``, ``reverted``), the channel it came by, who made and applied it, its summary and guards, and whether it can be reverted. Read one plan in full with ``admin_directory_import_get``. Mirrors ``GET /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory history``.
+
+        Args:
+            source: The source's name.
+            limit: 1 to 50.
+            cursor: ``next_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_get(
+        source: str, plan_id: str, kind: str = "", limit: int = 100, cursor: str = ""
+    ) -> dict:
+        """One import plan or applied import in full (admin only): its summary, guards, notices and a page of per-person, per-field ``changes``. Use it to review a plan before ``admin_directory_import_apply``. Mirrors ``GET /api/admin/directory/sources/{source}/imports/{id}`` and ``agnes admin directory plan show``. 404 ``import_plan_not_found``.
+
+        Args:
+            source: The source the plan belongs to.
+            plan_id: The plan's ``plan_id``.
+            kind: Only the changes of this kind: ``added``, ``changed``, ``removed`` or ``without_account``.
+            limit: 1 to 500 changes per page.
+            cursor: ``changes_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if kind.strip():
+            params["kind"] = kind.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def admin_directory_sources() -> dict:
         """The directory's sources in source order (admin only): each imported source with its `rank` (1 wins a field first), when it was produced and imported, how many people it holds and how many have an account, whether it is `stale`, its saved `columns` map, `stale_after_hours` and `mass_removal_threshold`. Mirrors ``GET /api/admin/directory/sources`` and ``agnes admin directory sources``."""
@@ -9217,7 +9307,7 @@ def register_foundation_tools(
         csv: str = "",
         mode: str = "replace",
         generated_at: str = "",
-        columns: dict[str, str] | None = None,
+        columns: dict[str, str | None] | None = None,
         unit_path_separator: str = "",
     ) -> dict:
         """Plan an import of one directory source and write nothing (admin only). Send ``rows`` (row objects with ``email`` and any of ``unit``, ``unit_path``, ``manager_email``, ``title``, ``name``) or ``csv`` (the text of a CSV file with a header row), not both. The answer is a plan: a ``summary`` (added, changed, removed, unchanged), the per-person ``changes`` (first page, more with ``changes_cursor``), ``guards`` that refuse the import until accepted (``empty``, ``mass_removal``, ``older_snapshot``, ``invalid_email``, each with its ``accept`` value), ``notices`` and the ``plan_id``. Apply it with ``admin_directory_import_apply``.
@@ -9228,7 +9318,7 @@ def register_foundation_tools(
             csv: CSV text; headers match case-insensitively.
             mode: ``replace`` (the rows are everyone the source holds), ``upsert`` (add or update only the people named) or ``delete`` (remove the people named from this source).
             generated_at: When the source produced the rows (ISO 8601); now when empty.
-            columns: Map from a file header to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``.
+            columns: Map from a file header to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out.
             unit_path_separator: Splits a ``unit_path`` cell into levels; ``/`` when empty. Never applied to ``unit``.
 
         Mirrors ``POST /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory import --dry-run``. 422 ``import_body_invalid``, ``import_columns_invalid``, ``import_email_column_missing``, ``directory_rows_inconsistent``.
@@ -9254,7 +9344,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False)
+    @tool(read_only=False, destructive=True)
     async def admin_directory_import_apply(
         source: str, plan_id: str, accept: list[str] | None = None, idempotency_key: str = ""
     ) -> dict:

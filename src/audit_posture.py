@@ -3571,6 +3571,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_directory_import_plan": "directory.import_plan",
     "admin_directory_import_apply": "directory.import_apply",
     "admin_directory_import_revert": "directory.import_revert",
+    "admin_directory_import_get": "directory.import_history_read",
+    "admin_directory_import_history": "directory.import_history_read",
+    "admin_directory_source_update": "directory.source_rank",
     "admin_directory_source_remove": "directory.source_remove",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",

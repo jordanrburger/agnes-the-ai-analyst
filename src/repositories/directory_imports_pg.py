@@ -10,7 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.directory.import_plan import Plan, SourceState, stored_row, unaccepted
+from src.directory.import_plan import Plan, SourceState, state_fingerprint, stored_row, unaccepted
 from src.repositories.directory_pg import (
     _lock_all,
     _ranked_imports,
@@ -23,7 +23,6 @@ from src.repositories.directory_pg import (
 KEEP_APPLIED = 20
 PLAN_TTL_HOURS = 24
 STALE_PLAN_DAYS = 7
-APPLIABLE = ("planned", "refused")
 
 _LIST_COLUMNS = (
     "id, source, mode, status, base_version, content_sha256, generated_at, summary, guards, created_by, channel, "
@@ -207,7 +206,12 @@ class DirectoryImportsPgRepository:
             raise ValueError(reserved)
         import_id = uuid.uuid4().hex
         summary = {**plan.summary, **(summary_extra or {}), "notices": plan.notices}
-        payload = {"rows": plan.rows, "removals": plan.removals, **(payload_extra or {})}
+        payload = {
+            "rows": plan.rows,
+            "removals": plan.removals,
+            "base_fingerprint": state_fingerprint(state),
+            **(payload_extra or {}),
+        }
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -254,11 +258,14 @@ class DirectoryImportsPgRepository:
             {"hours": PLAN_TTL_HOURS, "id": import_id},
         )
 
-    def _load(self, conn: sa.Connection, import_id: str, *, lock: bool = False) -> dict[str, Any] | None:
+    def _load(
+        self, conn: sa.Connection, import_id: str, *, lock: bool = False, with_changes: bool = True
+    ) -> dict[str, Any] | None:
         self._expire(conn, import_id)
+        columns = _COLUMNS if with_changes else _LIST_COLUMNS
         found = (
             conn.execute(
-                sa.text(f"SELECT {_COLUMNS} FROM directory_imports WHERE id = :id{' FOR UPDATE' if lock else ''}"),
+                sa.text(f"SELECT {columns} FROM directory_imports WHERE id = :id{' FOR UPDATE' if lock else ''}"),
                 {"id": import_id},
             )
             .mappings()
@@ -266,9 +273,38 @@ class DirectoryImportsPgRepository:
         )
         return _public(found) if found is not None else None
 
-    def get(self, import_id: str) -> dict[str, Any] | None:
+    def get(self, import_id: str, *, with_changes: bool = True) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
-            return self._load(conn, import_id)
+            return self._load(conn, import_id, with_changes=with_changes)
+
+    def removed_sources(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            found = (
+                conn.execute(
+                    sa.text(
+                        """SELECT DISTINCT ON (i.source) i.source, i.id AS plan_id, i.applied_at AS removed_at
+                           FROM directory_imports i
+                           WHERE i.status = 'applied' AND i.summary ->> 'remove_source' = 'true'
+                             AND NOT EXISTS (SELECT 1 FROM org_sources o WHERE o.source = i.source AND o.kind = 'import')
+                           ORDER BY i.source, i.applied_at DESC"""
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in found]
+
+    def unmatched_emails(self, source: str) -> list[str]:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    """SELECT r.email FROM directory_source_rows r
+                       WHERE r.source = :source AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = r.email)
+                       ORDER BY r.email"""
+                ),
+                {"source": source},
+            ).all()
+        return [r[0] for r in found]
 
     def history(
         self, source: str, limit: int, after: tuple[str, str] | None = None
@@ -303,10 +339,11 @@ class DirectoryImportsPgRepository:
         applied_by: str | None,
         accept: Collection[str],
         idempotency_key: str | None,
+        with_changes: bool = True,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            row = self._load(conn, import_id, lock=True)
+            row = self._load(conn, import_id, lock=True, with_changes=False)
             if row is None:
                 raise DirectoryImportError("import_plan_not_found", "No import plan has that id.")
             if idempotency_key:
@@ -318,9 +355,9 @@ class DirectoryImportsPgRepository:
                     {"source": row["source"], "key": idempotency_key},
                 ).scalar()
                 if earlier:
-                    return self._load(conn, earlier) or row
+                    return {**(self._load(conn, earlier, with_changes=with_changes) or row), "applied_now": False}
             if row["status"] in ("applied", "reverted"):
-                return row
+                return {**(self._load(conn, import_id, with_changes=with_changes) or row), "applied_now": False}
             if row["status"] == "expired":
                 raise DirectoryImportError(
                     "import_plan_expired",
@@ -328,7 +365,13 @@ class DirectoryImportsPgRepository:
                 )
             source = row["source"]
             state = _state(conn, source)
-            if state.version != row["base_version"]:
+            payload = _unpack(
+                conn.execute(
+                    sa.text("SELECT incoming_rows FROM directory_imports WHERE id = :id"), {"id": import_id}
+                ).scalar()
+            ) or {"rows": [], "removals": []}
+            planned_on = payload.get("base_fingerprint")
+            if state.version != row["base_version"] or (planned_on and planned_on != state_fingerprint(state)):
                 raise DirectoryImportError(
                     "import_plan_stale",
                     f"The source {source!r} changed since plan {import_id} was made; plan the import again.",
@@ -342,11 +385,6 @@ class DirectoryImportsPgRepository:
                     "Accept every guard the plan lists to apply it: " + ", ".join(g["code"] for g in pending) + ".",
                     guards=pending,
                 )
-            payload = _unpack(
-                conn.execute(
-                    sa.text("SELECT incoming_rows FROM directory_imports WHERE id = :id"), {"id": import_id}
-                ).scalar()
-            ) or {"rows": [], "removals": []}
             before = {
                 "rows": [stored_row(r) for r in state.rows.values()],
                 "meta": _source_meta(conn, source),
@@ -358,6 +396,17 @@ class DirectoryImportsPgRepository:
             if no_change:
                 header = _source_meta(conn, source) or {}
                 result_header = {"version": header.get("version", state.version)}
+                if row["mode"] != "delete":
+                    conn.execute(
+                        sa.text(
+                            """UPDATE org_sources SET
+                                 imported_at = now(),
+                                 imported_by = COALESCE(:by, imported_by),
+                                 generated_at = GREATEST(generated_at, CAST(:generated_at AS timestamptz))
+                               WHERE source = :source AND kind = 'import'"""
+                        ),
+                        {"by": applied_by, "generated_at": generated_at, "source": source},
+                    )
             elif payload.get("remove_source"):
                 drop_source(conn, source)
                 result_header = {"version": 0}
@@ -416,7 +465,7 @@ class DirectoryImportsPgRepository:
                 ),
                 {"source": source, "keep": KEEP_APPLIED},
             )
-            return self._load(conn, import_id) or row
+            return {**(self._load(conn, import_id, with_changes=with_changes) or row), "applied_now": True}
 
     def mark_refused(self, import_id: str) -> None:
         with self._engine.begin() as conn:

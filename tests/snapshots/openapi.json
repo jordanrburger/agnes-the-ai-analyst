@@ -56008,7 +56008,14 @@
             "anyOf": [
               {
                 "additionalProperties": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "type": "object"
               },
@@ -56016,7 +56023,7 @@
                 "type": "null"
               }
             ],
-            "description": "Map from a CSV header to a field; the source's saved map when left out.",
+            "description": "Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.",
             "title": "Columns"
           },
           "csv": {
@@ -56197,7 +56204,14 @@
             "anyOf": [
               {
                 "additionalProperties": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "type": "object"
               },
@@ -56205,7 +56219,7 @@
                 "type": "null"
               }
             ],
-            "description": "The saved map from a file header to a field, used when an upload names none.",
+            "description": "The saved map from a file header to a field (`null`: left out), used when an upload names none.",
             "title": "Columns"
           },
           "dry_run": {
@@ -56394,7 +56408,14 @@
             "anyOf": [
               {
                 "additionalProperties": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "type": "object"
               },
@@ -56402,7 +56423,7 @@
                 "type": "null"
               }
             ],
-            "description": "The saved map from a file header to a field, used when an upload names none.",
+            "description": "The saved map from a file header to a field (`null`: left out), used when an upload names none.",
             "title": "Columns"
           },
           "generated_at": {
@@ -57344,7 +57365,14 @@
             "anyOf": [
               {
                 "additionalProperties": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "type": "object"
               },
@@ -57352,7 +57380,7 @@
                 "type": "null"
               }
             ],
-            "description": "The saved map from a file header to a field, used when an upload names none.",
+            "description": "The saved map from a file header to a field (`null`: left out), used when an upload names none.",
             "title": "Columns"
           },
           "generated_at": {
@@ -57477,7 +57505,14 @@
             "anyOf": [
               {
                 "additionalProperties": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "type": "object"
               },
@@ -57485,7 +57520,7 @@
                 "type": "null"
               }
             ],
-            "description": "Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`.",
+            "description": "Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.",
             "title": "Columns"
           },
           "mass_removal_threshold": {
@@ -57572,6 +57607,14 @@
       },
       "DirectorySources": {
         "properties": {
+          "removed": {
+            "description": "Sources that were removed and whose removal can still be reverted from their history.",
+            "items": {
+              "$ref": "#/components/schemas/RemovedDirectorySource"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/DirectorySource"
@@ -73627,8 +73670,7 @@
             "enum": [
               "added",
               "changed",
-              "removed",
-              "kept"
+              "removed"
             ],
             "title": "Kind",
             "type": "string"
@@ -74093,7 +74135,14 @@
             "anyOf": [
               {
                 "additionalProperties": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "type": "object"
               },
@@ -74101,7 +74150,7 @@
                 "type": "null"
               }
             ],
-            "description": "Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.",
+            "description": "Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or to `null` to leave that column out; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.",
             "title": "Columns"
           },
           "csv": {
@@ -111489,6 +111538,37 @@
           "content"
         ],
         "title": "RememberBody",
+        "type": "object"
+      },
+      "RemovedDirectorySource": {
+        "properties": {
+          "plan_id": {
+            "description": "The import that removed the source; revert it to bring the source back.",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "removed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed At"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "plan_id"
+        ],
+        "title": "RemovedDirectorySource",
         "type": "object"
       },
       "RemovedOut": {
@@ -166876,7 +166956,7 @@
             }
           },
           {
-            "description": "Only the changes of this kind; `without_account` lists people without an account.",
+            "description": "Only the changes of this kind; `without_account` lists the changed people without an account.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -166887,7 +166967,6 @@
                     "added",
                     "changed",
                     "removed",
-                    "kept",
                     "without_account"
                   ],
                   "type": "string"
@@ -166896,7 +166975,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only the changes of this kind; `without_account` lists people without an account.",
+              "description": "Only the changes of this kind; `without_account` lists the changed people without an account.",
               "title": "Kind"
             }
           },
