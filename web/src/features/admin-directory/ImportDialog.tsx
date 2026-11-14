@@ -16,7 +16,7 @@ import {
 import { ImportFileError, importBody, type ImportBody } from './importFile'
 import { importOutcome, namedPeople } from './importSummary'
 
-const SOURCE_PATTERN = /^(?!admin$)(?!sync:)[A-Za-z0-9_-]{1,64}$/
+const SOURCE_PATTERN = /^(?!admin$)(?!sync:).{1,64}$/s
 const LISTED = 200
 
 interface Review {
@@ -45,7 +45,7 @@ function reviewFacts(preview: DirectoryImportDryRun): Fact[] {
 export function ImportDialog({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
-  const [source, setSource] = useState('hr')
+  const [source, setSource] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [review, setReview] = useState<Review | null>(null)
 
@@ -58,7 +58,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       const name = source.trim()
       if (!SOURCE_PATTERN.test(name))
         throw new ImportFileError(
-          'Name the source with letters, digits, hyphens or underscores, such as hr. The names admin and sync: are taken by Agnes.',
+          'Name the source with 1 to 64 characters, such as hr. The names admin and sync: are taken by Agnes.',
         )
       const body = importBody(file.name, await file.text(), new Date())
       return { source: name, body, preview: await previewImport(name, body) }
@@ -171,6 +171,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
         <FormGroup.TextInput
           id="dir-import-source"
           autoComplete="off"
+          placeholder="hr"
           value={source}
           onValueChange={setSource}
         />
