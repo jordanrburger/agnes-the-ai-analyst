@@ -157,12 +157,7 @@ function panelFor(hash: string): string | null {
 }
 
 function leftSection(oldUrl: string): boolean {
-  let hash = ''
-  try {
-    hash = new URL(oldUrl).hash
-  } catch {
-    return false
-  }
+  const hash = URL.canParse(oldUrl) ? new URL(oldUrl).hash : ''
   return !!hash && !shellHash(hashKey(hash)) && !!sectionHash(hash)
 }
 
