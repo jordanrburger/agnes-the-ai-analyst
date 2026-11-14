@@ -232,7 +232,7 @@ def test_switch_off_reads_nothing_answers_409_and_hides_the_tools(setup, tmp_pat
     tools = {"admin_directory_sync_status", "admin_directory_sync_run"}
     assert tools.isdisjoint(feature_hidden_tool_names())
 
-    for switches, error in (({"sync": False}, "directory_sync_off"), ({"people": False}, "people_disabled")):
+    for switches, error in (({"sync": False}, "directory_sync_unavailable"), ({"people": False}, "people_disabled")):
         _set_switches(tmp_path, **switches)
         assert client.get(SYNC, headers=_auth(analyst_token)).status_code == 403
         assert client.post(f"{SYNC}/run", json={}, headers=_auth(analyst_token)).status_code == 403

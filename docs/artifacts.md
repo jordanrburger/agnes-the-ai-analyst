@@ -7507,12 +7507,15 @@ idempotently on every boot). Use it when the user wants to share a report,
 diagram or dashboard as a stable link, version it, invite comments, or apply
 a design system to it.
 
-Two companion skills ship in the same plugin: **artifact-live-data**
+Companion skills ship in the same plugin: **artifact-live-data**
 (authoring a `queries.json` bundle) and **artifact-collaboration** (the
 [comment](#comments) loop, both sides: the reviewer reads, discusses with
 their human and posts one document comment; the author lists the open
 comments, publishes the version that incorporates them and marks each one
-addressed in that version).
+addressed in that version). **artifact-outreach** covers sending an artifact
+outside the organisation: [guests](#guests), public and password links, UTM
+links, [visits](#visits-time-and-scroll) and document patterns for proposals,
+SOWs and contracts.
 
 ### `artifacts-assistant` subagent
 

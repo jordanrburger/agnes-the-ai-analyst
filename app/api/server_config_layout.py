@@ -4181,15 +4181,6 @@ FIELDS: dict[str, _Field] = {
         "whom they helped, and opens the Directory too.",
         "control": "toggle",
     },
-    "directory.sync.enabled": {
-        "label": "Directory sync",
-        "area": "privacy",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Has no effect yet: sync from your identity provider arrives in a later release. Once released it "
-        "reads each signed-in person's manager, title and unit from Entra, Okta or Google next to their groups.",
-        "control": "toggle",
-    },
     "capabilities.help_counts": {
         "label": "Show helped counts on cards",
         "area": "privacy",
@@ -6387,6 +6378,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
         "control": "toggle",
     },
+    "features.graph_write_time_resolution": {
+        "label": "Join new names to the Node they belong to",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Extraction adds a clearly matching name to its existing Node instead of starting a duplicate. Across collections only while a node is visible when any of its documents is readable. Reviewed merges survive re-extraction.",
+        "control": "toggle",
+    },
+    "features.graph_auto_reconcile": {
+        "label": "Merge Nodes that turn out to be one entity",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Works with or without the setting above.",
+        "control": "toggle",
+    },
     "features.session_topic_name_fit_check": {
         "label": "Recheck Conversation Topic names against their conversations",
         "area": "knowledge",
@@ -7908,7 +7915,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     ),
     (("capabilities.",), {"key": "features.people", "values": [True]}),
     (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
-    (("directory.sync.enabled",), {"key": "features.people", "values": [True]}),
 ]
 
 

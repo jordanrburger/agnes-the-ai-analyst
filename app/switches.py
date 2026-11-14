@@ -3595,7 +3595,7 @@ SWITCHES: tuple[Switch, ...] = (
             "correction reports and orphaned agents for admins, Capabilities and Help Records (`/api/v1/help-records`, "
             "`agnes help-records`, the MCP tools `record_help`, `help_records_list` and `help_record_decide`; helped "
             "counts on cards unless `capabilities.help_counts` is false), and the routes for IdP Directory sync "
-            "(locked until a later release: `directory.sync.enabled` has no effect yet). While it is on, every route the "
+            "(locked until the scheduled sync is released: there is no setting for it yet and they answer `409 directory_sync_unavailable`). While it is on, every route the "
             "`directory` switch gates is available too, so one switch is enough. Off: those routes answer "
             "`409 people_disabled`, the MCP tools are hidden, nothing is read from any provider, and rows already "
             "stored stay stored. Postgres only. Read on every request."
@@ -5928,6 +5928,50 @@ SWITCHES: tuple[Switch, ...] = (
             "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
             "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
             "the routes answer 404; past merges stay recorded. Postgres only."
+        ),
+    ),
+    Switch(
+        name="graph_write_time_resolution",
+        purpose="rollout",
+        issue=7212,
+        introduced="2026-11-11",
+        config_keys=("features", "graph_write_time_resolution"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A name extraction writes joins the Knowledge Graph Node it clearly belongs to instead of starting a "
+            "duplicate: the same name once legal forms are dropped, a shared Identifying Attribute, a stated "
+            "former name, or a person's initial when only one person matches. Under graph.visibility_mode "
+            "any_evidence it joins across collections; under all_evidence it joins only a Node whose evidence is "
+            "in the same collections. Anything less certain becomes a Graph Review Item. Reviewed merges and "
+            "separations are remembered by name, so re-extraction keeps them. "
+            "Off: every new name starts its own Node, as before. Postgres only."
+        ),
+    ),
+    Switch(
+        name="graph_auto_reconcile",
+        purpose="rollout",
+        issue=7212,
+        introduced="2026-11-11",
+        config_keys=("features", "graph_auto_reconcile"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "After each extraction batch, merges existing Knowledge Graph Nodes that the same rules now show are "
+            "one Entity, for example when a product's SKU arrives after both its names were written. At most 50 "
+            "merges a batch, each a Node Merge an admin can undo; the rest, any pair kept apart, and under "
+            "graph.visibility_mode all_evidence any pair across different collections, become Graph Review "
+            "Items. It works without "
+            "graph_write_time_resolution too: names are then recorded but not joined as they arrive. Off: such Nodes "
+            "stay separate. Postgres only."
         ),
     ),
     Switch(

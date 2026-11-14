@@ -477,7 +477,7 @@ Mirrors identity-provider groups into user_group_members one source at a time: G
 
 *Component · Python*
 
-Behind the people switch and the directory.sync.enabled setting: three more SourceSpecs on the group resync's per-request staleness check (sources directory_sync:entra, :okta and :google), readers for Graph /users/{id} with $expand=manager, the Okta Users API and the Admin SDK users.get with the credentials and clients the Group Sources already hold. Each provider's report is kept in directory_sync_rows and merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync; a provider that stops reporting someone leaves a stale row that keeps filling, and a refused permission is recorded as the missing scope on the source. Admin status and run under /api/admin/directory/sync. Postgres-only.
+Behind the people switch and locked until the scheduled sync is released: three more SourceSpecs on the group resync's per-request staleness check (sources directory_sync:entra, :okta and :google), readers for Graph /users/{id} with $expand=manager, the Okta Users API and the Admin SDK users.get with the credentials and clients the Group Sources already hold. Each provider's report is kept in directory_sync_rows and merged per field into the visible Directory row with the fixed precedence admin edit, then import, then sync; a provider that stops reporting someone leaves a stale row that keeps filling, and a refused permission is recorded as the missing scope on the source. Admin status and run under /api/admin/directory/sync. Postgres-only.
 
 - Uses:
   - → `entra` Microsoft Entra ID — User profile and manager [Microsoft Graph]

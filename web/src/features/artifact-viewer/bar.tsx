@@ -21,6 +21,14 @@ export function at(level: string | undefined, required: 'contribute' | 'manage' 
   return order.indexOf(level ?? '') >= order.indexOf(required)
 }
 
+export function viewerGuestsEnabled(
+  page: { guests_enabled?: boolean | null } | null | undefined,
+  level: string | undefined,
+  trashed: boolean,
+): boolean {
+  return page?.guests_enabled === true && at(level, 'manage') && !trashed
+}
+
 export function readerHides(
   artifact: Pick<ArtifactView, 'reader_menu_hidden'> | null | undefined,
   level: string | undefined,

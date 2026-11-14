@@ -9053,7 +9053,7 @@ def register_foundation_tools(
 
         Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_error`` and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``).
 
-        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while directory sync is off.
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_unavailable`` until reading from an identity provider is released.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)

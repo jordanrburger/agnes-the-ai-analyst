@@ -217,7 +217,7 @@ export function DirectorySettings({ api }: { api: ApiClient }) {
       <SettingsSection
         id="directory-switches"
         title="Switch"
-        meta="The org structure this instance shows. Sync from your identity provider arrives in a later release."
+        meta="The org structure this instance shows."
         query={derived(switchRows)}
         change
       />

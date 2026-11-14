@@ -18,6 +18,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { embedSrc } from './embed'
+import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
 import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
@@ -42,6 +43,7 @@ import {
   VersionChip,
   at,
   readerHides,
+  viewerGuestsEnabled,
   viewerMenu,
 } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
@@ -359,6 +361,8 @@ export function useArtifactViewer(
   const [dialog, setDialog] = useState<ViewerDialog>(null)
   const [sharing, setSharing] = useState(false)
   const [shareExtraDirty, setShareExtraDirty] = useState(false)
+  const [shareGuestDraft, setShareGuestDraft] = useState(false)
+  const [guestsOpen, setGuestsOpen] = useState(false)
   const detailClient = useMemo(() => artifactDetailApi(api), [api])
   const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
@@ -1624,8 +1628,10 @@ export function useArtifactViewer(
             editPeople: true,
           }}
           extraDirty={shareExtraDirty}
+          draftNote={shareGuestDraft ? 'Guest invitation not sent yet.' : undefined}
           onClose={() => {
             setShareExtraDirty(false)
+            setShareGuestDraft(false)
             setSharing(false)
           }}
           onDeclinesSeen={() => undefined}
@@ -1638,10 +1644,13 @@ export function useArtifactViewer(
               publicLinks={bootstrap.artifacts?.public_links !== false}
               people={people}
               onDirtyChange={setShareExtraDirty}
+              guests={viewerGuestsEnabled(spaceContext.data, data.viewer?.level, trashed)}
+              onGuestDraftChange={setShareGuestDraft}
               onCommentSettings={
                 at(data.viewer?.level, 'manage')
                   ? () => {
                       setShareExtraDirty(false)
+                      setShareGuestDraft(false)
                       setSharing(false)
                       setSettings('pd-comments')
                     }
@@ -1650,6 +1659,9 @@ export function useArtifactViewer(
             />
           )}
         />
+      )}
+      {guestsOpen && (
+        <GuestsDialog client={detailClient} artifactId={id} onClose={() => setGuestsOpen(false)} />
       )}
       {settings && !(settings === 'pd-access' && !viewer) && (
         <SettingsSheet
@@ -1662,6 +1674,12 @@ export function useArtifactViewer(
           spacePath={trail.steps.map((s) => s.shareId)}
           page={search.page}
           onShare={() => setSharing(true)}
+          onGuests={
+            viewerGuestsEnabled(spaceContext.data, viewer?.level, trashed) &&
+            !at(viewer?.level, 'owner')
+              ? () => setGuestsOpen(true)
+              : undefined
+          }
           ownership={{
             rename: () => setDialog({ kind: 'rename' }),
             rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
