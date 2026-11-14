@@ -2264,6 +2264,14 @@ _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside 
 The ordered events an Issue Connector reads about the reports linked to its connector threads: new comments, status changes, responder changes and thread requests. The connector acks each event it posted, with the id of the message it posted; an expired cursor means it catches up from its links (a resync).
 _Avoid_: Webhook, stream, notifications (those are a person's)
 
+**Answer-first connector**:
+The one Issue Connector on an instance that answers each triaged report before it is routed to its responder.
+_Avoid_: Bot, auto-reply connector, deflection
+
+**Answer hold**:
+The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
+_Avoid_: Parked, deflection, pending (unqualified)
+
 ## Issue Triage
 
 Who answers each issue report, decided when it is filed.

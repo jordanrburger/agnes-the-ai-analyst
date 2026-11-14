@@ -285,7 +285,8 @@ def _print_rubric(body: dict) -> None:
         return
     for r in responders:
         where = "support tracker" if r.get("kind") == "support_tracker" else f"group {r.get('group_id')}"
-        typer.echo(f"{r.get('id'):<20} {where:<30} {r.get('name')}")
+        sensitive = "  (sensitive: never held for an automated answer)" if r.get("sensitive") else ""
+        typer.echo(f"{r.get('id'):<20} {where:<30} {r.get('name')}{sensitive}")
 
 
 def _emit_rubric(resp, as_json: bool) -> None:
@@ -312,9 +313,11 @@ def set_rubric(
     """Replace the issue triage rubric with the one in a JSON file.
 
     The file holds `responders` (each with `id`, `name`, `description`, `kind`
-    of `group` or `support_tracker`, and `group_id` for a group), an optional
-    `coordinators_group_id`, and `enabled`. Switching it on makes new reports
-    wait for triage; reports filed before that are sent as before.
+    of `group` or `support_tracker`, `group_id` for a group, and an optional
+    `sensitive: true` that sends its reports straight to it, never held for an
+    automated answer), an optional `coordinators_group_id`, and `enabled`.
+    Switching it on makes new reports wait for triage; reports filed before
+    that are sent as before.
     """
     try:
         rubric = json.loads(decode_user_text(path))

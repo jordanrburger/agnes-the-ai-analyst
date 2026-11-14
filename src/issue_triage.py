@@ -44,6 +44,7 @@ MOVE_RELINK = "relink"
 MOVE_AWAIT_REPORTER = "await_reporter"
 MOVE_REPORTER_REPLIED = "reporter_replied"
 MOVE_AWAIT_UNDONE = "await_undone"
+MOVE_ANSWER_ROUTED = "answer_routed"
 HistoryMove = Literal[
     "triage",
     "triage_unsure",
@@ -61,6 +62,7 @@ HistoryMove = Literal[
     "await_reporter",
     "reporter_replied",
     "await_undone",
+    "answer_routed",
 ]
 RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
 PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)
@@ -104,6 +106,7 @@ class Responder:
     description: str
     kind: str
     group_id: str | None = None
+    sensitive: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -141,6 +144,12 @@ class InitialTriage:
     state: str
     responder: Responder | None = None
     reason: str | None = None
+
+
+@dataclass(frozen=True)
+class Assigned:
+    version: int
+    held: bool
 
 
 @dataclass(frozen=True)
@@ -223,6 +232,9 @@ def parse_responders(raw: Any) -> tuple[Responder, ...]:
                 raise RubricError("invalid_rubric", f"{where}: the support tracker takes no `group_id`")
             if any(r.kind == "support_tracker" for r in out):
                 raise RubricError("invalid_rubric", f"{where}: a rubric names the support tracker once")
+        sensitive = item.get("sensitive", False)
+        if not isinstance(sensitive, bool):
+            raise RubricError("invalid_rubric", f"{where}: `sensitive` must be true or false")
         out.append(
             Responder(
                 id=responder_id,
@@ -230,6 +242,7 @@ def parse_responders(raw: Any) -> tuple[Responder, ...]:
                 description=_text(item, "description", MAX_DESCRIPTION_CHARS, where=where),
                 kind=kind,
                 group_id=group_id if kind == "group" else None,
+                sensitive=sensitive,
             )
         )
     return tuple(out)
@@ -339,7 +352,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
-    if repo.held_by_release(str(row["id"])):
+    if repo.held_off_tracker(str(row["id"])):
         return True
     triage = repo.get(str(row["id"]))
     if triage is not None:

@@ -394,6 +394,7 @@ _ISSUE_REFS: tuple[Ref, ...] = (
     *_labels("issue_connector_people", "email"),
     *_not_refs("issue_connector_people", "external_user_id"),
     *_not_refs("issue_connector_links", "reporter_external_user_id"),
+    *_not_refs("issue_answer_holds", "answer_by"),
     *_moves("notifications", "resolved_by"),
     *_moves("session_annotations", "updated_by"),
     *_labels("session_annotations", "updated_by_email"),

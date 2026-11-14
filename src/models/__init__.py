@@ -178,7 +178,13 @@ from src.models.issue_connectors import (
 )
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.support_pull_state import SupportPullState
-from src.models.issue_triage import IssueReleasedKey, IssueResponderMove, IssueTriage, IssueTriageRubric
+from src.models.issue_triage import (
+    IssueAnswerHold,
+    IssueReleasedKey,
+    IssueResponderMove,
+    IssueTriage,
+    IssueTriageRubric,
+)
 from src.models.jobs import Job
 from src.models.knowledge import (
     MemoryDomain,
@@ -597,6 +603,7 @@ __all__ = [
     "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",
+    "IssueAnswerHold",
     "IssueTriageRubric",
     "Job",
     "KnowledgeDigest",
