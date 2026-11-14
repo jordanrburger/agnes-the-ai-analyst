@@ -1955,6 +1955,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
+        "agent_responsibilities_propose",
         "agent_secret_offer",
         "agent_exchanges_list",
         "agent_exchange_get",
@@ -2282,7 +2283,13 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         False,
     ),
     (METRIC_GOVERNANCE_TOOL_NAMES, "features", "metric_governance_enabled", "", False),
-    (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+    (
+        AGENT_PROFILE_TOOL_NAMES | {"capability_propose"},
+        "agent_profiles",
+        "enabled",
+        "AGNES_AGENT_PROFILES_ENABLED",
+        True,
+    ),
     (
         frozenset({"admin_session_analysis_status"}),
         "session_analysis",
