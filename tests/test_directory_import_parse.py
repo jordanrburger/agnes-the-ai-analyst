@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import pytest
+
+from src.directory.import_parse import ImportParseError, parse_csv, parse_json_rows
+
+
+def test_csv_header_is_case_insensitive_and_a_byte_order_mark_is_dropped():
+    parsed = parse_csv("﻿Email,Department,Job Title\nAnn@X.com,Sales/Marketing,Lead\n")
+    row = parsed.rows[0]
+    assert (row["email"], row["unit"], row["unit_path"], row["title"]) == ("ann@x.com", "Sales/Marketing", None, "Lead")
+    assert row["present_fields"] == ["title", "unit"]
+
+
+def test_the_separator_splits_only_unit_path_and_an_empty_cell_in_a_present_column_is_kept_as_empty():
+    parsed = parse_csv("email,unit_path,title\na@x.com,R&D > Platform,\n", unit_path_separator=">")
+    row = parsed.rows[0]
+    assert (row["unit_path"], row["unit"], row["title"]) == (["R&D", "Platform"], "Platform", None)
+    assert "title" in row["present_fields"]
+
+
+def test_a_columns_map_beats_the_header_names_and_a_missing_email_column_is_an_error():
+    parsed = parse_csv("Work Mail,Org\na@x.com,Ops\n", columns={"work mail": "email", "org": "unit"})
+    assert (parsed.rows[0]["email"], parsed.rows[0]["unit"]) == ("a@x.com", "Ops")
+    with pytest.raises(ImportParseError) as error:
+        parse_csv("Org\nOps\n")
+    assert error.value.code == "import_email_column_missing"
+
+
+def test_duplicates_and_bad_emails_are_reported_not_dropped_silently():
+    parsed = parse_csv("email,title\na@x.com,One\nb@x.com,Two\nA@x.com,Three\nnot-an-email,Four\n,\n")
+    assert [r["title"] for r in parsed.rows] == ["Three", "Two"]
+    assert parsed.duplicates == ["a@x.com"]
+    assert parsed.invalid_emails == ["not-an-email"]
+
+
+def test_json_rows_speak_only_for_the_keys_each_row_carries():
+    parsed = parse_json_rows([{"email": "a@x.com", "title": None}, {"Email": "b@x.com", "unit": "Ops"}])
+    assert [r["present_fields"] for r in parsed.rows] == [["title"], ["unit"]]
+
+
+def test_an_inconsistent_last_row_is_refused_but_a_corrected_duplicate_is_not():
+    with pytest.raises(ImportParseError) as error:
+        parse_json_rows([{"email": "a@x.com", "unit": "Sales", "unit_path": ["Eng"]}])
+    assert error.value.code == "directory_rows_inconsistent"
+    ok = parse_json_rows(
+        [{"email": "a@x.com", "unit": "Sales", "unit_path": ["Eng"]}, {"email": "a@x.com", "unit": "Ops"}]
+    )
+    assert ok.rows[0]["unit"] == "Ops"
