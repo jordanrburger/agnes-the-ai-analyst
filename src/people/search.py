@@ -291,7 +291,8 @@ def search(
         matched = people + agent_rows if include_agents else people
         if own_scopes:
             matched = [r for r in matched if _in_scope(r, own_scopes)]
-    matched.sort(key=lambda r: (_tier(r), fold(r["name"] or r["email"] or r["key"]), r["key"]))
+    asked = " ".join(wanted)
+    matched.sort(key=lambda r: (_named(r, asked), _tier(r), fold(r["name"] or r["email"] or r["key"]), r["key"]))
     page = matched[offset : offset + limit]
     _needs(page, caller_id)
     response["total"] = len(matched)
@@ -337,6 +338,15 @@ def _with_capabilities(rows: list[dict[str, Any]], caller_id: str, wanted: list[
         r["_haystack"] = fold(
             " ".join([r["_haystack"], *(f"{c.get('name') or ''} {c.get('description') or ''}" for c in listed)])
         )
+
+
+def _named(row: dict[str, Any], asked: str) -> int:
+    if not asked:
+        return 2
+    name = " ".join(fold(row["name"]).split())
+    if name == asked or (row["email"] or "") == asked:
+        return 0
+    return 1 if name.startswith(asked) else 2
 
 
 def _tier(row: dict[str, Any]) -> int:
