@@ -1,6 +1,6 @@
 import { Alert, Button, Checkbox, FileUpload, FormGroup, Label, Select } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { FactList, PanelSteps, Segmented, StateView, type Fact } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
@@ -13,6 +13,8 @@ import {
   planImport,
   readPlan,
   revertImport,
+  revertPlanKey,
+  unrecognisedHeaders,
   type ImportChange,
   type ImportChangeKind,
   type ImportMode,
@@ -21,6 +23,7 @@ import {
 } from './api'
 import { UploadError, uploadRequest } from './importRequest'
 import { importOutcome, planCounts } from './importSummary'
+import type { RevertTarget } from './revertTarget'
 
 const SOURCE_PATTERN = /^(?!admin$)(?!sync:).{1,64}$/s
 const NOT_IMPORTED = '__none'
@@ -46,7 +49,6 @@ const TABS: { value: ImportChangeKind; label: string; count: (plan: ImportPlan) 
   { value: 'added', label: 'Added', count: (plan) => plan.summary.added },
   { value: 'changed', label: 'Changed', count: (plan) => plan.summary.changed },
   { value: 'removed', label: 'Removed', count: (plan) => plan.summary.removed },
-  { value: 'kept', label: 'Kept', count: (plan) => plan.summary.unchanged },
   {
     value: 'without_account',
     label: 'Without an account',
@@ -129,12 +131,14 @@ function ReviewBody({
   accepted,
   onAccept,
   nudge,
+  discards = 0,
 }: {
   source: string
   plan: ImportPlan
   accepted: string[]
   onAccept: (code: string, on: boolean) => void
   nudge: number
+  discards?: number
 }) {
   const guardsRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -145,6 +149,11 @@ function ReviewBody({
   )
   return (
     <>
+      {discards > 0 && (
+        <Alert variant="warning">
+          {`Reverting this import also discards the ${pluralize(discards, 'later import')} of ${source}: the source goes back to exactly what it held before this one.`}
+        </Alert>
+      )}
       <p>{planCounts(plan)}.</p>
       {plan.no_change && <Alert variant="info">This source already holds exactly this file.</Alert>}
       <div ref={guardsRef} className="tw:flex tw:flex-col tw:gap-2">
@@ -203,9 +212,11 @@ function previewFacts(plan: ImportPlan): Fact[] {
 export interface ImportWizardProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  revert?: RevertTarget | null
+  onRevert?: (target: RevertTarget) => void
 }
 
-export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
+export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: ImportWizardProps) {
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
   const [source, setSource] = useState('')
@@ -214,12 +225,10 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
   const [request, setRequest] = useState<PlanRequest | null>(null)
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [draft, setDraft] = useState<Record<string, string>>({})
+  const [fileHeaders, setFileHeaders] = useState<string[]>([])
   const [accepted, setAccepted] = useState<string[]>([])
   const [nudge, setNudge] = useState(0)
   const [applied, setApplied] = useState<ImportPlan | null>(null)
-  const [reverted, setReverted] = useState(false)
-  const [reverting, setReverting] = useState(false)
-  const [revertError, setRevertError] = useState<string | null>(null)
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
@@ -231,17 +240,30 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       setRequest(null)
       setPlan(null)
       setDraft({})
+      setFileHeaders([])
       setAccepted([])
       setNudge(0)
       setApplied(null)
-      setReverted(false)
-      setRevertError(null)
     }
   }
 
-  const name = source.trim()
+  const revertPlan = useQuery({
+    queryKey: [...revertPlanKey, revert?.source, revert?.importId],
+    queryFn: () => revertImport(revert?.source ?? '', revert?.importId ?? ''),
+    enabled: open && revert !== null,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+
+  const name = revert ? revert.source : source.trim()
+  const shown = revert ? (revertPlan.data ?? null) : plan
   const mapping = plan?.summary.columns ?? {}
-  const headers = [...Object.keys(mapping), ...(plan?.summary.unmapped_columns ?? [])]
+  const headers = plan
+    ? [...Object.keys(mapping), ...(plan.summary.unmapped_columns ?? [])]
+    : fileHeaders
   const chosen = (header: string) => draft[header] ?? mapping[header] ?? NOT_IMPORTED
 
   const makePlan = async (next: PlanRequest) => {
@@ -253,6 +275,13 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       setNudge(0)
       return null
     } catch (failure) {
+      const unrecognised = unrecognisedHeaders(failure)
+      if (unrecognised) {
+        setPlan(null)
+        setFileHeaders(unrecognised)
+        setDraft({})
+        return null
+      }
       return directoryFailure(failure)
     }
   }
@@ -272,24 +301,27 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
   }
 
   const mapColumns = async () => {
-    if (!request || Object.keys(draft).length === 0) return null
-    const columns: Record<string, string> = {}
+    if (!request) return null
+    if (plan && Object.keys(draft).length === 0) return null
+    const columns: Record<string, string | null> = {}
     for (const header of headers) {
       const field = chosen(header)
-      if (field !== NOT_IMPORTED) columns[header] = field
+      columns[header] = field === NOT_IMPORTED ? null : field
     }
+    if (!Object.values(columns).includes('email'))
+      return 'Choose the column that holds the email address.'
     return makePlan({ ...request, columns })
   }
 
   const finish = async () => {
-    if (!plan) return 'Choose a file first.'
-    const pending = plan.guards.filter((guard) => !accepted.includes(guard.accept))
+    if (!shown) return revert ? 'The revert plan is not ready.' : 'Choose a file first.'
+    const pending = shown.guards.filter((guard) => !accepted.includes(guard.accept))
     if (pending.length > 0) {
       setNudge((count) => count + 1)
       return 'Tick Import anyway on each warning above to apply this import, or cancel.'
     }
     try {
-      const done = await applyPlan(name, plan.plan_id, accepted)
+      const done = await applyPlan(name, shown.plan_id, accepted)
       setApplied(done)
       toast.success(importOutcome(done))
       void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
@@ -297,24 +329,6 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       return null
     } catch (failure) {
       return directoryFailure(failure)
-    }
-  }
-
-  const revert = async () => {
-    if (!applied) return
-    setReverting(true)
-    setRevertError(null)
-    try {
-      const undo = await revertImport(name, applied.plan_id)
-      await applyPlan(name, undo.plan_id, [])
-      setReverted(true)
-      toast.success(`Reverted the import of ${name}.`)
-      void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
-      void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
-    } catch (failure) {
-      setRevertError(directoryFailure(failure))
-    } finally {
-      setReverting(false)
     }
   }
 
@@ -373,6 +387,11 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
 
   const columnsStep = (
     <>
+      {!plan && (
+        <Alert variant="warning">
+          No column was recognised as the email address. Choose the column that holds it.
+        </Alert>
+      )}
       <p>
         Each column of the file and the field it fills. A change plans the import again, and the map
         is saved on the source when you apply it.
@@ -399,16 +418,21 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
     </>
   )
 
-  const reviewStep = plan ? (
+  const reviewStep = shown ? (
     <ReviewBody
       source={name}
-      plan={plan}
+      plan={shown}
       accepted={accepted}
       nudge={nudge}
+      discards={revert?.later ?? 0}
       onAccept={(code, on) =>
         setAccepted((current) => (on ? [...current, code] : current.filter((c) => c !== code)))
       }
     />
+  ) : revertPlan.isError ? (
+    <Alert variant="error">{directoryFailure(revertPlan.error)}</Alert>
+  ) : revert ? (
+    <StateView state="loading" message="Planning the revert…" />
   ) : null
 
   const doneBody = applied && (
@@ -417,16 +441,15 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       {applied.summary.without_account > 0 && (
         <p>{`${pluralize(applied.summary.without_account, 'person', 'people')} without an account yet.`}</p>
       )}
-      {revertError && <Alert variant="error">{revertError}</Alert>}
-      {reverted ? (
+      {revert ? (
         <p>Reverted. The source holds what it held before.</p>
       ) : (
-        !applied.no_change && (
+        !applied.no_change &&
+        onRevert && (
           <Button
             type="button"
             variant="secondary"
-            isLoading={reverting}
-            onClick={() => void revert()}
+            onClick={() => onRevert({ source: name, importId: applied.plan_id, later: 0 })}
           >
             Revert this import
           </Button>
@@ -439,22 +462,32 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
     <PanelSteps
       open={open}
       onOpenChange={onOpenChange}
-      title="Import a file"
+      title={revert ? `Revert an import of ${revert.source}` : 'Import a file'}
       subtitle="You see who is added, changed and removed before anything is written."
-      label="Import steps"
-      dirty={file !== null}
-      steps={[
-        {
-          label: 'Upload',
-          body: uploadStep,
-          validate: upload,
-          submitLabel: 'Read the file',
-          busyLabel: 'Reading…',
-        },
-        { label: 'Columns', body: columnsStep, validate: mapColumns },
-        { label: 'Review', body: reviewStep },
-      ]}
-      finishLabel={plan?.mode === 'delete' ? 'Remove these people' : 'Apply the import'}
+      label={revert ? 'Revert steps' : 'Import steps'}
+      dirty={!revert && file !== null}
+      steps={
+        revert
+          ? [{ label: 'Review', body: reviewStep }]
+          : [
+              {
+                label: 'Upload',
+                body: uploadStep,
+                validate: upload,
+                submitLabel: 'Read the file',
+                busyLabel: 'Reading…',
+              },
+              { label: 'Columns', body: columnsStep, validate: mapColumns },
+              { label: 'Review', body: reviewStep },
+            ]
+      }
+      finishLabel={
+        revert
+          ? 'Apply the revert'
+          : plan?.mode === 'delete'
+            ? 'Remove these people'
+            : 'Apply the import'
+      }
       busyLabel="Importing…"
       onFinish={finish}
       result={{ label: 'Done', body: doneBody, doneLabel: 'Done' }}

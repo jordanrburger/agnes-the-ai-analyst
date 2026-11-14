@@ -18,3 +18,6 @@
   source, and `unit_path` is split only by its separator, never a single-level `unit`.
 - `PUT /api/admin/directory/sources/{source}` is now the shorthand for plan and apply. An import that trips a guard answers `409
   import_guard_not_accepted` (it was `409 directory_import_empty` for an empty file) and `DELETE` on a source answers a `plan_id`.
+- In the import wizard, a file whose email column is not recognised opens the Columns step so you can pick it, and **Not imported** keeps a column
+  out. **Revert** in History or after an import opens the undo plan for review (who changes, the warnings, an explicit Apply the revert) and says
+  when later imports are discarded too; a removed source stays reachable under Removed sources so its removal can be reverted.

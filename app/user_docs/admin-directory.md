@@ -278,6 +278,8 @@ applies expires after 24 hours. `agnes admin directory plan show ID --source
 hr` shows one plan with its changes, and `plan apply ID --source hr [--accept
 CODE]` applies one that is waiting.
 
+In the web, **Revert** in a source's History opens the undo plan for review first, with who changes and the warnings, and applies only when you press **Apply the revert**; it says when later imports of the source are discarded too. A removed source is listed under **Removed sources**, where its History offers the revert of the removal.
+
 `agnes admin directory plan revert ID --source hr` makes a new plan that
 brings the source back to what it held before that import; add `--apply` to
 apply it at once. The guards apply to it like to any plan, and applying it marks
