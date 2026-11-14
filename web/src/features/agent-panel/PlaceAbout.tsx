@@ -1,17 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
 import { Note, SidePanelSection, StateView } from '../../patterns'
 import { call } from '../people/api'
-import type { AgentAccountability } from '../people/model'
+import type { AgentAccountability, AgentResponsibility } from '../people/model'
 import { PlaceSection } from '../people/PlaceSection'
 import type { AgentPanel } from './api'
+import { ResponsibilitiesSection } from './ResponsibilitiesSection'
+import { responsibilitiesKey } from './responsibilitiesApi'
 
-export const placeKey = (agentId: string) => ['agent-panel', 'place', agentId] as const
+export const placeKey = responsibilitiesKey
 
 export function PlaceAbout({ panel }: { panel: AgentPanel }) {
   const query = useQuery({
     queryKey: placeKey(panel.agent_id),
     queryFn: () =>
-      call<{ accountability?: AgentAccountability }>(
+      call<{ accountability?: AgentAccountability; responsibilities?: AgentResponsibility[] }>(
         'GET',
         `/api/v1/agents/${encodeURIComponent(panel.agent_id)}`,
       ),
@@ -33,13 +35,17 @@ export function PlaceAbout({ panel }: { panel: AgentPanel }) {
     )
   const accountability = query.data.accountability
   if (!accountability) return null
+  const canEdit = panel.relation === 'owner'
   return (
-    <SidePanelSection title="Place">
-      <PlaceSection
+    <>
+      <SidePanelSection title="Place">
+        <PlaceSection agentId={panel.agent_id} accountability={accountability} canEdit={canEdit} />
+      </SidePanelSection>
+      <ResponsibilitiesSection
         agentId={panel.agent_id}
-        accountability={accountability}
-        canEdit={panel.relation === 'owner'}
+        items={query.data.responsibilities ?? []}
+        canEdit={canEdit}
       />
-    </SidePanelSection>
+    </>
   )
 }
