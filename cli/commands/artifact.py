@@ -3091,10 +3091,7 @@ def reads(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, 
         key = reader.get("guest_id") or reader.get("user_id")
         if not key:
             continue
-        label = reader.get("name") or reader.get("email") or key
-        if reader.get("guest_id"):
-            label = f"{label} (guest)"
-        names[key] = label
+        names[key] = reader.get("name") or reader.get("email") or key
     for r in body.get("recent") or []:
         key = r.get("guest_id") or r.get("user_id")
         who = names.get(key, key) if key else "anonymous"

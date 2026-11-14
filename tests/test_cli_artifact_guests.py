@@ -107,7 +107,7 @@ def test_reads_names_guest_and_member_readers_instead_of_anonymous(monkeypatch):
                 "anonymous": False,
                 "opens": 1,
                 "kind": "guest",
-                "name": "Ada",
+                "name": "Ada (guest)",
                 "email": "ada@example.org",
             },
             {
