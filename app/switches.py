@@ -1069,8 +1069,8 @@ SWITCHES: tuple[Switch, ...] = (
             "instance's answer-first connector (set with `agnes admin issue connector update <name> "
             "--answers-first`) before it reaches its responder; with no answer before the connector's timeout "
             "(default 15 minutes) it is routed as before. Reports to a sensitive rubric responder and reports "
-            "withheld from connectors are never held. Off: no report is held and the two connector settings are "
-            "refused; holds already running time out and route. Live, read on every call."
+            "withheld from connectors are never held. Off: no report is held and a connector cannot be set to "
+            "answer first; holds already running time out and route. Live, read on every call."
         ),
     ),
     Switch(

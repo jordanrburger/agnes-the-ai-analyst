@@ -6291,9 +6291,9 @@ credentials):
   `answers_first` makes this connector the instance's answer-first connector,
   which answers each report before it is routed (`docs/issue-reporting.md`,
   "Automated answers"), and `answer_timeout_minutes` (1 to 120, default 15) is
-  how long a report waits for it. Both need the `issue_answer_first` switch
-  (`409 answer_first_off`); a second answer-first connector is
-  `409 answers_first_taken`.
+  how long a report waits for it. Turning `answers_first` on or setting the
+  timeout needs the `issue_answer_first` switch (`409 answer_first_off`); a
+  second answer-first connector is `409 answers_first_taken`.
   Audited as `issue_connector.update` with the changed field names.
 - `POST /api/admin/issue-connectors/{connector_id}/token` — body
   `{expires_in_days?}`. Mints a new token, revokes every earlier one, and

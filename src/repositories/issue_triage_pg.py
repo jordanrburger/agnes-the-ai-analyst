@@ -266,6 +266,12 @@ def _request_answer(conn: Connection, issue_id: str, hold: Mapping[str, Any]) ->
 def end_hold(
     conn: Connection, issue_id: str, *, outcome: str, route: bool, states: tuple[str, ...] = ACTIVE_STATES
 ) -> bool:
+    found = conn.execute(
+        sa.text("SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = ANY(:states)"),
+        {"id": issue_id, "states": list(states)},
+    ).first()
+    if found is None:
+        return False
     current = lock_triage(conn, issue_id)
     state = conn.execute(
         sa.text("SELECT state FROM issue_answer_holds WHERE issue_id = :id FOR UPDATE"), {"id": issue_id}
@@ -582,16 +588,7 @@ class IssueTriagePgRepository:
     def time_out_hold(self, issue_id: str) -> bool:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR NO KEY UPDATE"), {"id": issue_id})
-            due = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = 'answering' "
-                    "AND answer_by <= clock_timestamp()"
-                ),
-                {"id": issue_id},
-            ).first()
-            return due is not None and end_hold(
-                conn, issue_id, outcome=OUTCOME_TIMED_OUT, route=True, states=("answering",)
-            )
+            return end_hold(conn, issue_id, outcome=OUTCOME_TIMED_OUT, route=True, states=("answering",))
 
     def overdue_holds(self, *, grace_seconds: int, limit: int) -> list[str]:
         with self._engine.connect() as conn:

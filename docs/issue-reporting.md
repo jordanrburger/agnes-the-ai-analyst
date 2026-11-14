@@ -1200,8 +1200,7 @@ While a hold is active the report has its responder but nothing acts on it: no
 Needs you or reply item, no admin queue item, no send to the support tracker
 (`held_from_tracker` and the send queue's predicate both see the hold), and no
 `responder.changed` on the connector feed (the feed trigger skips it). The
-responder queue leaves the report out; it can still be opened by link. The
-answer-first connector gets an `answer.requested` event.
+responder queue leaves the report out; it can still be opened by link.
 
 The hold ends in one of three ways, each in the transaction that causes it:
 

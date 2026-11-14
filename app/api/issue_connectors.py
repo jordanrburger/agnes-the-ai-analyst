@@ -381,11 +381,11 @@ def update_issue_connector(
 ) -> IssueConnectorResponse:
     """Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or
     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
-    `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for the two
-    answer fields while the `issue_answer_first` switch is off."""
+    `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning
+    answers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off."""
     connector = _connector_or_404(connector_id)
     changes = payload.model_dump(exclude_unset=True, exclude_none=True, exclude={"resume_filing"})
-    if {"answers_first", "answer_timeout_minutes"} & changes.keys() and not answer_first_on():
+    if (changes.get("answers_first") or "answer_timeout_minutes" in changes) and not answer_first_on():
         raise connector_error(
             409, "answer_first_off", "Turn on the issue_answer_first switch before setting answers_first."
         )
