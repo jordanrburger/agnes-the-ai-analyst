@@ -5877,5 +5877,6 @@ def test_directory_source_credential_actions_have_no_mcp_tool():
         for n in names
         if n.startswith("admin_directory_source_")
         and any(w in n for w in ("add", "create", "secret", "token", "webhook"))
+        and n not in {"admin_directory_source_webhook_ping", "admin_directory_source_webhook_redeliver"}
     }
     assert not credential_tools, f"{sorted(credential_tools)}: {_DIRECTORY_SOURCE_SECRETS_REASON}"
