@@ -11419,6 +11419,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "chat or ticketing tool. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_answer_first": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_answer_first", False),
+            "hint": (
+                "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
+                "connector before it reaches its responder. OFF by default. Takes effect on the next request."
+            ),
+        },
         "support_pull_inbound": {
             "kind": "bool",
             "default": _flag_default("features", "support_pull_inbound", False),

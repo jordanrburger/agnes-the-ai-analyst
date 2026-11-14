@@ -28,6 +28,7 @@ const STATUS_LABELS: Record<string, string> = {
   support_reopen: 'Reopened in the support tracker',
   support_follow_up: 'Reopened on a follow-up support ticket',
   relink: 'Sent to support again',
+  answer_routed: 'Answer hold ended',
 }
 
 type Move = Triage['moves'][number]

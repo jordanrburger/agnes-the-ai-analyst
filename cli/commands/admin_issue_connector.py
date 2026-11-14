@@ -51,6 +51,8 @@ def _print(row: dict) -> None:
     domains = ", ".join(row.get("match_email_domains") or []) or "none (every poster is an external reporter)"
     typer.echo(f"  email domains:   {domains}")
     typer.echo(f"  caps per minute: {row.get('filing_cap_per_min')} reports, {row.get('comment_cap_per_min')} comments")
+    if row.get("answers_first"):
+        typer.echo(f"  answers first:   yes, reports wait up to {row.get('answer_timeout_minutes')} min for it")
     typer.echo(f"  last feed read:  {row.get('last_feed_read_at') or 'never'}")
     if row.get("unacked_events") is not None:
         typer.echo(f"  unacked events:  {row['unacked_events']}")
@@ -147,6 +149,14 @@ def update(
     filing_cap: int | None = typer.Option(None, "--filing-cap", help="Reports per minute"),
     comment_cap: int | None = typer.Option(None, "--comment-cap", help="Comments per minute"),
     resume_filing: bool = typer.Option(False, "--resume-filing", help="Clear a filing pause"),
+    answers_first: bool | None = typer.Option(
+        None,
+        "--answers-first/--no-answers-first",
+        help="Answer each report before it reaches its responder; one connector per instance",
+    ),
+    answer_timeout: int | None = typer.Option(
+        None, "--answer-timeout", help="Minutes a report waits for the answer before it is routed, 1 to 120"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Change an Issue Connector's settings; an option left out stays as it is."""
@@ -157,6 +167,8 @@ def update(
         ("opens_threads", opens_threads),
         ("filing_cap_per_min", filing_cap),
         ("comment_cap_per_min", comment_cap),
+        ("answers_first", answers_first),
+        ("answer_timeout_minutes", answer_timeout),
     ):
         if value is not None:
             payload[key] = value

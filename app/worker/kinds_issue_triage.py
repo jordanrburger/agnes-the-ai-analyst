@@ -5,12 +5,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
+from src.issue_answer_hold import SWEEP_GRACE_SECONDS, SWEEP_LIMIT, holds
 from src.issue_triage import (
     MOVE_FAILED,
     MOVE_TRIAGE,
     REASON_CLASSIFIER_FAILED,
     REASON_RESPONDER_GONE,
     Decision,
+    Responder,
     classify,
     default_responder,
     load_rubric,
@@ -92,16 +94,55 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         actor_id=None,
         move=move,
         from_states=("waiting",),
+        hold=holds(report, state=state, sensitive=responder.sensitive),
     )
     if not assigned:
         return {"skipped": "not_waiting"}
+    if assigned.held:
+        return {"state": state, "responder_id": responder.id, "held": True}
+    _route(report, responder, assigned.version)
+    return {"state": state, "responder_id": responder.id}
+
+
+def _route(report: dict[str, Any], responder: Responder, version: int) -> None:
     if responder.kind == "support_tracker":
-        _deliver(issue_id)
+        _deliver(str(report["id"]))
     else:
         from app.services.issue_responders import announce_assignment
 
-        announce_assignment(report, responder, assigned)
-    return {"state": state, "responder_id": responder.id}
+        announce_assignment(report, responder, version)
+
+
+def route(payload: dict[str, Any]) -> dict[str, Any]:
+    issue_id = str(payload.get("issue_id") or "")
+    if not issue_id:
+        return {"skipped": "no_issue_id"}
+    try:
+        triage = issue_triage_repo().get(issue_id)
+        report = issue_reports_repo().get(issue_id)
+    except RequiresPostgresBackend:
+        return {"skipped": "requires_postgres_backend"}
+    if report is None or triage is None or triage["responder_id"] is None:
+        return {"skipped": "not_triaged"}
+    if triage["responder_kind"] == "support_tracker":
+        responder = Responder(id=triage["responder_id"], name="", description="", kind="support_tracker")
+    else:
+        responder = resolve_responder(load_rubric(), triage["responder_id"])
+    _route(report, responder, int(triage["version"]))
+    from app.services.admin_queue_notify import refresh_waiting_counts
+
+    refresh_waiting_counts()
+    return {"routed": responder.id}
+
+
+def time_out(payload: dict[str, Any]) -> dict[str, Any]:
+    issue_id = str(payload.get("issue_id") or "")
+    if not issue_id:
+        return {"skipped": "no_issue_id"}
+    try:
+        return {"timed_out": issue_triage_repo().time_out_hold(issue_id)}
+    except RequiresPostgresBackend:
+        return {"skipped": "requires_postgres_backend"}
 
 
 STALE_SECONDS = 600
@@ -109,10 +150,15 @@ STALE_SECONDS = 600
 
 def sweep(payload: dict[str, Any]) -> dict[str, Any]:
     try:
-        requeued = issue_triage_repo().requeue_stale_waiting(older_than_seconds=STALE_SECONDS)
+        repo = issue_triage_repo()
+        requeued = repo.requeue_stale_waiting(older_than_seconds=STALE_SECONDS)
+        timed_out = sum(
+            repo.time_out_hold(issue_id)
+            for issue_id in repo.overdue_holds(grace_seconds=SWEEP_GRACE_SECONDS, limit=SWEEP_LIMIT)
+        )
         from app.services.issue_responders import reconcile_items
 
         reconcile_items()
-        return {"requeued": requeued}
+        return {"requeued": requeued, "timed_out": timed_out}
     except RequiresPostgresBackend:
         return {"skipped": "requires_postgres_backend"}

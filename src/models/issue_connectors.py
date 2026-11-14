@@ -38,6 +38,8 @@ class IssueConnector(Base):
     )
     filing_cap_per_min: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("20"))
     comment_cap_per_min: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("120"))
+    answers_first: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    answer_timeout_minutes: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("15"))
     filing_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     filing_paused_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     cursor_epoch: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
@@ -54,7 +56,11 @@ class IssueConnector(Base):
 
     __table_args__ = (
         CheckConstraint("filing_cap_per_min > 0 AND comment_cap_per_min > 0", name="ck_issue_connectors_caps"),
+        CheckConstraint("answer_timeout_minutes BETWEEN 1 AND 120", name="ck_issue_connectors_answer_timeout"),
         Index("uq_issue_connectors_name", text("lower(name)"), unique=True),
+        Index(
+            "uq_issue_connectors_answers_first", "answers_first", unique=True, postgresql_where=text("answers_first")
+        ),
         UniqueConstraint("service_account_id", name="uq_issue_connectors_service_account"),
     )
 
@@ -159,7 +165,8 @@ class IssueConnectorEvent(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('comment.created', 'status.changed', 'responder.changed', 'thread.requested')",
+            "kind IN ('comment.created', 'status.changed', 'responder.changed', 'thread.requested', "
+            "'answer.requested')",
             name="ck_issue_connector_events_kind",
         ),
         UniqueConstraint("event_id", name="uq_issue_connector_events_event_id"),

@@ -4242,8 +4242,10 @@ export interface paths {
         head?: never;
         /**
          * Update Issue Connector
-         * @description Change a connector's name, enabled, opens_threads, email domains or caps; `resume_filing: true` clears a
-         *     filing pause. A field left out stays as it is.
+         * @description Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or
+         *     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
+         *     `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for the two
+         *     answer fields while the `issue_answer_first` switch is off.
          */
         patch: operations["update_issue_connector_api_admin_issue_connectors__connector_id__patch"];
         trace?: never;
@@ -66078,6 +66080,10 @@ export interface components {
         };
         /** IssueConnectorMe */
         IssueConnectorMe: {
+            /** Answer Timeout Minutes */
+            answer_timeout_minutes: number;
+            /** Answers First */
+            answers_first: boolean;
             /** Comment Cap Per Min */
             comment_cap_per_min: number;
             /** Filing Cap Per Min */
@@ -66095,6 +66101,16 @@ export interface components {
         };
         /** IssueConnectorResponse */
         IssueConnectorResponse: {
+            /**
+             * Answer Timeout Minutes
+             * @description How long a held report waits for its answer.
+             */
+            answer_timeout_minutes: number;
+            /**
+             * Answers First
+             * @description Whether this connector answers each report before it is routed.
+             */
+            answers_first: boolean;
             /** Comment Cap Per Min */
             comment_cap_per_min: number;
             /**
@@ -79333,6 +79349,12 @@ export interface components {
              * @description Display name.
              */
             name: string;
+            /**
+             * Sensitive
+             * @description Its reports skip the answer-first hold and go straight to it (`issue_answer_first`).
+             * @default false
+             */
+            sensitive: boolean;
         };
         /**
          * ResponderHistory
@@ -90533,6 +90555,16 @@ export interface components {
         };
         /** UpdateIssueConnectorRequest */
         UpdateIssueConnectorRequest: {
+            /**
+             * Answer Timeout Minutes
+             * @description Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.
+             */
+            answer_timeout_minutes?: number | null;
+            /**
+             * Answers First
+             * @description Answer each report before it is routed; one connector per instance. Needs `issue_answer_first`.
+             */
+            answers_first?: boolean | null;
             /** Comment Cap Per Min */
             comment_cap_per_min?: number | null;
             /** Enabled */
@@ -103574,7 +103606,7 @@ export interface operations {
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
                 /** @description Only these move kinds. */
-                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone")[];
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone" | "answer_routed")[];
                 /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;
