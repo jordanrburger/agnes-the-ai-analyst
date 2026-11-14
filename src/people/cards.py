@@ -22,7 +22,9 @@ def person_ref(email: str | None, account: dict[str, Any] | None) -> dict[str, A
 
 
 def _owned(owner_id: str) -> list[dict[str, Any]]:
-    return [a for a in agents_repo().list_for_user(owner_id) if a.get("deleted_at") is None and not a.get("is_default")]
+    return place.without_system_agents(
+        [a for a in agents_repo().list_for_user(owner_id) if a.get("deleted_at") is None and not a.get("is_default")]
+    )
 
 
 def _created(agent: dict[str, Any]) -> tuple[bool, str, str]:

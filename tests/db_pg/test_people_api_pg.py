@@ -366,6 +366,34 @@ class TestPeopleSearchAndJobDescription:
         assert listed(analyst) == ["ag_alone"]
         assert counts(admin_token) == (1, 1)
 
+    def test_a_system_agent_is_not_part_of_the_structure_even_for_an_admin(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import agents_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        curator = users_repo().get_by_email("memory-curator@system.local")
+        if curator is None:
+            users_repo().create(id="curator1", email="memory-curator@system.local", name="Memory Curator")
+            curator = users_repo().get_by_email("memory-curator@system.local")
+        agents_repo().create(
+            id="ag_system",
+            owner_user_id=curator["id"],
+            name="Memory Improvement",
+            slug="memory-improvement",
+            status="ready",
+        )
+
+        nodes = client.get(
+            "/api/directory/reporting-lines", params={"depth": 5, "include_agents": "true"}, headers=_auth(admin_token)
+        ).json()["nodes"]
+        assert "agent:ag_system" not in {n["id"] for n in nodes}
+        units = client.get("/api/directory/units", headers=_auth(admin_token)).json()["units"]
+        assert units[0]["agent_count"] == 0
+        found = client.get(
+            "/api/directory/people", params={"q": "memory", "include_agents": "true"}, headers=_auth(admin_token)
+        ).json()["data"]
+        assert [r["key"] for r in found if r["kind"] == "agent"] == []
+
     @pytest.mark.parametrize(
         "path", ["/api/directory/people", "/api/directory/units", "/api/directory/me/job-description"]
     )

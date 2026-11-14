@@ -16,7 +16,7 @@ from src.repositories import (
     directory_repo,
     users_repo,
 )
-from src.service_accounts import is_person
+from src.service_accounts import is_person, is_system_identity
 from src.user_identity import normalize_email
 
 _MAX_ROUNDS = 64
@@ -83,6 +83,15 @@ def escalation(
     return steps
 
 
+def without_system_agents(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    owner_ids = sorted({str(r["owner_user_id"]) for r in rows if r.get("owner_user_id")})
+    if not owner_ids:
+        return list(rows)
+    owners = users_repo().get_info_by_ids(owner_ids)
+    system = {oid for oid, info in owners.items() if is_system_identity(info)}
+    return [r for r in rows if r.get("owner_user_id") not in system]
+
+
 def visible_agent_ids(user_id: str) -> set[str]:
     from app.api.agents_builder_shared import _granted_agent_ids
 
@@ -90,11 +99,10 @@ def visible_agent_ids(user_id: str) -> set[str]:
     own = {r["id"]: r for r in repo.list_for_user(user_id)}
     granted = _granted_agent_ids(user_id)
     granted_rows = repo.get_by_ids([a for a in granted if a not in own])
-    visible = {aid for aid, r in own.items() if r.get("deleted_at") is None and not r.get("is_default")}
-    for aid, r in granted_rows.items():
-        if r.get("deleted_at") is None and not r.get("is_default"):
-            visible.add(aid)
-    return visible
+    live = [
+        r for r in [*own.values(), *granted_rows.values()] if r.get("deleted_at") is None and not r.get("is_default")
+    ]
+    return {r["id"] for r in without_system_agents(live)}
 
 
 def nameable_agent_ids(caller_id: str, agent_ids: list[str], *, admin: bool) -> set[str]:

@@ -5,7 +5,14 @@ from typing import Any
 from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people.hidden import hidden_people
-from src.people.place import accountability_for, effective_unit, nameable_agent_ids, person_ref, visible_agent_ids
+from src.people.place import (
+    accountability_for,
+    effective_unit,
+    nameable_agent_ids,
+    person_ref,
+    visible_agent_ids,
+    without_system_agents,
+)
 from src.people.status import DEACTIVATED, not_reported_by_email, status_fields
 from src.people.switch import capabilities_enabled
 from src.people.text import fold, terms
@@ -73,13 +80,15 @@ def _visible_agents(caller_id: str, admin: bool = False) -> list[dict[str, Any]]
     else:
         ids = visible_agent_ids(caller_id)
         rows = agents_repo().get_by_ids(sorted(ids)) if ids else {}
-    return [
-        a
-        for a in rows.values()
-        if a.get("deleted_at") is None
-        and not a.get("is_default")
-        and (agent_status(a) == "ready" or a.get("owner_user_id") == caller_id)
-    ]
+    return without_system_agents(
+        [
+            a
+            for a in rows.values()
+            if a.get("deleted_at") is None
+            and not a.get("is_default")
+            and (agent_status(a) == "ready" or a.get("owner_user_id") == caller_id)
+        ]
+    )
 
 
 def _needs(rows: list[dict[str, Any]], caller_id: str) -> None:
@@ -333,14 +342,16 @@ def _tier(row: dict[str, Any]) -> int:
 
 def _all_effective_units(hidden_ids: set[str], caller_id: str, admin: bool) -> list[list[str]]:
     every = agents_repo().list_for_admin()
-    agents = [
-        a
-        for a in every
-        if a.get("deleted_at") is None
-        and not a.get("is_default")
-        and agent_status(a) == "ready"
-        and a.get("owner_user_id") not in hidden_ids
-    ]
+    agents = without_system_agents(
+        [
+            a
+            for a in every
+            if a.get("deleted_at") is None
+            and not a.get("is_default")
+            and agent_status(a) == "ready"
+            and a.get("owner_user_id") not in hidden_ids
+        ]
+    )
     allowed = nameable_agent_ids(caller_id, [a["id"] for a in agents], admin=admin)
     agents = [a for a in agents if a["id"] in allowed]
     if not agents:
