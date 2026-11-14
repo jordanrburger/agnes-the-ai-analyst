@@ -108,6 +108,10 @@ function outcome({ row, decision }: Decision): string {
   return `Applied: ${applied}. A later import does not overwrite it.`
 }
 
+function insideInbox(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.dataset.embedded === 'pane'
+}
+
 export interface CorrectionsPanelProps {
   client: AdminDirectoryApi
   query: UseInfiniteQueryResult<InfiniteData<CorrectionList>>
@@ -134,7 +138,7 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
     meta: { errorShownInline: true },
     onSuccess: (_result, variables) => {
       drop(variables.row.id)
-      toast.success(outcome(variables))
+      if (!insideInbox()) toast.success(outcome(variables))
       void queryClient.invalidateQueries({ queryKey: correctionsKey })
       if (variables.decision === 'apply') {
         void queryClient.invalidateQueries({ queryKey: sourcesKey })
