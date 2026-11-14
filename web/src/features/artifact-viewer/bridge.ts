@@ -70,12 +70,20 @@ export function navigateRequest(msg: FrameMessage): NavigateRequest | null {
 
 const MAX_OPEN_PATH = 2048
 
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 32 || code === 127) return true
+  }
+  return false
+}
+
 export function openRequest(msg: FrameMessage, origin: string): string | null {
   if (msg.type !== 'pub-app-link' || typeof msg.path !== 'string') return null
   const path = msg.path
   if (path.length === 0 || path.length > MAX_OPEN_PATH) return null
   if (path[0] !== '/' || path[1] === '/' || path[1] === '\\') return null
-  if (/[\u0000-\u001f\u007f]/.test(path)) return null
+  if (hasControl(path)) return null
   let url: URL
   try {
     url = new URL(path, origin)
