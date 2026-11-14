@@ -513,13 +513,46 @@ def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, m
     assert on == [{"nodes": 11, "edges": 23, "claims": 32, "documents_with_claims": 5, "graph_enabled": True}]
 
 
-def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_result_count(env):
+def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monkeypatch):
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
     from src.ops_export.instance_tables import read_instance_table
 
+    claims = (
+        "INSERT INTO claims (id, fact_id, edge_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash) VALUES "
+        "('k1', 'n1', NULL, 'f1', 'c1', 'x', 'q1', 'h1'), ('k2', 'n1', NULL, 'f2', 'c1', 'x', 'q2', 'h2'), "
+        "('k3', NULL, 'e1', 'f2', 'c1', 'x', 'q3', 'h3')"
+    )
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM graph_collection_stats"))
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        conn.execute(sa.text("DELETE FROM claims"))
+        conn.execute(sa.text(claims))
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    try:
+        _, exported = read_instance_table("graph_size")
+    finally:
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+            conn.execute(sa.text("DELETE FROM claims"))
+
+    assert exported == [{"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}]
+
+
+def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_result_count(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import users_repo
+
+    users_repo().create(id="u1", email="u1@test.com", name="U1")
+    users_repo().create(id="u2", email="u2@test.com", name="U2")
+    users_repo().create(id="u3", email="u3@test.com", name="U3")
+    users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Svc")
     searches = [
+        ("g7", "svc1", "success", '{"result_count": 3}'),
         ("g1", "u1", "success", '{"result_count": 0}'),
         ("g2", "u1", "success", '{"result_count": 0}'),
         ("g3", "u2", "success", '{"result_count": 5}'),
@@ -542,8 +575,8 @@ def test_graph_reads_daily_counts_empty_searches_and_skips_calls_without_a_resul
 
     assert len(exported) == 1
     row = exported[0]
-    assert (row["action"], row["calls"], row["empty_calls"], row["distinct_users"]) == ("graph.search", 4, 2, 3)
-    assert (row["results_p50"], row["results_p95"]) == (0, 12)
+    assert (row["action"], row["calls"], row["empty_calls"], row["distinct_users"]) == ("graph.search", 5, 2, 3)
+    assert (row["results_p50"], row["results_p95"]) == (3, 12)
 
 
 def test_every_change_event_action_is_a_cataloged_audit_action():
