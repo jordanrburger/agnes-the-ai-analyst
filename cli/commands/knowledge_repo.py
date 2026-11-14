@@ -50,6 +50,8 @@ def _print_status(data: dict) -> None:
     typer.echo(f"Size: {_megabytes(data['size_bytes'])}; last push {data.get('last_push_at') or 'never'}")
     typer.echo(f"Head: {data.get('head_sha') or 'empty'}")
     typer.echo("Local-Only Paths: " + (", ".join(data["local_only_paths"]) or "none"))
+    if data.get("pending_server_commits"):
+        typer.echo(f"{data['pending_server_commits']} Agnes commit(s) on top of your last push: pull before you write.")
 
 
 def _status() -> dict:
@@ -540,4 +542,141 @@ def shared_read(
     typer.echo(fence_knowledge_text(data["text"]))
     if data.get("next_offset") is not None:
         typer.echo(f"... continue with --offset {data['next_offset']} of {data['total_chars']} characters")
+    typer.echo("source: server")
+
+
+shares_app = typer.Typer(
+    help="What you share from your repository, and with whom.\n\n"
+    "Agnes can only stop a share; sharing a folder or adding a person is `scoutctl kb share` in your vault.",
+    invoke_without_command=True,
+)
+knowledge_repo_app.add_typer(shares_app, name="shares")
+
+_OWNER_PATH = "/api/v1/me/knowledge-repository"
+
+
+def _principal_text(entry: dict) -> str:
+    name = entry.get("name") or entry.get("email") or entry["principal"]
+    if entry["kind"] == "group":
+        members = ", ".join(m["name"] or m["email"] for m in entry.get("members") or []) or "no other members"
+        return f"group {name} ({members})"
+    return name if entry.get("known") else f"{name} (no active account; admits nobody)"
+
+
+@shares_app.callback()
+def shares_list(ctx: typer.Context, as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """List what you share, with whom, how many notes, and the stops you made in Agnes.
+
+    Server-only: read from your repository's latest commit in Agnes. A stop stays in force until you share
+    again with `scoutctl kb share`.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    resp = api_get(f"{_OWNER_PATH}/shares")
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    if not data["federation_enabled"]:
+        typer.echo("Sharing is off in your vault (federation.enabled); you share nothing.")
+    elif not data["shares"]:
+        typer.echo("You share nothing.")
+    for share in data["shares"]:
+        typer.echo(
+            f"{share['glob']}  ({share['kind']}, {share['notes']} note(s), {share['private_excluded']} private left out)"
+        )
+        for entry in share["principals"]:
+            typer.echo(f"  with {_principal_text(entry)}")
+        for stop in share["stops"]:
+            who = stop["principal"] or "everyone"
+            typer.echo(f"  STOPPED for {who} since {stop['created_at']} (write-back: {stop['write_back']})")
+    for stop in data.get("stops_not_listed") or []:
+        who = stop["principal"] or "everyone"
+        typer.echo(f"{stop['glob']}  (no longer listed in your vault)  STOPPED for {who} since {stop['created_at']}")
+    for stop in data.get("cleared_stops") or []:
+        who = stop["principal"] or "everyone"
+        typer.echo(f"{stop['glob']}  stop for {who} cleared {stop['cleared_at']}")
+    if data.get("pending_server_commits"):
+        typer.echo(f"{data['pending_server_commits']} Agnes commit(s) on top of your last push: pull before you write.")
+    typer.echo("source: server")
+
+
+@shares_app.command("stop")
+def shares_stop(
+    glob: str = typer.Argument(..., help="The share as `agnes knowledge-repo shares` lists it"),
+    person: str | None = typer.Option(None, "--person", help="Stop it only for this email or group:<id>"),
+    no_write_back: bool = typer.Option(
+        False, "--no-write-back", help="Leave your vault's scout-config.yaml to you; stop in Agnes only"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Stop a share for everyone, or for one person or group, from the next read on.
+
+    Server-only: the stop is in force in Agnes at once, before any sync. It only narrows; nothing in Agnes
+    undoes it. Share again with `scoutctl kb share` in your vault.
+    """
+    body: dict = {"glob": glob, "write_back": not no_write_back}
+    if person:
+        body["person"] = person
+    resp = api_post(f"{_OWNER_PATH}/shares/stop", json=body)
+    if resp.status_code != 201:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    stop = data["stop"]
+    who = stop["principal"] or "everyone"
+    verb = "Stopped" if data["created"] else "Already stopped:"
+    typer.echo(f"{verb} {stop['glob']} for {who}. In force from the next read.")
+    notes = {
+        "pending": "Agnes will write it into your vault's privacy policy; pull before you next write.",
+        "written": "Written into your vault's privacy policy; pull before you next write.",
+        "not_mirrored": "Your vault does not sync scout-config.yaml, so the stop lives in Agnes only.",
+        "not_requested": "Your vault is left to you.",
+        "skipped": "Not written into your vault; your vault still lists the share.",
+    }
+    typer.echo(notes.get(stop["write_back"], ""))
+    typer.echo("source: server")
+
+
+@knowledge_repo_app.command("share-reads")
+def share_reads(
+    since: str | None = typer.Option(None, "--since", help="Only reads at or after this ISO 8601 time"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Page back: the cursor the previous page printed"),
+    person: str | None = typer.Option(None, "--person", help="Only this reader, by email or user id"),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many audit rows to read"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Who was shown which of your shared notes, when, and through which surface.
+
+    Server-only: from Agnes's audit of shared reads. A note is `read` or `shown in search`; what the reader
+    searched for is never shown.
+    """
+    params: dict = {"limit": limit}
+    if since:
+        params["since"] = since
+    if cursor:
+        params["cursor"] = cursor
+    if person:
+        params["person"] = person
+    resp = api_get(f"{_OWNER_PATH}/share-reads", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    if not data["reads"]:
+        typer.echo("Nobody was shown a note you share.")
+    for row in data["reads"]:
+        how = "read" if row["how"] == "read" else "shown in search"
+        flag = "  (joined the group after you shared)" if row["joined_after_share"] else ""
+        typer.echo(
+            f"{row['at']}  {row['reader_name']} <{row['reader_email']}>  {how}  {row['path']}  via {row['surface']}{flag}"
+        )
+    if data.get("truncated"):
+        typer.echo(f"... more; older ones with --cursor '{data['next_cursor']}', or narrow with --person")
     typer.echo("source: server")

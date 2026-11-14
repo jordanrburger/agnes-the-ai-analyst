@@ -242,6 +242,15 @@ def _personal_agent_available(_request: Request, user: dict[str, Any] | None) ->
     return personal_agent_eligible(str(user["id"]))
 
 
+def _knowledge_repository_available(_request: Request, user: dict[str, Any] | None) -> bool:
+    from src.knowledge_repository import service, settings
+
+    if not isinstance(user, dict) or not settings.feature_enabled():
+        return False
+    user_id = str(user["id"])
+    return settings.in_rollout_audience(user_id) or service.own(user_id) is not None
+
+
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -355,6 +364,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
+    "knowledge_repository": _knowledge_repository_available,
     "personal_artifact_agent": _personal_agent_available,
     "agent_workflows": lambda _request, user: workflows_available(user),
 }
