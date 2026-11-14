@@ -6245,6 +6245,8 @@ unconfigured, so a brief vault or database error does not unregister it).
 - /api/admin/issue-connectors/{connector_id}/token
 - /api/admin/issue-connectors/{connector_id}/resync
 - /api/issue-connector/v1/me
+- /api/issue-connector/v1/reports
+- /api/issue-connector/v1/comments
 
 An Issue Connector is a program that carries issue reports between this instance
 and a chat or ticketing tool. Each connector is its own service account. It
@@ -6298,6 +6300,44 @@ other caller, `403 connector_disabled` while an admin has disabled it):
 - `GET /api/issue-connector/v1/me` — the connector's own `id`, `name`,
   `opens_threads`, `match_email_domains`, `filing_cap_per_min`,
   `comment_cap_per_min` and `filing_paused_at`.
+
+`POST` routes take JSON only (`415 unsupported_media_type`), at most 1 MiB
+(`413 payload_too_large`), and refuse an unknown or malformed field with
+`400 invalid_payload`. Opaque ids are any non-empty string within their limit:
+`thread_ref` and `message_id` 512 characters, `poster.user_id` 256. A
+`poster` is `{user_id, name, email?}`; how it maps to an author is in
+[Issue connectors](issue-reporting.md#issue-connectors). Idempotency uses
+these natural keys, and the first write wins: a replay with a different body
+still answers the original.
+
+- `POST /api/issue-connector/v1/reports` — body `{thread_ref, message_id,
+  poster, body, title?, context?}`; `body` up to 8,000 characters, `title` up
+  to 200 (left out, the first line of the body, cut to 120), `context` capped
+  as `POST /api/issues` caps it, with `connector` set to the connector's name.
+  There is no `page_url`. Files the report and answers `201 {report: {id,
+  number, url, status}, link_id, replayed: false}`; a known `thread_ref`
+  answers `200` with the same report and `replayed: true`. `409
+  message_id_taken`, `409 filing_paused`, `429 rate_limited` with
+  `Retry-After`. Audited as `issue.connector_report_filed`.
+- `POST /api/issue-connector/v1/comments` — body `{thread_ref | report_id,
+  message_id, poster, body}`, exactly one of `thread_ref` and `report_id`.
+  Adds the comment and answers `201 {comment_id, replayed: false, echo:
+  false}`. A known `message_id` answers `200` with `replayed: true` and the
+  first comment's id; the id of a message the connector posted from this
+  instance answers `200` with `echo: true` and stores nothing. `404
+  unknown_thread`, `409 message_id_taken` (the id is on another report, or is
+  a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429
+  rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`.
+
+Caps count the last 60 seconds per connector: `filing_cap_per_min` new
+reports and `comment_cap_per_min` comments. Going over the filing cap again a
+minute or more after the first time, within ten minutes, pauses filing
+(`filing_paused_at`) and tells every admin; `PATCH ... {resume_filing: true}`
+clears it. While the switch is on, `GET /api/issues/{issue_id}`, `GET
+/api/admin/issues` and `GET /api/issues/assigned` carry `via: {connector_id,
+name}` for a report linked to a connector's thread and, for staff and admins,
+`external_reporter: {name}` when the poster matched no user; each comment a
+connector posted carries `via: {name}`.
 
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 
