@@ -318,6 +318,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("file_corpora", "created_by"),
     *_moves("graph_keep_apart", "created_by"),
     *_moves("graph_merge_log", "applied_by", "undone_by"),
+    *_not_refs("node_match_keys", "key_value"),
     *_moves("improvement_proposal_evidence", "user_id"),
     *_not_refs("improvement_proposal_evidence", "confirmed_by_user"),
     *_moves("improvement_proposals", "created_by", "decided_by"),
