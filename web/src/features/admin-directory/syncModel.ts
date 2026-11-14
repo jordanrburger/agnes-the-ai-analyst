@@ -29,6 +29,9 @@ export interface DirectorySyncProvider {
 
 export interface DirectorySyncStatus {
   providers: DirectorySyncProvider[]
+  schedule?: string | null
+  last_sweep_at?: string | null
+  departure_grace_days?: number | null
 }
 
 export interface DirectorySyncRunIn {

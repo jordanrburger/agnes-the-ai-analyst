@@ -1,0 +1,94 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import type { ApiClient } from '../../api/client'
+import { IndexSection, StateView, type QueryLike } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
+import { toast } from '../../patterns/toast'
+import { PEOPLE_KEY } from '../people/api'
+import { ADMIN_DIRECTORY_KEY, directoryFailure } from './api'
+import { DirectorySettings } from './DirectorySettings'
+import { moveSource } from './reviewApi'
+import { sourceColumns, sourcesMeta, type SourceRow } from './sources'
+
+export function SourcesTab({
+  api,
+  query,
+  peopleOn,
+  onHistory,
+  onRemove,
+}: {
+  api: ApiClient
+  query: QueryLike<SourceRow[]>
+  peopleOn: boolean
+  onHistory: (source: string) => void
+  onRemove: (row: SourceRow) => void
+}) {
+  const { term, setTerm } = useUrlSearchTerm()
+  const queryClient = useQueryClient()
+  const move = useMutation({
+    mutationFn: ({ row, position }: { row: SourceRow; position: number }) =>
+      moveSource(row.key, position),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
+      void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
+    },
+    onError: (error) => toast.error(directoryFailure(error)),
+  })
+  return (
+    <>
+      <IndexSection
+        anchorId="sources"
+        title="Sources"
+        meta={sourcesMeta(peopleOn)}
+        query={query}
+        toolbarLabel="Search sources"
+        search={{
+          label: 'Search sources',
+          placeholder: 'Search sources…',
+          value: term,
+          onChange: setTerm,
+          searchText: (row) => [row.name, row.what],
+        }}
+        count={{ noun: 'source' }}
+        empty={
+          <StateView
+            state="empty"
+            size="page"
+            title="No directory imported yet"
+            message={
+              <>
+                Import one from your HR system or workspace with{' '}
+                <code>agnes admin directory import</code>; it shows here with how many of its people
+                have an account.
+              </>
+            }
+          />
+        }
+        nothingFound="No sources match this search."
+        body={{
+          columns: sourceColumns(
+            undefined,
+            (row, position) => move.mutate({ row, position }),
+            move.isPending,
+          ),
+          rowKey: (row) => row.key,
+          rowActions: {
+            label: (row: SourceRow) => `Actions for ${row.name}`,
+            menu: (row: SourceRow) => [
+              ...(row.history ? [{ label: 'History', onSelect: () => onHistory(row.key) }] : []),
+              ...(row.removable
+                ? [{ label: 'Remove source', danger: true, onSelect: () => onRemove(row) }]
+                : []),
+            ],
+          },
+          messages: {
+            loading: 'Loading sources…',
+            empty: '',
+            failed: 'The directory sources did not load. Reload the page to try again.',
+          },
+        }}
+      />
+      <DirectorySettings api={api} />
+    </>
+  )
+}

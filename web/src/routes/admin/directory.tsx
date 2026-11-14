@@ -5,16 +5,14 @@ import { sectionTabsFor } from '../../bootstrap'
 import {
   FactList,
   IndexPage,
-  IndexSection,
   Note,
   SectionTabs,
-  StateView,
   Timestamp,
+  UrlTabs,
   byUrgency,
   type NoteItem,
 } from '../../patterns'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
-import { useUrlSearchTerm } from '../../patterns/listState'
 import {
   adminDirectoryApi,
   correctionsKey,
@@ -23,16 +21,17 @@ import {
   sourcesKey,
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
-import { DirectorySettings } from '../../features/admin-directory/DirectorySettings'
 import { ImportHistoryPanel } from '../../features/admin-directory/ImportHistoryPanel'
 import { ImportWizard } from '../../features/admin-directory/ImportWizard'
 import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceDialog'
 import {
-  directorySourceRows,
-  sourceColumns,
-  sourcesMeta,
-  type SourceRow,
-} from '../../features/admin-directory/sources'
+  CorrectionReports,
+  DifferencesSection,
+  UnmatchedSection,
+} from '../../features/admin-directory/ReviewTab'
+import { SourcesTab } from '../../features/admin-directory/SourcesTab'
+import { SyncTab } from '../../features/admin-directory/SyncTab'
+import { directorySourceRows, type SourceRow } from '../../features/admin-directory/sources'
 import { directorySyncNoticeItems, useSyncNow } from '../../features/admin-directory/SyncStatus'
 import { useDirectorySync } from '../../features/admin-directory/syncApi'
 import { TransferDialog } from '../../features/admin-directory/TransferDialog'
@@ -42,6 +41,8 @@ const SUBTITLE =
   'Where Agnes learns who sits where. Admin edits always win and an import supplies a person. Nothing here grants access.'
 
 const DOCS_HREF = '/documentation/admin-directory'
+
+const REVIEW_HREF = '/admin/directory?tab=review'
 
 function correctionNames(items: readonly CorrectionOut[]): string {
   const names = [
@@ -81,8 +82,6 @@ export const Route = createFileRoute('/admin/directory')({
 function AdminDirectoryRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDirectoryApi(api), [api])
-  const { term, setTerm } = useUrlSearchTerm()
-  const [reviewing, setReviewing] = useState(false)
   const [transferring, setTransferring] = useState(false)
   const [importing, setImporting] = useState(false)
   const [removing, setRemoving] = useState<SourceRow | null>(null)
@@ -98,7 +97,8 @@ function AdminDirectoryRoute() {
     enabled: peopleOn,
   })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
-  const directorySync = useDirectorySync(false)
+  const directorySync = useDirectorySync(true)
+  const syncStatus = directorySync.data ?? null
   const { available: canSync, sync } = useSyncNow(directorySync.data)
   const rows = useMemo(
     () =>
@@ -117,7 +117,7 @@ function AdminDirectoryRoute() {
       tone: 'warn',
       title: pluralize(openReports, 'correction report'),
       detail: correctionNames(correctionItems),
-      action: { label: 'Review', onClick: () => setReviewing(true) },
+      action: { label: 'Review', href: REVIEW_HREF },
     })
   if (corrections.isError)
     items.push({
@@ -172,74 +172,45 @@ function AdminDirectoryRoute() {
       }
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/directory')} />}
       notice={items.length > 0 ? <Note items={byUrgency(items)} /> : null}
-      aside={{
-        open: reviewing,
-        label: 'Correction reports',
-        title: 'Correction reports',
-        subtitle: 'Apply writes the proposal as an admin edit; Decline closes the report.',
-        onClose: () => setReviewing(false),
-        content: <CorrectionsPanel client={client} query={corrections} />,
-      }}
       sections={
-        <>
-          <IndexSection
-            anchorId="sources"
-            title="Sources"
-            meta={sourcesMeta(peopleOn)}
-            query={sourceRows}
-            toolbarLabel="Search sources"
-            search={{
-              label: 'Search sources',
-              placeholder: 'Search sources…',
-              value: term,
-              onChange: setTerm,
-              searchText: (row) => [row.name, row.what],
-            }}
-            count={{ noun: 'source' }}
-            empty={
-              <StateView
-                state="empty"
-                size="page"
-                title="No directory imported yet"
-                message={
-                  <>
-                    Import one from your HR system or workspace with{' '}
-                    <code>agnes admin directory import</code>; it shows here with how many of its
-                    people have an account.
-                  </>
-                }
-              />
-            }
-            nothingFound="No sources match this search."
-            body={{
-              columns: sourceColumns(),
-              rowKey: (row) => row.key,
-              rowActions: {
-                label: (row: SourceRow) => `Actions for ${row.name}`,
-                menu: (row: SourceRow) => [
-                  ...(row.history
-                    ? [{ label: 'History', onSelect: () => setHistoryOf(row.key) }]
-                    : []),
-                  ...(row.removable
-                    ? [
-                        {
-                          label: 'Remove source',
-                          danger: true,
-                          onSelect: () => setRemoving(row),
-                        },
-                      ]
-                    : []),
-                ],
-              },
-              messages: {
-                loading: 'Loading sources…',
-                empty: '',
-                failed: 'The directory sources did not load. Reload the page to try again.',
-              },
-            }}
-          />
-          <DirectorySettings api={api} />
-        </>
+        <UrlTabs
+          label="Directory"
+          source={{ param: 'tab' }}
+          defaultTab="sources"
+          tabs={[
+            {
+              id: 'sources',
+              title: 'Sources',
+              content: (
+                <SourcesTab
+                  api={api}
+                  query={sourceRows}
+                  peopleOn={peopleOn}
+                  onHistory={setHistoryOf}
+                  onRemove={setRemoving}
+                />
+              ),
+            },
+            {
+              id: 'review',
+              title: openReports > 0 ? `Review · ${String(openReports)}` : 'Review',
+              content: (
+                <div className="tw:flex tw:flex-col tw:gap-6">
+                  {peopleOn && (
+                    <CorrectionReports>
+                      <CorrectionsPanel client={client} query={corrections} />
+                    </CorrectionReports>
+                  )}
+                  <DifferencesSection />
+                  <UnmatchedSection />
+                </div>
+              ),
+            },
+            ...(syncStatus
+              ? [{ id: 'sync', title: 'Sync', content: <SyncTab status={syncStatus} /> }]
+              : []),
+          ]}
+        />
       }
     >
       <ImportWizard open={importing} onOpenChange={setImporting} />

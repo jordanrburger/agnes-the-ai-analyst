@@ -32,9 +32,16 @@ applies without a restart. While it is off, the directory commands answer that
 the directory is switched off on this instance, the chat agent's directory
 tools are hidden, and the leaderboard takes its teams from groups; rows you
 imported earlier stay stored. While it is on, [Admin → Directory](/admin/directory)
-lists the sources and imports a file; its correction reports (a wrong
-manager shows both managers by name, with the email beside it) and agents
-without an active owner show only while **People** is on. Turning
+has three tabs. **Sources** lists the sources in their order and imports a
+file. **Review** is where you decide: the correction reports (a wrong manager
+shows both managers by name, with the email beside it, and a report a manager
+confirmed says "Confirmed by ‹manager›"), the admin edits that differ from what
+the sources say, each with **Release**, and people the directory could not tie
+to exactly one account, each with **Link**. **Sync** shows each identity
+provider, when it was last read and its errors, and appears only once directory
+sync is available on the instance. The correction reports and agents without an
+active owner show only while **People** is on, and the Inbox items for them open
+Review. Turning
 **People** on opens the directory too, so it is the one switch for the whole
 org structure.
 
@@ -330,7 +337,7 @@ agnes admin directory sources --order hr,lms
 That puts `hr` first and `lms` second; imported sources you leave out follow in
 their old order. The same is `PATCH /api/admin/directory/sources/{source}` with
 `{"rank": 1}` over REST, and the `admin_directory_source_rank` tool over MCP.
-The Sources table in the web shows the order; changing it there arrives later.
+The Sources table in the web shows the order with up and down arrows beside each imported source; a click moves the source one place.
 
 ### Admin edits
 

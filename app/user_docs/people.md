@@ -148,8 +148,17 @@ unit or title, or for someone whose account has no name a wrong name, with
 the value you think is right; you hear back in your Inbox when they apply or
 decline it. A manager is given by email address. Reporting the same thing again
 while your first report is still open does not make a second one. You can send
-ten reports a day. A card with no Job Description says
+ten reports a day. When a report is about someone who has a manager in the
+directory, the manager gets it first as an Inbox item and can press
+**Confirm**; the admins then see "Confirmed by ‹manager›" on the report.
+Confirming changes nothing in the directory, and an admin still applies or
+declines the report. A card with no Job Description says
 so under **Responsibilities**.
+
+The fields of a card say where they come from. **Report a correction** shows
+under each field, for example "Title comes from the hr import, imported 2 days
+ago" or "Title comes from an admin edit", so you can tell whether to correct it
+here or in the system the directory is imported from.
 
 ## Your Job Description
 
@@ -237,13 +246,15 @@ answers for the unit, and each member keeps its own owner.
 
 At the end of a run or a chat in which an agent did something concrete for the
 person it works for, it can record one line saying so. That person gets an
-Inbox item, **‹owner›'s agent says it helped you**, with the line the agent
-wrote and the buttons **Yes**, **No** and a hide mark.
+Inbox item, **Did ‹agent› help you?**, with the line the agent wrote and the
+buttons **Yes**, **Not really** and a hide mark. Work someone did for you that
+Agnes noticed on its own asks the same question in the same words, so there is
+one kind of "did it help" item.
 
 - **Yes** confirms it. The agent owner's card then counts you among the people
   their agents helped, for ninety days. The line itself is seen only by the two
   of you.
-- **No** keeps the record between the two of you and counts nothing.
+- **Not really** keeps the record between the two of you and counts nothing.
 - Hiding it removes it from both of you.
 
 After you decide, the item says what others now see: "…card now counts you
@@ -318,6 +329,7 @@ agnes directory person someone@example.com
 agnes directory job-description show
 agnes directory job-description set --file my-job.md
 agnes directory correction someone@example.com --field manager --proposed lead@example.com
+agnes directory correction-confirm REPORT_ID
 agnes help-records list
 agnes help-records decide RECORD_ID confirm
 agnes directory capabilities "refunds"
@@ -327,7 +339,7 @@ agnes capabilities confirm KEY
 
 The MCP tools are `directory_search`, `directory_units`, `directory_person`,
 `directory_unit` (pass the unit's name or path as `unit`), `directory_job_description`, `directory_job_description_set`,
-`directory_correction_report`, `record_help`, `help_records_list`,
+`directory_correction_report`, `directory_correction_confirm`, `record_help`, `help_records_list`,
 `help_record_decide`, `find_capability`, `capabilities_list`,
 `capability_declare` and `capability_confirm`. Use `directory_search` to look
 someone up by name, title or unit, or to find who answers for an area, and

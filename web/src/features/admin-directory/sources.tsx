@@ -1,4 +1,5 @@
-import { Badge } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
+import { ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { AppLink, ResourceName, StatusMark, Timestamp, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
@@ -20,6 +21,7 @@ export interface SourceRow {
   renamedFrom?: string
   stale?: boolean
   history?: boolean
+  movable?: { position: number; up: boolean; down: boolean }
 }
 
 function adminRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
@@ -93,7 +95,13 @@ export function directorySourceRows(
       (a, b) =>
         (a.rank ?? Infinity) - (b.rank ?? Infinity) || b.imported_at.localeCompare(a.imported_at),
     )
-    .map(importRow)
+    .map((source, index, all) => ({
+      ...importRow(source),
+      movable:
+        all.length > 1
+          ? { position: index + 1, up: index > 0, down: index < all.length - 1 }
+          : undefined,
+    }))
   const providers = sync?.providers ?? []
   const synced = providers.filter((row) => row.configured).map(syncRow)
   const offered = providers.filter((row) => !row.configured).map(syncRow)
@@ -178,13 +186,54 @@ const SOURCES_META =
 export const sourcesMeta = (peopleOn: boolean) =>
   peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`
 
-export function sourceColumns(unmatchedHref?: string): Column<SourceRow>[] {
+export type MoveSource = (row: SourceRow, position: number) => void
+
+function Order({ row, onMove, busy }: { row: SourceRow; onMove?: MoveSource; busy?: boolean }) {
+  const move = row.movable
+  return (
+    <span className="tw:inline-flex tw:items-center tw:gap-1">
+      {row.precedence === null ? '—' : String(row.precedence)}
+      {move && onMove && (
+        <>
+          <Button
+            type="button"
+            variant="invisible"
+            size="icon-sm"
+            aria-label={`Move ${row.name} up`}
+            disabled={!move.up || busy}
+            disabledReason={move.up ? undefined : 'It is already first'}
+            onClick={() => onMove(row, move.position - 1)}
+          >
+            <ChevronUp aria-hidden size={16} />
+          </Button>
+          <Button
+            type="button"
+            variant="invisible"
+            size="icon-sm"
+            aria-label={`Move ${row.name} down`}
+            disabled={!move.down || busy}
+            disabledReason={move.down ? undefined : 'It is already last'}
+            onClick={() => onMove(row, move.position + 1)}
+          >
+            <ChevronDown aria-hidden size={16} />
+          </Button>
+        </>
+      )}
+    </span>
+  )
+}
+
+export function sourceColumns(
+  unmatchedHref?: string,
+  onMove?: MoveSource,
+  busy?: boolean,
+): Column<SourceRow>[] {
   return [
     {
       id: 'precedence',
       header: 'Order',
-      cell: (row) => (row.precedence === null ? '—' : String(row.precedence)),
-      col: { width: '120px' },
+      cell: (row) => <Order row={row} onMove={onMove} busy={busy} />,
+      col: { width: '160px' },
     },
     {
       id: 'source',
