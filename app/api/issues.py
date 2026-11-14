@@ -2620,7 +2620,15 @@ def _changed_meanwhile(row: dict) -> HTTPException:
     return _err(409, REFUSED_CHANGED, message.format(n=row["number"]), hint=hint)
 
 
-def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve, *, version: int | None = None) -> dict:
+def _resolve_report(
+    repo: Any,
+    row: dict,
+    actor: dict,
+    body: IssueResolve,
+    *,
+    version: int | None = None,
+    audit: dict[str, Any] | None = None,
+) -> dict:
     from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueChangedMeanwhile, IssueExternallyManaged
 
     try:
@@ -2675,7 +2683,7 @@ def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve, *, ve
 
     from src.audit_helpers import log_safe
 
-    log_safe(user_id=actor.get("id"), action="issue.resolved", resource=row["id"], params={})
+    log_safe(**(audit or {"user_id": actor.get("id"), "action": "issue.resolved", "resource": row["id"], "params": {}}))
     from app.services.issue_reply_notify import notify_resolved
     from app.services.issue_responders import RESOLVED, close_items
 

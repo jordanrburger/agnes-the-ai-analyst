@@ -40973,6 +40973,52 @@
         "title": "ConnectorReportRef",
         "type": "object"
       },
+      "ConnectorReportResolved": {
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/ConnectorReportRef"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "title": "ConnectorReportResolved",
+        "type": "object"
+      },
+      "ConnectorResolve": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ConnectorPoster",
+            "description": "The person resolving; they must match a user who responds to it."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The resolution note the reporter sees.",
+            "title": "Note"
+          },
+          "thread_ref": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Thread Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_ref",
+          "actor"
+        ],
+        "title": "ConnectorResolve",
+        "type": "object"
+      },
       "ConnectorsManifestResponse": {
         "properties": {
           "connectors": {
@@ -226445,6 +226491,72 @@
           }
         },
         "summary": "File Connector Report",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/resolve": {
+      "post": {
+        "description": "Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who\nresponds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.\n`404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`\nfor a report resolved before, which a retry treats as done.",
+        "operationId": "resolve_connector_report_api_issue_connector_v1_resolve_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorReportResolved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Connector Report",
         "tags": [
           "issue-connector"
         ]

@@ -23199,6 +23199,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Connector Report
+         * @description Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who
+         *     responds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.
+         *     `404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`
+         *     for a report resolved before, which a retry treats as done.
+         */
+        post: operations["resolve_connector_report_api_issue_connector_v1_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": {
         parameters: {
             query?: never;
@@ -54761,6 +54784,22 @@ export interface components {
             status: string;
             /** Url */
             url: string;
+        };
+        /** ConnectorReportResolved */
+        ConnectorReportResolved: {
+            report: components["schemas"]["ConnectorReportRef"];
+        };
+        /** ConnectorResolve */
+        ConnectorResolve: {
+            /** @description The person resolving; they must match a user who responds to it. */
+            actor: components["schemas"]["ConnectorPoster"];
+            /**
+             * Note
+             * @description The resolution note the reporter sees.
+             */
+            note?: string | null;
+            /** Thread Ref */
+            thread_ref: string;
         };
         /** ConnectorsManifestResponse */
         ConnectorsManifestResponse: {
@@ -142742,6 +142781,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorReportFiled"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_connector_report_api_issue_connector_v1_resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorReportResolved"];
                 };
             };
             /** @description Not authenticated */

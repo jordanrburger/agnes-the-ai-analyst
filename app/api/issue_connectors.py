@@ -21,6 +21,7 @@ from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import pat_is_expired
 from app.auth.issue_connector import connector_error, connectors_off, require_issue_connector
 from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connectors import (
@@ -824,3 +825,67 @@ async def add_connector_comment(
         background.add_task(send_pending_participants, issue_id=row["id"])
     await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"])
     return ConnectorCommentAdded(comment_id=comment["id"])
+
+
+class ConnectorResolve(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_ref: str = Field(min_length=1, max_length=THREAD_REF_MAX_LENGTH)
+    actor: ConnectorPoster = Field(description="The person resolving; they must match a user who responds to it.")
+    note: str | None = Field(default=None, max_length=4000, description="The resolution note the reporter sees.")
+
+
+class ConnectorReportResolved(BaseModel):
+    report: ConnectorReportRef
+
+
+def _link_by_thread(connector: dict[str, Any], thread_ref: str) -> dict[str, Any] | None:
+    return issue_connectors_repo().link_by_thread(connector["id"], thread_ref)
+
+
+def _resolver(connector: dict[str, Any], row: dict[str, Any], actor: ConnectorPoster) -> dict[str, Any] | None:
+    from app.api.issues import _is_withheld, _responds_to
+
+    matched = match_poster(connector, actor.email)
+    if matched is None or matched["id"] == row["created_by"] or _is_withheld(row, matched):
+        return None
+    return matched if _responds_to(row, matched) else None
+
+
+@connector_router.post("/resolve", response_model=ConnectorReportResolved)
+@refreshes_admin_queue
+async def resolve_connector_report(
+    payload: ConnectorResolve,
+    request: Request,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorReportResolved:
+    """Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who
+    responds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.
+    `404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`
+    for a report resolved before, which a retry treats as done."""
+    from app.api.issues import IssueResolve, _public_base_url, _resolve_report, _tracker_bound_after
+
+    link = await run_in_threadpool(_link_by_thread, connector, payload.thread_ref)
+    row = await run_in_threadpool(repo.get, link["issue_id"]) if link else None
+    if link is None or row is None:
+        raise connector_error(404, "unknown_thread", "No report is linked to that thread for this connector.")
+    actor = await run_in_threadpool(_resolver, connector, row, payload.actor)
+    if actor is None:
+        raise connector_error(
+            403, "actor_cannot_resolve", "Only a user of this instance who responds to the report can resolve it."
+        )
+    if await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
+        raise connector_error(
+            409, "externally_managed", f"#{row['number']} is with the support tracker, which sets its status."
+        )
+    audit = {
+        "user_id": connector["service_account_id"],
+        "action": "issue.connector_resolved",
+        "resource": row["id"],
+        "params": {"connector_id": connector["id"], "link_id": link["id"], "actor_user_id": actor["id"]},
+    }
+    done = await run_in_threadpool(
+        _resolve_report, repo, row, actor, IssueResolve(resolution_note=payload.note), audit=audit
+    )
+    return ConnectorReportResolved(report=_report_ref(done, _public_base_url(request)))
