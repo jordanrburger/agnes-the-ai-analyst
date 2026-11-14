@@ -598,6 +598,28 @@ def origin_credential(request: Request) -> dict | None:
     return None
 
 
+def interactive_origin(origin: Any) -> bool:
+    from app.auth.dependencies import is_local_dev_mode
+
+    if not isinstance(origin, dict):
+        return False
+    kind = origin.get("k")
+    return kind == "session" or (kind == "dev" and is_local_dev_mode())
+
+
+def interactive_self(request: Request, user: Any) -> str | None:
+    from app.artifacts.access import real_person
+    from app.auth.dependencies import non_interactive_credential_kind
+    from src.source_access.principal import is_view_as
+
+    person = real_person(user)
+    if person is None or not isinstance(user, dict) or is_view_as(user):
+        return None
+    if non_interactive_credential_kind(request) is not None:
+        return None
+    return person if interactive_origin(origin_credential(request)) else None
+
+
 def origin_binding(request: Request, user_id: str) -> dict | None:
     """What a handoff or embed code minted for ``user_id`` on the main origin
     is bound to: ``{"origin", "issued_ms", "admin"}``, or ``None`` when the

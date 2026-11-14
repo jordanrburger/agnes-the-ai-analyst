@@ -13155,6 +13155,18 @@
             "title": "May Moderate",
             "type": "boolean"
           },
+          "page_passages": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Passage comments can be made on the artifact's Pages, not only on its home document.",
+            "title": "Page Passages"
+          },
           "scope": {
             "title": "Scope",
             "type": "string"
@@ -14527,6 +14539,95 @@
         "title": "ArtifactCreated",
         "type": "object"
       },
+      "ArtifactDataAttempt": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "succeeded",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "outcome"
+        ],
+        "title": "ArtifactDataAttempt",
+        "type": "object"
+      },
+      "ArtifactDataContact": {
+        "properties": {
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "support": {
+            "default": false,
+            "title": "Support",
+            "type": "boolean"
+          }
+        },
+        "title": "ArtifactDataContact",
+        "type": "object"
+      },
+      "ArtifactDataError": {
+        "properties": {
+          "code": {
+            "enum": [
+              "access_policy",
+              "refresh_failed"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "An approved reader-facing sentence; never the error text of the query.",
+            "title": "Message",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ArtifactDataError",
+        "type": "object"
+      },
       "ArtifactDataFetch": {
         "properties": {
           "columns": {
@@ -14586,6 +14687,24 @@
         "title": "ArtifactDataFetch",
         "type": "object"
       },
+      "ArtifactDataHeld": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "message"
+        ],
+        "title": "ArtifactDataHeld",
+        "type": "object"
+      },
       "ArtifactDataPanel": {
         "properties": {
           "backing_accounts": {
@@ -14630,6 +14749,98 @@
           "viewer_authors"
         ],
         "title": "ArtifactDataPanel",
+        "type": "object"
+      },
+      "ArtifactDataProgress": {
+        "properties": {
+          "fetches": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataProgressFetch"
+            },
+            "title": "Fetches",
+            "type": "array"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "idle",
+              "running"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ArtifactDataProgress",
+        "type": "object"
+      },
+      "ArtifactDataProgressFetch": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pages_expected": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages Expected"
+          },
+          "pages_received": {
+            "default": 0,
+            "title": "Pages Received",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "ArtifactDataProgressFetch",
         "type": "object"
       },
       "ArtifactDataQuery": {
@@ -14833,6 +15044,84 @@
           "name"
         ],
         "title": "ArtifactDataQuery",
+        "type": "object"
+      },
+      "ArtifactDataRefreshState": {
+        "properties": {
+          "state": {
+            "description": "shared: the worker job is queued or running; viewer with fetches: this reader's fetch run is running; unobservable: a viewer refresh runs inside the reader's own request and cannot be seen from here.",
+            "enum": [
+              "idle",
+              "queued",
+              "running",
+              "unobservable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ArtifactDataRefreshState",
+        "type": "object"
+      },
+      "ArtifactDataRefusal": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source to connect, when it is a valid id.",
+            "title": "Source Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ArtifactDataRefusal",
         "type": "object"
       },
       "ArtifactDataResponse": {
@@ -15071,6 +15360,206 @@
           }
         },
         "title": "ArtifactDataSnapshot",
+        "type": "object"
+      },
+      "ArtifactDataStatus": {
+        "description": "Live-data state of one version for the caller, as the reader host would answer that caller's frame.",
+        "properties": {
+          "can_refresh": {
+            "default": false,
+            "title": "Can Refresh",
+            "type": "boolean"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataContact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frame": {
+            "$ref": "#/components/schemas/ArtifactFrameState"
+          },
+          "has_fetches": {
+            "default": false,
+            "title": "Has Fetches",
+            "type": "boolean"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataHeld"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "last_attempt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataAttempt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "enum": [
+              "none",
+              "shared",
+              "viewer"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "next_allowed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Allowed At"
+          },
+          "oldest_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Refreshed At"
+          },
+          "reader": {
+            "description": "self: the person in their own browser session; anyone else gets no per-reader state.",
+            "enum": [
+              "self",
+              "view_as",
+              "non_interactive"
+            ],
+            "title": "Reader",
+            "type": "string"
+          },
+          "readers_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Managers only: which version readers see.",
+            "title": "Readers Note"
+          },
+          "refresh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactDataRefreshState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refresh_min_interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Min Interval S"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "refusals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataRefusal"
+            },
+            "title": "Refusals",
+            "type": "array"
+          },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "version",
+          "reader",
+          "frame"
+        ],
+        "title": "ArtifactDataStatus",
         "type": "object"
       },
       "ArtifactDetail": {
@@ -16091,6 +16580,21 @@
           "expires_in": {
             "title": "Expires In",
             "type": "integer"
+          },
+          "frames": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "purpose=view only: version number -> frame ticket. Pass it as `frame` to GET /api/artifacts/{artifact_id}/data-status to learn whether the frame opened with that code still has live data.",
+            "title": "Frames"
           }
         },
         "required": [
@@ -16674,6 +17178,42 @@
           }
         },
         "title": "ArtifactFilteredRunRequest",
+        "type": "object"
+      },
+      "ArtifactFrameState": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "session_ended",
+                  "sharing_changed",
+                  "queries_changed",
+                  "password_changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "description": "Whether the frame opened with the given frame ticket still has live data: unknown when no valid ticket for this caller and version was given.",
+            "enum": [
+              "connected",
+              "disconnected",
+              "unknown"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ArtifactFrameState",
         "type": "object"
       },
       "ArtifactGuest": {
@@ -19686,6 +20226,24 @@
         "title": "ArtifactListResponse",
         "type": "object"
       },
+      "ArtifactLiveCursorsChoice": {
+        "properties": {
+          "visibility": {
+            "enum": [
+              "unset",
+              "visible",
+              "hidden"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "visibility"
+        ],
+        "title": "ArtifactLiveCursorsChoice",
+        "type": "object"
+      },
       "ArtifactMentionablePeopleResponse": {
         "properties": {
           "data": {
@@ -20953,6 +21511,66 @@
           "email"
         ],
         "title": "ArtifactPersonMatch",
+        "type": "object"
+      },
+      "ArtifactPresencePerson": {
+        "properties": {
+          "colour": {
+            "title": "Colour",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "u": {
+            "description": "Stable for one person in one room, without exposing their id.",
+            "title": "U",
+            "type": "string"
+          }
+        },
+        "required": [
+          "u",
+          "name",
+          "colour"
+        ],
+        "title": "ArtifactPresencePerson",
+        "type": "object"
+      },
+      "ArtifactPresenceRoster": {
+        "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "people": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPresencePerson"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "visibility": {
+            "enum": [
+              "unset",
+              "visible",
+              "hidden"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "visibility"
+        ],
+        "title": "ArtifactPresenceRoster",
         "type": "object"
       },
       "ArtifactQueriesChange": {
@@ -24324,6 +24942,17 @@
               }
             ],
             "description": "Who can open it, for the bar's sharing mark; null when it could not be read."
+          },
+          "status_bars": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerStatusBars"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instance's status-bar settings, read on every request."
           }
         },
         "required": [
@@ -24364,6 +24993,30 @@
           "level"
         ],
         "title": "ArtifactViewerSharing",
+        "type": "object"
+      },
+      "ArtifactViewerStatusBars": {
+        "properties": {
+          "draft_mode": {
+            "description": "How a draft is marked to readers: a small badge, or a full-width bar (artifacts.status_bars.draft).",
+            "enum": [
+              "badge",
+              "full"
+            ],
+            "title": "Draft Mode",
+            "type": "string"
+          },
+          "expiry_warning_days": {
+            "description": "How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days).",
+            "title": "Expiry Warning Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft_mode",
+          "expiry_warning_days"
+        ],
+        "title": "ArtifactViewerStatusBars",
         "type": "object"
       },
       "ArtifactVisit": {
@@ -77490,6 +78143,24 @@
         "title": "LiveConditionView",
         "type": "object"
       },
+      "LiveCursorsChoiceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "visibility": {
+            "enum": [
+              "visible",
+              "hidden"
+            ],
+            "title": "Visibility",
+            "type": "string"
+          }
+        },
+        "required": [
+          "visibility"
+        ],
+        "title": "LiveCursorsChoiceBody",
+        "type": "object"
+      },
       "LlmCostResponse": {
         "properties": {
           "by": {
@@ -128403,6 +129074,18 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "navigation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GET /spaces only: the Space shows its navigation to readers. Absent elsewhere.",
+            "title": "Navigation Enabled"
           },
           "position": {
             "anyOf": [
@@ -201356,6 +202039,84 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/data-progress": {
+      "get": {
+        "description": "How far the caller's own fetch run for this artifact has got.\n\n``{state: \"idle\"}`` unless the caller is a person in their own browser\nsession, the artifact is in ``viewer`` mode with fetches, the version's\ndata is not held and the fetch gates pass; then the reader host's own\nprogress record. Behind the ``artifact_viewer`` switch.",
+        "operationId": "get_data_progress_api_artifacts__artifact_id__data_progress_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version the viewer shows.",
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "description": "The version the viewer shows.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Progress",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/data-settings": {
       "get": {
         "operationId": "get_data_settings_api_artifacts__artifact_id__data_settings_get",
@@ -201497,6 +202258,103 @@
           }
         },
         "summary": "Set Data Settings",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/data-status": {
+      "get": {
+        "description": "Live-data state of one version for the caller, for the artifact viewer's chrome.\n\nAnswers what the reader host would answer this caller's frame for the\nversion: freshness, refusals, a held version, whether a refresh may run\nand whether a refresh is under way. Per-reader state goes only to a\nperson in their own browser session; view-as, personal access tokens and\nprincipals get the shared state or nothing. ``frame`` tells whether the\nframe opened with that view code still has live data. Never rows, SQL or\nerror text. Behind the ``artifact_viewer`` switch.",
+        "operationId": "get_data_status_api_artifacts__artifact_id__data_status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version the viewer shows.",
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "description": "The version the viewer shows.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The frame ticket returned with the version's view code.",
+            "in": "query",
+            "name": "frame",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The frame ticket returned with the version's view code.",
+              "title": "Frame"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Status",
         "tags": [
           "artifacts"
         ]
@@ -202266,7 +203124,7 @@
     },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` \u2014 the instance switch, not the artifact's\nown chat opt-in (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).\n\n``page_id`` mints for one Page instead (the viewer's compare on a Page,\nor its canvas reading a Page): each number must be a live version of\nthat live Page, the code is bound to the Page as well, and ``purpose``\nis ``embed`` or ``view`` (a ``view`` code needs the same switch as a\nhome one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so\nit is minted without ``page_id``; an unknown, moved or trashed Page, or\nPages switched off, is ``404 page_not_found``.",
+        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` \u2014 the instance switch, not the artifact's\nown chat opt-in (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).\n\n``page_id`` mints for one Page instead (the viewer's compare on a Page,\nor its canvas reading a Page): each number must be a live version of\nthat live Page, the code is bound to the Page as well, and ``purpose``\nis ``embed`` or ``view`` (a ``view`` code needs the same switch as a\nhome one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so\nit is minted without ``page_id``; an unknown, moved or trashed Page, or\nPages switched off, is ``404 page_not_found``.\n\nA ``view`` code also comes with a frame ticket per version (``frames``):\nsigned, bound to the caller, the version and the same credential binding\nas the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether\nthe frame opened with that code still has live data.",
         "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
           {
@@ -204499,6 +205357,103 @@
           }
         },
         "summary": "Set Password",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/presence": {
+      "get": {
+        "description": "Who is reading this version (or Page) now, for the artifact viewer.\n\nOnly people who chose to be shown are listed, at most 50, with the name\nand colour the live-cursor socket uses. ``enabled`` is false, with nobody\nlisted, unless the caller is a person in their own browser session and\nlive cursors are on for the instance and the artifact. ``visibility`` is\nthe caller's own choice. Behind the ``artifact_viewer`` switch.",
+        "operationId": "get_presence_api_artifacts__artifact_id__presence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version the viewer shows.",
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "description": "The version the viewer shows.",
+              "maximum": 1000000000,
+              "minimum": 1,
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The Page's id; the home document when omitted.",
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The Page's id; the home document when omitted.",
+              "title": "Page Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactPresenceRoster"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Presence",
         "tags": [
           "artifacts"
         ]
@@ -230724,6 +231679,72 @@
           }
         },
         "summary": "Remove Follow",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/artifact-live-cursors": {
+      "put": {
+        "description": "Show or hide the caller's cursor and name to others reading the same artifact page.\n\nThe caller's own choice, the same for every artifact. Only a person in\ntheir own browser session may make it: a personal access token, an agent,\na shared session or an admin's view-as get ``403\ninteractive_session_required``. The person's open live-cursor sockets\napply it at once. ``404`` while live cursors or the ``artifact_viewer``\nswitch is off.",
+        "operationId": "put_live_cursors_choice_api_me_artifact_live_cursors_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveCursorsChoiceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactLiveCursorsChoice"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Live Cursors Choice",
         "tags": [
           "artifacts"
         ]

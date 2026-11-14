@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0554_artifact_guest_invites"
+    "0554_artifact_guest_invites",
+    "0555_debug_ro_role"
   ],
-  "stamp": "0555_computer_held_profile"
+  "stamp": "0556_computer_held_profile"
 }

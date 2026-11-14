@@ -59,6 +59,8 @@ _GATEWAY_SURFACES = {
     "/api/kai/*",
     "/api/v1/agents/*/conversation",
     "/api/artifacts/*/action-runs/*/approval",
+    "/api/artifacts/*/presence",
+    "/api/me/artifact-live-cursors",
     "/api/admin/semantic-auto-draft-sweep",
     "/admin/chat",
     "/admin/chat/*",

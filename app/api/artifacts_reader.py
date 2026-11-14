@@ -172,6 +172,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
     "presence.js": ("artifacts/presence.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
+    "view-bridge.js": ("artifacts/view-bridge.js", "application/javascript; charset=utf-8"),
     "guest-reader.js": ("artifacts/guest-reader.js", "application/javascript; charset=utf-8"),
     "guest-reader.css": ("artifacts/guest-reader.css", "text/css; charset=utf-8"),
     "guest-theme.js": ("artifacts/guest-theme.js", "application/javascript; charset=utf-8"),
@@ -2426,7 +2427,7 @@ def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
         return None
 
 
-def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
+def _present_tail(ctx: ReaderContext, *, head: bool = False, entry: str | None = None) -> bytes:
     """The presenter tags (spec §3), appended on every route `_tail` covers.
 
     Independent of the reader-menu setting: entry is also possible via the
@@ -2440,7 +2441,7 @@ def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
     presentation = str(ctx.artifact.get("presentation") or "available")
     if presentation == "start" and not head:
         presentation = "available"
-    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation)
+    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation, entry=entry)
     return ("\n" + tag).encode("utf-8")
 
 
@@ -2610,13 +2611,15 @@ def _engagement_tail(
     return ("\n" + tag).encode("utf-8")
 
 
-def _presence_tail(ctx: ReaderContext, version_number: int | None, *, page_id: str | None = None) -> bytes:
+def _presence_tail(
+    ctx: ReaderContext, version_number: int | None, *, page_id: str | None = None, allow_code: bool = False
+) -> bytes:
     from app.artifacts import presence
 
     if ctx.guest is not None:
         return b""
     try:
-        tag = presence.script_tag(ctx, version_number, page_id)
+        tag = presence.script_tag(ctx, version_number, page_id, allow_code=allow_code)
     except Exception:
         log.warning("live cursors tag failed for artifact=%s", ctx.artifact_id, exc_info=True)
         return b""
@@ -2665,6 +2668,7 @@ def _keeps_stay(func):
             and isinstance(request, Request)
             and isinstance(ctx, ReaderContext)
             and viewer_links.opened_in_tab(request)
+            and not viewer_links.printing_once(request)
             and _staying(request, ctx.share_id)
         ):
             _keep_stay(response, request, ctx.share_id)
@@ -2694,6 +2698,8 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         raise NotFound("this artifact has no live version")
     forward = _viewer_forward(request, ctx, viewer_links.Place())
     if forward is not None:
+        if ctx.user is not None and request.query_params.get(viewer_links.STAY) != "1":
+            _follow_on_open(ctx, request)
         return forward
     index = _space_index_response(request, ctx)
     if index is not None:
@@ -2721,7 +2727,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
 
 
 def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Place) -> Response | None:
-    if ctx.guest is not None or not viewer_links.opened_in_tab(request):
+    if not viewer_links.opened_in_tab(request) or viewer_links.printing_once(request):
         return None
     if request.query_params.get(viewer_links.STAY) == "1":
         stay = RedirectResponse(viewer_links.without_stay(request), status_code=302)
@@ -2729,6 +2735,8 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         stay.headers["cache-control"] = "no-store"
         _keep_stay(stay, request, ctx.share_id)
         return stay
+    if ctx.guest is not None:
+        return None
     if _staying(request, ctx.share_id) or viewer_links.moving_inside_reader(request):
         return None
     from app.instance_config import get_artifact_viewer_enabled
@@ -2737,6 +2745,11 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
     origin = main_origin()
     if not origin or ctx.read_only or password_active(ctx.artifact) or not get_artifact_viewer_enabled():
         return None
+    place = replace(
+        place,
+        tags=viewer_links.tags_from(request.query_params),
+        space=viewer_links.space_from(request.query_params),
+    )
     if ctx.user is not None:
         from app.artifacts.access import effective_level
 
@@ -2747,8 +2760,7 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
         if not member or not viewer_links.opened_in_tab(request, strict=True):
             return None
-        tags = viewer_links.tags_from(request.query_params)
-        target = viewer_links.probe_url(origin, ctx.share_id, replace(place, tags=tags))
+        target = viewer_links.probe_url(origin, ctx.share_id, place)
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
@@ -2845,7 +2857,12 @@ def _guest_reader(
     page_id: str | None = None,
     page_version: int | None = None,
 ) -> Response | None:
-    if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request, strict=True):
+    if (
+        ctx.user is not None
+        or ctx.read_only
+        or viewer_links.printing_once(request)
+        or not viewer_links.opened_in_tab(request, strict=True)
+    ):
         return None
     from app.instance_config import (
         artifacts_config,
@@ -3696,14 +3713,20 @@ def version_embed(
     plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
     if plan.tail:
         body = _chain(body, plan.tail)
+    presence_tag = b""
     if mode == "ask":
         body = _chain(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     elif mode == "view":
-        tail = (_data_tail(ctx, number) or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+        tail = (
+            (_data_tail(ctx, number) or b"")
+            + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+            + _view_frame_tail(ctx, parent)
+        )
         if _viewer_reads_as_self(ctx):
-            tail += _measured_tail(ctx, request, number)
+            presence_tag = _presence_tail(ctx, number, allow_code=True)
+            tail += _measured_tail(ctx, request, number) + presence_tag
             _record_read(ctx, number, source="page")
         body = _chain(body, tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
@@ -3721,10 +3744,18 @@ def version_embed(
             ask=mode != "embed",
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
+            presence=bool(presence_tag),
         ),
         parent_origin=parent,
     )
     return response
+
+
+def _view_frame_tail(ctx: ReaderContext, parent: str) -> bytes:
+    if not parent:
+        return b""
+    bridge = "\n" + pages.view_bridge_script_tag(parent, _host_origin())
+    return _present_tail(ctx, entry="parent") + bridge.encode("utf-8")
 
 
 def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
@@ -3818,10 +3849,13 @@ def page_version_embed(
     plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
     if plan.tail:
         body = _chain(body, plan.tail)
+    presence_tag = b""
     if mode == "view":
-        tail = ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+        helper = "\n" + pages.review_helper_script_tag(parent, page_id=ref.canonical_id)
+        tail = helper.encode("utf-8") + _view_frame_tail(ctx, parent)
         if reading:
-            tail += _measured_tail(ctx, request, page_number, page_id=ref.canonical_id)
+            presence_tag = _presence_tail(ctx, page_number, page_id=ref.canonical_id, allow_code=True)
+            tail += _measured_tail(ctx, request, page_number, page_id=ref.canonical_id) + presence_tag
         body = _chain(body, tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
@@ -3838,6 +3872,7 @@ def page_version_embed(
             ask=mode != "embed",
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
+            presence=bool(presence_tag),
         ),
         parent_origin=parent,
     )
@@ -4147,7 +4182,9 @@ def _embed_code_context(
             read_only=True,
             asset_binding=code_binding,
         ), "embed"
-    reads_as_self = code_binding["cadm"] == str(human_id(user) or "")
+    from app.artifacts.reader_auth import interactive_origin
+
+    reads_as_self = code_binding["cadm"] == str(human_id(user) or "") and interactive_origin(code_binding["org"])
     return (
         ReaderContext(
             artifact=as_seen_at(artifact, level),

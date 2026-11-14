@@ -5,6 +5,7 @@ import type { AccessRequest } from './api'
 
 export interface BannerInput {
   trashed: boolean
+  draftBar?: string | null
   showing: number | null
   head: number | null
   showingNote?: string | null
@@ -32,13 +33,16 @@ function requester(r: AccessRequest): string {
   return r.requester?.name || r.requester?.email || 'Someone'
 }
 
-export function Banners(input: BannerInput) {
+export function bannerItems(input: BannerInput): NoteItem[] {
   if (input.trashed) {
-    return (
-      <Note tone="danger" heading="In trash">
-        Readers can’t open it at its link until it’s restored.
-      </Note>
-    )
+    return [
+      {
+        id: 'trashed',
+        tone: 'danger',
+        title: 'In trash',
+        detail: 'Readers can’t open it at its link until it’s restored.',
+      },
+    ]
   }
   const items: NoteItem[] = input.requests.map((r) => ({
     id: `request-${r.id}`,
@@ -89,6 +93,7 @@ export function Banners(input: BannerInput) {
         : undefined,
     })
   }
+  if (input.draftBar) items.push({ id: 'draft-bar', tone: 'neutral', title: input.draftBar })
   const version = versionItem(input)
   if (version) items.push(version)
   if (input.draftSavedAt) {
@@ -111,6 +116,10 @@ export function Banners(input: BannerInput) {
       action: { label: 'Continue editing', onClick: input.pageDraft.onContinue },
     })
   }
+  return items
+}
+
+export function NoticeSlot({ items }: { items: NoteItem[] }) {
   if (items.length === 0) return null
   if (items.length === 1) {
     const only = items[0]!
