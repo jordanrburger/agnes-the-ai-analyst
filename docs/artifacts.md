@@ -7114,13 +7114,14 @@ byte for byte, and memory is one chunk plus 75 bytes. Delivery parses no HTML, s
 in a script of that same document is replaced too (its author sees their own tokens anyway). A marker must be spelled
 literally: publishing refuses one written with character references (`agnes-&#97;sset:`) with `unknown_asset`. The token (`typ=artasset`) names the artifact, hash, page, revision, share
 generation, password epoch, host and, for a signed-in reader, the credential binding of the session, PAT or embed code
-that opened the page; for an invited guest it names the guest, their sign-in session, the invitation generation and the
+that opened the page; for an invited guest on an artifact without an active public link it names the guest, their sign-in session, the invitation generation and the
 guest epoch instead. It lives 12 hours (shorter when the session or the invitation ends sooner) and is a bearer capability: whoever holds
 the URL holds the file until it expires or a check below fails. Every request, with a token or on a direct open,
 re-resolves the artifact (bin, share generation), the reader (account, binding, current level, view-as; for a guest the
 invitation still live, the session not signed out, guests still on, and a guest cookie on the request, if any, being
-that same guest session; while the public link is active a guest address that fails these checks is still honoured
-exactly as an anonymous one would be), the password
+that same guest session; a guest on an artifact whose public link is active gets the anonymous address, and a guest
+address that fails these checks is still honoured while the public link is active, exactly as an anonymous one would
+be), the password
 epoch (editors excepted) and the reference (a live revision of a page that is not in the bin holds the hash). A direct
 open (the cookie session, no token) is honoured only for a document navigation (`Sec-Fetch-Dest: document`, or the
 header absent for a non-browser client), so a hostile page cannot load assets with the reader's ambient cookies; it needs

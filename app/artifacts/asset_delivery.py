@@ -93,6 +93,12 @@ def guest_binding(principal: Any) -> dict:
     }
 
 
+def anonymously_readable(artifact: dict) -> bool:
+    from app.instance_config import artifacts_config
+
+    return public_link_active(artifact) and artifacts_config().get("external_access") != "deny"
+
+
 def delivery_url(share_id: str, sha256: str, token: str) -> str:
     return f"/p/{quote(share_id, safe='')}/assets/{sha256}?t={token}"
 
@@ -108,7 +114,11 @@ def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revi
     if ctx.actor is not None and not binding:
         return stream
     user_id = str(ctx.actor["id"]) if ctx.actor is not None and ctx.actor.get("id") else None
-    guest = guest_binding(ctx.guest) if ctx.actor is None and ctx.guest is not None else None
+    guest = (
+        guest_binding(ctx.guest)
+        if ctx.actor is None and ctx.guest is not None and not anonymously_readable(ctx.artifact)
+        else None
+    )
     cache: dict[str, str] = {}
 
     def resolve(sha256: str) -> str | None:
@@ -203,7 +213,6 @@ def _guest_holds(request: Request, artifact: dict, guest: Any) -> bool:
 
 def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict | None:
     from app.artifacts.access import at_least
-    from app.instance_config import artifacts_config
     from src.repositories import artifact_assets_repo, artifacts_repo
 
     claims = read_asset_token(token, reader_auth._artifacts_host())
@@ -230,7 +239,7 @@ def _by_token(request: Request, share_id: str, sha256: str, token: str) -> dict 
     else:
         if claims.get("bnd") is not None:
             return None
-        public = public_link_active(artifact) and artifacts_config().get("external_access") != "deny"
+        public = anonymously_readable(artifact)
         guest = claims.get("gst")
         if not public and (guest is None or not _guest_holds(request, artifact, guest)):
             return None
