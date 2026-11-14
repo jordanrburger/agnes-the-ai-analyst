@@ -271,6 +271,7 @@ __all__ = [
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
     "issue_triage_repo",
+    "issue_connectors_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -1165,6 +1166,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "issue_triage": {
         PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
+    },
+    "issue_connectors": {
+        PG: ("src.repositories.issue_connectors_pg", "IssueConnectorsPgRepository"),
     },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
@@ -2318,6 +2322,10 @@ def issue_reports_repo() -> Any:
 
 def issue_triage_repo() -> Any:
     return _build("issue_triage")
+
+
+def issue_connectors_repo() -> Any:
+    return _build("issue_connectors")
 
 
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises

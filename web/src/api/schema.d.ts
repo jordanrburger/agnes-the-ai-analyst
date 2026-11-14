@@ -4196,6 +4196,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issue-connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Issue Connectors
+         * @description Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds
+         *     them all, so `has_more` is false and `next_cursor` null.
+         */
+        get: operations["list_issue_connectors_api_admin_issue_connectors_get"];
+        put?: never;
+        /**
+         * Create Issue Connector
+         * @description Register an Issue Connector: its own service account, the connector row and a token scoped to the
+         *     connector API (`write:issue-connector`), returned once. Needs an interactive session, like every route
+         *     that mints a durable token.
+         */
+        post: operations["create_issue_connector_api_admin_issue_connectors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/issue-connectors/{connector_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Issue Connector
+         * @description One Issue Connector: its settings, its service account and its health.
+         */
+        get: operations["get_issue_connector_api_admin_issue_connectors__connector_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Issue Connector
+         * @description Change a connector's name, enabled, opens_threads, email domains or caps; `resume_filing: true` clears a
+         *     filing pause. A field left out stays as it is.
+         */
+        patch: operations["update_issue_connector_api_admin_issue_connectors__connector_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/issue-connectors/{connector_id}/resync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resync Issue Connector
+         * @description Expire every feed cursor the connector holds, so its next feed read answers `410 cursor_expired` and the
+         *     connector catches up from its links.
+         */
+        post: operations["resync_issue_connector_api_admin_issue_connectors__connector_id__resync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/issue-connectors/{connector_id}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Issue Connector Token
+         * @description Revoke every token the connector holds, then mint a new one, returned once.
+         */
+        post: operations["rotate_issue_connector_token_api_admin_issue_connectors__connector_id__token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issue-triage/health": {
         parameters: {
             query?: never;
@@ -23035,6 +23128,26 @@ export interface paths {
          *     but never confirmed extraction (useful signal for operators).
          */
         post: operations["analyst_applied_api_initial_workspace_applied_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Issue Connector Me
+         * @description The calling connector's own settings and caps.
+         */
+        get: operations["issue_connector_me_api_issue_connector_v1_me_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -55849,6 +55962,33 @@ export interface components {
              */
             owned: boolean;
         };
+        /** CreateIssueConnectorRequest */
+        CreateIssueConnectorRequest: {
+            /**
+             * Comment Cap Per Min
+             * @default 120
+             */
+            comment_cap_per_min: number;
+            /**
+             * Filing Cap Per Min
+             * @default 20
+             */
+            filing_cap_per_min: number;
+            /** Match Email Domains */
+            match_email_domains?: string[];
+            /** Name */
+            name: string;
+            /**
+             * Opens Threads
+             * @default false
+             */
+            opens_threads: boolean;
+            /**
+             * Token Expires In Days
+             * @description Days until the token expires; left out, the service account token default applies.
+             */
+            token_expires_in_days?: number | null;
+        };
         /** CreateKnowledgeDigestRequest */
         CreateKnowledgeDigestRequest: {
             /** Instructions */
@@ -65360,6 +65500,104 @@ export interface components {
             size_bytes: number;
         } & {
             [key: string]: unknown;
+        };
+        /** IssueConnectorList */
+        IssueConnectorList: {
+            /** Data */
+            data: components["schemas"]["IssueConnectorResponse"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** IssueConnectorMe */
+        IssueConnectorMe: {
+            /** Comment Cap Per Min */
+            comment_cap_per_min: number;
+            /** Filing Cap Per Min */
+            filing_cap_per_min: number;
+            /** Filing Paused At */
+            filing_paused_at?: string | null;
+            /** Id */
+            id: string;
+            /** Match Email Domains */
+            match_email_domains: string[];
+            /** Name */
+            name: string;
+            /** Opens Threads */
+            opens_threads: boolean;
+        };
+        /** IssueConnectorResponse */
+        IssueConnectorResponse: {
+            /** Comment Cap Per Min */
+            comment_cap_per_min: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by?: string | null;
+            /** Cursor Epoch */
+            cursor_epoch: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Filing Cap Per Min */
+            filing_cap_per_min: number;
+            /** Filing Paused At */
+            filing_paused_at?: string | null;
+            /** Filing Paused Reason */
+            filing_paused_reason?: string | null;
+            /** Id */
+            id: string;
+            /** Last Feed Position */
+            last_feed_position?: number | null;
+            /** Last Feed Read At */
+            last_feed_read_at?: string | null;
+            /** Match Email Domains */
+            match_email_domains: string[];
+            /** Name */
+            name: string;
+            /** Opens Threads */
+            opens_threads: boolean;
+            /** Service Account Active */
+            service_account_active: boolean;
+            /** Service Account Email */
+            service_account_email?: string | null;
+            /** Service Account Id */
+            service_account_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** IssueConnectorToken */
+        IssueConnectorToken: {
+            /** Expires At */
+            expires_at?: string | null;
+            /** Id */
+            id: string;
+            /** Prefix */
+            prefix: string;
+            /**
+             * Token
+             * @description The connector's token. Shown once; hand it to whoever runs the connector.
+             */
+            token: string;
+        };
+        /** IssueConnectorWithToken */
+        IssueConnectorWithToken: {
+            connector: components["schemas"]["IssueConnectorResponse"];
+            /**
+             * Revoked Tokens
+             * @default 0
+             */
+            revoked_tokens: number;
+            token: components["schemas"]["IssueConnectorToken"];
         };
         /**
          * IssueCreate
@@ -78786,6 +79024,14 @@ export interface components {
             /** Rotated */
             rotated: boolean;
         };
+        /** RotateIssueConnectorTokenRequest */
+        RotateIssueConnectorTokenRequest: {
+            /**
+             * Expires In Days
+             * @description Days until the token expires; left out, the service account token default applies.
+             */
+            expires_in_days?: number | null;
+        };
         /** RotateSecretRequest */
         RotateSecretRequest: {
             /** Secret */
@@ -89435,6 +89681,27 @@ export interface components {
             description?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /** UpdateIssueConnectorRequest */
+        UpdateIssueConnectorRequest: {
+            /** Comment Cap Per Min */
+            comment_cap_per_min?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Filing Cap Per Min */
+            filing_cap_per_min?: number | null;
+            /** Match Email Domains */
+            match_email_domains?: string[] | null;
+            /** Name */
+            name?: string | null;
+            /** Opens Threads */
+            opens_threads?: boolean | null;
+            /**
+             * Resume Filing
+             * @description Clears a filing pause set by the filing breaker.
+             * @default false
+             */
+            resume_filing: boolean;
         };
         /** UpdateKnowledgeDigestRequest */
         UpdateKnowledgeDigestRequest: {
@@ -102086,6 +102353,296 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_issue_connectors_api_admin_issue_connectors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_issue_connector_api_admin_issue_connectors_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateIssueConnectorRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorWithToken"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_issue_connector_api_admin_issue_connectors__connector_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_issue_connector_api_admin_issue_connectors__connector_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIssueConnectorRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resync_issue_connector_api_admin_issue_connectors__connector_id__resync_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_issue_connector_token_api_admin_issue_connectors__connector_id__token_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateIssueConnectorTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorWithToken"];
                 };
             };
             /** @description Not authenticated */
@@ -141771,6 +142328,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_connector_me_api_issue_connector_v1_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorMe"];
                 };
             };
             /** @description Not authenticated */
