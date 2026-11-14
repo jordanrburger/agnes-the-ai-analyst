@@ -317,9 +317,11 @@ _CORRECTION_FIELDS = {"manager": "Manager", "unit": "Unit", "title": "Title", "o
 
 
 def _directory_correction_card(row: dict) -> dict:
+    from src.directory.names import name_for_email
+
     field = _CORRECTION_FIELDS.get(str(row.get("field") or ""), "Directory")
     return {
-        "title": _person(row.get("what")) or "Directory correction",
+        "title": name_for_email(row.get("what")) or "Directory correction",
         "body": _join(f"{field} reported wrong"),
         "url": "/admin/directory",
     }

@@ -28,3 +28,16 @@ def with_directory_names(refs: Iterable[dict[str, Any] | None]) -> None:
         return
     for ref in pending:
         ref["name"] = display_name(None, names.get(normalize_email(ref.get("email"))))
+
+
+def name_for_email(email: Any) -> str | None:
+    normalized = normalize_email(email)
+    if not normalized:
+        return None
+    ref: dict[str, Any] = {"email": normalized, "name": None}
+    from src.repositories import users_repo
+
+    account = users_repo().get_by_email_ci(normalized)
+    ref["name"] = display_name(account.get("name") if account else None, None)
+    with_directory_names([ref])
+    return ref["name"] or normalized
