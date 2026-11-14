@@ -1,7 +1,7 @@
 ### Added
 - **People: who is who, whom they report to, what they answer for, and the agents
-  under each person.** Behind the new `people` rollout switch (needs the
-  directory switch on, Postgres only): `/people` searches by name, title, unit or
+  under each person.** Behind the new `people` rollout switch (it opens the
+  directory too, Postgres only): `/people` searches by name, title, unit or
   a line of someone's Job Description, with the views Everyone, My unit and Leads,
   a unit filter and a toggle that mixes in the agents you may run; a person's page
   shows their manager and reports, their Job Description, what the records say
@@ -20,12 +20,11 @@
   `accountability` (owner, backup, parent, unit, the escalation owner → backup →
   owner's manager, the agents under it). Placing an agent never moves access or
   accountability.
-- **Help Records.** Behind the new `capabilities` rollout switch, which needs
-  `people` on: an agent shared with someone records in one line that it helped
+- **Help Records.** Behind the `people` rollout switch: an agent shared with someone records in one line that it helped
   the person driving the session, never its own owner (`record_help`,
   `POST /api/v1/help-records`, `agnes help-records`), rate-limited; the helped
   person confirms, declines or hides it from the Inbox; confirmed records count
-  on the owner's card for ninety days, and only the two people see the line. Off, the routes answer `409 capabilities_disabled` and the
+  on the owner's card for ninety days, and only the two people see the line. Off, the routes answer `409 people_disabled` and the
   tools are hidden.
 - **Helped counts can be turned off for the whole instance.** The Instance
   settings key `capabilities.help_counts` (default on) hides every helped count

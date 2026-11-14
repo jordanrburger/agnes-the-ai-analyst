@@ -231,10 +231,9 @@ An agent may record at most three Help Records in one session, never for its
 own owner, and never by quoting the conversation: it says in its own words what
 it did.
 
-Help Records are switched on by an admin under **Capabilities** in
-[Instance settings](/admin/server-config), which needs the **People section** on.
-While Capabilities are off, agents cannot record help and cards show no helped
-count.
+Help Records come with the **People section**, which an admin switches on in
+[Instance settings](/admin/server-config). While it is off, agents cannot
+record help and cards show no helped count.
 
 ## Capabilities
 
@@ -281,8 +280,8 @@ tool `find_capability`, confirmed Capabilities first. People search ranks a
 confirmed Capability above a Responsibility line. Capabilities grant nothing
 and change no delegation.
 
-Capabilities are switched on by an admin under **Capabilities** in
-[Instance settings](/admin/server-config), which needs the **People section** on.
+Capabilities come with the **People section**, which an admin switches on in
+[Instance settings](/admin/server-config).
 
 ## From the command line and MCP
 
@@ -379,5 +378,6 @@ sees:
   see them as their manager on their own card.
 
 People is switched on by an admin under **People section** in
-[Instance settings](/admin/server-config); it needs the **Directory** setting on
-and the Postgres app-state backend.
+[Instance settings](/admin/server-config); it needs the Postgres app-state
+backend. That one switch also covers the directory, Capabilities, Help Records
+and directory sync.

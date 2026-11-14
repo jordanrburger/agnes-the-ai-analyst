@@ -882,7 +882,7 @@ flowchart LR
   e_apiWalletApi -->|"Wallet signing key and RPC URL [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiDirectory -->|"The directory switch [in-process]"| e_apiConfig
-  e_apiPeople -->|"The people and capabilities switches, people.hidden_groups…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
   e_gwChatManager -->|"Chat start-latency histograms [in-process]"| e_apiTelemetry
   e_wkRuntime -->|"Claim, failure, duration and running-job metrics [in-process]"| e_apiTelemetry
   e_wkProductEventsJobs -->|"The switch, the settings and the receiver's vault secrets [in-process]"| e_apiConfig
@@ -1080,7 +1080,7 @@ flowchart LR
   e_apiDirectory -->|"While the people switch is on, enriches a person with their Job Description…"| e_apiPeople
   e_apiPeople -->|"Where people sit, their managers and Units, and whether a Unit path exists; an…"| e_apiDirectory
   e_apiPeople -->|"job_descriptions, help_records, directory_corrections, agent_units…"| e_appState
-  e_apiPeople -->|"The people and capabilities switches, people.hidden_groups…"| e_apiConfig
+  e_apiPeople -->|"The people switch, people.hidden_groups, capabilities.help_counts…"| e_apiConfig
   e_apiPeople -->|"Which agents, metric tables and decision domains the caller can reach…"| e_apiGrants
   e_apiPeople -->|"A help_record Needs-you item for the helped person and a…"| e_apiNotify
   e_apiPeople -->|"A Correction Report and its decision queue admin-queue-notifications [job queue]"| e_wkRuntime

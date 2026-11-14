@@ -34,8 +34,10 @@ tools are hidden, and the leaderboard takes its teams from groups; rows you
 imported earlier stay stored. While it is on, [Admin → Directory](/admin/directory)
 lists the sources and imports a file; its correction reports (a wrong
 manager shows both managers by name, with the email beside it) and agents
-without an active owner show only while **People** is on too, and **Sync
-now** only while **Directory sync** is on.
+without an active owner show only while **People** is on, and **Sync
+now** only while **People** and **Directory sync** are both on. Turning
+**People** on opens the directory too, so it is the one switch for the whole
+org structure.
 
 Two settings in the same place decide what the Activity center shows:
 
@@ -140,11 +142,11 @@ import: Admin edits, then the HR export ("Not imported yet" until the first
 file), then the directory sync of each identity provider. Under it,
 **Settings** (who is left out of People, help counts), **Agents in the
 directory** (how many agents sit in units, the agent-led units, what happens
-to the agents of a person who leaves) and **Switches** (Directory, People,
-Directory sync, Capabilities) show what is on, with **Change** to the setting
+to the agents of a person who leaves) and **Switch** (People, and
+Directory sync once People is on) show what is on, with **Change** to the setting
 under Admin → Instance settings → Privacy & data kept → Advanced → Optional
-pages. A switch whose prerequisite is off says so beside its state ("On · needs
-People, which is off"), and the server's refusals name the missing switch.
+pages. **Directory sync** is turned on and off right there, next to the
+permissions it needs; it works only while People is on.
 While **Directory** is off, opening Admin → Directory shows that it is not
 turned on here and links to the switch.
 
@@ -249,8 +251,10 @@ and when it was imported, so an admin can tell how old the directory is.
 When your instance already reads people's groups from Microsoft Entra, Okta or
 Google Workspace, it can read each person's name, manager, title and unit from
 the same place, without an import. Turn on **Directory sync** in
-[Instance settings](/admin/server-config), next to **Directory**, which it
-needs.
+[Admin → Directory](/admin/directory) (it also sits in
+[Instance settings](/admin/server-config)); it works only while **People** is
+on. While it is off, the sync commands answer that directory sync is off and
+where to turn it on.
 
 What is read, per provider:
 

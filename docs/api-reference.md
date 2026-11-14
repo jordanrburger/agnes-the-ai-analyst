@@ -5125,7 +5125,7 @@ mapping from a customer's own export to these fields is done before the import, 
 - /api/admin/directory/sources
 - /api/admin/directory/sources/{source}
 
-Correction reports and orphaned agents (rollout switch `people`, which needs `directory`; while it is
+Correction reports and orphaned agents (rollout switch `people`; while it is
 off these answer `409 people_disabled`). `GET /corrections?state=open|all&limit=&cursor=` lists the
 reports people made (`POST /api/directory/corrections`), open first then newest, a page of `limit`
 (1–200, default 100) under `data` with `has_more` and `next_cursor`, each with `current` and `current_source` (what the directory has
@@ -5155,8 +5155,9 @@ orphaned agents are Needs-you items in the admin queue. An import named `admin` 
 - /api/admin/directory/corrections/{correction_id}/decide
 - /api/admin/directory/orphans
 
-Directory sync (rollout switch `directory_sync`, which needs `directory`; while it is off both answer
-`409 directory_sync_disabled`, and the MCP tools are hidden). On an instance whose Group Source reads
+Directory sync (rollout switch `people` plus the instance setting `directory.sync.enabled`, off by default; while
+`people` is off both answer `409 people_disabled`, and while the setting is off `409 directory_sync_off`, and the
+MCP tools are hidden). On an instance whose Group Source reads
 people's groups from Microsoft Entra ID, Okta or Google Workspace, the per-user resync also reads each
 signed-in person's name, manager, title and unit from that provider (Entra `displayName`, Okta
 `displayName` or first and last name, Google `name.fullName`, no new permission) and stores it as source
@@ -5252,7 +5253,7 @@ own credential (an agent run answers `403 sandbox_credential_not_allowed` or `pe
 With the switch on, `GET /api/directory/person` also returns `job_description`,
 `job_description_updated_at`, `responsibilities`, `agents` (the person's agents the caller may run,
 drafts only on one's own card), `private_agent_count`, `helped_count` (distinct people with a confirmed
-Help Record in 90 days, `null` when they hid it, while the `capabilities` switch is off or while
+Help Record in 90 days, `null` when they hid it, while the `people` switch is off or while
 `capabilities.help_counts` is false), `backup`, `escalation` (backup, then manager),
 `also_owns` (metrics, decision domains, curated domains, only those the caller can access: a metric
 whose tables the caller can read, a domain the caller's memory reaches; the others are left out), `ask_agent`, `is_self` and
@@ -5325,8 +5326,8 @@ person_credential_required`). Answers `201` with the report, including `current`
 
 ### `/api/directory/capabilities` and `/me/capabilities` — Capabilities
 
-Behind the rollout switch `capabilities` (`features.capabilities`, off by default, and only on while
-`people` is on); while it is off every route here answers `409 capabilities_disabled`, the MCP tools
+Behind the rollout switch `people` (`features.people`, off by default); while it is off every route here
+answers `409 people_disabled`, the MCP tools
 `find_capability`, `capabilities_list` and `capability_declare` are hidden, and the fields below are empty
 or absent. Postgres app-state only (`501 requires_postgres_backend` otherwise). A Capability is one kind
 of work a person or an agent can be asked for: `declared` by its holder, `confirmed` once people who
@@ -7891,9 +7892,9 @@ A Help Record is one line an agent writes when it did something concrete for the
 The helper is the agent's owner, the helped person is whoever drove the session; the helped person
 confirms, declines or hides it from their Inbox, and a confirmed record counts on the owner's person
 card for 90 days. Only the two of them ever see `what` and `ref`; everyone else, admins included, sees
-counts only. Behind the `capabilities` switch, which needs `people` on (off: `409
-capabilities_disabled`, and the MCP tools are hidden). The helped count on a person's card is null
-while `capabilities` is off or the instance key `capabilities.help_counts` is false. Postgres app-state only: on the
+counts only. Behind the `people` switch (off: `409
+people_disabled`, and the MCP tools are hidden). The helped count on a person's card is null
+while `people` is off or the instance key `capabilities.help_counts` is false. Postgres app-state only: on the
 DuckDB backend every route answers a typed `501 requires_postgres_backend`.
 
 - `POST /api/v1/help-records` (an agent session; a person's own credential answers `403
@@ -7946,8 +7947,8 @@ themselves, at most twice a day per receiver, once per holder in 30 days; it pro
 to its holder (`capability_proposal`) once at least `capabilities.propose_after` (default 3)
 distinct people confirmed work on one Conversation Topic, and marks a Capability stale after
 `capabilities.stale_after_days` (default 180) without new confirmed evidence, retired after twice
-that. Behind the `capabilities` switch (off: `409 capabilities_disabled`, the MCP tool is hidden and
-the job returns `{"skipped": "capabilities_disabled"}`); Postgres app-state only (DuckDB: a typed
+that. Behind the `people` switch (off: `409 people_disabled`, the MCP tool is hidden and
+the job returns `{"skipped": "people_disabled"}`); Postgres app-state only (DuckDB: a typed
 `501 requires_postgres_backend`).
 
 - `GET /api/v1/capability-evidence/{evidence_key}` returns `{evidence_key, kind, holder, occurred_at,

@@ -17,4 +17,4 @@
   capabilities`, MCP `find_capability`) and People search rank confirmed
   Capabilities first, and a Help Record can say which Capability it was about.
   New settings `capabilities.propose_after` and `capabilities.stale_after_days`.
-  Behind the `capabilities` switch, which needs `people`. Guide: [People](/documentation/people).
+  Behind the `people` switch. Guide: [People](/documentation/people).
