@@ -12,7 +12,8 @@
     "0556_graph_match_keys",
     "0557_graph_match_key_sources",
     "0558_issue_connectors",
-    "0559_issue_connector_filing"
+    "0559_issue_connector_filing",
+    "0560_issue_connector_feed"
   ],
-  "stamp": "0560_computer_held_profile"
+  "stamp": "0561_computer_held_profile"
 }

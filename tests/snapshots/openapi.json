@@ -40662,6 +40662,189 @@
         "title": "ConnectionTestsResponse",
         "type": "object"
       },
+      "ConnectorAck": {
+        "additionalProperties": false,
+        "properties": {
+          "comment_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In place of `event_id`: a pending comment from `GET /links` or a thread request's ack.",
+            "title": "Comment Id"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "message_id": {
+            "description": "The id of the message the connector posted.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "thread_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required on a `thread.requested` ack: the thread the connector opened.",
+            "title": "Thread Ref"
+          }
+        },
+        "required": [
+          "message_id"
+        ],
+        "title": "ConnectorAck",
+        "type": "object"
+      },
+      "ConnectorAckLink": {
+        "properties": {
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "link_id": {
+            "title": "Link Id",
+            "type": "string"
+          },
+          "pending_comments": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCommentView"
+            },
+            "title": "Pending Comments",
+            "type": "array"
+          },
+          "pending_more": {
+            "title": "Pending More",
+            "type": "boolean"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          },
+          "responder": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responder"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "event_id",
+          "report_id",
+          "link_id",
+          "pending_comments",
+          "pending_more"
+        ],
+        "title": "ConnectorAckLink",
+        "type": "object"
+      },
+      "ConnectorAckRejected": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "error"
+        ],
+        "title": "ConnectorAckRejected",
+        "type": "object"
+      },
+      "ConnectorAckResult": {
+        "properties": {
+          "acked": {
+            "title": "Acked",
+            "type": "integer"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorAckLink"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "rejected": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorAckRejected"
+            },
+            "title": "Rejected",
+            "type": "array"
+          }
+        },
+        "required": [
+          "acked",
+          "rejected",
+          "links"
+        ],
+        "title": "ConnectorAckResult",
+        "type": "object"
+      },
+      "ConnectorAcks": {
+        "additionalProperties": false,
+        "properties": {
+          "acks": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorAck"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Acks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "acks"
+        ],
+        "title": "ConnectorAcks",
+        "type": "object"
+      },
       "ConnectorCommentAdded": {
         "properties": {
           "comment_id": {
@@ -40742,6 +40925,279 @@
           "body"
         ],
         "title": "ConnectorCommentCreate",
+        "type": "object"
+      },
+      "ConnectorCommentView": {
+        "properties": {
+          "author": {
+            "additionalProperties": true,
+            "title": "Author",
+            "type": "object"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "comment_id",
+          "body",
+          "author",
+          "files",
+          "created_at"
+        ],
+        "title": "ConnectorCommentView",
+        "type": "object"
+      },
+      "ConnectorEvent": {
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConnectorEventReport"
+          },
+          "thread_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Ref"
+          },
+          "type": {
+            "description": "comment.created, status.changed, responder.changed or thread.requested.",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "type",
+          "occurred_at",
+          "report",
+          "data"
+        ],
+        "title": "ConnectorEvent",
+        "type": "object"
+      },
+      "ConnectorEventReport": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url"
+        ],
+        "title": "ConnectorEventReport",
+        "type": "object"
+      },
+      "ConnectorFeedPage": {
+        "properties": {
+          "cursor": {
+            "description": "Opaque; send it back as `cursor` to read on.",
+            "title": "Cursor",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "more": {
+            "title": "More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "events",
+          "cursor",
+          "more"
+        ],
+        "title": "ConnectorFeedPage",
+        "type": "object"
+      },
+      "ConnectorLinkEntry": {
+        "properties": {
+          "link_id": {
+            "title": "Link Id",
+            "type": "string"
+          },
+          "pending_comments": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCommentView"
+            },
+            "title": "Pending Comments",
+            "type": "array"
+          },
+          "pending_more": {
+            "title": "Pending More",
+            "type": "boolean"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConnectorLinkReport"
+          },
+          "responder": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responder"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "thread_ref": {
+            "title": "Thread Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link_id",
+          "report",
+          "thread_ref",
+          "role",
+          "pending_comments",
+          "pending_more"
+        ],
+        "title": "ConnectorLinkEntry",
+        "type": "object"
+      },
+      "ConnectorLinkReport": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "url"
+        ],
+        "title": "ConnectorLinkReport",
+        "type": "object"
+      },
+      "ConnectorLinksPage": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorLinkEntry"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "thread_requests": {
+            "description": "First page only: thread requests not acked yet, each to ack as its feed event would be.",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorThreadRequest"
+            },
+            "title": "Thread Requests",
+            "type": "array"
+          },
+          "thread_requests_more": {
+            "default": false,
+            "title": "Thread Requests More",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "ConnectorLinksPage",
         "type": "object"
       },
       "ConnectorMeta": {
@@ -40993,6 +41449,81 @@
           "status"
         ],
         "title": "ConnectorReportRef",
+        "type": "object"
+      },
+      "ConnectorReportResolved": {
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/ConnectorReportRef"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "title": "ConnectorReportResolved",
+        "type": "object"
+      },
+      "ConnectorResolve": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ConnectorPoster",
+            "description": "The person resolving; they must match a user who responds to it."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The resolution note the reporter sees.",
+            "title": "Note"
+          },
+          "thread_ref": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Thread Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_ref",
+          "actor"
+        ],
+        "title": "ConnectorResolve",
+        "type": "object"
+      },
+      "ConnectorThreadRequest": {
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConnectorLinkReport"
+          }
+        },
+        "required": [
+          "event_id",
+          "occurred_at",
+          "report",
+          "data"
+        ],
+        "title": "ConnectorThreadRequest",
         "type": "object"
       },
       "ConnectorsManifestResponse": {
@@ -72823,6 +73354,18 @@
           "service_account_id": {
             "title": "Service Account Id",
             "type": "string"
+          },
+          "unacked_events": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Events in the connector's feed it has not acked yet; on list and show only.",
+            "title": "Unacked Events"
           },
           "updated_at": {
             "format": "date-time",
@@ -166421,7 +166964,7 @@
     },
     "/api/admin/issue-connectors": {
       "get": {
-        "description": "Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds\nthem all, so `has_more` is false and `next_cursor` null.",
+        "description": "Every Issue Connector, with its settings and health: enabled, filing paused, last feed read, unacked events.\nOne page holds them all, so `has_more` is false and `next_cursor` null.",
         "operationId": "list_issue_connectors_api_admin_issue_connectors_get",
         "parameters": [
           {
@@ -226296,6 +226839,72 @@
         ]
       }
     },
+    "/api/issue-connector/v1/acks": {
+      "post": {
+        "description": "Tell Agnes what the connector posted, up to 100 a call: each entry names an `event_id` or a pending\n`comment_id`, with the id of the message it posted, which then counts as delivered and is answered as an echo. A\n`thread.requested` ack carries the `thread_ref` of the thread opened, creates that link, and answers the report's\nstatus, responder and comments not yet delivered to it. Re-acking with the same message id is a no-op; per-entry\nerrors: `invalid_ack`, `unknown_event`, `unknown_comment`, `thread_ref_required`, `message_id_taken`,\n`thread_ref_taken`, `already_acked_differently`.",
+        "operationId": "ack_connector_events_api_issue_connector_v1_acks_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorAcks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorAckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ack Connector Events",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
     "/api/issue-connector/v1/comments": {
       "post": {
         "description": "Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat\nanswers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with\n`echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or\nis a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`.",
@@ -226357,6 +226966,211 @@
           }
         },
         "summary": "Add Connector Comment",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/feed": {
+      "get": {
+        "description": "The events of the connector's linked reports after `cursor`, oldest first. No cursor, or `from=now`, answers\nan empty page with the head cursor. `400 invalid_cursor`; `410 cursor_expired` after an admin resync or once the\nevents past the cursor were purged (7 days): catch up from `GET /links` and read on from a new head cursor.",
+        "operationId": "read_connector_feed_api_issue_connector_v1_feed_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "`now` takes a head cursor.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^now$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`now` takes a head cursor.",
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Seconds to wait for a first event.",
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Seconds to wait for a first event.",
+              "maximum": 25,
+              "minimum": 0,
+              "title": "Wait",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorFeedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Connector Feed",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/links": {
+      "get": {
+        "description": "The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a\nresync. Each carries the report, its responder and up to 50 comments not yet delivered to that link. The first\npage also lists the thread requests the connector has not acked yet.",
+        "operationId": "list_connector_links_api_issue_connector_v1_links_get",
+        "parameters": [
+          {
+            "description": "The `next_cursor` of the previous page.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the previous page.",
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorLinksPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Connector Links",
         "tags": [
           "issue-connector"
         ]
@@ -226479,6 +227293,72 @@
           }
         },
         "summary": "File Connector Report",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/resolve": {
+      "post": {
+        "description": "Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who\nresponds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.\n`404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`\nfor a report resolved before, which a retry treats as done, `409 changed_meanwhile` for a report that moved to\nanother responder while it was being resolved.",
+        "operationId": "resolve_connector_report_api_issue_connector_v1_resolve_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorReportResolved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Connector Report",
         "tags": [
           "issue-connector"
         ]

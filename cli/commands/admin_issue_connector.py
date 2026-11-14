@@ -52,6 +52,8 @@ def _print(row: dict) -> None:
     typer.echo(f"  email domains:   {domains}")
     typer.echo(f"  caps per minute: {row.get('filing_cap_per_min')} reports, {row.get('comment_cap_per_min')} comments")
     typer.echo(f"  last feed read:  {row.get('last_feed_read_at') or 'never'}")
+    if row.get("unacked_events") is not None:
+        typer.echo(f"  unacked events:  {row['unacked_events']}")
 
 
 def _emit(resp, expected: int, as_json: bool) -> dict:
