@@ -1,0 +1,274 @@
+import { Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useId, useState } from 'react'
+import { DialogShell } from '../../patterns/DialogShell'
+import { toast } from '../../patterns/toast'
+import { PEOPLE_KEY } from '../people/api'
+import { ADMIN_DIRECTORY_KEY, identityFailure } from './api'
+import {
+  addAlias,
+  linkAccount,
+  linkRecord,
+  removeAlias,
+  unlinkAccount,
+  unlinkRecord,
+  type DirectoryPersonOut,
+  type UnmatchedRecord,
+} from './reviewApi'
+
+function useRefresh() {
+  const queryClient = useQueryClient()
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
+    void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
+  }
+}
+
+export function LinkRecordDialog({
+  record,
+  onClose,
+}: {
+  record: UnmatchedRecord
+  onClose: () => void
+}) {
+  const refresh = useRefresh()
+  const id = useId()
+  const [person, setPerson] = useState('')
+  const [error, setError] = useState<string | undefined>()
+  const link = useMutation({
+    mutationFn: () => linkRecord(person.trim(), record.id),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: () => {
+      toast.success(`Linked ${record.email} to ${person.trim()}.`)
+      refresh()
+      onClose()
+    },
+    onError: (failure) => setError(identityFailure(failure)),
+  })
+  return (
+    <DialogShell
+      open
+      title={`Link ${record.name || record.email}`}
+      body="Pick the person this provider record is. Its id is bound to them from now on and a different email becomes an alias."
+      initialFocusId={id}
+      error={error}
+      onDismiss={() => {
+        if (!link.isPending) onClose()
+      }}
+      actions={
+        <>
+          <Button type="button" variant="invisible" disabled={link.isPending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            disabled={link.isPending || person.trim() === ''}
+            isLoading={link.isPending}
+            onClick={() => {
+              setError(undefined)
+              link.mutate()
+            }}
+          >
+            Link
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor={id}>Person’s email or id</Label>
+        <TextInput id={id} value={person} onValueChange={setPerson} />
+      </FormGroup>
+    </DialogShell>
+  )
+}
+
+export function PersonDialog({
+  person,
+  userId,
+  onClose,
+}: {
+  person: string
+  userId?: string | null
+  onClose: () => void
+}) {
+  const refresh = useRefresh()
+  const aliasId = useId()
+  const accountId = useId()
+  const [current, setCurrent] = useState<DirectoryPersonOut | null>(null)
+  const [alias, setAlias] = useState('')
+  const [account, setAccount] = useState('')
+  const [error, setError] = useState<string | undefined>()
+  const accepted = (answer: DirectoryPersonOut) => {
+    setCurrent(answer)
+    setError(undefined)
+    refresh()
+  }
+  const failed = (failure: unknown) => setError(identityFailure(failure))
+  const add = useMutation({
+    mutationFn: () => addAlias(person, alias.trim()),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: (answer) => {
+      setAlias('')
+      accepted(answer)
+    },
+    onError: failed,
+  })
+  const remove = useMutation({
+    mutationFn: (email: string) => removeAlias(person, email),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: accepted,
+    onError: failed,
+  })
+  const attach = useMutation({
+    mutationFn: () => linkAccount(person, account.trim()),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: (answer) => {
+      setAccount('')
+      accepted(answer)
+    },
+    onError: failed,
+  })
+  const detach = useMutation({
+    mutationFn: () => unlinkAccount(person),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: accepted,
+    onError: failed,
+  })
+  const detachRecord = useMutation({
+    mutationFn: (recordId: string) => unlinkRecord(person, recordId),
+    meta: { success: { inPlace: true }, errorShownInline: true },
+    onSuccess: accepted,
+    onError: failed,
+  })
+  const busy =
+    add.isPending ||
+    remove.isPending ||
+    attach.isPending ||
+    detach.isPending ||
+    detachRecord.isPending
+  const linkedUser = current ? current.user_id : (userId ?? null)
+  const aliases = current?.aliases ?? null
+  return (
+    <DialogShell
+      open
+      size="large"
+      title={`Aliases and account of ${person}`}
+      body="An alias is another address that reaches this person: a former email or a second address a file or a provider uses."
+      initialFocusId={aliasId}
+      error={error}
+      onDismiss={() => {
+        if (!busy) onClose()
+      }}
+      actions={
+        <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor={aliasId}>Add an alias</Label>
+        <div className="tw:flex tw:gap-2">
+          <TextInput
+            id={aliasId}
+            value={alias}
+            onValueChange={setAlias}
+            placeholder="former.address@example.com"
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy || alias.trim() === ''}
+            isLoading={add.isPending}
+            onClick={() => add.mutate()}
+          >
+            Add
+          </Button>
+        </div>
+        <FormGroup.Help>
+          {aliases === null
+            ? 'Aliases already on file show here after you add or remove one.'
+            : aliases.length === 0
+              ? 'This person has no aliases.'
+              : 'Aliases on file:'}
+        </FormGroup.Help>
+        {aliases !== null && aliases.length > 0 && (
+          <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+            {aliases.map((email) => (
+              <li key={email} className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+                <span className="tw:min-w-0 tw:break-all tw:text-sm">{email}</span>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="invisible"
+                  aria-label={`Remove alias ${email}`}
+                  disabled={busy}
+                  onClick={() => remove.mutate(email)}
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor={linkedUser ? undefined : accountId}>Agnes account</Label>
+        {linkedUser ? (
+          <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+            <span className="tw:min-w-0 tw:break-all tw:text-sm">{`Linked to account ${linkedUser}`}</span>
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              disabled={busy}
+              isLoading={detach.isPending}
+              onClick={() => detach.mutate()}
+            >
+              Unlink account
+            </Button>
+          </div>
+        ) : (
+          <div className="tw:flex tw:gap-2">
+            <TextInput
+              id={accountId}
+              value={account}
+              onValueChange={setAccount}
+              placeholder="Account id or email"
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy || account.trim() === ''}
+              isLoading={attach.isPending}
+              onClick={() => attach.mutate()}
+            >
+              Link account
+            </Button>
+          </div>
+        )}
+      </FormGroup>
+      {current?.linked && current.linked.length > 0 && (
+        <FormGroup>
+          <Label>Linked provider records</Label>
+          <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+            {current.linked?.map((record) => (
+              <li key={record.id} className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+                <span className="tw:min-w-0 tw:break-all tw:text-sm">{`${record.email} · ${record.source}`}</span>
+                <Button
+                  type="button"
+                  size="small"
+                  variant="invisible"
+                  aria-label={`Unlink ${record.email} from ${record.source}`}
+                  disabled={busy}
+                  onClick={() => detachRecord.mutate(record.id)}
+                >
+                  Unlink
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </FormGroup>
+      )}
+    </DialogShell>
+  )
+}

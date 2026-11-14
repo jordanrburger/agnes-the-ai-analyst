@@ -24,6 +24,10 @@ export function accountable(node: LinesNode): PersonRef | null {
   return ref ? { email: ref.email, user_id: ref.user_id ?? null, name: ref.name ?? null } : null
 }
 
+export function photoHref(email: string): string {
+  return `/api/directory/people/${encodeURIComponent(email)}/photo`
+}
+
 export function nodeHref(node: LinesNode): string {
   return node.kind === 'agent'
     ? agentHref(node.id.slice('agent:'.length))
@@ -117,6 +121,7 @@ function chartNode(
       </>
     ),
     avatar: <Mark node={node} />,
+    photoUrl: node.kind === 'person' && node.email ? photoHref(node.email) : undefined,
     unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,

@@ -37,9 +37,13 @@ file. **Review** is where you decide: the correction reports (a wrong manager
 shows both managers by name, with the email beside it, and a report a manager
 confirmed says "Confirmed by ‹manager›"), the admin edits that differ from what
 the sources say, each with **Release**, and people the directory could not tie
-to exactly one account, each with **Link**. **Sync** shows each identity
-provider, when it was last read and its errors, and appears only once directory
-sync is available on the instance. The correction reports and agents without an
+to exactly one account, each with **Link** (and **Unlink** to take a link back),
+and the people an identity provider reports as having left, with the day they
+drop out of the chart; a row's **Aliases** adds or removes an address that
+reaches the person. **Sync** shows each identity provider, its schedule, its
+last sweep, the age of its change cursor, the people leaving and the ones to
+link, and its last error in the provider's own words. While **Directory sync**
+is off the tab says so and where to turn it on. The correction reports and agents without an
 active owner show only while **People** is on, and the Inbox items for them open
 Review. Turning
 **People** on opens the directory too, so it is the one switch for the whole

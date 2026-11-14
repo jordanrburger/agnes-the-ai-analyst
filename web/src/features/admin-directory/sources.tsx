@@ -77,8 +77,8 @@ function syncRow(row: DirectorySyncProvider): Omit<SourceRow, 'precedence'> {
   return {
     ...base,
     knows: pluralize(row.counts.people, 'person', 'people'),
-    updated: row.last_run_at,
-    never: row.last_run_at === null,
+    updated: row.last_run_at ?? null,
+    never: !row.last_run_at,
     problem,
   }
 }

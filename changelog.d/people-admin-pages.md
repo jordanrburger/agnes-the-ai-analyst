@@ -8,10 +8,13 @@
 - **Admin → Directory is split into Sources, Review and Sync.** Sources are
   ordered with up and down arrows, with history, Revert and the stale badge.
   Review holds the correction reports and the admin edits that differ from the
-  sources, each with **Release**, and shows Unmatched people with **Link** once
-  the instance can match them. Sync shows each provider's last read and errors
-  and is hidden while directory sync is unavailable. The Inbox items for
-  correction reports and agents without an owner open Review.
+  sources, each with **Release**, the people directory sync could not tie to one
+  account, each with **Link**, **Unlink** and **Aliases**, and the people an
+  identity provider reports as having left, with the day they drop out of the
+  chart. Sync shows each provider's schedule, last sweep, change cursor, people
+  leaving and last error in the provider's own words, and says where to turn
+  sync on while it is off. The Inbox items for correction reports and agents
+  without an owner open Review.
 - **One "Did it help?" item in the Inbox.** A Help Record and a noticed piece of
   work both ask "Did ‹name› help you?" with **Yes**, **Not really** and **Hide**.
 

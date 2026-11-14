@@ -29,9 +29,11 @@ import { removedRows } from '../../features/admin-directory/removedSources'
 import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceDialog'
 import {
   CorrectionReports,
+  DepartedSection,
   DifferencesSection,
   UnmatchedSection,
 } from '../../features/admin-directory/ReviewTab'
+import { useSettingValues } from '../../features/admin-directory/DirectorySettings'
 import { SourcesTab } from '../../features/admin-directory/SourcesTab'
 import { SyncTab } from '../../features/admin-directory/SyncTab'
 import { directorySourceRows, type SourceRow } from '../../features/admin-directory/sources'
@@ -107,12 +109,15 @@ function AdminDirectoryRoute() {
   })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
   const directorySync = useDirectorySync(true)
-  const syncStatus = directorySync.data ?? null
-  const { available: canSync, sync } = useSyncNow(directorySync.data)
+  const syncStatus = directorySync.data?.status ?? null
+  const syncState = directorySync.data ?? null
+  const settings = useSettingValues(api)
+  const graceSetting = settings.data?.get('directory.sync.departure_grace_days')
+  const graceDays = typeof graceSetting === 'number' ? graceSetting : null
+  const { available: canSync, sync } = useSyncNow(syncStatus)
   const rows = useMemo(
-    () =>
-      sources.data ? directorySourceRows(sources.data, directorySync.data, peopleOn) : undefined,
-    [sources.data, directorySync.data, peopleOn],
+    () => (sources.data ? directorySourceRows(sources.data, syncStatus, peopleOn) : undefined),
+    [sources.data, syncStatus, peopleOn],
   )
   const sourceRows = { ...sources, data: rows }
 
@@ -150,7 +155,7 @@ function AdminDirectoryRoute() {
       title: 'The agents without an active owner did not load',
       action: { label: 'Try again', onClick: () => void orphans.refetch() },
     })
-  items.push(...directorySyncNoticeItems(directorySync.data))
+  items.push(...directorySyncNoticeItems(syncStatus))
   if (directorySync.isError)
     items.push({
       id: 'adm-dir-sync-failed',
@@ -213,11 +218,18 @@ function AdminDirectoryRoute() {
                   )}
                   <DifferencesSection />
                   <UnmatchedSection />
+                  <DepartedSection />
                 </div>
               ),
             },
-            ...(syncStatus
-              ? [{ id: 'sync', title: 'Sync', content: <SyncTab status={syncStatus} /> }]
+            ...(syncState
+              ? [
+                  {
+                    id: 'sync',
+                    title: 'Sync',
+                    content: <SyncTab state={syncState} graceDays={graceDays} />,
+                  },
+                ]
               : []),
           ]}
         />

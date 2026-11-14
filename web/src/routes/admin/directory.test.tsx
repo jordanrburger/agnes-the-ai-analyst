@@ -57,9 +57,13 @@ beforeEach(() => {
     json({ data: [DIFFERENCE], has_more: false }),
   )
   handlers.set('GET /api/admin/directory/sync', () =>
-    json({ detail: { error: 'directory_sync_unavailable' } }, 409),
+    json({ detail: { error: 'people_disabled' } }, 409),
   )
   handlers.set('GET /api/admin/directory/unmatched', () => json({ detail: 'Not Found' }, 404))
+  handlers.set('GET /api/admin/directory/departed', () =>
+    json({ data: [], has_more: false, next_cursor: null }),
+  )
+  handlers.set('GET /api/admin/server-config/settings', () => json({ settings: [] }))
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = input instanceof Request ? input.url : String(input)
     const url = new URL(raw, 'http://localhost')
@@ -100,7 +104,7 @@ function mount(url = PATH) {
 }
 
 describe('Admin → Directory tabs', () => {
-  it('shows Sources and Review but no Sync tab while sync answers 409', async () => {
+  it('shows Sources and Review but no Sync tab while the People section is off', async () => {
     mount()
     expect(await screen.findByRole('tab', { name: 'Sources' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Review' })).toBeInTheDocument()
@@ -127,7 +131,19 @@ describe('Admin → Directory tabs', () => {
             last_success_at: '2026-11-14T08:00:00Z',
             last_error: null,
             last_error_at: null,
-            counts: { people: 3, stale: 0, owned: 0, filled: 0, shadowed: 0 },
+            last_error_message: null,
+            last_sweep_at: '2026-11-14T08:00:00Z',
+            cursor_age_seconds: 600,
+            interval_minutes: 60,
+            counts: {
+              people: 3,
+              stale: 0,
+              owned: 0,
+              filled: 0,
+              shadowed: 0,
+              departures_pending: 2,
+              unmatched: 1,
+            },
           },
         ],
       }),
@@ -135,6 +151,41 @@ describe('Admin → Directory tabs', () => {
     mount(`${PATH}?tab=sync`)
     expect(await screen.findByRole('tab', { name: 'Sync' })).toBeInTheDocument()
     expect(await screen.findByText('Okta')).toBeInTheDocument()
+    expect((await screen.findAllByText('Every hour')).length).toBeGreaterThan(0)
+    expect(screen.getByText(/2 people inside the grace period/)).toBeInTheDocument()
+  })
+
+  it('shows the Sync tab with one line about the setting while sync is off', async () => {
+    handlers.set('GET /api/admin/directory/sync', () =>
+      json({ detail: { error: 'directory_sync_off', message: 'off' } }, 409),
+    )
+    mount(`${PATH}?tab=sync`)
+    expect(await screen.findByRole('tab', { name: 'Sync' })).toBeInTheDocument()
+    expect(await screen.findByText('directory.sync.enabled')).toBeInTheDocument()
+  })
+
+  it('lists people who left on Review with the end of their grace period', async () => {
+    handlers.set('GET /api/admin/directory/departed', () =>
+      json({
+        data: [
+          {
+            person_id: 'p7',
+            email: 'cy@example.com',
+            name: 'Cy Leaver',
+            user_id: null,
+            departed_at: '2026-11-10T08:00:00Z',
+            grace_ends_at: '2026-12-10T08:00:00Z',
+            past_grace: false,
+            providers: [{ source: 'sync:okta', account_status: 'deleted' }],
+          },
+        ],
+        has_more: false,
+        next_cursor: null,
+      }),
+    )
+    mount(`${PATH}?tab=review`)
+    expect(await screen.findByText('Cy Leaver')).toBeInTheDocument()
+    expect(screen.getByText('Leaves the chart')).toBeInTheDocument()
   })
 
   it('moves a source down with the order controls', async () => {
@@ -159,24 +210,73 @@ describe('Admin → Directory tabs', () => {
     await waitFor(() => expect(calls.some((call) => call.method === 'DELETE')).toBe(true))
   })
 
-  it('shows Unmatched with its Link buttons once the endpoint answers', async () => {
+  it('shows Unmatched records, links one to a candidate and offers Undo', async () => {
     handlers.set('GET /api/admin/directory/unmatched', () =>
       json({
         data: [
           {
-            person_id: 'p2',
+            id: 'u1',
+            provider: 'okta',
+            source: 'sync:okta',
+            external_id: '00u1',
             email: 'bo@example.com',
-            candidates: [{ user_id: 'u9', email: 'bo2@example.com', name: 'Bo' }],
+            name: 'Bo',
+            reason: 'duplicate_email',
+            candidates: [{ person_id: 'p2', email: 'bo2@example.com', user_id: null }],
+            aliases: [],
+            account_status: 'active',
+            first_seen_at: '2026-11-14T08:00:00Z',
+            last_seen_at: '2026-11-14T08:00:00Z',
           },
         ],
         has_more: false,
+        next_cursor: null,
       }),
     )
-    handlers.set('POST /api/admin/directory/people/p2/link', () => json({}))
-    mount(`${PATH}?tab=review`)
-    await userEvent.click(await screen.findByRole('button', { name: 'Link to Bo' }))
-    await waitFor(() =>
-      expect(calls.find((call) => call.path.endsWith('/link'))?.body).toEqual({ user_id: 'u9' }),
+    handlers.set('POST /api/admin/directory/people/p2/link', () =>
+      json({ person_id: 'p2', email: 'bo2@example.com', aliases: [], linked: [] }),
     )
+    mount(`${PATH}?tab=review`)
+    await userEvent.click(await screen.findByRole('button', { name: 'Link to bo2@example.com' }))
+    await waitFor(() =>
+      expect(calls.find((call) => call.path.endsWith('/link'))?.body).toEqual({
+        unmatched_id: 'u1',
+      }),
+    )
+  })
+
+  it('adds an alias from the person dialog and names a taken address', async () => {
+    handlers.set('POST /api/admin/directory/people/ana%40example.com/aliases', (req) =>
+      req
+        .clone()
+        .text()
+        .then((text) =>
+          text.includes('taken')
+            ? json({ detail: { error: 'directory_alias_taken', message: 'x' } }, 409)
+            : json({
+                person_id: 'p1',
+                email: 'ana@example.com',
+                aliases: ['old@example.com'],
+                linked: [],
+              }),
+        ),
+    )
+    mount(`${PATH}?tab=review`)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Actions for ana@example.com' }),
+    )
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Aliases and account' }))
+    const field = await screen.findByLabelText('Add an alias')
+    await userEvent.type(field, 'taken@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(
+      await screen.findByText('That address already belongs to another person.'),
+    ).toBeInTheDocument()
+    await userEvent.clear(field)
+    await userEvent.type(field, 'old@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(
+      await screen.findByRole('button', { name: 'Remove alias old@example.com' }),
+    ).toBeInTheDocument()
   })
 })
