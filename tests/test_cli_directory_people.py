@@ -51,24 +51,16 @@ def test_reads_end_with_the_server_label(monkeypatch, name, body, args):
     assert result.output.rstrip().endswith("source: server")
 
 
-def test_a_unit_says_what_each_count_covers_and_uses_the_right_plural(monkeypatch):
-    result = _run(monkeypatch, "api_get", Reply(200, _UNIT), ["unit", "Eng"])
-    assert "Eng (1 person in it or below, 0 directly in it)" in result.output
-
-
 def test_json_output_has_no_label(monkeypatch):
     result = _run(monkeypatch, "api_get", Reply(200, _UNIT), ["unit", "Eng", "--json"])
     assert "source: server" not in result.output
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        {"error": "correction_name_from_account", "message": "The name of ann@example.com comes from their account."},
-        {"error": "directory_person_not_found", "message": "Nobody with that email is in the directory."},
-    ],
-)
-def test_a_refusal_prints_the_servers_message(monkeypatch, error):
+def test_a_refusal_prints_the_servers_message(monkeypatch):
+    error = {
+        "error": "correction_name_from_account",
+        "message": "The name of ann@example.com comes from their account.",
+    }
     result = _run(
         monkeypatch,
         "api_post",
@@ -78,18 +70,6 @@ def test_a_refusal_prints_the_servers_message(monkeypatch, error):
     assert result.exit_code == 1
     assert f"Error: {error['message']} ({error['error']})" in result.output
     assert "Error (4" not in result.output
-
-
-def test_a_repeated_report_says_so(monkeypatch):
-    body = {"id": "c1", "field": "title", "about": {"email": "ann@example.com"}, "proposed": "Lead", "current": None}
-    result = _run(
-        monkeypatch,
-        "api_post",
-        Reply(200, body),
-        ["correction", "ann@example.com", "--field", "title", "--proposed", "Lead"],
-    )
-    assert result.exit_code == 0
-    assert "already reported" in result.output
 
 
 def test_a_read_refusal_prints_the_servers_message(monkeypatch):

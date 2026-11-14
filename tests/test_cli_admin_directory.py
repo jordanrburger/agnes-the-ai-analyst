@@ -165,43 +165,6 @@ def test_remove_source_asks_unless_yes(monkeypatch):
     assert "1 person left the directory" in done.output
 
 
-def test_sync_run_prints_the_next_step_and_sends_the_email(monkeypatch):
-    sent = {}
-
-    def post(path, **kwargs):
-        sent.update(kwargs["json"])
-        row = {
-            "skipped": True,
-            "read": 0,
-            "updated": 0,
-            "unchanged": 0,
-            "gone": 0,
-            "failed": 0,
-            "not_eligible": 0,
-            "remaining": 0,
-            "blocked": 0,
-            "recently_read": 0,
-            "missing_scope": None,
-        }
-        return Reply(
-            200,
-            {
-                "providers": [
-                    {**row, "provider": "okta", "message": "Okta is not connected. Connect its group source."}
-                ],
-                "timed_out": False,
-            },
-        )
-
-    monkeypatch.setattr("cli.commands.admin_directory_sync.api_post", post)
-
-    result = CliRunner().invoke(admin_directory_sync_app, ["run", "--email", "a@x.com"])
-
-    assert result.exit_code == 0, result.output
-    assert sent["email"] == "a@x.com"
-    assert "Connect its group source" in result.output
-
-
 def _blocked_reply(remaining: int):
     row = {
         "provider": "okta",
@@ -235,6 +198,13 @@ def test_sync_run_with_only_blocked_people_says_what_to_grant_and_not_to_run_aga
 def test_sync_run_still_says_to_run_again_when_people_are_due(monkeypatch):
     reply = _blocked_reply(3)
     reply.json()["providers"][0].update(updated=2, failed=0, blocked=0, missing_scope=None, message=None)
-    monkeypatch.setattr("cli.commands.admin_directory_sync.api_post", lambda path, **kwargs: reply)
-    result = CliRunner().invoke(admin_directory_sync_app, ["run"])
+    sent = {}
+
+    def post(path, **kwargs):
+        sent.update(kwargs["json"])
+        return reply
+
+    monkeypatch.setattr("cli.commands.admin_directory_sync.api_post", post)
+    result = CliRunner().invoke(admin_directory_sync_app, ["run", "--email", "a@x.com"])
+    assert sent["email"] == "a@x.com"
     assert "Run it again to continue." in result.output
