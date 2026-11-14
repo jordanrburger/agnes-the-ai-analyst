@@ -94,12 +94,19 @@ def report_directory_correction(
         )
     repo = directory_corrections_repo()
     reporter_id = str(user["id"])
-    existing = repo.find_open(reporter_id, email, body.field, body.proposed)
-    if existing is not None:
-        response.status_code = 200
-        return corrections.with_names([corrections.correction_out(existing, directory_repo().get(email))])[0]
     since = corrections.report_window_start(datetime.now(UTC))
-    if repo.count_since(reporter_id, since) >= corrections.REPORTS_PER_DAY:
+    outcome, row = repo.submit(
+        {
+            "reporter_user_id": reporter_id,
+            "about_email": email,
+            "field": body.field,
+            "proposed": body.proposed,
+            "note": body.note or None,
+        },
+        per_window=corrections.REPORTS_PER_DAY,
+        since=since,
+    )
+    if outcome == "rate_limited" or row is None:
         raise HTTPException(
             status_code=429,
             detail={
@@ -107,15 +114,9 @@ def report_directory_correction(
                 "message": f"at most {corrections.REPORTS_PER_DAY} correction reports in 24 hours",
             },
         )
-    row = repo.create(
-        {
-            "reporter_user_id": str(user["id"]),
-            "about_email": email,
-            "field": body.field,
-            "proposed": body.proposed,
-            "note": body.note or None,
-        }
-    )
+    if outcome == "existing":
+        response.status_code = 200
+        return corrections.with_names([corrections.correction_out(row, directory_repo().get(email))])[0]
     log_safe(
         user_id=user.get("id"),
         action="directory.correction_report",

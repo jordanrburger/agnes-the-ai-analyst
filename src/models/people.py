@@ -76,6 +76,15 @@ class DirectoryCorrection(Base):
         CheckConstraint("state IN ('open', 'applied', 'declined')", name="ck_directory_corrections_state"),
         Index("ix_directory_corrections_state_created", "state", "created_at"),
         Index("ix_directory_corrections_reporter_created", "reporter_user_id", "created_at"),
+        Index(
+            "uq_directory_corrections_open",
+            "reporter_user_id",
+            "about_email",
+            "field",
+            "proposed",
+            unique=True,
+            postgresql_where=sql_text("state = 'open'"),
+        ),
     )
 
 

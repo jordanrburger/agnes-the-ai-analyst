@@ -1011,6 +1011,32 @@ class TestCorrectionsAndOrphans:
         assert bad.json()["detail"]["message"]
         assert directory_corrections_repo().list(None)[1] == 3
 
+    def test_a_duplicate_open_report_is_refused_by_the_database_and_the_window_is_counted_in_the_write(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        import sqlalchemy as sa
+
+        from src.repositories import directory_corrections_repo, users_repo
+
+        build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        users_repo().create(id="rep1", email="rep@test.com", name="Rep")
+        repo = directory_corrections_repo()
+        since = datetime.now(UTC) - timedelta(hours=24)
+        row = {"reporter_user_id": "rep1", "about_email": "dan@test.com", "field": "title", "proposed": "Lead"}
+        first = repo.submit(row, per_window=2, since=since)
+        again = repo.submit(row, per_window=2, since=since)
+        assert (first[0], again[0]) == ("created", "existing")
+        assert again[1]["id"] == first[1]["id"]
+        with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO directory_corrections (id, reporter_user_id, about_email, field, proposed) "
+                    "VALUES ('dup', 'rep1', 'dan@test.com', 'title', 'Lead')"
+                )
+            )
+        assert repo.submit({**row, "proposed": "Staff"}, per_window=2, since=since)[0] == "created"
+        assert repo.submit({**row, "proposed": "Chief"}, per_window=2, since=since)[0] == "rate_limited"
+
     def test_every_refusal_carries_a_message(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         _seed_directory(client, admin_token)

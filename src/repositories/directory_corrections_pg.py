@@ -16,7 +16,7 @@ class DirectoryCorrectionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def create(self, row: dict[str, Any]) -> dict[str, Any]:
+    def submit(self, row: dict[str, Any], *, per_window: int, since: datetime) -> tuple[str, dict[str, Any] | None]:
         params = {
             "id": row.get("id") or uuid.uuid4().hex,
             "reporter_user_id": row["reporter_user_id"],
@@ -24,50 +24,57 @@ class DirectoryCorrectionsPgRepository:
             "field": row["field"],
             "proposed": row["proposed"],
             "note": row.get("note"),
+            "since": since,
         }
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"directory_corrections:{params['reporter_user_id']}"},
+            )
+            existing = self._open_row(conn, params)
+            if existing is not None:
+                return "existing", existing
+            recent = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM directory_corrections "
+                    "WHERE reporter_user_id = :reporter_user_id AND created_at >= :since"
+                ),
+                params,
+            ).scalar()
+            if int(recent or 0) >= per_window:
+                return "rate_limited", None
             created = (
                 conn.execute(
                     sa.text(
                         "INSERT INTO directory_corrections (id, reporter_user_id, about_email, field, proposed, note) "
                         "VALUES (:id, :reporter_user_id, :about_email, :field, :proposed, :note) "
+                        "ON CONFLICT (reporter_user_id, about_email, field, proposed) WHERE state = 'open' DO NOTHING "
                         f"RETURNING {_COLUMNS}"
                     ),
                     params,
                 )
                 .mappings()
-                .one()
-            )
-        return dict(created)
-
-    def find_open(self, reporter_user_id: str, about_email: str, field: str, proposed: str) -> dict[str, Any] | None:
-        with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT {_COLUMNS} FROM directory_corrections "
-                        "WHERE state = 'open' AND reporter_user_id = :reporter AND about_email = :about "
-                        "AND field = :field AND proposed = :proposed ORDER BY created_at, id LIMIT 1"
-                    ),
-                    {"reporter": reporter_user_id, "about": about_email, "field": field, "proposed": proposed},
-                )
-                .mappings()
                 .first()
             )
-        return dict(row) if row is not None else None
+            if created is not None:
+                return "created", dict(created)
+            return "existing", self._open_row(conn, params)
 
-    def count_since(self, reporter_user_id: str, since: datetime) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        "SELECT count(*) FROM directory_corrections "
-                        "WHERE reporter_user_id = :reporter AND created_at >= :since"
-                    ),
-                    {"reporter": reporter_user_id, "since": since},
-                ).scalar()
-                or 0
+    @staticmethod
+    def _open_row(conn: sa.Connection, params: dict[str, Any]) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    f"SELECT {_COLUMNS} FROM directory_corrections "
+                    "WHERE state = 'open' AND reporter_user_id = :reporter_user_id AND about_email = :about_email "
+                    "AND field = :field AND proposed = :proposed ORDER BY created_at, id LIMIT 1"
+                ),
+                params,
             )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row is not None else None
 
     def get(self, id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

@@ -66,6 +66,10 @@ def upgrade() -> None:
         "CREATE INDEX ix_directory_corrections_reporter_created ON directory_corrections (reporter_user_id, created_at)"
     )
     op.execute(
+        "CREATE UNIQUE INDEX uq_directory_corrections_open ON directory_corrections "
+        "(reporter_user_id, about_email, field, proposed) WHERE state = 'open'"
+    )
+    op.execute(
         "ALTER TABLE agents ADD COLUMN parent_agent_id varchar REFERENCES agents (id) ON DELETE SET NULL, "
         "ADD COLUMN unit_path jsonb"
     )
