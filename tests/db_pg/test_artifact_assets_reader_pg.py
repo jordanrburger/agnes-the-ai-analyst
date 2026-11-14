@@ -54,6 +54,7 @@ def world(pg_engine_at_head, config, monkeypatch):
     from src.artifacts.service import ArtifactsService
     from src.repositories.artifact_assets_pg import ArtifactAssetsPgRepository
     from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
     from src.repositories.artifact_guests_pg import ArtifactGuestsPgRepository
     from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
     from src.repositories.artifact_spaces_pg import ArtifactSpacesPgRepository
@@ -100,6 +101,8 @@ def world(pg_engine_at_head, config, monkeypatch):
     monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces)
     guest_repo = ArtifactGuestsPgRepository(pg_engine_at_head)
     monkeypatch.setattr("src.repositories.artifact_guests_repo", lambda: guest_repo)
+    access_ends = ArtifactAccessEndsPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_access_ends_repo", lambda: access_ends)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     monkeypatch.setattr("src.repositories.artifact_comments_repo", lambda: comments)
     monkeypatch.setattr("src.repositories.artifact_assets_repo", lambda: assets)
@@ -509,8 +512,8 @@ def test_a_guest_of_an_instance_artifact_reads_its_assets_only_while_invited(wor
 
 def test_a_guest_address_of_a_public_artifact_holds_while_the_guest_or_the_public_link_does(world, client, config):
     from app.artifacts import reader_auth
-    from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
     from src.artifacts.secrets import read_asset_token, read_guest_claims
+    from src.repositories import artifact_access_ends_repo
 
     world["state"]["guests"] = True
     artifact, sha = published(world, visibility="public")
@@ -520,7 +523,7 @@ def test_a_guest_address_of_a_public_artifact_holds_while_the_guest_or_the_publi
     held = read_asset_token(url.split("?t=", 1)[1], HOST)
     assert held is not None and held["gst"]["gid"] == str(ada["id"])
     assert client.get(url).status_code == 200
-    ends = ArtifactAccessEndsPgRepository(world["engine"])
+    ends = artifact_access_ends_repo()
     ends.set(str(artifact["id"]), "public_link", "", datetime.now(UTC) - timedelta(minutes=1), set_by=OWNER)
     ended = world["repo"].get_by_share_id(artifact["share_id"])
     assert ended["public_link_ended"] is True
