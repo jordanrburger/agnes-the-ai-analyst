@@ -307,6 +307,19 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     created = False
     renamed_from = None
     touched: set[str] = set()
+    if person_id is None and merged["employee_id"]:
+        person_id = _holder(conn, "employee_id", str(merged["employee_id"]))
+        if person_id is not None:
+            bound = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM directory_identities WHERE person_id = :p AND kind = :kind AND lower(value) <> lower(:v)"
+                ),
+                {"p": person_id, "kind": provider, "v": external_id},
+            ).first()
+            if bound:
+                person_id = None
+            else:
+                add_identity(conn, person_id, provider, external_id, source)
     if person_id is None:
         person_id, reason, candidates = _candidate(conn, provider, external_id, merged)
         if reason:
@@ -400,11 +413,21 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
         return {}
     rows = conn.execute(
         sa.text(
-            """WITH s AS (
+            """WITH held AS (
+                 SELECT person_id, 'sync' AS grp,
+                        (account_status IN ('disabled', 'deleted')
+                         OR (account_status = 'suspended' AND source = ANY(:suspended))) AS gone
+                 FROM directory_sync_rows WHERE person_id = ANY(:ids)
+                 UNION ALL
+                 SELECT r.person_id, CASE WHEN o.kind LIKE 'hris:%' THEN 'hr' ELSE 'sync' END,
+                        r.employment_status = 'terminated'
+                 FROM directory_source_rows r JOIN org_sources o ON o.source = r.source
+                 WHERE r.person_id = ANY(:ids) AND r.employment_status IS NOT NULL),
+               s AS (
                  SELECT person_id,
-                        bool_and(account_status IN ('disabled', 'deleted')
-                                 OR (account_status = 'suspended' AND source = ANY(:suspended))) AS gone
-                 FROM directory_sync_rows WHERE person_id = ANY(:ids) GROUP BY person_id)
+                        COALESCE(bool_or(gone) FILTER (WHERE grp = 'hr'), false)
+                        OR COALESCE(bool_and(gone) FILTER (WHERE grp = 'sync'), false) AS gone
+                 FROM held GROUP BY person_id)
                UPDATE directory_people p SET
                  status = CASE WHEN s.gone THEN 'departed' ELSE 'active' END,
                  departed_at = CASE WHEN s.gone THEN COALESCE(p.departed_at, now()) END

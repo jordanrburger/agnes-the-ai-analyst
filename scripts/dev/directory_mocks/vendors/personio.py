@@ -83,7 +83,7 @@ def render_employment(world: World, person: Person) -> dict[str, Any]:
         "last_working_day": end_date,
         "supervisor": supervisor,
         "position": {"title": person.title},
-        "org_units": [{"type": "department", "id": person.unit}],
+        "org_units": [{"type": "department", "id": person.unit, "name": world.units[person.unit].name}],
         "updated_at": iso(person.updated),
     }
 

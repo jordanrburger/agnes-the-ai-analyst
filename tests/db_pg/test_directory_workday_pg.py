@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from ._hr_util import WORKDAY_SOURCE, hr_reset, hr_world_fixture  # noqa: F401
+
+pytestmark = pytest.mark.pg_only
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, pg_engine, hr_reset):  # noqa: F811
+    world, _ = hr_world_fixture(
+        tmp_path, monkeypatch, pg_engine, {"workday": WORKDAY_SOURCE}, {"directory-workday-secret": "isu-password"}
+    )
+    return world
+
+
+def _tomorrow() -> str:
+    return (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def test_paging_reads_everyone_once_and_a_delta_reads_only_the_change(world):
+    world.mock.scenario("paging", vendor="workday")
+    first = world.sweep("workday")
+    assert (first["read"], first["failed"], first["full"]) == (65, 0, True)
+    assert world.scalar("SELECT count(*) FROM directory_people") == 65
+    assert world.scalar("SELECT count(*) FROM directory_identities WHERE kind = 'workday'") == 65
+    assert world.scalar("SELECT count(*) FROM user_org_attributes") == 65
+    assert world.scalar("SELECT count(*) FROM user_org_attributes WHERE manager_email IS NOT NULL") == 64
+    assert world.scalar("SELECT kind FROM org_sources WHERE source = 'workday'") == "hris:workday"
+    assert world.scalar("SELECT rank FROM org_sources WHERE source = 'workday'") == 1
+    assert len([e for e in world.mock.log if e.get("path", "").startswith("/ccx/service/")]) == 10
+
+    quiet = world.sweep("workday")
+    assert (quiet["read"], quiet["full"]) == (0, False)
+
+    person = world.member("platform")
+    world.mock.scenario("delta", params={"person": person.key, "title": "Staff Engineer"})
+    changed = world.sweep("workday")
+    assert (changed["read"], changed["updated"], changed["full"]) == (1, 1, False)
+    assert world.visible(person.email)["title"] == "Staff Engineer"
+    again = world.sweep("workday", force_full=True)
+    assert (again["read"], again["updated"]) == (65, 0)
+
+
+def test_a_termination_with_a_future_date_waits_for_the_day_and_an_immediate_one_does_not(world):
+    world.configure(grace=0)
+    world.sweep("workday")
+    later, now_gone = world.member("platform", 1), world.member("platform", 2)
+    world.mock.scenario("terminate", params={"person": later.key, "date": _tomorrow()})
+    world.mock.scenario("terminate", params={"person": now_gone.key, "mode": "disable"})
+    done = world.sweep("workday")
+    assert done["departed"] == 1
+    assert world.status_of(later.email) == "active" and world.visible(later.email) is not None
+    row = world.row_of("workday", later.email)
+    assert row["employment_status"] == "active" and row["end_date"].isoformat() == _tomorrow()
+    assert world.status_of(now_gone.email) == "departed"
+    assert world.visible(now_gone.email) is None
+
+    world.mock.scenario("terminate", params={"person": later.key, "date": "today"})
+    world.sweep("workday")
+    assert world.status_of(later.email) == "departed"
+    assert world.row_of("workday", later.email)["employment_status"] == "terminated"
+
+
+def test_leave_stays_in_the_chart_and_a_future_hire_appears_on_the_start_date(world):
+    world.sweep("workday")
+    away = world.member("data")
+    world.mock.scenario("leave", params={"person": away.key})
+    world.sweep("workday")
+    assert world.row_of("workday", away.email)["employment_status"] == "leave"
+    assert world.status_of(away.email) == "active" and world.visible(away.email) is not None
+
+    hire = world.mock.scenario("future_hire", params={"days": 10})
+    world.sweep("workday")
+    email = world.mock.world.hr_people[hire["person"]].email
+    assert world.row_of("workday", email)["employment_status"] == "future"
+    assert world.visible(email) is None
+    world.mock.scenario("future_hire", params={"start": hire["person"]})
+    world.sweep("workday")
+    assert world.row_of("workday", email)["employment_status"] == "active"
+    assert world.visible(email) is not None
+
+
+def test_a_rehire_with_a_new_wid_is_the_same_person(world):
+    world.configure(grace=30)
+    world.sweep("workday")
+    person = world.member("applications")
+    world.mock.scenario("terminate", params={"person": person.key, "mode": "disable"})
+    world.sweep("workday")
+    assert world.status_of(person.email) == "departed"
+    before = world.row_of("workday", person.email)["external_ids"]["wid"]
+    world.mock.scenario("rehire", params={"person": person.key})
+    done = world.sweep("workday")
+    assert done["failed"] == 0
+    assert world.scalar("SELECT count(*) FROM directory_people") == 65
+    assert world.status_of(person.email) == "active"
+    row = world.row_of("workday", person.email)
+    assert row["employment_status"] == "active" and row["external_ids"]["wid"] != before
+    assert row["external_ids"]["employee_id"] == person.employee_id
+
+
+def test_a_throttle_is_waited_out_and_a_soap_fault_is_shown_in_the_vendors_words(world):
+    world.mock.scenario("rate_limit", vendor="workday", params={"count": 2})
+    done = world.sweep("workday")
+    assert (done["read"], done["failed"]) == (65, 0)
+    assert len(world.sleeps) == 2 and all(s >= 1.0 for s in world.sleeps)
+
+    world.mock.scenario("bad_permission", vendor="workday")
+    failed = world.sweep("workday", force_full=True)
+    assert failed["failed"] == 1
+    assert failed["message"] == "Processing error occurred. The task submitted is not authorized."
+    header = world.rows("SELECT last_error, last_error_detail FROM org_sources WHERE source = 'workday'")[0]
+    assert header["last_error"] == "permission_missing"
+    assert world.scalar("SELECT count(*) FROM user_org_attributes") == 65
+
+
+def test_a_worker_pairs_with_the_identity_provider_by_employee_id_and_shared_emails_go_to_unmatched(world):
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    world.sweep("workday")
+    person = world.member("platform")
+    listed = ListedUser(
+        external_id="00uOktaAda",
+        email="ada.new-name@lumen-labs.example",
+        employee_id=person.employee_id,
+        title="Engineer",
+    )
+    applied = directory_repo().apply_listed("sync:okta", [listed])
+    assert applied["unmatched"] == 0 and applied["created"] == 0
+    assert world.scalar("SELECT count(*) FROM directory_people") == 65
+    holder = world.scalar(
+        "SELECT person_id FROM directory_identities WHERE kind = 'okta' AND value = '00uOktaAda'"
+    )
+    assert holder == world.scalar(
+        "SELECT person_id FROM directory_identities WHERE kind = 'workday' AND value = :v", v=person.employee_id
+    )
+
+    first, second = world.member("data", 0), world.member("data", 1)
+    world.mock.reset()
+    world.mock.scenario("duplicate_email", params={"person": second.key, "other": first.key})
+    from src.repositories import directory_hr_repo  # noqa: F401
+
+    fresh = world.sweep("workday", force_full=True)
+    assert fresh["failed"] == 0
+    clash = world.rows("SELECT external_id, reason FROM directory_unmatched WHERE source = 'workday' ORDER BY 1")
+    assert [r["reason"] for r in clash] == ["duplicate_email", "duplicate_email"]
+    assert {r["external_id"] for r in clash} == {first.employee_id, second.employee_id}
