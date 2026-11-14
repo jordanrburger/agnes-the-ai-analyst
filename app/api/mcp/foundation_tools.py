@@ -1076,6 +1076,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_settings_update",
     "agent_settings_undo",
     "agent_settings_get",
+    "agent_responsibilities_propose",
+    "capability_propose",
     "agent_secret_offer",
     "connections_list",
     "connection_offer",
@@ -2230,6 +2232,8 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_corrections",
         "admin_directory_correction_decide",
         "admin_directory_orphans",
+        "agent_responsibilities_propose",
+        "capability_propose",
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset({"directory_person", "directory_unit"})
@@ -2692,6 +2696,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
                 "agent_settings_update",
                 "agent_settings_undo",
                 "agent_settings_get",
+                "agent_responsibilities_propose",
+                "capability_propose",
                 "agent_secret_offer",
                 "connections_list",
                 "connection_offer",
@@ -5366,6 +5372,8 @@ def register_foundation_tools(
         unit_path: list[str] | None = None,
         backup_user_id: str | None = None,
         leads_unit: str | None = None,
+        responsibilities: list[str] | None = None,
+        capabilities: list[dict] | None = None,
         computer: str | None = None,
     ) -> dict:
         """Change the settings of an agent the person owns, in one call: this agent (`agent_id` empty) or another of theirs by id. Use it whenever the person asks in this chat to change anything about an agent: rename, re-word, re-tone or re-scope it, give it data, plugins or connections, change where it answers, its sign-in modes, its allowed actions, its routines, its status, how it runs, its run limits, its voice calls, whether it may join team channels, its monthly token cap, or to pause or resume it; and to save their answers to your setup questions: what you should do goes to `instructions`, what you check with them before acting to `check_before` (`writes`: before any write, send or delete, the default when they skip; `outside`: before anything that leaves Agnes; `deletes`: before deleting or spending; `every_step`: show the plan before every step).
@@ -5375,6 +5383,8 @@ def register_foundation_tools(
         Where the agent sits: `parent_agent_id` puts it under another agent of the same person, by that agent's id or its exact name (`""` removes it; the agent then follows that agent's unit; two agents with the name answer `parent_ambiguous`), `unit_path` places it in a directory unit other than the owner's, `backup_user_id` names the colleague who answers for it when the owner cannot (`""` removes the backup). Refusals: `agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, `people_disabled`.
 
         ``leads_unit`` makes this agent lead an agent-led unit of that name, under its own unit; the agents under it are the unit's members, and ``""`` removes the unit (the agents stay under the agent). Placing an agent or naming a unit never needs `instructions`: pass only the place fields, and leave the agent's instructions as they are unless the person asks to change them. Refusals: ``agent_unit_name_invalid``, ``agent_unit_name_taken``, ``agent_unit_lead_invalid``, ``people_disabled``.
+
+        ``responsibilities`` is the full list (at most 10, each 1 to 300 characters) of what the agent answers for; it replaces the agent's list. ``capabilities`` is a list of ``{"name", "description"}`` (at most 10) added to the agent's Capabilities, or changing the description of one it holds. An agent proposes both with ``agent_responsibilities_propose`` and ``capability_propose``. Refusals: ``people_disabled``, ``capability_name_invalid``, ``capability_limit``.
 
         In the person's own live turn the change is applied at once (`status: applied`) and the chat shows it with an Undo; tell them in one line what changed. In a scheduled, triggered or delegated run, or for a critical change (a connection signed in with the owner's account, a new allowed action, team channels, more internet access, a higher run limit, a new runtime or review policy, a higher or removed monthly token cap, turning voice calls on, sharing with more people, a spending budget, a trigger, a change to unattended tools, a looser approval level, deleting the agent, pausing the agent of this chat), it becomes a card the person confirms (`status: pending`); say so and do not claim it is done. `ignored` lists values that were not accepted or are switched off on this instance. Nothing the person cannot use is ever added (`scope_item_not_accessible`). Runs without a prompt.
 
@@ -5413,6 +5423,8 @@ def register_foundation_tools(
             "template_name": template_name,
             "template_description": template_description,
             "computer": computer.strip() if computer is not None else None,
+            "responsibilities": list(responsibilities) if responsibilities is not None else None,
+            "capabilities": [dict(item) for item in capabilities] if capabilities is not None else None,
         }
         payload: dict[str, Any] = {"patch": {key: value for key, value in raw.items() if value is not None}}
         place: dict[str, Any] = {
@@ -5446,6 +5458,53 @@ def register_foundation_tools(
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
+    @tool(read_only=False, idempotent=False)
+    async def agent_responsibilities_propose(responsibilities: list[str], reason: str = "") -> dict:
+        """Propose what this agent answers for: its Responsibilities, as the full list that replaces the one it has. Use it from an agent run when the person you work for, or its owner, asked what you take care of, or when your work shows a duty nobody wrote down. It records a proposal and nothing else: nothing changes until the agent's owner applies it. In the owner's own live chat with this agent it is applied at once and the chat shows an Undo.
+
+        Only an agent run can call it; any other caller is refused (``post_requires_agent_session``). Read the current list first with ``agent_settings_get`` (``settings.responsibilities``) and send the whole list you want, not only the new item.
+
+        Args:
+            responsibilities: At most 10 items, each 1 to 300 characters, written as what the agent answers for ("Answers questions about the refund policy").
+            reason: Optional, up to 300 characters, shown to the owner with the proposal.
+
+        Returns the settings change: ``status`` ``pending`` (a card waits for the owner) or ``applied``, ``changes`` with before and after, ``expires_at`` (24 hours). Refusals: ``people_disabled``, ``nothing_to_change``, ``too_many_pending_changes`` (5 wait per agent). Runs without a prompt.
+
+        Mirrors ``POST /api/v1/agent-settings-changes`` with ``patch.responsibilities``.
+        """
+        return await _propose_org_change({"responsibilities": list(responsibilities)}, reason)
+
+    @tool(read_only=False, idempotent=False)
+    async def capability_propose(name: str, description: str = "", reason: str = "") -> dict:
+        """Propose one Capability of this agent: a kind of work it can be asked for. Use it from an agent run when you did work that people could ask you for again. It records a proposal and nothing else: nothing changes until the agent's owner applies it, and then it shows as declared on the agent's card, not yet confirmed by anyone. In the owner's own live chat with this agent it is applied at once and the chat shows an Undo.
+
+        Only an agent run can call it; any other caller is refused (``post_requires_agent_session``).
+
+        Args:
+            name: Up to 80 characters, e.g. "Refund policy answers".
+            description: Optional, up to 500 characters.
+            reason: Optional, up to 300 characters, shown to the owner with the proposal.
+
+        Returns the settings change: ``status`` ``pending`` or ``applied``, ``changes``, ``expires_at`` (24 hours). Refusals: ``people_disabled``, ``capability_name_invalid``, ``capability_limit``, ``nothing_to_change`` (the agent already holds it), ``too_many_pending_changes``. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/agent-settings-changes`` with ``patch.capabilities``.
+        """
+        item: dict[str, Any] = {"name": name}
+        if description.strip():
+            item["description"] = description.strip()
+        return await _propose_org_change({"capabilities": [item]}, reason)
+
+    async def _propose_org_change(patch: dict[str, Any], reason: str) -> dict:
+        payload: dict[str, Any] = {"patch": patch}
+        if reason.strip():
+            payload["reason"] = reason.strip()
+        status, data = await _wallet_call("POST", "/api/v1/agent-settings-changes", json_body=payload)
+        if status in (200, 201):
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason_code = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason_code or f"http_{status}", "detail": detail}
 
     @tool(read_only=True)
     async def agent_secret_offer(kind: str, ref: str = "", agent_id: str = "") -> dict:
