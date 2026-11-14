@@ -639,7 +639,10 @@ def plan_apply(
     force: bool = typer.Option(False, "--force", help="Accept every guard the plan lists"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Apply a plan made by `import`, `import --dry-run` or `plan revert`."""
+    """Apply an import plan that is waiting.
+
+    A plan comes from `import --dry-run`, from an import a guard refused, or from `plan revert`.
+    """
     resp = api_get(_plan_path(source, plan_id), params={"limit": 1})
     if resp.status_code != 200:
         _fail(resp)
