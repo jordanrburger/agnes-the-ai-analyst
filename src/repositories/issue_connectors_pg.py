@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -9,19 +10,32 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 _SETTABLE = frozenset(
-    {"name", "enabled", "opens_threads", "match_email_domains", "filing_cap_per_min", "comment_cap_per_min"}
+    {
+        "name",
+        "enabled",
+        "opens_threads",
+        "match_email_domains",
+        "filing_cap_per_min",
+        "comment_cap_per_min",
+        "answers_first",
+        "answer_timeout_minutes",
+    }
 )
 
 _SELECT = (
     "SELECT c.id, c.name, c.service_account_id, u.email AS service_account_email, "
     "COALESCE(u.active, false) AS service_account_active, c.enabled, c.opens_threads, c.match_email_domains, "
-    "c.filing_cap_per_min, c.comment_cap_per_min, c.filing_paused_at, c.filing_paused_reason, c.cursor_epoch, "
+    "c.filing_cap_per_min, c.comment_cap_per_min, c.answers_first, c.answer_timeout_minutes, c.filing_paused_at, c.filing_paused_reason, c.cursor_epoch, "
     "c.last_feed_read_at, c.last_feed_position, c.created_at, c.created_by, c.updated_at "
     "FROM issue_connectors c LEFT JOIN users u ON u.id = c.service_account_id"
 )
 
 
 class ConnectorNameTaken(Exception):
+    pass
+
+
+class AnswersFirstTaken(Exception):
     pass
 
 
@@ -38,6 +52,8 @@ def _name_guard(name: object) -> Iterator[None]:
     except IntegrityError as exc:
         if "uq_issue_connectors_name" in str(exc.orig):
             raise ConnectorNameTaken(str(name)) from None
+        if "uq_issue_connectors_answers_first" in str(exc.orig):
+            raise AnswersFirstTaken() from None
         raise
 
 
@@ -318,6 +334,16 @@ class IssueConnectorsPgRepository:
             {"i": issue_id},
         ).rowcount
 
+    def request_answer(self, conn: Connection, issue_id: str, connector_id: str, answer_by: datetime) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_connector_events (event_id, issue_id, connector_id, kind, data) "
+                f"VALUES ({_NEW_EVENT_ID}, :i, :c, 'answer.requested', "
+                "jsonb_build_object('answer_by', CAST(:answer_by AS timestamptz)))"
+            ),
+            {"i": issue_id, "c": connector_id, "answer_by": answer_by},
+        )
+
     def assign_positions(self, limit: int) -> int:
         with self._engine.connect() as conn:
             waiting = conn.execute(
@@ -569,7 +595,8 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT ids.c, (SELECT count(*) "
-                    f"{_visible_events('ids.c')} AND (e.kind <> 'comment.created' OR EXISTS (SELECT 1 FROM "
+                    f"{_visible_events('ids.c')} AND e.kind <> 'answer.requested' "
+                    "AND (e.kind <> 'comment.created' OR EXISTS (SELECT 1 FROM "
                     "issue_comments k WHERE k.id = e.data ->> 'comment_id')) "
                     "AND NOT EXISTS (SELECT 1 FROM issue_connector_messages m WHERE m.connector_id = ids.c "
                     "AND (m.event_id = e.event_id OR (e.kind = 'comment.created' "

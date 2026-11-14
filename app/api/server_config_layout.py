@@ -3647,6 +3647,15 @@ FIELDS: dict[str, _Field] = {
         "ticketing tool, with `agnes admin issue connector create`. Off by default.",
         "control": "toggle",
     },
+    "features.issue_answer_first": {
+        "label": "Automated answers",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
+        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",

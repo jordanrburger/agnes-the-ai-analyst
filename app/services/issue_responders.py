@@ -329,7 +329,12 @@ def close_items(issue_id: str, resolution: str) -> None:
 
 
 def _needs_reply(state: Mapping[str, Any] | None) -> bool:
-    if state is None or state["status"] == "resolved" or state["last_word"] not in ("reporter", "participant"):
+    if (
+        state is None
+        or state["status"] == "resolved"
+        or state["answer_held"]
+        or state["last_word"] not in ("reporter", "participant")
+    ):
         return False
     if state["status"] != AWAITING:
         return True
