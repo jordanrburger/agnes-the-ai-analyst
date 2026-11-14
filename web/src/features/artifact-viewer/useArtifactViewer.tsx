@@ -587,6 +587,7 @@ export function useArtifactViewer(
       null)
     : null
   const onPage = !!askedPage && askedPage !== 'home'
+  const shownPage = onPage && viewedPage ? viewedPage.id : null
   const pageMissing = onPage && pageList.isSuccess && !viewedPage
   const pageVersion =
     viewedPage && search.page_version && search.page_version <= (viewedPage.latest_version ?? 0)
@@ -664,7 +665,14 @@ export function useArtifactViewer(
   const anchors = useMemo(
     () =>
       (comments.query.data?.data ?? [])
-        .filter((th) => th.kind !== 'document' && th.selector)
+        .filter(
+          (th) =>
+            th.kind !== 'document' &&
+            th.selector &&
+            (shownPage
+              ? th.page_id === shownPage || th.page_canonical_id === shownPage
+              : !th.page_id || th.page_id === 'home'),
+        )
         .map((th) => {
           const s = th.selector as { exact?: string; prefix?: string; suffix?: string }
           return {
@@ -675,7 +683,7 @@ export function useArtifactViewer(
           }
         })
         .filter((x) => x.exact),
-    [comments.query.data],
+    [comments.query.data, shownPage],
   )
   mayComment.current = comments.query.data?.may_comment
   const canComment = comments.query.data?.may_comment === true && !trashed
@@ -755,7 +763,7 @@ export function useArtifactViewer(
     return () => window.removeEventListener('message', onMessage)
   }, [setPassage, setActive])
   const shownPageRef = useRef<string | null>(null)
-  shownPageRef.current = onPage && viewedPage ? viewedPage.id : null
+  shownPageRef.current = shownPage
   const securityContext = `${bootstrap.user.id ?? ''}`
   const liveOn =
     enabled &&
@@ -1064,7 +1072,11 @@ export function useArtifactViewer(
             head={head}
             showing={showing}
             trashed={trashed}
-            page={viewedPage ? { id: viewedPage.id, title: viewedPage.title } : null}
+            page={
+              viewedPage
+                ? { id: viewedPage.id, title: viewedPage.title, version: pageVersion }
+                : null
+            }
             artifactId={id}
             imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
           />

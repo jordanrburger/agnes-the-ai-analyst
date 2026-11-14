@@ -614,7 +614,7 @@ export function CommentComposer({
   head: number | null
   showing: number | null
   trashed: boolean
-  page?: { id: string; title: string } | null
+  page?: { id: string; title: string; version?: number | null } | null
   artifactId?: string
   imagesEnabled?: boolean
 }) {
@@ -629,7 +629,14 @@ export function CommentComposer({
     mutationFn: () =>
       state.client.post(
         passage
-          ? { body, selector: passage, ...(showing ? { version: showing } : {}) }
+          ? page
+            ? {
+                body,
+                selector: passage,
+                page_id: page.id,
+                ...(page.version ? { version: page.version } : {}),
+              }
+            : { body, selector: passage, ...(showing ? { version: showing } : {}) }
           : {
               body,
               ...(title.trim() ? { title: title.trim() } : {}),
