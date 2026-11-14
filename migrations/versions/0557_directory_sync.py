@@ -108,6 +108,63 @@ END $$
 """
 
 
+STASH_DOWNGRADE = """
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM user_org_attributes WHERE filled_from IS NOT NULL AND source NOT LIKE 'sync:%')
+       OR EXISTS (SELECT 1 FROM org_sources WHERE renamed_from IS NOT NULL) THEN
+        CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
+            field varchar NOT NULL, key varchar NOT NULL, value jsonb, PRIMARY KEY (field, key)
+        );
+        INSERT INTO directory_downgrade_stash (field, key, value)
+        SELECT 'filled_from', email, filled_from FROM user_org_attributes
+        WHERE filled_from IS NOT NULL AND source NOT LIKE 'sync:%'
+        ON CONFLICT DO NOTHING;
+        INSERT INTO directory_downgrade_stash (field, key, value)
+        SELECT 'renamed_from', source, to_jsonb(renamed_from) FROM org_sources
+        WHERE renamed_from IS NOT NULL
+        ON CONFLICT DO NOTHING;
+    END IF;
+END $$
+"""
+
+
+RESTORE_RENAMES_FROM_STASH = """
+DO $$
+BEGIN
+    IF to_regclass('directory_downgrade_stash') IS NOT NULL THEN
+        UPDATE org_sources o SET renamed_from = s.value #>> '{}'
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'renamed_from' AND s.key = o.source AND o.renamed_from IS NULL;
+        DELETE FROM directory_downgrade_stash WHERE field = 'renamed_from';
+    END IF;
+END $$
+"""
+
+
+RESTORE_PINS_FROM_STASH = """
+DO $$
+BEGIN
+    IF to_regclass('directory_downgrade_stash') IS NOT NULL THEN
+        UPDATE user_org_attributes a SET filled_from = s.value
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'filled_from' AND s.key = a.email AND a.filled_from IS NULL;
+    END IF;
+END $$
+"""
+
+
+DROP_STASH_IF_EMPTY = """
+DO $$
+BEGIN
+    IF to_regclass('directory_downgrade_stash') IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM directory_downgrade_stash) THEN
+        DROP TABLE directory_downgrade_stash;
+    END IF;
+END $$
+"""
+
+
 def upgrade() -> None:
     op.execute(
         "ALTER TABLE org_sources ADD COLUMN IF NOT EXISTS kind varchar NOT NULL DEFAULT 'import', "
@@ -117,11 +174,13 @@ def upgrade() -> None:
         "ADD COLUMN IF NOT EXISTS renamed_from varchar"
     )
     op.execute(RENAME_RESERVED_IMPORTS)
+    op.execute(RESTORE_RENAMES_FROM_STASH)
     op.execute("UPDATE org_sources SET kind = 'admin' WHERE source = 'admin'")
     op.execute("ALTER TABLE org_sources DROP CONSTRAINT IF EXISTS ck_org_sources_kind")
     op.execute("ALTER TABLE org_sources ADD CONSTRAINT ck_org_sources_kind CHECK (kind IN ('import','admin','sync'))")
     op.execute(RESTORE_ADMIN_EDITS)
     op.execute("ALTER TABLE user_org_attributes ADD COLUMN IF NOT EXISTS filled_from jsonb")
+    op.execute(RESTORE_PINS_FROM_STASH)
     op.execute(
         """
         CREATE TABLE IF NOT EXISTS directory_sync_rows (
@@ -143,9 +202,11 @@ def upgrade() -> None:
     op.execute(
         "CREATE INDEX IF NOT EXISTS ix_directory_sync_rows_source_stale ON directory_sync_rows (source, stale_since)"
     )
+    op.execute(DROP_STASH_IF_EMPTY)
 
 
 def downgrade() -> None:
+    op.execute(STASH_DOWNGRADE)
     op.execute("ALTER TABLE org_sources ADD COLUMN IF NOT EXISTS kind varchar NOT NULL DEFAULT 'import'")
     op.execute("ALTER TABLE org_sources ADD COLUMN IF NOT EXISTS renamed_from varchar")
     op.execute("DROP INDEX IF EXISTS ix_directory_sync_rows_source_stale")

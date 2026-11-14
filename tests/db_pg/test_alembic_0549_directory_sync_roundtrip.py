@@ -86,3 +86,45 @@ def test_a_lone_downgrade_leaves_no_leftover_after_the_round_trip(pg_engine):
     command.upgrade(cfg, _THIS)
     assert set(_sources(pg_engine)) == {"admin"}
     assert _attribute_sources(pg_engine) == {"edit@example.com": "admin"}
+
+
+def test_a_round_trip_keeps_pins_names_and_renamed_sources_and_drops_the_stash(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, "0561_directory_names")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(_SOURCE.format(kind_column=", kind", kind_value=", 'admin'")), {"source": "admin", "by": "adm1"}
+        )
+        conn.execute(
+            sa.text(_SOURCE.format(kind_column=", kind", kind_value=", 'import'")),
+            {"source": "import-admin", "by": "an-export"},
+        )
+        conn.execute(sa.text("UPDATE org_sources SET renamed_from = 'admin' WHERE source = 'import-admin'"))
+        conn.execute(sa.text(_ATTRIBUTE), {"email": "edit@example.com", "source": "admin"})
+        conn.execute(
+            sa.text(
+                "UPDATE user_org_attributes SET name = 'Edit Person', "
+                'filled_from = \'{"title": "admin", "name": "admin"}\'::jsonb WHERE email = \'edit@example.com\''
+            )
+        )
+        conn.execute(sa.text(_ATTRIBUTE), {"email": "hr@example.com", "source": "import-admin"})
+        conn.execute(sa.text("UPDATE user_org_attributes SET name = 'Hr Person' WHERE email = 'hr@example.com'"))
+
+    command.downgrade(cfg, _PREV)
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar() is not None
+
+    command.upgrade(cfg, "0561_directory_names")
+    with pg_engine.connect() as conn:
+        rows = {
+            r[0]: (r[1], r[2])
+            for r in conn.execute(sa.text("SELECT email, name, filled_from FROM user_org_attributes")).all()
+        }
+        renamed = conn.execute(sa.text("SELECT renamed_from FROM org_sources WHERE renamed_from IS NOT NULL")).all()
+        stash = conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar()
+    assert rows["edit@example.com"] == ("Edit Person", {"title": "admin", "name": "admin"})
+    assert rows["hr@example.com"][0] == "Hr Person"
+    assert renamed == [("admin",)]
+    assert stash is None
