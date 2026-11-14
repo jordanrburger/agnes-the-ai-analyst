@@ -157,7 +157,7 @@ function Knows({ row, unmatchedHref }: { row: SourceRow; unmatchedHref?: string 
 }
 
 const SOURCES_META =
-  'A source that names a person replaces all their fields; admin edits always win'
+  'Per field, an admin edit wins, then the first source in this order that speaks for the field'
 
 export const sourcesMeta = (peopleOn: boolean) =>
   peopleOn ? `${SOURCES_META}; a Job Description is always the person’s own.` : `${SOURCES_META}.`
