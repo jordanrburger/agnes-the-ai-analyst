@@ -965,8 +965,14 @@ export function useArtifactViewer(
     }
   }
   const openApp = (url: string) => {
+    const target = new URL(url)
+    const here = window.location
+    if (target.pathname === here.pathname && target.search === here.search) {
+      if (target.hash && target.hash !== here.hash) here.hash = target.hash
+      return
+    }
     setNavigating(true)
-    window.location.assign(url)
+    here.assign(url)
   }
   const onNavigate = (msg: Record<string, unknown>) => {
     const request = navigateRequest(msg as never)
@@ -1013,7 +1019,7 @@ export function useArtifactViewer(
         onPresentState(msg)
         return true
       case 'pub-navigate':
-      case 'pub-open':
+      case 'pub-app-link':
         onNavigate(msg)
         return true
       default:
@@ -1266,8 +1272,16 @@ export function useArtifactViewer(
             : undefined,
         cursor: presence.roster
           ? presence.roster.visibility === 'visible'
-            ? { label: 'Hide my cursor', onSelect: () => presence.choose('hidden') }
-            : { label: 'Show my cursor', onSelect: () => presence.choose('visible') }
+            ? {
+                label: 'Hide my cursor',
+                onSelect: () => presence.choose('hidden'),
+                disabled: presence.busy,
+              }
+            : {
+                label: 'Show my cursor',
+                onSelect: () => presence.choose('visible'),
+                disabled: presence.busy,
+              }
           : undefined,
         shownUrl: shownUrl(a),
         presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
@@ -1489,7 +1503,7 @@ export function useArtifactViewer(
           title="Open this link?"
           body={
             navConfirm.kind === 'open'
-              ? 'The document asks to open another page of Agnes here.'
+              ? `The document asks to open another page of ${brand} here.`
               : navConfirm.request.share !== data.share_id
                 ? 'The document asks to open another artifact here.'
                 : navConfirm.request.page

@@ -71,7 +71,7 @@ export function navigateRequest(msg: FrameMessage): NavigateRequest | null {
 const MAX_OPEN_PATH = 2048
 
 export function openRequest(msg: FrameMessage, origin: string): string | null {
-  if (msg.type !== 'pub-open' || typeof msg.path !== 'string') return null
+  if (msg.type !== 'pub-app-link' || typeof msg.path !== 'string') return null
   const path = msg.path
   if (path.length === 0 || path.length > MAX_OPEN_PATH) return null
   if (path[0] !== '/' || path[1] === '/' || path[1] === '\\') return null

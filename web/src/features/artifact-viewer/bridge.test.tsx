@@ -79,7 +79,7 @@ describe('navigateRequest', () => {
 
 describe('openRequest', () => {
   const APP = 'https://agnes.example.com'
-  const open = (path: unknown) => openRequest({ type: 'pub-open', path }, APP)
+  const open = (path: unknown) => openRequest({ type: 'pub-app-link', path }, APP)
 
   it('opens a path of the app itself', () => {
     expect(open('/artifacts/abc?page=p1#top')).toBe(`${APP}/artifacts/abc?page=p1#top`)
@@ -94,6 +94,7 @@ describe('openRequest', () => {
     expect(open('')).toBeNull()
     expect(open(42)).toBeNull()
     expect(openRequest({ type: 'pub-navigate', path: '/artifacts' }, APP)).toBeNull()
+    expect(openRequest({ type: 'pub-open', tid: 't1' }, APP)).toBeNull()
   })
 })
 

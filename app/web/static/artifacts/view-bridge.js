@@ -206,7 +206,7 @@
     var path = url.pathname + url.search + url.hash;
     if (path.length > MAX_PATH || path.charAt(0) !== "/" || path.charAt(1) === "/" || path.charAt(1) === "\\") { return null; }
     if (/[\u0000-\u001f\u007f]/.test(path)) { return null; }
-    return { type: "pub-open", path: path };
+    return { type: "pub-app-link", path: path };
   }
 
   function authorTarget(link) {
