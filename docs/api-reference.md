@@ -6325,17 +6325,19 @@ still answers the original.
   false}`. A known `message_id` answers `200` with `replayed: true` and the
   first comment's id; the id of a message the connector posted from this
   instance answers `200` with `echo: true` and stores nothing. `404
-  unknown_thread`, `409 replies_closed`, `409 marked_duplicate`, `429
+  unknown_thread`, `409 message_id_taken` (the id is on another report, or is
+  a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429
   rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`.
 
 Caps count the last 60 seconds per connector: `filing_cap_per_min` new
-reports and `comment_cap_per_min` comments. A second filing refusal within
-ten minutes pauses filing (`filing_paused_at`) and tells every admin; `PATCH
-... {resume_filing: true}` clears it. While the switch is on, `GET
-/api/issues/{issue_id}` carries `via: {connector_id, name}` for a report linked
-to a connector's thread, `external_reporter: {name}` for staff and admins when
-the poster matched no user, and `via: {name}` on each comment a connector
-posted.
+reports and `comment_cap_per_min` comments. Going over the filing cap again a
+minute or more after the first time, within ten minutes, pauses filing
+(`filing_paused_at`) and tells every admin; `PATCH ... {resume_filing: true}`
+clears it. While the switch is on, `GET /api/issues/{issue_id}`, `GET
+/api/admin/issues` and `GET /api/issues/assigned` carry `via: {connector_id,
+name}` for a report linked to a connector's thread and, for staff and admins,
+`external_reporter: {name}` when the poster matched no user; each comment a
+connector posted carries `via: {name}`.
 
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 

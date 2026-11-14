@@ -23147,8 +23147,8 @@ export interface paths {
          * Add Connector Comment
          * @description Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat
          *     answers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with
-         *     `echo: true` and stores nothing. `404 unknown_thread`, `409 replies_closed`, `409 marked_duplicate`,
-         *     `429 rate_limited`.
+         *     `echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or
+         *     is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`.
          */
         post: operations["add_connector_comment_api_issue_connector_v1_comments_post"];
         delete?: never;
@@ -66180,6 +66180,8 @@ export interface components {
              * @default false
              */
             external_replies_closed: boolean;
+            /** @description Who filed it through an Issue Connector when they matched no user here. Staff and admins only. */
+            external_reporter?: components["schemas"]["IssueExternalReporter"] | null;
             /** External Updated At */
             external_updated_at?: string | null;
             /** Id */
@@ -66223,6 +66225,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** @description The Issue Connector whose thread the report is linked to, while connectors are on. */
+            via?: components["schemas"]["IssueVia"] | null;
             /** Webhook Delivered At */
             webhook_delivered_at?: string | null;
         };

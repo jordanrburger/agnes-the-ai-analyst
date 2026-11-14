@@ -76,3 +76,11 @@ def match_poster(connector: Mapping[str, Any], email: str | None) -> dict[str, A
     if user is None or user.get("active") is False or not is_person(user) or is_user_admin(user["id"]):
         return None
     return user
+
+
+def new_link_id() -> str:
+    return "icl_" + secrets.token_hex(8)
+
+
+def violates(exc: Exception, constraint: str) -> bool:
+    return constraint in str(getattr(exc, "orig", exc))

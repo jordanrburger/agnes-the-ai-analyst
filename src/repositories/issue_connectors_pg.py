@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -118,7 +117,7 @@ class IssueConnectorsPgRepository:
             for column in sorted(changes)
         ]
         if resume_filing:
-            sets += ["filing_paused_at = NULL", "filing_paused_reason = NULL"]
+            sets += ["filing_paused_at = NULL", "filing_paused_reason = NULL", "last_filing_overrun_at = NULL"]
         sets.append("updated_at = now()")
         with _name_guard(changes.get("name")), self._engine.begin() as conn:
             updated = conn.execute(
@@ -152,19 +151,24 @@ class IssueConnectorsPgRepository:
             ).rowcount
             return _fetch_by_id(conn, connector_id) if updated else None
 
-    def record_filing_overrun(self, connector_id: str, *, within_seconds: int, reason: str) -> bool:
+    def record_filing_overrun(
+        self, connector_id: str, *, episode_seconds: int, within_seconds: int, reason: str
+    ) -> bool:
+        earlier_episode = (
+            "c.filing_paused_at IS NULL AND c.last_filing_overrun_at > now() - make_interval(secs => :within) "
+            "AND c.last_filing_overrun_at <= now() - make_interval(secs => :episode)"
+        )
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
                     "UPDATE issue_connectors c SET "
-                    "filing_paused_at = CASE WHEN c.filing_paused_at IS NULL AND c.last_filing_overrun_at > "
-                    "now() - make_interval(secs => :within) THEN now() ELSE c.filing_paused_at END, "
-                    "filing_paused_reason = CASE WHEN c.filing_paused_at IS NULL AND c.last_filing_overrun_at > "
-                    "now() - make_interval(secs => :within) THEN :reason ELSE c.filing_paused_reason END, "
-                    "last_filing_overrun_at = now(), updated_at = now() "
-                    "WHERE c.id = :id RETURNING (c.filing_paused_at = now()) AS paused_now"
+                    f"filing_paused_at = CASE WHEN {earlier_episode} THEN now() ELSE c.filing_paused_at END, "
+                    f"filing_paused_reason = CASE WHEN {earlier_episode} THEN :reason ELSE c.filing_paused_reason END, "
+                    "last_filing_overrun_at = CASE WHEN c.last_filing_overrun_at IS NULL OR c.last_filing_overrun_at "
+                    "<= now() - make_interval(secs => :episode) THEN now() ELSE c.last_filing_overrun_at END, "
+                    "updated_at = now() WHERE c.id = :id RETURNING (c.filing_paused_at = now()) AS paused_now"
                 ),
-                {"id": connector_id, "within": within_seconds, "reason": reason},
+                {"id": connector_id, "within": within_seconds, "episode": episode_seconds, "reason": reason},
             ).first()
         return bool(row and row[0])
 
@@ -204,23 +208,31 @@ class IssueConnectorsPgRepository:
             )
         return dict(row) if row else None
 
-    def via(self, issue_id: str) -> dict[str, Any]:
+    def via_many(self, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not issue_ids:
+            return {}
         with self._engine.connect() as conn:
-            link = (
+            rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT l.connector_id, c.name, c.service_account_id, p.display_name AS reporter_name "
-                        "FROM issue_connector_links l JOIN issue_connectors c ON c.id = l.connector_id "
+                        "SELECT DISTINCT ON (l.issue_id) l.issue_id, l.connector_id, c.name, c.service_account_id, "
+                        "p.display_name AS reporter_name FROM issue_connector_links l "
+                        "JOIN issue_connectors c ON c.id = l.connector_id "
                         "LEFT JOIN issue_connector_people p ON p.connector_id = l.connector_id "
                         "AND p.external_user_id = l.reporter_external_user_id "
-                        "WHERE l.issue_id = :i AND l.role IN ('origin', 'mirror') "
-                        "ORDER BY (l.role = 'origin') DESC, l.created_at LIMIT 1"
+                        "WHERE l.issue_id = ANY(:ids) AND l.role IN ('origin', 'mirror') "
+                        "ORDER BY l.issue_id, (l.role = 'origin') DESC, l.created_at"
                     ),
-                    {"i": issue_id},
+                    {"ids": list(issue_ids)},
                 )
                 .mappings()
-                .first()
+                .all()
             )
+        return {row["issue_id"]: dict(row) for row in rows}
+
+    def via(self, issue_id: str) -> dict[str, Any]:
+        link = self.via_many([issue_id]).get(issue_id)
+        with self._engine.connect() as conn:
             comments = conn.execute(
                 sa.text(
                     "SELECT m.comment_id, c.name FROM issue_connector_messages m "
@@ -229,7 +241,64 @@ class IssueConnectorsPgRepository:
                 ),
                 {"i": issue_id},
             ).all()
-        return {"link": dict(link) if link else None, "comments": {row[0]: row[1] for row in comments}}
+        return {"link": link, "comments": {row[0]: row[1] for row in comments}}
+
+    def upsert_person(
+        self,
+        conn: Connection,
+        *,
+        connector_id: str,
+        external_user_id: str,
+        display_name: str,
+        email: str | None,
+        matched_user_id: str | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_connector_people (connector_id, external_user_id, display_name, email, matched_user_id) "
+                "VALUES (:c, :u, :n, :e, :m) ON CONFLICT (connector_id, external_user_id) DO UPDATE SET "
+                "display_name = EXCLUDED.display_name, email = EXCLUDED.email, "
+                "matched_user_id = EXCLUDED.matched_user_id, last_seen_at = now()"
+            ),
+            {"c": connector_id, "u": external_user_id, "n": display_name, "e": email, "m": matched_user_id},
+        )
+
+    def insert_link(
+        self,
+        conn: Connection,
+        *,
+        link_id: str,
+        issue_id: str,
+        connector_id: str,
+        role: str,
+        thread_ref: str,
+        reporter_external_user_id: str | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
+                "reporter_external_user_id) VALUES (:id, :i, :c, :r, :t, :u)"
+            ),
+            {
+                "id": link_id,
+                "i": issue_id,
+                "c": connector_id,
+                "r": role,
+                "t": thread_ref,
+                "u": reporter_external_user_id,
+            },
+        )
+
+    def insert_inbound_message(
+        self, conn: Connection, *, connector_id: str, message_id: str, issue_id: str, comment_id: str | None
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_connector_messages (connector_id, external_message_id, issue_id, comment_id, direction) "
+                "VALUES (:c, :m, :i, :k, 'in')"
+            ),
+            {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
+        )
 
 
 _RECENT = {
@@ -246,69 +315,3 @@ _LINK_SELECT = (
 def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any] | None:
     row = conn.execute(sa.text(f"{_LINK_SELECT} WHERE {where}"), params).mappings().first()
     return dict(row) if row else None
-
-
-def new_link_id() -> str:
-    return "icl_" + secrets.token_hex(8)
-
-
-def upsert_person(
-    conn: Connection,
-    *,
-    connector_id: str,
-    external_user_id: str,
-    display_name: str,
-    email: str | None,
-    matched_user_id: str | None,
-) -> None:
-    conn.execute(
-        sa.text(
-            "INSERT INTO issue_connector_people (connector_id, external_user_id, display_name, email, matched_user_id) "
-            "VALUES (:c, :u, :n, :e, :m) ON CONFLICT (connector_id, external_user_id) DO UPDATE SET "
-            "display_name = EXCLUDED.display_name, email = EXCLUDED.email, "
-            "matched_user_id = EXCLUDED.matched_user_id, last_seen_at = now()"
-        ),
-        {"c": connector_id, "u": external_user_id, "n": display_name, "e": email, "m": matched_user_id},
-    )
-
-
-def insert_link(
-    conn: Connection,
-    *,
-    link_id: str,
-    issue_id: str,
-    connector_id: str,
-    role: str,
-    thread_ref: str,
-    reporter_external_user_id: str | None,
-) -> None:
-    conn.execute(
-        sa.text(
-            "INSERT INTO issue_connector_links (id, issue_id, connector_id, role, thread_ref, "
-            "reporter_external_user_id) VALUES (:id, :i, :c, :r, :t, :u)"
-        ),
-        {
-            "id": link_id,
-            "i": issue_id,
-            "c": connector_id,
-            "r": role,
-            "t": thread_ref,
-            "u": reporter_external_user_id,
-        },
-    )
-
-
-def insert_inbound_message(
-    conn: Connection, *, connector_id: str, message_id: str, issue_id: str, comment_id: str | None
-) -> None:
-    conn.execute(
-        sa.text(
-            "INSERT INTO issue_connector_messages (connector_id, external_message_id, issue_id, comment_id, direction) "
-            "VALUES (:c, :m, :i, :k, 'in')"
-        ),
-        {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
-    )
-
-
-def violates(exc: IntegrityError, constraint: str) -> bool:
-    return constraint in str(exc.orig)

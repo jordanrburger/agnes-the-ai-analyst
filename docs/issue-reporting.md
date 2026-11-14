@@ -1149,8 +1149,8 @@ that person is not an admin. The match is made again on every call.
 | Matched, filed the report | that user | `reporter`, that user |
 | Matched, responds to the report | | `admin`, that user |
 | Any other matched user | | `participant`, that user, added as a participant while participants are on and the report has room |
-| Unmatched, filed the report (the external reporter) | the connector's service account, no email | `reporter`, the name the connector sent |
-| Any other unmatched poster | | `participant`, the name the connector sent |
+| Matches no user, filed the report (the external reporter) | the connector's service account, no email | `reporter`, the name the connector sent |
+| Any other poster who matches no user | | `participant`, the name the connector sent |
 
 An external reporter's report reaches the support tracker with
 `reporter.email: null`, so the tracker creates no customer account for an

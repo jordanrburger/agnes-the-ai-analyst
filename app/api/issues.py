@@ -445,6 +445,13 @@ class IssueQueueRow(BaseModel):
     screenshot_expected: bool
     removed_attachment_ids: list[str] | None = None
     comment_count: int
+    via: IssueVia | None = Field(
+        default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
+    )
+    external_reporter: IssueExternalReporter | None = Field(
+        default=None,
+        description="Who filed it through an Issue Connector when they matched no user here. Staff and admins only.",
+    )
 
 
 class IssueCommentUpload(BaseModel):
@@ -583,13 +590,6 @@ class IssueDetail(IssueQueueRow):
         description="What the caller can do now with the report waiting on its reporter: `mark` an open report, "
         "`undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it "
         "is resolved.",
-    )
-    via: IssueVia | None = Field(
-        default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
-    )
-    external_reporter: IssueExternalReporter | None = Field(
-        default=None,
-        description="Who filed it through an Issue Connector when they matched no user here. Staff and admins only.",
     )
     session_analysis_conversations: list[SessionAnalysisConversation] | None = Field(
         default=None,
@@ -2169,7 +2169,7 @@ async def list_assigned_issues(
         repo.count_for_responders(scope, status=st, **hidden),
         lim,
     )
-    return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": True}
+    return {**_with_connector_names(envelope), "categorizes": support_tracker_categorizes(), "responder_queue": True}
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -2229,15 +2229,30 @@ def _connector_view(row: dict, *, staff: bool) -> tuple[dict | None, dict | None
     from src.repositories import issue_connectors_repo
 
     found = issue_connectors_repo().via(row["id"])
-    link = found["link"]
+    via, external = _via_fields(row, found["link"], staff=staff)
+    return via, external, found["comments"]
+
+
+def _via_fields(row: dict, link: dict | None, *, staff: bool) -> tuple[dict | None, dict | None]:
     if link is None:
-        return None, None, found["comments"]
+        return None, None
     external = staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]
-    return (
-        {"connector_id": link["connector_id"], "name": link["name"]},
-        {"name": link["reporter_name"]} if external else None,
-        found["comments"],
-    )
+    return {"connector_id": link["connector_id"], "name": link["name"]}, {
+        "name": link["reporter_name"]
+    } if external else None
+
+
+def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
+    from src.issue_connectors import connectors_on
+
+    if not connectors_on():
+        return envelope
+    from src.repositories import issue_connectors_repo
+
+    links = issue_connectors_repo().via_many([row["id"] for row in envelope["data"]])
+    for row in envelope["data"]:
+        row["via"], row["external_reporter"] = _via_fields(row, links.get(row["id"]), staff=True)
+    return envelope
 
 
 def _session_analysis_conversations(row: dict, user: Any) -> list[dict] | None:
@@ -2568,7 +2583,7 @@ async def list_issue_queue(
         lim,
     )
     return {
-        **envelope,
+        **_with_connector_names(envelope),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }

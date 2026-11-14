@@ -45,6 +45,7 @@ import {
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
+import { reporterName, viaSuffix } from './via'
 
 hostedIn('SidePanel')
 
@@ -161,18 +162,9 @@ function recentErrors(detail: IssueDetail): string[] {
   })
 }
 
-function viaSuffix(via: { name: string } | null | undefined): string {
-  return via ? ' via ' + via.name : ''
-}
-
 function authorName(comment: IssueComment): string {
   const who = comment.author_display_name || comment.author_email || comment.author_id || '—'
   return who + viaSuffix(comment.via)
-}
-
-function reporterName(detail: IssueDetail): string {
-  const who = detail.external_reporter?.name || detail.created_by_email || detail.created_by || '—'
-  return who + viaSuffix(detail.via)
 }
 
 function RemovedFile({ name }: { name: string }) {
