@@ -6,6 +6,7 @@ set app.state.chat_config manually, and override get_current_user.
 
 from __future__ import annotations
 
+import importlib
 from types import SimpleNamespace
 
 import pytest
@@ -56,6 +57,7 @@ def _grant_chat_access(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "sysdb"))
     import app.auth.access as _access
 
+    importlib.import_module("app.main")
     monkeypatch.setattr(_access, "can_access", lambda *a, **k: True)
     monkeypatch.setattr(_access, "has_explicit_grant", lambda *a, **k: True)
 
