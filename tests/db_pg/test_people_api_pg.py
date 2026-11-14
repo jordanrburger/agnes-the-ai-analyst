@@ -341,6 +341,30 @@ class TestPeopleSearchAndJobDescription:
         repo.record_sync_profile("sync:okta", email="ghost@test.com", user_id="ghost1", profile=profile)
         assert {v["status"] for v in seen("ghost@test.com").values()} == {"active"}
 
+    def test_a_sync_run_writes_the_source_header_once_with_the_counts_of_the_whole_run(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.directory.sync import OrgProfile
+        from src.repositories import directory_repo, users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        for n in range(3):
+            users_repo().create(id=f"sy{n}", email=f"sy{n}@test.com", name=f"Sy {n}")
+        repo = directory_repo()
+        profile = OrgProfile(external_id="u1", unit_path=["Finance", "Treasury"], manager_email=None, title="Clerk")
+
+        def header():
+            return next(s for s in repo.sync_state().values() if s["source"] == "sync:okta")
+
+        with repo.batched_sync_headers():
+            for n in range(3):
+                repo.record_sync_profile("sync:okta", email=f"sy{n}@test.com", user_id=f"sy{n}", profile=profile)
+            assert header()["row_count"] == 0
+        assert (header()["row_count"], header()["matched_count"]) == (3, 3)
+        repo.record_sync_profile("sync:okta", email="sy0@test.com", user_id="sy0", profile=profile)
+        assert header()["row_count"] == 3
+
     def test_the_units_tree_counts_only_the_agents_the_caller_may_run(self, tmp_path, monkeypatch, pg_engine):
         from src.repositories import agents_repo
 

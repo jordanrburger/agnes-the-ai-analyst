@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Any
 
@@ -66,7 +68,18 @@ def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
     )
 
 
+_DEFERRED_HEADERS: ContextVar[dict[str, bool] | None] = ContextVar("directory_deferred_sync_headers", default=None)
+
+
 def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
+    deferred = _DEFERRED_HEADERS.get()
+    if deferred is not None:
+        deferred[source] = deferred.get(source, False) or succeeded
+        return
+    _write_sync_header(conn, source, succeeded=succeeded)
+
+
+def _write_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
     success = ", last_error = NULL, missing_scope = NULL, generated_at = now()" if succeeded else ""
     conn.execute(
         sa.text(
@@ -310,6 +323,22 @@ class DirectoryPgRepository:
                     .mappings()
                     .all()
                 )
+        return {r["email"]: _row(r) for r in rows}
+
+    def attributes_for_unit(self, leaf: str, path_less_units: list[str]) -> dict[str, dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes "
+                        "WHERE jsonb_exists(unit_path, :leaf) "
+                        "OR ((unit_path IS NULL OR unit_path = CAST('[]' AS jsonb)) AND unit = ANY(:units))"
+                    ),
+                    {"leaf": leaf, "units": list(path_less_units)},
+                )
+                .mappings()
+                .all()
+            )
         return {r["email"]: _row(r) for r in rows}
 
     def get(self, email: str) -> dict[str, Any] | None:
@@ -660,6 +689,19 @@ class DirectoryPgRepository:
             if fields:
                 changed[email] = fields
         return changed
+
+    @contextmanager
+    def batched_sync_headers(self) -> Iterator[None]:
+        pending: dict[str, bool] = {}
+        token = _DEFERRED_HEADERS.set(pending)
+        try:
+            yield
+        finally:
+            _DEFERRED_HEADERS.reset(token)
+            if pending:
+                with self._engine.begin() as conn:
+                    for source, succeeded in pending.items():
+                        _write_sync_header(conn, source, succeeded=succeeded)
 
     def record_sync_profile(self, source: str, *, email: str, user_id: str, profile: OrgProfile) -> list[str]:
         if source not in SYNC_SOURCES:

@@ -84,6 +84,13 @@ def _account(email: str) -> dict[str, Any] | None:
     return users_repo().get_by_email_ci(email)
 
 
+def _accounts(emails: list[str]) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for row in users_repo().list_by_emails_ci([e for e in emails if e]):
+        found.setdefault(normalize_email(row.get("email")), row)
+    return found
+
+
 def person(email: str) -> dict[str, Any] | None:
     normalized = normalize_email(email)
     if not normalized:
@@ -98,10 +105,13 @@ def person(email: str) -> dict[str, Any] | None:
     stale = not_reported_by_email([normalized, manager_email or "", *(r["email"] for r in reports)])
     view = _person_view(normalized, attrs, account, stale)
     manager_email = view.get("manager_email")
+    accounts = _accounts([manager_email or "", *(r["email"] for r in reports)])
     view["manager"] = (
-        _person_view(manager_email, repo.get(manager_email), _account(manager_email), stale) if manager_email else None
+        _person_view(manager_email, repo.get(manager_email), accounts.get(normalize_email(manager_email)), stale)
+        if manager_email
+        else None
     )
-    view["reports"] = [_person_view(r["email"], r, _account(r["email"]), stale) for r in reports]
+    view["reports"] = [_person_view(r["email"], r, accounts.get(normalize_email(r["email"])), stale) for r in reports]
     return view
 
 
@@ -110,8 +120,19 @@ PATH_SEPARATOR = "/"
 _Row = tuple[dict[str, Any], list[str], int]
 
 
+def _units_reaching(leaf: str) -> list[str]:
+    reaching = {leaf}
+    for path in directory_repo().branch_paths():
+        for index, part in enumerate(path):
+            if part == leaf:
+                reaching.update(path[index:])
+                break
+    return sorted(reaching)
+
+
 def _branches(leaf: str, skip: frozenset[str]) -> dict[tuple[str, ...], list[_Row]]:
-    attributes = {e: a for e, a in directory_repo().attributes_by_email().items() if normalize_email(e) not in skip}
+    found = directory_repo().attributes_for_unit(leaf, _units_reaching(leaf))
+    attributes = {e: a for e, a in found.items() if normalize_email(e) not in skip}
     branches: dict[tuple[str, ...], list[_Row]] = {}
     for email, path in placed_units(attributes).items():
         if not path:
@@ -126,13 +147,16 @@ def _unit_view(leaf: str, parents: list[str], rows: list[_Row]) -> dict[str, Any
     direct = sorted((member for member, path, index in rows if index == len(path) - 1), key=lambda m: m["email"])
     sub_units = sorted({path[index + 1] for _member, path, index in rows if index + 1 < len(path)})
     stale = not_reported_by_email([m["email"] for m in direct])
+    accounts = _accounts([m["email"] for m in direct])
     return {
         "unit": leaf,
         "unit_path": [*parents, leaf],
         "sub_units": sub_units,
         "member_count": len(rows),
         "direct_member_count": len(direct),
-        "direct_members": [_person_view(m["email"], m, _account(m["email"]), stale) for m in direct],
+        "direct_members": [
+            _person_view(m["email"], m, accounts.get(normalize_email(m["email"])), stale) for m in direct
+        ],
     }
 
 

@@ -268,17 +268,18 @@ def run_now(
         clock = clock_source(name)
         blocked_outcomes = missing_scope_outcomes()
         due = [person] if person else directory_repo().due_for_sync(clock, limit, RESYNC_INTERVAL_SECONDS)
-        for row in due:
-            if time.monotonic() >= deadline:
-                timed_out = True
-                break
-            tally["read"] += 1
-            try:
-                outcome = resync_user(row["id"], row["email"], min_age_seconds=0, trigger="manual", source=clock)
-            except Exception:
-                logger.warning("%s directory sync: run failed for user %s", name, row["id"], exc_info=True)
-                outcome = "unavailable:error"
-            _count(tally, outcome)
+        with directory_repo().batched_sync_headers():
+            for row in due:
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    break
+                tally["read"] += 1
+                try:
+                    outcome = resync_user(row["id"], row["email"], min_age_seconds=0, trigger="manual", source=clock)
+                except Exception:
+                    logger.warning("%s directory sync: run failed for user %s", name, row["id"], exc_info=True)
+                    outcome = "unavailable:error"
+                _count(tally, outcome)
         tally["remaining"] = (
             0 if person else directory_repo().count_due(clock, RESYNC_INTERVAL_SECONDS, blocked_outcomes)
         )
