@@ -329,7 +329,7 @@ def set_source(
     ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Change the saved settings of an imported source: its column map, stale limit and mass-removal limit.
+    """Change an imported source's column map, stale limit or mass-removal limit.
 
     The settings apply to every later import of the source. --clear drops a saved setting, so the default applies again.
     Move a source in the source order with `sources --order`.
