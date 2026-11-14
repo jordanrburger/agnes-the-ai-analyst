@@ -941,6 +941,12 @@ export function useArtifactViewer(
     const inPlace = () => {
       if (slide) askPresent({ auto: true, slide })
       else if (section) postToFrame({ type: 'pub-anchor', anchor: section })
+      else if (!thread) {
+        const { pathname, search: query, hash } = window.location
+        if (hash && !shellHash(hashKey(hash)) && sectionHash(hash))
+          window.history.pushState(window.history.state, '', `${pathname}${query}`)
+        postToFrame({ type: 'pub-top' })
+      }
     }
     const keepSection = () => {
       if (!section) return
