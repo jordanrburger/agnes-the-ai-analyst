@@ -81,6 +81,12 @@ class IssueConnectorResponse(BaseModel):
     updated_at: datetime
 
 
+class IssueConnectorList(BaseModel):
+    data: list[IssueConnectorResponse]
+    has_more: bool = False
+    next_cursor: str | None = None
+
+
 class IssueConnectorToken(BaseModel):
     id: str
     prefix: str
@@ -234,10 +240,11 @@ def create_issue_connector(
     return IssueConnectorWithToken(connector=IssueConnectorResponse(**connector), token=token)
 
 
-@admin_router.get("", response_model=list[IssueConnectorResponse])
-def list_issue_connectors(admin: dict = Depends(require_admin)) -> list[IssueConnectorResponse]:
-    """Every Issue Connector, with its settings and health: enabled, filing paused, last feed read."""
-    return [IssueConnectorResponse(**row) for row in issue_connectors_repo().list_all()]
+@admin_router.get("", response_model=IssueConnectorList)
+def list_issue_connectors(admin: dict = Depends(require_admin)) -> IssueConnectorList:
+    """Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds
+    them all, so `has_more` is false and `next_cursor` null."""
+    return IssueConnectorList(data=[IssueConnectorResponse(**row) for row in issue_connectors_repo().list_all()])
 
 
 @admin_router.get("/{connector_id}", response_model=IssueConnectorResponse)

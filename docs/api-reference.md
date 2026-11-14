@@ -6268,8 +6268,9 @@ credentials):
   token is shown once. Needs an interactive session (`403` for a PAT).
   `409 name_taken` (names compare case-insensitively), `422 invalid_domain`.
   Audited as `issue_connector.create`.
-- `GET /api/admin/issue-connectors` and `GET
-  /api/admin/issue-connectors/{connector_id}` — the connector: `id`, `name`,
+- `GET /api/admin/issue-connectors` answers `{data, has_more, next_cursor}`
+  with every connector in `data` (`has_more` false, `next_cursor` null), and
+  `GET /api/admin/issue-connectors/{connector_id}` one connector: `id`, `name`,
   `service_account_id`, `service_account_email`, `service_account_active`,
   `enabled`, `opens_threads`, `match_email_domains`, `filing_cap_per_min`,
   `comment_cap_per_min`, `filing_paused_at`, `filing_paused_reason`,

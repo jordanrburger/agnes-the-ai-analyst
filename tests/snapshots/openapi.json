@@ -72328,6 +72328,38 @@
         "title": "IssueCommentUpload",
         "type": "object"
       },
+      "IssueConnectorList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IssueConnectorResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "IssueConnectorList",
+        "type": "object"
+      },
       "IssueConnectorMe": {
         "properties": {
           "comment_cap_per_min": {
@@ -165673,7 +165705,7 @@
     },
     "/api/admin/issue-connectors": {
       "get": {
-        "description": "Every Issue Connector, with its settings and health: enabled, filing paused, last feed read.",
+        "description": "Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds\nthem all, so `has_more` is false and `next_cursor` null.",
         "operationId": "list_issue_connectors_api_admin_issue_connectors_get",
         "parameters": [
           {
@@ -165698,11 +165730,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/IssueConnectorResponse"
-                  },
-                  "title": "Response List Issue Connectors Api Admin Issue Connectors Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/IssueConnectorList"
                 }
               }
             },

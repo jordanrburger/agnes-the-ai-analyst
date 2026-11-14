@@ -15,7 +15,6 @@ report, across every reporter.
     admin issue rubric set FILE  PUT  /api/admin/issue-triage/rubric
     admin issue triage-health    GET  /api/admin/issue-triage/health
     admin issue triage-history   GET  /api/admin/issue-triage/history
-    admin issue connector ...    /api/admin/issue-connectors (cli/commands/admin_issue_connector.py)
 
 ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
 case-insensitive) — every subcommand accepts any of them, because one

@@ -4205,7 +4205,8 @@ export interface paths {
         };
         /**
          * List Issue Connectors
-         * @description Every Issue Connector, with its settings and health: enabled, filing paused, last feed read.
+         * @description Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds
+         *     them all, so `has_more` is false and `next_cursor` null.
          */
         get: operations["list_issue_connectors_api_admin_issue_connectors_get"];
         put?: never;
@@ -65500,6 +65501,18 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** IssueConnectorList */
+        IssueConnectorList: {
+            /** Data */
+            data: components["schemas"]["IssueConnectorResponse"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** IssueConnectorMe */
         IssueConnectorMe: {
             /** Comment Cap Per Min */
@@ -102384,7 +102397,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueConnectorResponse"][];
+                    "application/json": components["schemas"]["IssueConnectorList"];
                 };
             };
             /** @description Not authenticated */

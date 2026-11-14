@@ -10562,7 +10562,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True, title="List Issue Connectors")
-    async def issue_connector_list() -> list:
+    async def issue_connector_list() -> dict:
         """Issue Connectors registered on this instance (admin only): each one's name, service account, settings
         (enabled, opens threads, email domains, filing and comment caps) and health (filing paused, last feed read).
 

@@ -1,15 +1,3 @@
-"""`agnes admin issue connector …`: the Issue Connectors that carry issue reports to and from a chat or ticketing tool.
-
-    admin issue connector create --name N     POST  /api/admin/issue-connectors
-    admin issue connector list                GET   /api/admin/issue-connectors
-    admin issue connector show REF            GET   /api/admin/issue-connectors/{id}
-    admin issue connector update REF ...      PATCH /api/admin/issue-connectors/{id}
-    admin issue connector rotate-token REF    POST  /api/admin/issue-connectors/{id}/token
-    admin issue connector resync REF          POST  /api/admin/issue-connectors/{id}/resync
-
-REF is the connector's id (`icn_…`) or its name.
-"""
-
 from __future__ import annotations
 
 import json
@@ -34,16 +22,19 @@ def _fail(resp) -> None:
 
 def _resolve(ref: str) -> str:
     ref = ref.strip()
-    if ref.startswith("icn_"):
-        return encode_segment(ref)
     resp = api_get(_PATH)
     if resp.status_code != 200:
         _fail(resp)
-    for row in resp.json():
-        if str(row.get("name", "")).lower() == ref.lower():
-            return encode_segment(str(row["id"]))
-    typer.echo(f"No Issue Connector is named {ref!r}; `agnes admin issue connector list` shows them.", err=True)
-    raise typer.Exit(1)
+    rows = resp.json()["data"]
+    match = next((row for row in rows if row.get("id") == ref), None) or next(
+        (row for row in rows if str(row.get("name", "")).lower() == ref.lower()), None
+    )
+    if match is None:
+        typer.echo(
+            f"No Issue Connector has the id or name {ref!r}; `agnes admin issue connector list` shows them.", err=True
+        )
+        raise typer.Exit(1)
+    return encode_segment(str(match["id"]))
 
 
 def _print(row: dict) -> None:
@@ -109,15 +100,19 @@ def create(
 
 @admin_issue_connector_app.command("list")
 def list_connectors(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
-    """Every Issue Connector, with its settings and health."""
-    rows = _emit(api_get(_PATH), 200, as_json)
+    """Every Issue Connector, with its settings and health.
+
+    Server-only: connectors are server app-state, never pulled locally, so there is no --scope.
+    """
+    body = _emit(api_get(_PATH), 200, as_json)
     if as_json:
         return
+    rows = body["data"]
     if not rows:
         typer.echo("No Issue Connectors.")
-        return
     for row in rows:
         _print(row)
+    typer.echo("source: server")
 
 
 @admin_issue_connector_app.command("show")
@@ -125,10 +120,14 @@ def show(
     ref: str = typer.Argument(..., help="Connector id (icn_…) or name"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """One Issue Connector."""
+    """One Issue Connector.
+
+    Server-only: connectors are server app-state, never pulled locally, so there is no --scope.
+    """
     row = _emit(api_get(f"{_PATH}/{_resolve(ref)}"), 200, as_json)
     if not as_json:
         _print(row)
+        typer.echo("source: server")
 
 
 @admin_issue_connector_app.command("update")
