@@ -26,6 +26,11 @@ export function importOutcome(plan: ImportPlan): string {
   return `Imported ${plan.source}: ${planCounts(plan)}.`
 }
 
+export function revertOutcome(plan: ImportPlan): string {
+  if (plan.no_change) return `${plan.source} already held exactly this. Nothing changed.`
+  return `Reverted ${plan.source}: ${planCounts(plan)}.`
+}
+
 export function removalOutcome(result: DirectorySourceRemoved): string {
   if (result.removed_count === 0) return `Removed ${result.source}. It held nobody.`
   return `Removed ${result.source}. ${pluralize(result.removed_count, 'person', 'people')} left the directory: ${namedPeople(result.removed_emails, result.removed_count, LISTED_IN_SENTENCE)}.`

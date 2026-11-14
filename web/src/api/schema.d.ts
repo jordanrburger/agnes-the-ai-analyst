@@ -3195,7 +3195,7 @@ export interface paths {
         head?: never;
         /**
          * Rank Directory Source
-         * @description Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         patch: operations["rank_directory_source_api_admin_directory_sources__source__patch"];
         trace?: never;
@@ -3209,7 +3209,7 @@ export interface paths {
         };
         /**
          * List Imports
-         * @description The history of imports of `source`, newest first: each plan with its status (`planned`, `applied`, `refused`, `expired`, `reverted`), the channel it came by (`web`, `cli`, `mcp`, `job`), who made and applied it, its summary and guards, and whether it can be reverted. The last 20 applied imports of a source are kept. A removed source keeps its history, so its removal can be reverted. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description The history of imports of `source`, newest first: each plan with its status (`planned`, `applied`, `refused`, `expired`, `reverted`, or `superseded` for an applied import that a later revert of an older import discarded, with `superseded_by` naming that revert plan), the channel it came by (`web`, `cli`, `mcp`, `job`), who made and applied it, its summary and guards, and whether it can be reverted. The last 20 applied imports of a source are kept. A removed source keeps its history, so its removal can be reverted. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["list_imports_api_admin_directory_sources__source__imports_get"];
         put?: never;
@@ -3275,7 +3275,7 @@ export interface paths {
         put?: never;
         /**
          * Revert Import
-         * @description Make a new plan that brings `source` back to the state before an applied import: the rows it held then, as a `replace`. Nothing is written until the new plan is applied with `POST /sources/{source}/imports/{id}/apply`; the guards apply to it as to any plan, and applying it marks the original import `reverted`. Reverting the first import of a source plans the removal of the source, and reverting a source's removal plans bringing it back with its settings and place in the source order. `409 import_not_revertable` for an import that is not applied or was reverted already; `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Make a new plan that brings `source` back to the state before an applied import: the rows it held then, as a `replace`. Nothing is written until the new plan is applied with `POST /sources/{source}/imports/{id}/apply`; the guards apply to it as to any plan, and applying it marks the original import `reverted`. Reverting the first import of a source plans the removal of the source, and reverting a source's removal plans bringing it back with its settings and place in the source order. `409 import_not_revertable` for an import that is not applied, was reverted already, was discarded by the revert of an older import (revert that revert first), or belongs to a removed source whose removal is not reverted yet; `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         post: operations["revert_import_api_admin_directory_sources__source__imports__import_id__revert_post"];
         delete?: never;
@@ -67147,8 +67147,13 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "planned" | "applied" | "refused" | "expired" | "reverted";
+            status: "planned" | "applied" | "refused" | "expired" | "reverted" | "superseded";
             summary: components["schemas"]["ImportSummary"];
+            /**
+             * Superseded By
+             * @description For a `superseded` import: the revert plan that discarded it.
+             */
+            superseded_by?: string | null;
         };
         /** ImportNotice */
         ImportNotice: {
@@ -67224,8 +67229,13 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "planned" | "applied" | "refused" | "expired" | "reverted";
+            status: "planned" | "applied" | "refused" | "expired" | "reverted" | "superseded";
             summary: components["schemas"]["ImportSummary"];
+            /**
+             * Superseded By
+             * @description For a `superseded` import: the revert plan that discarded it.
+             */
+            superseded_by?: string | null;
         };
         /**
          * ImportPlanRequest

@@ -5,12 +5,20 @@ downgraded is overwritten by the stashed value on upgrade.
 
 Revision ID: 0567_directory_source_rows
 Revises: 0566_directory_names
+
+The downgrade stashes the source rows, the admin edits, the stable person ids and the source settings into
+``directory_downgrade_stash``, and the upgrade restores them. An edit that was changed while the database was
+rolled back is replaced by the stashed edit, and source rows that the old code imported while the database was
+rolled back are replaced by the stashed rows. The visible rows in ``user_org_attributes`` are re-derived from the
+restored rows on upgrade, and the counts of every source are recounted from them.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0567_directory_source_rows"
@@ -163,7 +171,24 @@ FROM (
     SELECT source, ROW_NUMBER() OVER (ORDER BY imported_at DESC, source) AS n
     FROM org_sources WHERE kind = 'import'
 ) r
-WHERE o.source = r.source;
+WHERE o.source = r.source
+"""
+
+RECOUNT_SOURCES = """
+UPDATE org_sources SET
+    row_count = counts.total,
+    matched_count = counts.matched,
+    unmatched_count = counts.total - counts.matched
+FROM (
+    SELECT p.source, count(r.person_id) AS total,
+           count(r.person_id) FILTER (
+               WHERE EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = r.email)
+           ) AS matched
+    FROM org_sources p LEFT JOIN directory_source_rows r ON r.source = p.source
+    WHERE p.kind = 'import'
+    GROUP BY p.source
+) AS counts
+WHERE org_sources.source = counts.source;
 UPDATE org_sources SET
     row_count = counts.total,
     matched_count = counts.matched,
@@ -308,6 +333,14 @@ BEGIN
 END $$
 """
 
+STASHED_EMAILS = rf"""
+SELECT DISTINCT lower({_EDIT_EMAIL}) FROM directory_downgrade_stash s WHERE s.field = 'admin_edit'
+UNION
+SELECT DISTINCT lower({_ROW_EMAIL}) FROM directory_downgrade_stash s WHERE s.field = 'source_row'
+UNION
+SELECT DISTINCT s.key FROM directory_downgrade_stash s WHERE s.field = 'person_id'
+"""
+
 PIN_ADMIN_EDITS = """
 UPDATE user_org_attributes a
 SET filled_from = COALESCE(a.filled_from, '{}'::jsonb) || pins.pinned
@@ -334,12 +367,250 @@ CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
 """
 
 
+_SYNC_FIELDS = ("unit", "manager_email", "title", "name")
+_SYNC_SOURCES = ("sync:entra", "sync:okta", "sync:google")
+_COLUMNS = ("unit", "unit_path", "manager_email", "title", "name")
+
+_UPSERT_VISIBLE = """INSERT INTO user_org_attributes
+     (email, source, unit, unit_path, manager_email, title, name, updated_at, filled_from)
+   VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name,
+           now(), CAST(:filled_from AS jsonb))
+   ON CONFLICT (email) DO UPDATE SET
+     source = EXCLUDED.source,
+     unit = EXCLUDED.unit,
+     unit_path = EXCLUDED.unit_path,
+     manager_email = EXCLUDED.manager_email,
+     title = EXCLUDED.title,
+     name = EXCLUDED.name,
+     filled_from = EXCLUDED.filled_from,
+     updated_at = CASE WHEN :touched THEN now() ELSE user_org_attributes.updated_at END"""
+
+
+def _json(value):
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def _unit_path_of(unit, unit_path):
+    path = _json(unit_path)
+    if isinstance(path, list):
+        parts = [str(part) for part in path if part]
+        if parts:
+            return parts
+    if isinstance(unit, str) and unit.strip():
+        return [unit]
+    return None
+
+
+def _field_value(row, name):
+    if name == "unit":
+        path = _unit_path_of(row.get("unit"), row.get("unit_path"))
+        return tuple(path) if path else None
+    value = row.get(name)
+    return value if value else None
+
+
+def _columns_of(row, name):
+    if name == "unit":
+        return {"unit": row.get("unit"), "unit_path": row.get("unit_path")}
+    return {name: row.get(name)}
+
+
+def _edit_columns(name, value):
+    if name == "unit":
+        held = value if isinstance(value, dict) else {}
+        return {"unit": held.get("unit"), "unit_path": held.get("unit_path")}
+    return {name: value}
+
+
+def _sync_precedence(row):
+    source = row["source"]
+    rank = _SYNC_SOURCES.index(source) if source in _SYNC_SOURCES else len(_SYNC_SOURCES)
+    return (row.get("stale_since") is not None, rank)
+
+
+def _load_contributions(conn, person_ids):
+    """Load, per person, the admin edits, the import rows by source rank and the sync rows."""
+    found = {
+        r[0]: {"email": r[1], "edits": {}, "imports": [], "syncs": []}
+        for r in conn.execute(
+            sa.text("SELECT id, lower(primary_email) FROM directory_people WHERE id = ANY(:ids)"),
+            {"ids": sorted(set(person_ids))},
+        ).all()
+    }
+    for person_id, name, value in conn.execute(
+        sa.text("SELECT person_id, field, value FROM directory_admin_edits WHERE person_id = ANY(:ids)"),
+        {"ids": list(found)},
+    ).all():
+        found[person_id]["edits"][name] = value
+    for r in conn.execute(
+        sa.text(
+            "SELECT r.person_id, r.source, r.fields, r.present_fields FROM directory_source_rows r "
+            "JOIN org_sources o ON o.source = r.source WHERE r.person_id = ANY(:ids) "
+            "ORDER BY o.rank NULLS LAST, r.source"
+        ),
+        {"ids": list(found)},
+    ).all():
+        found[r[0]]["imports"].append({"source": r[1], "fields": _json(r[2]) or {}, "present_fields": set(r[3] or ())})
+    for r in (
+        conn.execute(
+            sa.text(
+                "SELECT person_id, source, unit, unit_path, manager_email, title, name, stale_since "
+                "FROM directory_sync_rows WHERE person_id = ANY(:ids)"
+            ),
+            {"ids": list(found)},
+        )
+        .mappings()
+        .all()
+    ):
+        held = dict(r)
+        held["unit_path"] = _json(held.get("unit_path"))
+        found[held["person_id"]]["syncs"].append(held)
+    for contribution in found.values():
+        contribution["syncs"].sort(key=_sync_precedence)
+    return found
+
+
+def _resolve(contribution):
+    edits = contribution["edits"]
+    if edits.get("hidden"):
+        return None
+    edited = {name for name in edits if name != "hidden"}
+    if contribution["imports"]:
+        source = contribution["imports"][0]["source"]
+    elif edited:
+        source = "admin"
+    elif contribution["syncs"]:
+        source = contribution["syncs"][0]["source"]
+    else:
+        return None
+    values = {}
+    provenance = {}
+    for name in _SYNC_FIELDS:
+        chosen = None
+        origin = None
+        if name in edits:
+            chosen, origin = _edit_columns(name, edits[name]), "admin"
+        else:
+            for held in contribution["imports"]:
+                if name in held["present_fields"]:
+                    chosen, origin = _columns_of(held["fields"], name), held["source"]
+                    break
+            if chosen is None or _field_value(chosen, name) is None:
+                for held in contribution["syncs"]:
+                    candidate = _columns_of(held, name)
+                    if _field_value(candidate, name) is not None:
+                        chosen, origin = candidate, held["source"]
+                        break
+        chosen = chosen or _columns_of({}, name)
+        values.update(chosen)
+        if origin == "admin" or (origin and origin != source and _field_value(chosen, name) is not None):
+            provenance[name] = origin
+    path = values.get("unit_path")
+    return {
+        "unit": values.get("unit") or None,
+        "unit_path": list(path) if path else None,
+        "manager_email": values.get("manager_email") or None,
+        "title": values.get("title") or None,
+        "name": values.get("name") or None,
+        "source": source,
+        "filled_from": provenance or None,
+    }
+
+
+def _rederive(bind, emails):
+    """The directory's derive rule as of this revision, frozen so the migration does not follow later app changes.
+
+    For each restored person the visible row in ``user_org_attributes`` is rebuilt per field: an admin edit wins,
+    then the first import source by rank that speaks for the field, then directory sync for what is still empty.
+    A hidden person has no visible row.
+    """
+    if not emails:
+        return
+    ids = [
+        r[0]
+        for r in bind.execute(
+            sa.text("SELECT id FROM directory_people WHERE lower(primary_email) = ANY(:emails) ORDER BY id"),
+            {"emails": emails},
+        ).all()
+    ]
+    for start in range(0, len(ids), 500):
+        contributions = _load_contributions(bind, ids[start : start + 500])
+        if not contributions:
+            continue
+        wanted = sorted(c["email"] for c in contributions.values())
+        visible = {
+            r["email"]: dict(r)
+            for r in bind.execute(
+                sa.text(
+                    "SELECT email, source, unit, unit_path, manager_email, title, name, filled_from "
+                    "FROM user_org_attributes WHERE email = ANY(:emails) FOR UPDATE"
+                ),
+                {"emails": wanted},
+            )
+            .mappings()
+            .all()
+        }
+        writes = []
+        removals = []
+        for contribution in sorted(contributions.values(), key=lambda c: c["email"]):
+            email = contribution["email"]
+            new = _resolve(contribution)
+            old = visible.get(email)
+            if new is None:
+                if old is not None:
+                    removals.append(email)
+                continue
+            if old is not None:
+                old["unit_path"] = _json(old.get("unit_path"))
+                old["filled_from"] = _json(old.get("filled_from"))
+            before = old or {}
+            fields = [f for f in _SYNC_FIELDS if _field_value(before, f) != _field_value(new, f)]
+            raw_same = old is not None and all((old.get(c) or None) == (new.get(c) or None) for c in _COLUMNS)
+            if (
+                old is not None
+                and not fields
+                and raw_same
+                and old["source"] == new["source"]
+                and (old.get("filled_from") or None) == new["filled_from"]
+            ):
+                continue
+            writes.append(
+                {
+                    "email": email,
+                    "source": new["source"],
+                    "unit": new["unit"],
+                    "unit_path": json.dumps(new["unit_path"]) if new["unit_path"] else None,
+                    "manager_email": new["manager_email"],
+                    "title": new["title"],
+                    "name": new["name"],
+                    "filled_from": json.dumps(new["filled_from"]) if new["filled_from"] else None,
+                    "touched": bool(fields) or old is None or old["source"] != new["source"],
+                }
+            )
+        if removals:
+            bind.execute(sa.text("DELETE FROM user_org_attributes WHERE email = ANY(:emails)"), {"emails": removals})
+        if writes:
+            if any(w["source"] == "admin" for w in writes):
+                bind.execute(
+                    sa.text(
+                        "INSERT INTO org_sources "
+                        "(source, generated_at, imported_at, row_count, matched_count, unmatched_count, kind) "
+                        "VALUES ('admin', now(), now(), 0, 0, 0, 'admin') ON CONFLICT (source) DO NOTHING"
+                    )
+                )
+            bind.execute(sa.text(_UPSERT_VISIBLE), writes)
+
+
 def upgrade() -> None:
+    bind = op.get_bind()
     op.execute(ENSURE_STASH)
+    restored = [r[0] for r in bind.execute(sa.text(STASHED_EMAILS)).all() if r[0]]
     _run(CREATE_TABLES)
     for script in (BACKFILL_PEOPLE, BACKFILL_SOURCE_ROWS, BACKFILL_ADMIN_EDITS, BACKFILL_LINKS):
         _run(script)
     op.execute(RESTORE_FROM_STASH)
+    _rederive(bind, restored)
+    _run(RECOUNT_SOURCES)
     op.execute(DROP_STASH_IF_EMPTY)
 
 
