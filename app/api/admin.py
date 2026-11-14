@@ -4664,6 +4664,7 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("max_documents_per_pass", 0, 10_000_000),
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
+            ("empty_reply_min_chars", 1, 10_000_000),
         ):
             value = facts.get(key)
             if value is None:
@@ -9998,6 +9999,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Reads a long markdown table in table parts, one model call per run of rows, each "
                         "with the table's header row (the extraction_facts_table_parts switch). Off: one "
                         "call per document."
+                    ),
+                },
+                "empty_reply_guard_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "empty_reply_guard_enabled"), False),
+                    "hint": (
+                        "Treats a reply with no facts on a long document as a failure: the document keeps its "
+                        "facts, the reply is not cached and the document is read once more in sections (the "
+                        "extraction_facts_empty_reply_guard switch). Off: the empty reply replaces its facts."
+                    ),
+                },
+                "empty_reply_min_chars": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": (
+                        "Shortest document, in characters sent, whose reply with no facts counts as a failure "
+                        "while extraction_facts_empty_reply_guard is on. Read on every pass."
                     ),
                 },
                 "table_relationships_enabled": {

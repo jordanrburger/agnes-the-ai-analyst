@@ -1592,6 +1592,18 @@ def _run_knowledge_repository_relabel_sweep(payload: dict) -> dict:
     return run_relabel_sweep(payload)
 
 
+def _run_knowledge_repository_share_writeback(payload: dict) -> dict:
+    from datetime import UTC, datetime
+
+    from app.worker.registry import Deferred
+    from src.knowledge_repository.owner_shares import WRITE_BACK_RETRY, run_write_back
+
+    result = run_write_back(payload)
+    if result.get("retry"):
+        return Deferred(run_after=datetime.now(UTC) + WRITE_BACK_RETRY)  # type: ignore[return-value]
+    return result
+
+
 def _run_artifacts_index(payload: dict) -> dict:
     """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
     from src.artifacts.links import run_index_job
@@ -3183,6 +3195,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-repository-share-writeback",
+            handler=_run_knowledge_repository_share_writeback,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=120,
         )
     )
     register_kind(

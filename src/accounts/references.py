@@ -24,6 +24,7 @@ IMPORT_OWNED = "import-owned"
 MERGE_RECORD = "merge record"
 WORKFLOW_BINDINGS = "workflow_versions.definition"
 NOTIFICATION_MERGED = "superseded: the same notice of the account it was merged into"
+REPOSITORY_SHARE_CONFIG = "mirrors a principal of the owner's repository share config, which lives in git"
 
 
 @dataclass(frozen=True)
@@ -330,6 +331,8 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("knowledge_repository_files", "user_id"),
     *_moves("knowledge_repository_leases", "user_id"),
     *_moves("knowledge_repository_links", "user_id"),
+    *_moves("knowledge_repository_share_stops", "user_id"),
+    *_keeps("knowledge_repository_share_stops", "email", REPOSITORY_SHARE_CONFIG, "principal"),
     *_moves("marketplace_registry", "registered_by"),
     *_labels("marketplace_registry", "curator_email"),
     *_moves("memory_checks", "created_by"),

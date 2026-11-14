@@ -3112,6 +3112,28 @@ CATALOG: dict[str, AuditEvent] = {
         "A person read one note another person shares with them; params name the owner, the path, the principal "
         "that admitted them and the commit.",
     ),
+    "knowledge_repository.shares_listed": AuditEvent(
+        "knowledge_repository.shares_listed",
+        "read",
+        "A person listed what they share from their own Personal Knowledge Repository and with whom.",
+    ),
+    "knowledge_repository.share_reads_read": AuditEvent(
+        "knowledge_repository.share_reads_read",
+        "read",
+        "A person read who was shown which of their shared notes, and when; never what the readers searched for.",
+    ),
+    "knowledge_repository.share_stopped": AuditEvent(
+        "knowledge_repository.share_stopped",
+        "mutation",
+        "A person stopped one of their shares, for everyone or for one person or group, from Agnes; params name "
+        "the share's glob, the principal stopped, the surface and whether the vault is written back.",
+    ),
+    "knowledge_repository.share_stop_cleared": AuditEvent(
+        "knowledge_repository.share_stop_cleared",
+        "mutation",
+        "A person cleared a stop on one of their shares when sharing it again from their vault; params name the "
+        "share's glob and the principal.",
+    ),
     "knowledge_repository.metadata_read": AuditEvent(
         "knowledge_repository.metadata_read",
         "read",

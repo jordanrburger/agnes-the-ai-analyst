@@ -139,6 +139,7 @@ class TestRegisterAllKinds:
         "push-deliver",
         "push-maintenance",
         "knowledge-repository-relabel-sweep",
+        "knowledge-repository-share-writeback",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
         "service-account-token-expiry",

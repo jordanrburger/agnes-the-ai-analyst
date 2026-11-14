@@ -1010,6 +1010,7 @@ from app.api.knowledge_reports import router as knowledge_reports_router
 from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
 from app.api.knowledge_repository import router as knowledge_repository_router
 from app.api.knowledge_repository_git import router as knowledge_repository_git_router
+from app.api.knowledge_repository_shares import router as knowledge_repository_shares_router
 from app.api.shared_knowledge import router as shared_knowledge_router
 from app.api.knowledge_search import router as knowledge_search_router
 from app.api.library import router as library_router
@@ -4435,6 +4436,7 @@ def create_app() -> FastAPI:
     app.include_router(knowledge_repository_router)
     app.include_router(knowledge_repository_admin_router)
     app.include_router(shared_knowledge_router)
+    app.include_router(knowledge_repository_shares_router)
 
     # Control-plane REST for hosted data apps: CRUD, deploy, stop, delete,
     # secrets, logs, readiness, admin reap-idle. See app/api/data_apps.py.
