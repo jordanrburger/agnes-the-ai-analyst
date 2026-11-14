@@ -232,6 +232,20 @@ def _overrun_earlier(connector_id: str, seconds: int) -> None:
         )
 
 
+def _paused_alerts(connector_id: str) -> list:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return list(
+            conn.execute(
+                sa.text("SELECT resolution FROM notifications WHERE user_id = 'admin1' AND event_key = :k"),
+                {"k": f"issue_connector_paused:{connector_id}"},
+            ).scalars()
+        )
+
+
 def test_over_the_filing_cap_then_the_breaker(env):
     client, admin, connector_id = env["client"], env["admin"], env["connector"]["id"]
     base = f"/api/admin/issue-connectors/{connector_id}"
@@ -255,8 +269,10 @@ def test_over_the_filing_cap_then_the_breaker(env):
     over = _say(env, "X2", {"user_id": "U1", "name": "Ana"}, thread="A")
     assert over.status_code == 429 and "Retry-After" in over.headers, over.text
 
+    assert _paused_alerts(connector_id) == [None]
     resumed = client.patch(base, json={"resume_filing": True}, headers=admin)
     assert resumed.json()["filing_paused_at"] is None
+    assert _paused_alerts(connector_id) == ["Filing resumed"]
     from src.repositories import issue_connectors_repo
 
     _overrun_earlier(connector_id, 120)

@@ -653,6 +653,20 @@ class IssueReportsPgRepository:
             self._insert_participant(conn, issue_id, user_id, added_by=added_by)
         return True
 
+    def join_participant(self, conn: Any, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
+        owner = conn.execute(sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
+        if owner is None or owner == user_id:
+            return False
+        present = set(
+            conn.execute(
+                sa.text("SELECT user_id FROM issue_participants WHERE issue_id = :id"), {"id": issue_id}
+            ).scalars()
+        )
+        if user_id in present or len(present) >= cap:
+            return False
+        self._insert_participant(conn, issue_id, user_id, added_by=added_by)
+        return True
+
     @classmethod
     def _insert_participant(cls, conn: Any, issue_id: str, user_id: str, *, added_by: str) -> None:
         conn.execute(

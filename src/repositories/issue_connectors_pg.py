@@ -185,6 +185,20 @@ class IssueConnectorsPgRepository:
         assert row is not None
         return int(row[0]), float(row[1]) if row[1] is not None else None
 
+    def over_cap_locked(self, conn: Connection, connector_id: str, kind: str, *, cap: int, window_seconds: int) -> bool:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"issue_connector_cap:{kind}:{connector_id}"},
+        )
+        count = conn.execute(
+            sa.text(
+                f"SELECT count(*) FROM {_RECENT[kind]} AND connector_id = :id "
+                "AND created_at > now() - make_interval(secs => :window)"
+            ),
+            {"id": connector_id, "window": window_seconds},
+        ).scalar_one()
+        return int(count) >= cap
+
     def link_by_thread(self, connector_id: str, thread_ref: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return _link(conn, "l.connector_id = :c AND l.thread_ref = :t", {"c": connector_id, "t": thread_ref})

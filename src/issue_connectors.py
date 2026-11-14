@@ -84,3 +84,7 @@ def new_link_id() -> str:
 
 def violates(exc: Exception, constraint: str) -> bool:
     return constraint in str(getattr(exc, "orig", exc))
+
+
+class CapReached(Exception):
+    pass

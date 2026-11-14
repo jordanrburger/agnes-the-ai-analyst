@@ -1449,8 +1449,6 @@ def file_report(
     in_transaction: Any = None,
     **fields: Any,
 ) -> dict:
-    """File one report and schedule its operator and support mirror. ``POST /api/issues`` and an Issue
-    Connector's ``POST /reports`` both file through here, so triage, the tracker send and the webhook match."""
     row = repo.create(**fields, screenshot_expected=expect_screenshot, in_transaction=in_transaction)
 
     async def _mirror() -> None:
@@ -2542,8 +2540,6 @@ async def add_comment(
 async def after_comment(
     background: BackgroundTasks, repo: Any, row: dict, comment: dict, *, kind: str, author_id: str | None
 ) -> None:
-    """What every new comment written here sets off: the tracker send, the awaiting and reply items and the
-    staff-reply notice. The comment route and an Issue Connector's ``POST /comments`` share it."""
     # Mirror this reply to the support tracker, in the background: the
     # comment is stored either way, and a tracker that is slow or down must
     # not delay or fail the 201 they are waiting on.

@@ -39,6 +39,7 @@ from src.issue_connectors import (
     REPORT_TITLE_MAX_LENGTH,
     SOURCE_SURFACE,
     THREAD_REF_MAX_LENGTH,
+    CapReached,
     InvalidDomain,
     connectors_on,
     default_title,
@@ -346,6 +347,10 @@ def update_issue_connector(
         raise _name_taken(changes["name"]) from None
     if updated is None:
         raise _not_found(connector_id)
+    if payload.resume_filing:
+        from app.notifications import resolve_notifications
+
+        resolve_notifications(_paused_event_key(connector_id), "Filing resumed", by_user_id=admin["id"])
     log_safe(
         user_id=admin["id"],
         action="issue_connector.update",
@@ -508,12 +513,16 @@ def _over_cap(connector: dict[str, Any], kind: str, cap: int) -> int | None:
     return max(1, int(CAP_WINDOW_SECONDS - (oldest_age or 0.0)) + 1)
 
 
+def _paused_event_key(connector_id: str) -> str:
+    return f"issue_connector_paused:{connector_id}"
+
+
 def _notify_paused(connector: dict[str, Any]) -> None:
     from app.notifications import admin_recipients, publish_notification
 
     payload = {
         "kind": "issue_connector_paused",
-        "event_key": f"issue_connector_paused:{connector['id']}",
+        "event_key": _paused_event_key(connector["id"]),
         "title": f"Issue Connector {connector['name']} stopped filing reports",
         "body": "It went over its filing cap twice within ten minutes. Resume filing once its operator has fixed it.",
         "url": "/admin/issues",
@@ -545,6 +554,24 @@ def _check_filing_cap(connector: dict[str, Any]) -> None:
     raise _rate_limited(
         retry_after, f"Over this connector's cap of {connector['filing_cap_per_min']} reports a minute."
     )
+
+
+def _refuse_filing(connector: dict[str, Any]) -> None:
+    _check_filing_cap(connector)
+    raise _rate_limited(1, f"Over this connector's cap of {connector['filing_cap_per_min']} reports a minute.")
+
+
+def _refuse_comment(connector: dict[str, Any]) -> HTTPException:
+    retry_after = _over_cap(connector, "comment", connector["comment_cap_per_min"]) or 1
+    return _rate_limited(
+        retry_after, f"Over this connector's cap of {connector['comment_cap_per_min']} comments a minute."
+    )
+
+
+def _hold_cap(conn: Any, connector: dict[str, Any], kind: str) -> None:
+    cap = connector["filing_cap_per_min"] if kind == "filing" else connector["comment_cap_per_min"]
+    if issue_connectors_repo().over_cap_locked(conn, connector["id"], kind, cap=cap, window_seconds=CAP_WINDOW_SECONDS):
+        raise CapReached(kind)
 
 
 def _remember_poster(
@@ -605,6 +632,7 @@ async def file_connector_report(
     link_id = new_link_id()
 
     def write(conn: Any, issue_id: str) -> None:
+        _hold_cap(conn, connector, "filing")
         _remember_poster(conn, connector, payload.poster, matched)
         issue_connectors_repo().insert_link(
             conn,
@@ -637,6 +665,9 @@ async def file_connector_report(
 
     try:
         row = await run_in_threadpool(file)
+    except CapReached:
+        await run_in_threadpool(_refuse_filing, connector)
+        raise
     except IntegrityError as exc:
         if violates(exc, "uq_issue_connector_links_thread"):
             replay = await run_in_threadpool(_filed_replay, connector, payload.thread_ref, base_url)
@@ -672,18 +703,10 @@ def _comment_author(
     return None, "reporter" if external_reporter else "participant"
 
 
-def _join_as_participant(repo: Any, row: dict[str, Any], connector: dict[str, Any], user_id: str) -> bool:
-    from src.issue_participants import MAX_PARTICIPANTS, may_see, participants_on
-    from src.repositories.issue_reports_pg import IssueParticipantIsReporter, IssueParticipantsFull
+def _may_join(row: dict[str, Any], matched: dict[str, Any] | None, kind: str) -> bool:
+    from src.issue_participants import may_see, participants_on
 
-    if not participants_on() or not may_see(row, user_id):
-        return False
-    try:
-        return bool(
-            repo.add_participant(row["id"], user_id, added_by=connector["service_account_id"], cap=MAX_PARTICIPANTS)
-        )
-    except (IssueParticipantIsReporter, IssueParticipantsFull):
-        return False
+    return matched is not None and kind == "participant" and participants_on() and may_see(row, matched["id"])
 
 
 def _message_id_taken() -> HTTPException:
@@ -734,21 +757,28 @@ async def add_connector_comment(
     if replay is not None:
         response.status_code = 200
         return replay
-    retry_after = await run_in_threadpool(_over_cap, connector, "comment", connector["comment_cap_per_min"])
-    if retry_after is not None:
-        raise _rate_limited(
-            retry_after, f"Over this connector's cap of {connector['comment_cap_per_min']} comments a minute."
-        )
+    if await run_in_threadpool(_over_cap, connector, "comment", connector["comment_cap_per_min"]) is not None:
+        raise await run_in_threadpool(_refuse_comment, connector)
     body = _clean(payload.body)
     if body is None:
         raise _invalid("body is required.")
     matched, kind = await run_in_threadpool(_comment_author, connector, link, row, payload)
+    may_join = await run_in_threadpool(_may_join, row, matched, kind)
+    joined: list[str] = []
 
     def write(conn: Any, comment_id: str) -> None:
+        from src.issue_participants import MAX_PARTICIPANTS
+
+        _hold_cap(conn, connector, "comment")
         _remember_poster(conn, connector, payload.poster, matched)
         issue_connectors_repo().insert_inbound_message(
             conn, connector_id=connector["id"], message_id=payload.message_id, issue_id=row["id"], comment_id=comment_id
         )
+        if may_join and matched is not None:
+            if repo.join_participant(
+                conn, row["id"], matched["id"], added_by=connector["service_account_id"], cap=MAX_PARTICIPANTS
+            ):
+                joined.append(matched["id"])
 
     def add() -> dict[str, Any]:
         return _add_comment(
@@ -765,6 +795,8 @@ async def add_connector_comment(
 
     try:
         comment = await run_in_threadpool(add)
+    except CapReached:
+        raise await run_in_threadpool(_refuse_comment, connector) from None
     except IntegrityError as exc:
         if violates(exc, "pk_issue_connector_messages"):
             replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
@@ -778,18 +810,17 @@ async def add_connector_comment(
         resource=row["id"],
         params={"connector_id": connector["id"], "comment_id": comment["id"], "author_kind": kind},
     )
-    if matched is not None and kind == "participant":
-        if await run_in_threadpool(_join_as_participant, repo, row, connector, matched["id"]):
-            from app.services.issue_reply_notify import notify_participant_added
-            from app.services.support_sender import send_pending_participants
+    for participant_id in joined:
+        from app.services.issue_reply_notify import notify_participant_added
+        from app.services.support_sender import send_pending_participants
 
-            log_safe(
-                user_id=connector["service_account_id"],
-                action="issue.participant_added",
-                resource=row["id"],
-                params={"participant_id": matched["id"], "added": True, "connector_id": connector["id"]},
-            )
-            background.add_task(notify_participant_added, row, matched["id"])
-            background.add_task(send_pending_participants, issue_id=row["id"])
+        log_safe(
+            user_id=connector["service_account_id"],
+            action="issue.participant_added",
+            resource=row["id"],
+            params={"participant_id": participant_id, "added": True, "connector_id": connector["id"]},
+        )
+        background.add_task(notify_participant_added, row, participant_id)
+        background.add_task(send_pending_participants, issue_id=row["id"])
     await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"])
     return ConnectorCommentAdded(comment_id=comment["id"])
