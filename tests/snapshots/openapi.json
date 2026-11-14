@@ -40668,6 +40668,88 @@
         "title": "ConnectionTestsResponse",
         "type": "object"
       },
+      "ConnectorCommentAdded": {
+        "properties": {
+          "comment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment Id"
+          },
+          "echo": {
+            "default": false,
+            "title": "Echo",
+            "type": "boolean"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "title": "ConnectorCommentAdded",
+        "type": "object"
+      },
+      "ConnectorCommentCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "message_id": {
+            "description": "The comment's idempotency key.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "poster": {
+            "$ref": "#/components/schemas/ConnectorPoster"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report's id, in place of `thread_ref`.",
+            "title": "Report Id"
+          },
+          "thread_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Ref"
+          }
+        },
+        "required": [
+          "message_id",
+          "poster",
+          "body"
+        ],
+        "title": "ConnectorCommentCreate",
+        "type": "object"
+      },
       "ConnectorMeta": {
         "description": "One connector tile's metadata as it appears in the manifest API\nresponse. Field names match the seed's frontmatter shape so the\ncontract documented in ``docs/seed-repo-contract.md`` lines up with\nthe JSON callers see.",
         "properties": {
@@ -40718,6 +40800,43 @@
         "title": "ConnectorMeta",
         "type": "object"
       },
+      "ConnectorPoster": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Matched to a user of this instance only when its domain is on the connector's list.",
+            "title": "Email"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "The connector's own user id.",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "title": "ConnectorPoster",
+        "type": "object"
+      },
       "ConnectorPromptResponse": {
         "description": "One connector's full setup prompt \u2014 the post-frontmatter SKILL.md\nbody, brand-substituted. Consumed by ``agnes tools show <slug>``\nso the install prompt can reference connector setup by name instead\nof inlining every body (issue: 76 % of the rendered install prompt\nwas connector bodies the user may never run).",
         "properties": {
@@ -40765,6 +40884,121 @@
           "source"
         ],
         "title": "ConnectorPromptResponse",
+        "type": "object"
+      },
+      "ConnectorReportCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "message_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "poster": {
+            "$ref": "#/components/schemas/ConnectorPoster"
+          },
+          "thread_ref": {
+            "description": "The filing's idempotency key.",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Thread Ref",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "thread_ref",
+          "message_id",
+          "poster",
+          "body"
+        ],
+        "title": "ConnectorReportCreate",
+        "type": "object"
+      },
+      "ConnectorReportFiled": {
+        "properties": {
+          "link_id": {
+            "title": "Link Id",
+            "type": "string"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConnectorReportRef"
+          }
+        },
+        "required": [
+          "report",
+          "link_id"
+        ],
+        "title": "ConnectorReportFiled",
+        "type": "object"
+      },
+      "ConnectorReportRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "status"
+        ],
+        "title": "ConnectorReportRef",
         "type": "object"
       },
       "ConnectorsManifestResponse": {
@@ -72306,6 +72540,17 @@
             },
             "title": "Uploads",
             "type": "array"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueCommentVia"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when an Issue Connector posted the comment."
           }
         },
         "required": [
@@ -72372,6 +72617,20 @@
           "removed"
         ],
         "title": "IssueCommentUpload",
+        "type": "object"
+      },
+      "IssueCommentVia": {
+        "properties": {
+          "name": {
+            "description": "The Issue Connector the comment or report came through.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "IssueCommentVia",
         "type": "object"
       },
       "IssueConnectorList": {
@@ -72884,6 +73143,17 @@
             "title": "External Replies Closed",
             "type": "boolean"
           },
+          "external_reporter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueExternalReporter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who filed it through an Issue Connector when they matched no user here. Staff and admins only."
+          },
           "external_updated_at": {
             "anyOf": [
               {
@@ -73067,6 +73337,17 @@
             "title": "Updated At",
             "type": "string"
           },
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueVia"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Issue Connector whose thread the report is linked to, while connectors are on."
+          },
           "webhook_delivered_at": {
             "anyOf": [
               {
@@ -73241,6 +73522,20 @@
           "left_out"
         ],
         "title": "IssueDuplicateResult",
+        "type": "object"
+      },
+      "IssueExternalReporter": {
+        "properties": {
+          "name": {
+            "description": "The name the connector gave for a poster who matched no user of this instance.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "IssueExternalReporter",
         "type": "object"
       },
       "IssueMirrorGap": {
@@ -74253,6 +74548,374 @@
         "title": "IssueResponderRef",
         "type": "object"
       },
+      "IssueStaffQueueEnvelope": {
+        "properties": {
+          "categorizes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categorizes"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IssueStaffQueueRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "mirror_gap": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueMirrorGap"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mirror Gap"
+          },
+          "responder_queue": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responder Queue"
+          },
+          "shared_with_me": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared With Me"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueQueueTruncated"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "count"
+        ],
+        "title": "IssueStaffQueueEnvelope",
+        "type": "object"
+      },
+      "IssueStaffQueueRow": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "context_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "external_attempts": {
+            "title": "External Attempts",
+            "type": "integer"
+          },
+          "external_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Category"
+          },
+          "external_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Error"
+          },
+          "external_filed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Filed At"
+          },
+          "external_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Key"
+          },
+          "external_key_history": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "External Key History",
+            "type": "array"
+          },
+          "external_replies_closed": {
+            "default": false,
+            "title": "External Replies Closed",
+            "type": "boolean"
+          },
+          "external_reporter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueExternalReporter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who filed it through an Issue Connector when they matched no user here. Staff and admins only."
+          },
+          "external_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "format": "date-time",
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "format": "date-time",
+            "title": "Next Attempt At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "page_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Url"
+          },
+          "removed_attachment_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Attachment Ids"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "screenshot_expected": {
+            "title": "Screenshot Expected",
+            "type": "boolean"
+          },
+          "screenshot_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot Path"
+          },
+          "source_surface": {
+            "title": "Source Surface",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueVia"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Issue Connector whose thread the report is linked to, while connectors are on."
+          },
+          "webhook_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Delivered At"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "kind",
+          "status",
+          "created_by",
+          "source_surface",
+          "created_at",
+          "updated_at",
+          "last_activity_at",
+          "next_attempt_at",
+          "external_attempts",
+          "screenshot_expected",
+          "comment_count"
+        ],
+        "title": "IssueStaffQueueRow",
+        "type": "object"
+      },
       "IssueTriageView": {
         "description": "Who has the report and how it got there. Only the report's responders and admins get it.",
         "properties": {
@@ -74349,6 +75012,25 @@
           "reason"
         ],
         "title": "IssueUnlinkExternal",
+        "type": "object"
+      },
+      "IssueVia": {
+        "properties": {
+          "connector_id": {
+            "title": "Connector Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "The Issue Connector the comment or report came through.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "connector_id"
+        ],
+        "title": "IssueVia",
         "type": "object"
       },
       "IssueWithdrawalView": {
@@ -166975,7 +167657,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                  "$ref": "#/components/schemas/IssueStaffQueueEnvelope"
                 }
               }
             },
@@ -226031,6 +226713,72 @@
         ]
       }
     },
+    "/api/issue-connector/v1/comments": {
+      "post": {
+        "description": "Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat\nanswers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with\n`echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or\nis a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`.",
+        "operationId": "add_connector_comment_api_issue_connector_v1_comments_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorCommentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorCommentAdded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Connector Comment",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
     "/api/issue-connector/v1/me": {
       "get": {
         "description": "The calling connector's own settings and caps.",
@@ -226082,6 +226830,72 @@
           }
         },
         "summary": "Issue Connector Me",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/reports": {
+      "post": {
+        "description": "File a report from a new thread, in the poster's name when they match a user of this instance and as an\nexternal reporter otherwise. `thread_ref` is the idempotency key: a repeat answers 200 with the first report and\n`replayed: true`. `409 filing_paused` while the filing breaker holds; `429 rate_limited` over the filing cap.",
+        "operationId": "file_connector_report_api_issue_connector_v1_reports_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorReportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorReportFiled"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Connector Report",
         "tags": [
           "issue-connector"
         ]
@@ -226327,7 +227141,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                  "$ref": "#/components/schemas/IssueStaffQueueEnvelope"
                 }
               }
             },

@@ -48,7 +48,7 @@ def _print(row: dict) -> None:
     typer.echo(f"{row.get('name')} ({row.get('id')}): {state}")
     typer.echo(f"  service account: {row.get('service_account_email')}")
     typer.echo(f"  opens threads:   {'yes' if row.get('opens_threads') else 'no'}")
-    domains = ", ".join(row.get("match_email_domains") or []) or "none (every poster is an outside reporter)"
+    domains = ", ".join(row.get("match_email_domains") or []) or "none (every poster is an external reporter)"
     typer.echo(f"  email domains:   {domains}")
     typer.echo(f"  caps per minute: {row.get('filing_cap_per_min')} reports, {row.get('comment_cap_per_min')} comments")
     typer.echo(f"  last feed read:  {row.get('last_feed_read_at') or 'never'}")
@@ -139,7 +139,9 @@ def update(
         None, "--opens-threads/--no-opens-threads", help="Open a thread for each report filed here"
     ),
     domain: list[str] | None = typer.Option(None, "--domain", help="Replace the email domains, repeatable"),
-    clear_domains: bool = typer.Option(False, "--clear-domains", help="Match nobody: every poster is outside"),
+    clear_domains: bool = typer.Option(
+        False, "--clear-domains", help="Match nobody: every poster is an external reporter"
+    ),
     filing_cap: int | None = typer.Option(None, "--filing-cap", help="Reports per minute"),
     comment_cap: int | None = typer.Option(None, "--comment-cap", help="Comments per minute"),
     resume_filing: bool = typer.Option(False, "--resume-filing", help="Clear a filing pause"),
