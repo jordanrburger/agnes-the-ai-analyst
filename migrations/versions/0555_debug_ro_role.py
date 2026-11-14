@@ -194,14 +194,27 @@ _VIEWS: dict[str, str] = {
 
 _CREATE_ROLE_AND_GRANT = f"""
 DO $do$
+DECLARE
+    attempt integer := 0;
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ROLE}') THEN
-        CREATE ROLE {ROLE} NOLOGIN;
-    END IF;
-    GRANT USAGE ON SCHEMA {SCHEMA} TO {ROLE};
-    GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA} TO {ROLE};
+    LOOP
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ROLE}') THEN
+                CREATE ROLE {ROLE} NOLOGIN;
+            END IF;
+            GRANT USAGE ON SCHEMA {SCHEMA} TO {ROLE};
+            GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA} TO {ROLE};
+            EXIT;
+        EXCEPTION
+            WHEN duplicate_object OR unique_violation OR undefined_object THEN
+                attempt := attempt + 1;
+                IF attempt >= 20 THEN
+                    RAISE;
+                END IF;
+                PERFORM pg_sleep(0.05 * attempt);
+        END;
+    END LOOP;
 EXCEPTION
-    WHEN duplicate_object THEN NULL;
     WHEN insufficient_privilege THEN
         RAISE NOTICE 'role {ROLE} not created: the database user cannot create roles';
 END
