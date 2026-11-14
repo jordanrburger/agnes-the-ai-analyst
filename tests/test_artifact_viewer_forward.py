@@ -253,3 +253,45 @@ def test_sign_in_hop_drops_anything_else(hosts, viewer_switch):
     viewer_switch["on"] = False
     back = _handoff_back(hosts, f"{SHARE}:javascript:alert(1)")
     assert back.headers["location"] == f"/p/{SHARE}"
+
+
+STAY_COOKIE = f"__Host-pub_stay_{SHARE}"
+CROSS_SITE = {**TAB, "Sec-Fetch-Site": "cross-site"}
+
+
+def _sets_stay(response) -> bool:
+    return any(cookie.startswith(f"{STAY_COOKIE}=1;") for cookie in response.headers.get_list("set-cookie"))
+
+
+def test_staying_on_the_reader_lasts_the_browser_session(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    hop = reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
+    [cookie] = hop.headers.get_list("set-cookie")
+    assert cookie.startswith(f"{STAY_COOKIE}=1;")
+    assert "max-age" not in cookie.lower() and "expires" not in cookie.lower()
+
+
+@pytest.mark.parametrize("suffix", ["", "/v/1", "/review", "/versions?format=html"])
+def test_staying_keeps_every_reader_page_and_renews_the_choice(hosts, viewer_switch, suffix):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
+    response = reader.get(f"/p/{SHARE}{suffix}", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 200
+    assert _sets_stay(response)
+
+
+def test_staying_on_one_artifact_does_not_keep_another(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.cookies.set("__Host-pub_stay_otherShare", "1")
+    reader.cookies.set("__Host-pub_stay", "1")
+    response = reader.get(f"/p/{SHARE}", headers=CROSS_SITE, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MAIN_URL}/artifacts/{ID}"
+    assert not any("pub_stay" in cookie for cookie in response.headers.get_list("set-cookie"))
+
+
+def test_staying_never_opens_an_artifact_the_reader_lost(hosts, viewer_switch):
+    reader = _signed_in_reader(hosts, viewer_switch)
+    reader.get(f"/p/{SHARE}?reader=1", headers=TAB, follow_redirects=False)
+    _revoke()
+    assert reader.get(f"/p/{SHARE}", headers=CROSS_SITE, follow_redirects=False).status_code != 200

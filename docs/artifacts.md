@@ -1727,7 +1727,14 @@ current review policy, or the current version when there is none (`src/artifacts
 derived on every read, nothing stored). Readers, Commenters and public-link
 visitors (below `manage`) are served the reader version's page on the reader
 host, and agent, MCP and CLI reads by them (`read_content`, `read_query`, home
-pins, `GET /api/artifacts/{id}/data` and filtered runs) use it too. Editors,
+pins, `GET /api/artifacts/{id}/data` and filtered runs) use it too, as does
+`GET /api/artifacts/{id}`, which the artifact viewer opens by: its
+`head_version`, head summary and, with `include=viewer`, the summary-edit hint,
+content and design system and checkable-numbers flag all describe the reader
+version, and so do the detail page's `GET /api/artifacts/{id}/page-context`
+summary-edit hint and content and design system, the agent knowledge bundle
+(`GET /api/artifacts/{id}/knowledge`: outline, summary, `as_of`) and the
+collaborative session seat's summary. Editors,
 the owner and admins see the current version and its hold. Every `viewer`
 data call, whoever makes it, runs the reader version's queries: the data token's
 `qh` is minted and verified against the reader version's query hash, and
@@ -2804,7 +2811,8 @@ menu's status block ("Reads, time and scroll depth are recorded") whenever it is
 standalone notice when the owner turned the menu off. Once enabled,
 the reader host records at most one read per reader per artifact per
 **15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
-`/review` and `/review/frame`: a signed-in reader by `user_id`, and a
+`/review`, `/review/frame` and the artifact viewer's reading canvas (a view
+code of the reader's own, home or Page): a signed-in reader by `user_id`, and a
 public-link visitor with none as `anonymous: true` — a
 count, never a person. The window holds under concurrent serves: besides the
 sliding check, every row carries its fixed window slot under a unique index,
@@ -2830,14 +2838,17 @@ deliberate product decision (exception to the repository's rollout rule, to be
 re-confirmed before this leaves `rnd`), so `readership_enabled` is the only
 gate, and deploying turns measuring on for artifacts that already have it on.
 
-**A visit is one document load** on `/p/{s}`, `/p/{s}/v/{n}` or a Page
-(`/p/{s}/pages/{id}`, `/v/{n}`), written to `artifact_visits`. `/raw`,
-`/review`, embeds and Space indexes are not measured. Each route calls
+**A visit is one document load** on `/p/{s}`, `/p/{s}/v/{n}`, a Page
+(`/p/{s}/pages/{id}`, `/v/{n}`), the guest reader's frame or the artifact
+viewer's reading canvas (a view code of the reader's own, home or Page),
+written to `artifact_visits`. `/raw`, `/review`, comparison and ask embeds
+and Space indexes are not measured. Each route calls
 `_engagement_tail` by name, so no shared helper can start measuring elsewhere.
 A view-as open and a preview are never measured. Someone signed in only on the
 main app is anonymous to this host and is measured as anonymous. A signed-in
 reader's row carries `user_id` (set null if the account is deleted) and the
-reader session binding (`reader_binding`), both written by the server when the
+reader session binding (`reader_binding`; in the viewer, the embed code's
+binding), both written by the server when the
 page is served and never taken from the token or the report; the binding is
 cleared when the visit closes. No row has an IP or browser, only the labels
 below, the Page, the version and the numbers. A reload is a new visit; several Pages are several
@@ -3765,7 +3776,11 @@ thread; off, Editors see all and everyone else only their own (`scope:
 "own"` in the list answer). Someone else's hidden thread answers `404`.
 Author names are resolved to display names ("former guest" for a row
 written by a guest before guest invitations were retired); a reader-host
-list never exposes a raw user id.
+list never exposes a raw user id. An anonymous public-link reader never sees
+an email on the reader host: an author, commenter, mentioned person or owner
+without a display name appears under a neutral label in the version list,
+the comments, the status bar and the guest reader's bar. A signed-in reader
+still sees the email.
 
 **Status.** Every thread — both kinds — is `open` → `addressed` (an Editor,
 with `addressed_in_version`: the version that incorporated it) or
@@ -4169,10 +4184,27 @@ link**; the created thread and reply carry `url`. A link grants no access.
   *Security model* below for what that mode adds; a code carries its
   purpose, so a compare code can never open ask mode. With the
   `artifact_viewer` switch on, the viewer's canvas mints `purpose: "view"`
-  and opens `…/embed?c=<code>&view=1`: the reading page's live-data tail
-  (read-only token, same approved-author and code-review gates) without the
-  selection helper, and the open is recorded as a read unless it is an
-  admin's view-as.
+  and opens `…/embed?c=<code>&view=1`. The switch is checked again when the
+  code is redeemed: switched off in between, the code opens the plain embed
+  with the plain embed's authority. View mode carries the reading page's
+  live-data tail, `review-helper.js` bound to the main origin (links open
+  outside the frame; passage comments and their highlights work) and
+  `connect-src` naming the reader host. The data token is the reader's own
+  (an admin's view-as code gets a read-only one), and every per-reader data
+  call re-checks the approval and author of the version the frame shows and
+  of the reader version: a version whose security check has not passed gets
+  no rows and runs no query, whichever version the frame shows, while an
+  older approved version reads. A code of the reader's own is recorded as a
+  read and measured as a named visit, with the "reads are recorded" notice
+  when readership is on; an admin's view-as code is neither. A `view` code
+  can also be minted for one Page (`page_id`) and opened at
+  `/p/{s}/pages/{id}/v/{n}/embed?c=<code>&view=1`: the same helper and
+  channel, the open is recorded as a read of the artifact (as the Page's
+  reading page records it) and the visit is measured against that Page and
+  its version. A Page frame carries no live-data token, as on its reading
+  page. A comparison frame (a plain code) records and measures nothing.
+  When a password blocks a code, the gate says `password` rather than
+  `sign_in`. Only `ask` is refused for a Page.
   *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
   scheme and port from `server.public_url` (`artifacts_origin()` in
   `app/instance_config.py`), so with `server.public_url:
@@ -4553,7 +4585,7 @@ travel in the file as the author wrote them. A Sheet has no retained source:
 `/source` answers `404 no_source`; `/export/markdown` converts the rendered
 table.
 
-## Guests (sign-in foundation)
+## Guests
 
 Behind the rollout switch `artifact_guests` (issue #7431) and the kill switch
 `artifact_guests_enabled`, Postgres only. A guest is a person outside the
@@ -4712,6 +4744,54 @@ token; the guest chrome's comments link opens the review page of the page and
 version being read. The audit
 records `artifact.view` once per guest per window and every comment action
 with `guest_id` in `params` and `user_id` empty, form answers included.
+
+**Inviting and managing guests.** Editors and above manage guests on the
+main origin (`app/api/artifact_guests.py`): `GET`/`POST
+/api/artifacts/{id}/guests` and `PATCH`/`DELETE
+/api/artifacts/{id}/guests/{guest_id}`, gated by `require_artifact_level("manage")`
+and answering `404` to every caller while `artifact_guests` is off. Every write goes through
+the domain helpers in `src/artifacts/guests.py` (`invite_guest`,
+`update_guest`, `revoke_guest`), never the repository. An
+invitation, a role change and an extension need the person's own credential
+(`require_own_person_credential`: no agent, chat sandbox or MCP connector
+token); removing does not. Two functions say why a change is not possible, and
+the list and the routes use the same ones: `update_unavailable` (the kill
+switch off, `external_access: deny`, an artifact in the bin or with live data)
+blocks role changes and extensions, and `invite_unavailable` adds no reader
+host (`reader_host_not_configured`) and no SMTP (`smtp_not_configured`) for
+invitations; all `409`. A role and an end date sent together change in one
+transaction (`ArtifactGuestsPgRepository.update`). Invitations are limited per
+inviter (50 a day), per artifact (200 a day) and per address on one artifact
+(5 a day), `429 guest_invite_rate_limited`; a request refused before the
+limit check uses no quota. The limits are counted in the database, not
+in the rate limiter: every accepted invitation, a re-invitation included,
+writes one row to `artifact_guest_invites` (migration
+`0554_artifact_guest_invites`) in the same transaction as the guest upsert,
+and the invitation counts the rows of the last 24 hours per inviter, per
+artifact and per address on the artifact before it writes. Lock order: the
+per-inviter advisory lock first, then the artifact's reach lock, so two
+artifacts cannot race one inviter's cap and two invitations cannot share the
+last slot; a refused invitation writes nothing, so it uses nobody's quota.
+The table has no foreign key to `artifacts`, so deleting an artifact keeps
+its inviter's count; every invitation deletes up to 500 of the oldest rows
+older than two days, whoever wrote them. The caller sends a duration in `days` (default 30, at most 365) and the server sets the end from its own clock; Extend sends `extend_days`, which the server adds to the stored end (or to now once it has passed), capped at 365 days from now. The list answers the standard `{data, has_more, next_cursor}` envelope plus the availability fields.
+The invitation email (`artifact_guest_invite_email` in
+`app/auth/email_templates.py`, plain and HTML) is sent after the response,
+only if the invitation is still live with the same `generation` and the
+artifact still accepts guests; it names the inviter, the artifact, the end
+date and that reads are recorded, and links the reader host's
+`/p/{share}/guest` page built from the configured reader origin. It carries no
+code, token or challenge: the guest asks for a code on that page. The
+artifact page's Share dialog and its Access section show a Guests list (role,
+status, end date, last sign-in, who invited) with change role, extend and
+remove, and an invite form that warns that guests see comments as the
+artifact's comment visibility says, including earlier and resolved threads,
+and that their reads are recorded; every member composer (the artifact page, the viewer
+and editor comment panels, replies, and the reader host's review page) says so too while the artifact has a
+live guest, from `guest_visibility` (`all` or `own`) on the comments list. MCP has only the read-only `artifact_guests` tool,
+by design; the CLI is `agnes artifact guests list|invite|role|extend|remove`.
+The admin's End all guest sessions and Replace guest sign-in key actions are
+on `/admin/server-config/integrations` under Artifact guests.
 
 ## Status bars
 
@@ -7625,13 +7705,18 @@ in `src/artifacts/viewer_authors.py`.
   own reader host, for its `/data` routes and, on a measured load, its
   `/engagement` route; while the switch `artifact_live_cursors` is on, the
   top-level document also names the same host's `wss://` (`ws://` for an http
-  origin) source for its live-cursor socket. The one framable document,
-  `/p/{s}/v/{n}/embed`, has two modes: the compare modal's plain embed
-  carries no data token and gets `connect-src 'none'`; the docked pane's
-  ask embed (a code minted with `purpose=ask`, opened with `ask=1`) carries
-  the reading page's read-only data token and therefore the reading page's
-  `connect-src` — the reader host and nothing else. In both, `frame-ancestors`
-  names exactly the main Agnes origin. No other origin is reachable from
+  origin) source for its live-cursor socket. The documents the main Agnes
+  origin may frame are `/p/{s}/v/{n}/embed` and its Page sibling
+  `/p/{s}/pages/{id}/v/{n}/embed`, and their `connect-src` is written whole,
+  never inherited: exactly `'none'` for the compare modal's plain embed,
+  which carries no data token, and exactly the reader host's HTTP(S) origin
+  for the docked pane's ask embed (a code minted with `purpose=ask`, opened
+  with `ask=1`) and the viewer's reading canvas (`purpose=view`, `view=1`),
+  never the live-cursor socket. Their `frame-ancestors` names exactly the
+  main Agnes origin. Two documents are framable by the reader host itself
+  and nothing else (`frame-ancestors 'self'`): `/p/{s}/review/frame`, for the
+  review page, and `/p/{s}/guest/frame`, for the guest reader's page. No
+  other origin is reachable from
   author code in any mode, with two exceptions that exist only while the
   rollout switch `artifact_embeds` is on (see *Embeds* in the security model):
   a page without live data and without form responses may frame the two
@@ -7789,7 +7874,8 @@ makes, never those attributes.
   query is kept out of audit parameters. Anyone can send an Agnes URL that
   shows any valid video or design; the page names the provider in a persistent
   bar and is `noindex`.
-- *The parent decides.* The Agnes app and the review page accept a play
+- *The parent decides.* The Agnes app, the review page and the guest
+  reader's page (`review-embed.js`, bound to the guest frame) accept a play
   request only from a frame they registered, with a strict schema (provider
   in the external set, bounded fields, title at most 200 characters), build the
   player address from their own trusted reader origin, show one player at a
@@ -7875,18 +7961,25 @@ if artifacts ever gain write actions or forms. Keep the
 reader host out of `CORS_ORIGINS` and `AGNES_CSRF_ORIGIN_ENFORCE` on — either
 would reopen this.
 
-Only `/p/{share_id}/review/frame` replaces `frame-ancestors 'none'` with
-`frame-ancestors 'self'` (and `X-Frame-Options: SAMEORIGIN`) — the one
-document the same-host review page is allowed to embed.
+Only `/p/{share_id}/review/frame` and `/p/{share_id}/guest/frame` replace
+`frame-ancestors 'none'` with `frame-ancestors 'self'` — the documents the
+same-host review page and the guest reader's page embed.
 
-`/p/{share_id}/v/{number}/embed` is the one route the **main Agnes origin**
-may frame (the detail page's side-by-side comparison, and the companion
-page's "Ask Agnes" frame). Its policy is the content policy above with two
-changes: `frame-ancestors <main origin>` — exactly the scheme, host and port
-of `PUBLIC_URL` / `server.public_url`, the same setting the sign-in handoff
-uses, never `*` and never the reader host itself (`'none'` when no public
-URL is set) — and, in the plain embed, `connect-src 'none'`, because that
-embed is a read-only preview that carries no live-data token. In **ask
+`/p/{share_id}/v/{number}/embed` and its Page sibling
+`/p/{share_id}/pages/{page_id}/v/{number}/embed` are the routes the **main
+Agnes origin** may frame (the comparison, the docked "Ask Agnes" pane and
+the artifact viewer's reading canvas). Their policy is the content policy
+above with two changes: `frame-ancestors <main origin>` — exactly the scheme,
+host and port of `PUBLIC_URL` / `server.public_url`, the same setting the
+sign-in handoff uses, never `*` and never the reader host itself (`'none'`
+when no public URL is set) — and a `connect-src` written whole: exactly
+`'none'` in the plain embed, because that embed is a read-only preview that
+carries no live-data token, and exactly the reader host's HTTP(S) origin in
+ask and view mode, never the live-cursor socket. View mode (`?view=1` with a
+code minted for `purpose: "view"`) is described under *Versions and review*:
+the reading page's live-data tail, `review-helper.js` bound to the main
+origin, and, for a code of the reader's own, the read and the named visit.
+In **ask
 mode** — `?ask=1` together with a code minted with `purpose: "ask"`; either
 half alone is the plain embed, never an error — the document is rendered
 the way the reading page is: the live-data helper and a **read-only** data
@@ -7905,8 +7998,8 @@ turned on (`ask-mode`); see *Pick and Region* under *Ask Agnes entry and the ret
 itself so the app-wide security-header middleware does not default `DENY`
 onto it). The sandbox stays exactly as it is, access is the version view's
 (reader session or a one-time embed code from the main origin, live
-versions only), there is no reader menu in either mode, and it is not
-counted as a read. A signed-out or locked caller gets a
+versions only), there is no reader menu in any mode, and only view mode
+counts as a read. A signed-out or locked caller gets a
 gate page framable by the same origin that only `postMessage`s its reason to
 that origin — never the sign-in page, whose handoff cannot run in a frame.
 Every other reader route keeps `frame-ancestors 'none'`/`'self'`. A reverse
@@ -8056,6 +8149,36 @@ content-type`, `Allow-Methods: GET, POST`, never `Allow-Credentials`) —
 stays unchanged for the main origin and every other route. The other exception
 is `POST /p/{s}/engagement`: it reads no cookie, takes its purpose-only token in
 a `text/plain` body and needs no preflight, so it adds nothing to CORS.
+
+**Viewer links.** While the `artifact_viewer` switch is on, a member who
+opens a reader link (`/p/{s}`, `/v/{n}`, `/review`, a Page, the version
+history page or the Pages list) in a browser tab is sent to the artifact
+viewer on the main origin (`_viewer_forward`): only a top-level document
+navigation (`Sec-Fetch-Dest: document`), only a signed-in reader whose
+reader session is a cookie and who still holds access, never a view-as
+session and never a password-protected artifact. Frames, agents, scripts
+and `?raw=1` keep the document. An anonymous browser that has signed in
+before is sent to `GET /artifacts/open` on the main origin, which sends a
+signed-in member with access on to the viewer and everyone else back to the
+reader with `?reader=1`. `GET /p/{s}/signin` is the guest reader's Sign in
+button: it starts the handoff for a stranger and sends a signed-in member
+with access to the viewer. Three reader-host cookies steer this, each
+`__Host-` prefixed over HTTPS:
+
+- `pub_member` (180 days, `HttpOnly`): set by a completed handoff, it marks a
+  browser that has signed in before, so an anonymous open is checked on the
+  main origin instead of showing the guest page. It grants nothing.
+- `pub_stay_<share id>` (browser session, `HttpOnly`): "Open in the reader"
+  (`?reader=1`) sets it for that one artifact, and every top-level reader
+  page of that artifact (document, Page, version history, Pages list, review
+  page, guest page, Space index) renews it. While it is present, links of
+  that artifact stay on the reader; another artifact, in this tab or
+  another, is unaffected. It only steers navigation: access is decided
+  exactly as without it.
+- `pub_anchor` (5 minutes): the comment thread or `#present` anchor a reader
+  opened before signing in, written by the sign-in gate's script as
+  `<share id>:<anchor>`, honoured only for that share and only for a thread
+  anchor or `present`, and deleted when the handoff returns.
 
 **Admin view-as.** A handoff made while the main-origin session is in admin
 view-as answers as the viewed-as person, so an admin can see what they see.

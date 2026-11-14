@@ -2008,14 +2008,6 @@ def app_screen(route: SpaRoute) -> bool:
     return route.app_screen and (route.switch is None or switched_on(route))
 
 
-def render_switched_page(request: Request, user: dict[str, Any], path: str) -> Response | None:
-    """The React page for ``path`` while its rollout switch is on, else ``None`` for the server page."""
-    route = next((r for r in SPA_ROUTES if r.path == path and r.switch is not None), None)
-    if route is None or not switched_on(route):
-        return None
-    return render_shell(request, user, route, SPA_ROUTES)
-
-
 def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list[str]]:
     app_routes = app.router.routes
     param_paths = tuple(r.path for r in routes if "{" in r.path)

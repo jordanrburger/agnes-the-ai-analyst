@@ -35,6 +35,7 @@ import {
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { AccessBody } from './AccessBody'
 import { AccessSection } from './AccessSection'
+import { GuestsSection } from './GuestsSection'
 import { AnalyticsSection } from './AnalyticsSection'
 import { CommentsSection } from './CommentsSection'
 import { CommentRules } from './CommentRules'
@@ -1165,6 +1166,11 @@ export function useArtifactDetailPage(
                   onShare={context.quick_share_enabled ? () => setShareOpen(true) : undefined}
                 />
               }
+              guests={
+                context.guests_enabled && can.manage ? (
+                  <GuestsSection client={client} artifactId={artifactId} />
+                ) : null
+              }
               transfer={
                 <OwnerTransferControl
                   api={api}
@@ -1622,6 +1628,10 @@ export function useArtifactDetailPage(
             context={page.data.context}
             brand={instanceName}
             requests={requests.data ?? []}
+            guests={
+              Boolean(page.data.context.guests_enabled) &&
+              abilities(page.data.artifact, page.data.context).manage
+            }
             onClose={() => setShareOpen(false)}
             onMoreOptions={() => openSection('pd-access')}
           />

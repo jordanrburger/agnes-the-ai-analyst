@@ -587,6 +587,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
+    "/api/artifacts/{artifact_id}/guests": ("artifact guests list", "artifact_guests"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
@@ -1569,6 +1570,12 @@ _EXEMPT: dict[str, str] = {
         "write-only vault action that replaces the guest sign-in key server-side and never returns it, "
         "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
         "CONTRIBUTING.md; the CLI reaches it through `agnes admin artifact-guests rotate-key`"
+    ),
+    "/api/artifacts/{artifact_id}/guests/{guest_id}": (
+        "changing a guest's role, extending or removing a guest lets a person outside the organization in or "
+        "widens what they may do, so a person decides it, never an agent's tool call; inviting (POST on the "
+        "list path) is refused to agent credentials for the same reason and the MCP tool on that path only "
+        "lists; the CLI reaches it through `agnes artifact guests role|extend|remove`"
     ),
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "
