@@ -25,7 +25,8 @@
     "0551_artifact_guests",
     "0552_artifact_guest_observed",
     "0553_artifact_guest_reads",
-    "0554_artifact_guest_invites"
+    "0554_artifact_guest_invites",
+    "0555_debug_ro_role"
   ],
-  "stamp": "0559_users_lower_email_index"
+  "stamp": "0560_users_lower_email_index"
 }

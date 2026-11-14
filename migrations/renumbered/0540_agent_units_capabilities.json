@@ -15,7 +15,8 @@
     "0551_artifact_guests",
     "0552_artifact_guest_observed",
     "0553_artifact_guest_reads",
-    "0554_artifact_guest_invites"
+    "0554_artifact_guest_invites",
+    "0555_debug_ro_role"
   ],
-  "stamp": "0556_agent_units_capabilities"
+  "stamp": "0557_agent_units_capabilities"
 }

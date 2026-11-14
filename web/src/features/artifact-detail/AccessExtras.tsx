@@ -1,7 +1,8 @@
 import { Button } from '@keboola/design'
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ExtraSave, PeopleEditor } from '../share-dialog/ShareDialog'
 import type { ArtifactDetail, ArtifactDetailApi } from './api'
+import { GuestsSection } from './GuestsSection'
 import { LinkReach } from './LinkReach'
 import { PeopleGrants } from './PeopleGrants'
 
@@ -13,6 +14,8 @@ export interface AccessExtrasProps {
   people: PeopleEditor
   onDirtyChange: (dirty: boolean) => void
   onCommentSettings?: () => void
+  guests?: boolean
+  onGuestDraftChange?: (dirty: boolean) => void
 }
 
 export function AccessExtras({
@@ -23,7 +26,17 @@ export function AccessExtras({
   people,
   onDirtyChange,
   onCommentSettings,
+  guests = false,
+  onGuestDraftChange,
 }: AccessExtrasProps) {
+  const [guestDraft, setGuestDraft] = useState(false)
+  const reportGuestDraft = useCallback(
+    (dirty: boolean) => {
+      setGuestDraft(dirty)
+      onGuestDraftChange?.(dirty)
+    },
+    [onGuestDraftChange],
+  )
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
   const { registerSave } = people
   const registerLink = useMemo(
@@ -51,13 +64,22 @@ export function AccessExtras({
           <Button
             variant="invisible"
             size="small"
-            disabled={people.dirty}
-            disabledReason={people.dirty ? 'Save or undo your changes first.' : undefined}
+            disabled={people.dirty || guestDraft}
+            disabledReason={
+              people.dirty
+                ? 'Save or undo your changes first.'
+                : guestDraft
+                  ? 'Send or clear the guest invitation first.'
+                  : undefined
+            }
             onClick={onCommentSettings}
           >
             Comment settings
           </Button>
         </div>
+      )}
+      {guests && (
+        <GuestsSection client={client} artifactId={artifact.id} onDirtyChange={reportGuestDraft} />
       )}
     </div>
   )
