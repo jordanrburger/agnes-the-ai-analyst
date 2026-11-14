@@ -1,3 +1,5 @@
+import { documentHash } from './arrival'
+
 export type FrameMessage = Record<string, unknown> & { type: string }
 
 export const OPAQUE_ORIGIN = 'null'
@@ -99,27 +101,29 @@ export type SamePageLink =
   | { kind: 'clear' }
   | { kind: 'none' }
 
-function hashText(hash: string): string {
-  const raw = hash.replace(/^#/, '')
-  try {
-    return decodeURIComponent(raw)
-  } catch {
-    return raw
-  }
-}
-
 export function samePageLink(
   currentHash: string,
   targetHash: string,
   shellOwned: (key: string) => boolean,
 ): SamePageLink {
-  const target = hashText(targetHash)
+  const target = targetHash.replace(/^#/, '')
   if (target) {
-    if (shellOwned(target)) return { kind: 'shell', hash: targetHash }
-    return SECTION_RE.test(target) ? { kind: 'section', anchor: target } : { kind: 'none' }
+    if (shellOwned(decodedHash(target))) return { kind: 'shell', hash: targetHash }
+    const section = documentHash(targetHash)
+    return section ? { kind: 'section', anchor: section.slice(1) } : { kind: 'none' }
   }
-  const current = hashText(currentHash)
-  return current && !shellOwned(current) ? { kind: 'clear' } : { kind: 'none' }
+  const current = currentHash.replace(/^#/, '')
+  return current && !shellOwned(decodedHash(current)) && documentHash(currentHash)
+    ? { kind: 'clear' }
+    : { kind: 'none' }
+}
+
+function decodedHash(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
 }
 
 export function spaceTrailFor(

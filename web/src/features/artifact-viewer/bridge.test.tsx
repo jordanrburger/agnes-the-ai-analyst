@@ -112,6 +112,12 @@ describe('samePageLink', () => {
     expect(samePageLink('#intro', '', shell)).toEqual({ kind: 'clear' })
     expect(samePageLink('#pd-comments-section', '', shell)).toEqual({ kind: 'none' })
     expect(samePageLink('', '', shell)).toEqual({ kind: 'none' })
+    expect(samePageLink('#intro', '#2026', shell)).toEqual({ kind: 'section', anchor: '2026' })
+    expect(samePageLink('#intro', '#table.1', shell)).toEqual({
+      kind: 'section',
+      anchor: 'table.1',
+    })
+    expect(samePageLink('#intro', '#rv-thread-t1', shell)).toEqual({ kind: 'none' })
     expect(samePageLink('#intro', '#9"]', shell)).toEqual({ kind: 'none' })
   })
 })

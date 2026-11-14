@@ -380,6 +380,9 @@ export function useArtifactViewer(
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
+      const section = next || tab ? '' : documentHash(window.location.hash)
+      if (section)
+        sendToFrame(frameRef.current, { type: 'pub-anchor', anchor: section.slice(1) })
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -983,14 +986,10 @@ export function useArtifactViewer(
       if (link.kind === 'shell') {
         if (link.hash !== here.hash) here.hash = link.hash
       } else if (link.kind === 'section') {
-        window.history.replaceState(
-          window.history.state,
-          '',
-          `${here.pathname}${here.search}#${link.anchor}`,
-        )
-        postToFrame({ type: 'pub-anchor', anchor: link.anchor })
+        if (`#${link.anchor}` !== here.hash) here.hash = link.anchor
+        else postToFrame({ type: 'pub-anchor', anchor: link.anchor })
       } else if (link.kind === 'clear') {
-        window.history.replaceState(window.history.state, '', `${here.pathname}${here.search}`)
+        window.history.pushState(null, '', `${here.pathname}${here.search}`)
       }
       return
     }

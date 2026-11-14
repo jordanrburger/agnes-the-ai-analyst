@@ -10,7 +10,7 @@
   var PATH = /^\/p\/([A-Za-z0-9_-]{1,128})(?:\/pages\/([A-Za-z0-9_-]{1,128}))?(?:\/v\/([1-9][0-9]{0,5}))?\/?$/;
   var ANCHOR = /^(?:rv-thread-[A-Za-z0-9_-]{1,128}|present(?:=[1-9][0-9]{0,4})?|[A-Za-z][A-Za-z0-9_-]{0,127})$/;
   var REQUEST = /^[A-Za-z0-9_-]{1,64}$/;
-  var SECTION = /^[A-Za-z][A-Za-z0-9_-]{0,127}$/;
+  var SECTION = /^[A-Za-z0-9_.:%-]{1,200}$/;
   var KEYS = ["ArrowRight", "ArrowLeft", " ", "PageDown", "PageUp", "Home", "End"];
   var HINT_MS = 1000;
   var REFRESH_MS = 5000;
@@ -74,7 +74,9 @@
 
   function reveal(anchor) {
     if (typeof anchor !== "string" || !SECTION.test(anchor)) { return; }
-    var target = document.getElementById(anchor) || document.getElementsByName(anchor)[0] || null;
+    var decoded = attempt(function () { return decodeURIComponent(anchor); }) || anchor;
+    var target = document.getElementById(decoded) || document.getElementById(anchor) ||
+      document.getElementsByName(decoded)[0] || null;
     if (target && typeof target.scrollIntoView === "function") {
       attempt(function () { target.scrollIntoView({ block: "start" }); });
     }
