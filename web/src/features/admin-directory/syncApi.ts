@@ -38,7 +38,7 @@ function switchedOff(error: unknown): boolean {
   return (
     error.status === 501 ||
     (error.status === 409 &&
-      (error.code === 'directory_sync_off' || error.code === 'people_disabled'))
+      (error.code === 'directory_sync_unavailable' || error.code === 'people_disabled'))
   )
 }
 

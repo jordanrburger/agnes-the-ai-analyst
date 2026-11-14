@@ -376,6 +376,3 @@ def test_operator_area_lists_its_own_groups_before_moved_ones_in_menu_order(seed
     assert groups[: len(groups) - len(moved)] == [g for g in groups if g not in area_names]
     assert moved == sorted(moved, key=area_names.index)
 
-
-def test_directory_sync_setting_is_shown_with_the_people_switch():
-    assert only_when("directory.sync.enabled") == {"key": "features.people", "values": [True]}

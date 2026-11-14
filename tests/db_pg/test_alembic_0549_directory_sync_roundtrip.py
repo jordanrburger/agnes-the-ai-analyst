@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0556_agent_units_capabilities"
-_THIS = "0557_directory_sync"
+_PREV = "0559_agent_units_capabilities"
+_THIS = "0560_directory_sync"
 
 _SOURCE = (
     "INSERT INTO org_sources (source, generated_at, imported_at, imported_by, row_count, matched_count, "
@@ -92,7 +92,7 @@ def test_a_round_trip_keeps_pins_names_and_renamed_sources_and_drops_the_stash(p
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
-    command.upgrade(cfg, "0561_directory_names")
+    command.upgrade(cfg, "0564_directory_names")
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text(_SOURCE.format(kind_column=", kind", kind_value=", 'admin'")), {"source": "admin", "by": "adm1"}
@@ -116,7 +116,7 @@ def test_a_round_trip_keeps_pins_names_and_renamed_sources_and_drops_the_stash(p
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar() is not None
 
-    command.upgrade(cfg, "0561_directory_names")
+    command.upgrade(cfg, "0564_directory_names")
     with pg_engine.connect() as conn:
         rows = {
             r[0]: (r[1], r[2])

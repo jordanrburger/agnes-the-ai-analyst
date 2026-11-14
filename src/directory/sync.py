@@ -53,7 +53,7 @@ def clock_source(provider: str) -> str:
 
 
 SYNC_RELEASED = False
-SYNC_LATER_MESSAGE = "Sync from your identity provider arrives in a later release."
+SYNC_LATER_MESSAGE = "Reading from an identity provider arrives with the scheduled sync."
 
 
 def directory_sync_enabled() -> bool:

@@ -4973,7 +4973,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "service_accounts",
     "capabilities",
     "people",
-    "directory",
     "computers",
 )
 
@@ -5357,7 +5356,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "knowledge_repository": "live",
     "capabilities": "live",
     "people": "live",
-    "directory": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -6945,25 +6943,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Days without new confirmed evidence before a Capability shows as stale; twice that and it "
                 "retires. From 7 to 3650. Read on every call."
             ),
-        },
-    },
-    "directory": {
-        "sync": {
-            "kind": "object",
-            "hint": "IdP Directory sync, available while the People section is on.",
-            "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": False,
-                    "hint": (
-                        "Read each signed-in person's manager, title and department from the identity provider "
-                        "whose Group Source the instance already uses (Microsoft Entra ID, Okta or Google Workspace) "
-                        "and fill what an import or admin edit leaves empty. Takes effect only while the People "
-                        "section is on. OFF reads nothing from any provider; rows already stored stay stored. "
-                        "Read on every call."
-                    ),
-                },
-            },
         },
     },
     "people": {
@@ -12027,6 +12006,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
                 "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_write_time_resolution": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_write_time_resolution", False),
+            "hint": (
+                "Extraction adds a name that clearly matches an existing Knowledge Graph Node, in the same "
+                "collections, to that Node instead of starting a duplicate. Reviewed merges survive re-extraction. "
+                "OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_auto_reconcile": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_auto_reconcile", False),
+            "hint": (
+                "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
+                "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
+                "Requires a Postgres-backed instance."
             ),
         },
         "session_topic_name_fit_check": {
