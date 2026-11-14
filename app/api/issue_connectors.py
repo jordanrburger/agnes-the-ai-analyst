@@ -32,6 +32,7 @@ from src.issue_connector_feed import (
     head_position,
     links_page,
     read_page,
+    record_feed_read,
     report_url,
     thread_state,
 )
@@ -1069,11 +1070,10 @@ async def read_connector_feed(
     events past the cursor were purged (7 days): catch up from `GET /links` and read on from a new head cursor."""
     from app.api.issues import _public_base_url
 
-    connectors = issue_connectors_repo()
     epoch = connector["cursor_epoch"]
     if cursor is None or from_ is not None:
         head = await run_in_threadpool(head_position)
-        await run_in_threadpool(connectors.record_feed_read, connector["id"], head)
+        await run_in_threadpool(record_feed_read, connector["id"], head)
         return ConnectorFeedPage(events=[], cursor=encode_cursor(epoch, head), more=False)
     try:
         given_epoch, position = decode_cursor(cursor)
@@ -1096,7 +1096,7 @@ async def read_connector_feed(
         if events or more or time.monotonic() >= deadline:
             break
         await asyncio.sleep(1)
-    await run_in_threadpool(connectors.record_feed_read, connector["id"], position)
+    await run_in_threadpool(record_feed_read, connector["id"], position)
     return ConnectorFeedPage(
         events=[ConnectorEvent(**event) for event in events], cursor=encode_cursor(epoch, position), more=more
     )

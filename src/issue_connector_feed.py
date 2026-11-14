@@ -97,6 +97,10 @@ def head_position() -> int:
     return _repo().feed_bounds()[1]
 
 
+def record_feed_read(connector_id: str, position: int) -> None:
+    _repo().record_feed_read(connector_id, position)
+
+
 def feed_bounds() -> tuple[int, int]:
     return _repo().feed_bounds()
 
