@@ -392,7 +392,7 @@ def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
         logger.warning("issue %s: could not hand its reply items over", issue_id, exc_info=True)
 
 
-def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
+def announce_reply(row: Mapping[str, Any], author_id: str | None) -> None:
     try:
         if not reply_items_on():
             return
