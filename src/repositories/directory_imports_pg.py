@@ -167,9 +167,9 @@ def read_states(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
         if row["id"] not in forced:
             continue
         if row["status"] == "reverted":
-            if row["id"] in lifted:
-                shown[row["id"]] = {"status": "applied"}
-            continue
+            if row["id"] not in lifted:
+                continue
+            shown[row["id"]] = {"status": "applied"}
         if row["no_change"]:
             continue
         for r in revertors:
@@ -494,7 +494,9 @@ class DirectoryImportsPgRepository:
             summary = dict(row["summary"])
             if row["reverts"]:
                 undone_at = conn.execute(
-                    sa.text("SELECT applied_at FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"),
+                    sa.text(
+                        "SELECT applied_at FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"
+                    ),
                     {"id": row["reverts"]},
                 ).scalar()
                 if undone_at is not None:

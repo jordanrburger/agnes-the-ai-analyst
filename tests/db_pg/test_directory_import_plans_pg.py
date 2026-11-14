@@ -357,3 +357,20 @@ def test_imports_a_revert_discarded_read_superseded_until_the_revert_is_reverted
     longer = states()
     assert longer[ids["second"]][0] == "reverted"
     assert longer[again.json()["plan_id"]][0] == "applied"
+
+    lms = []
+    for unit in ("Sales", "Ops", "Legal"):
+        planned = _plan(client, admin, source="lms", rows=_rows(3, unit=unit))
+        assert _apply(client, admin, planned.json()["plan_id"], source="lms").status_code == 200
+        lms.append(planned.json()["plan_id"])
+    undo_last = client.post(f"{BASE}/lms/imports/{lms[2]}/revert", headers=admin).json()
+    assert _apply(client, admin, undo_last["plan_id"], source="lms").status_code == 200
+    redo_last = client.post(f"{BASE}/lms/imports/{undo_last['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, redo_last["plan_id"], source="lms").status_code == 200
+    undo_middle = client.post(f"{BASE}/lms/imports/{lms[1]}/revert", headers=admin).json()
+    assert _apply(client, admin, undo_middle["plan_id"], source="lms").status_code == 200
+    lms_states = {
+        h["plan_id"]: (h["status"], h["revertable"], h["superseded_by"])
+        for h in client.get(f"{BASE}/lms/imports", headers=admin).json()["data"]
+    }
+    assert lms_states[lms[2]] == ("superseded", False, undo_middle["plan_id"])
