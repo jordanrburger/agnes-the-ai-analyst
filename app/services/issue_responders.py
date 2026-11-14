@@ -441,19 +441,42 @@ def reconcile_items() -> None:
     issue_triage_repo().reopen_items_closed_while_off(kind=KIND, resolution=SWITCHED_OFF)
 
 
-def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:
+def _current_key(issue_id: str, state: Mapping[str, Any] | None) -> str | None:
+    return None if state is None or state["version"] is None else event_key(issue_id, int(state["version"]))
+
+
+def _settle_assignment_items(row: Mapping[str, Any], responder: Responder, payload: dict[str, Any]) -> list[str]:
+    from app.notifications import inbox_envelope
+    from src.repositories import RequiresPostgresBackend, issue_reports_repo, notifications_inbox_repo
+
+    issue_id = str(row["id"])
     try:
-        from app.notifications import resolve_target_notifications
-
-        resolve_target_notifications(KIND, TARGET_TYPE, str(row["id"]), MOVED_ON)
-        _hand_over_reply_items(row)
-        if responder.kind != "group" or active_rubric() is None:
-            return
-        from app.notifications import publish_notification
-
-        title = f"Report #{row['number']} is assigned to {responder.name}"
-        payload = _payload(row, KIND, event_key(str(row["id"]), version), title)
-        for member_id in _members_who_see(responder.group_id, row):
-            publish_notification(member_id, payload)
+        try:
+            inbox = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return []
+        envelope = inbox_envelope(payload)
+        announced = responder.kind == "group" and envelope is not None and active_rubric() is not None
+        members = _members_who_see(responder.group_id, row) if announced else []
+        with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+            current = _current_key(issue_id, state)
+            inbox.resolve_target_on(conn, KIND, TARGET_TYPE, issue_id, MOVED_ON, except_event_key=current)
+            if envelope is None or current != payload["event_key"]:
+                return []
+            return [member_id for member_id in members if inbox.add_on(conn, user_id=member_id, **envelope)]
     except Exception:
-        logger.warning("issue %s: could not tell its responder group it was assigned", row.get("id"), exc_info=True)
+        logger.warning("issue %s: could not tell its responder group it was assigned", issue_id, exc_info=True)
+        return []
+
+
+def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:
+    title = f"Report #{row['number']} is assigned to {responder.name}"
+    payload = _payload(row, KIND, event_key(str(row["id"]), version), title)
+    written = _settle_assignment_items(row, responder, payload)
+    _hand_over_reply_items(row)
+    if not written:
+        return
+    from app.notifications import publish_notification
+
+    for member_id in written:
+        publish_notification(member_id, payload, inbox=False)

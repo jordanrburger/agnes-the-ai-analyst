@@ -1315,7 +1315,7 @@ class IssueReportsPgRepository:
                         "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
                         "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
                         "AND m.move = :awaited) AS awaited_at, "
-                        "t.responder_id, t.responder_kind "
+                        "t.responder_id, t.responder_kind, t.version "
                         "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :id"
                     ),
                     {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},

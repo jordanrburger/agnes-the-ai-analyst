@@ -1673,7 +1673,7 @@ def test_an_announcement_delayed_past_a_reassignment_writes_no_item_for_the_old_
     assert _reply_items("member1") == []
 
 
-def test_a_delayed_reassignment_cleanup_keeps_the_reply_item_of_the_group_now_assigned(env, monkeypatch):
+def test_a_delayed_reassignment_cleanup_keeps_the_items_of_the_group_now_assigned(env, monkeypatch):
     env["flags"]["issue_responder_reply_items"] = True
     row = _triaged(env)
     held = _Held(monkeypatch, "announce_assignment")
@@ -1682,8 +1682,11 @@ def test_a_delayed_reassignment_cleanup_keeps_the_reply_item_of_the_group_now_as
     _move_to(env, row["id"], "data")
     add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
     assert _reply_items("member1") == [(row["id"], None)]
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
     held.release()
     assert _reply_items("member1") == [(row["id"], None)]
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
+    assert _open_items("coord1") == []
 
 
 def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):
