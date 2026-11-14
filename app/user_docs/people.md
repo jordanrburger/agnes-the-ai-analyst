@@ -192,6 +192,30 @@ controlling agent and make Petra its backup"); that change is applied at once
 with Undo, like every other change to an agent's settings, and a change asked
 from a scheduled run or by another agent waits for you to confirm it.
 
+### What an agent answers for
+
+An agent has **Responsibilities**: up to ten lines, each up to 300 characters,
+of what it answers for ("Answers refund questions"). It has no Job
+Description; its description stays the prose it already was. On the agent's
+page, the **Responsibilities** section lists them under Place. As the owner you
+add, edit, remove and reorder them (drag a row, press Alt and the arrow keys on
+its handle, or use **Move up** and **Move down** in its menu), each change is
+applied at once and the toast offers **Undo**. Everyone else who can see the
+agent reads the list. People search finds an agent by a Responsibility and shows
+the line that matched.
+
+An agent proposes its own. From a scheduled run, or from a chat of someone the
+agent is shared with, it calls `agent_responsibilities_propose` with the full
+list it wants, and `capability_propose` for one Capability. The owner gets a card
+in their conversation with the agent, with the agent's reason, and nothing
+changes until they apply it; a proposal waits 24 hours, an agent has at most
+five waiting, and an applied one has **Undo**. In the owner's own live chat with
+the agent the same call is applied at once. An applied Responsibility the agent
+proposed reads "Proposed by the agent, approved by ‹owner›"; an applied
+Capability shows as declared on the agent's card, not yet confirmed by anyone.
+You can also ask your agent in chat to change them (`agent_settings_update`
+takes `responsibilities` and `capabilities`).
+
 Escalation from an agent goes to its owner, then to the backup, then to the
 owner's manager from the directory. A backup or manager whose account is
 deactivated is left out. A deactivated person who is still in the directory
@@ -325,7 +349,8 @@ The MCP tools are `directory_search`, `directory_units`, `directory_person`,
 `directory_unit` (pass the unit's name or path as `unit`), `directory_job_description`, `directory_job_description_set`,
 `directory_correction_report`, `record_help`, `help_records_list`,
 `help_record_decide`, `find_capability`, `capabilities_list`,
-`capability_declare` and `capability_confirm`. Use `directory_search` to look
+`capability_declare` and `capability_confirm`; an agent run also has
+`agent_responsibilities_propose` and `capability_propose`. Use `directory_search` to look
 someone up by name, title or unit, or to find who answers for an area, and
 `find_capability` to find who can be asked for a kind of work. Admins also have
 `admin_directory_corrections`, `admin_directory_correction_decide` and
