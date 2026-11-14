@@ -4244,8 +4244,8 @@ export interface paths {
          * Update Issue Connector
          * @description Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or
          *     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
-         *     `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for the two
-         *     answer fields while the `issue_answer_first` switch is off.
+         *     `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning
+         *     answers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.
          */
         patch: operations["update_issue_connector_api_admin_issue_connectors__connector_id__patch"];
         trace?: never;
