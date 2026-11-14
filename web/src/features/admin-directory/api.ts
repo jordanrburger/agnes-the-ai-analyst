@@ -6,6 +6,7 @@ import { sessionFetch } from '../../api/sessionExpiry'
 import type { CorrectionList, CorrectionOut, OrphanList } from '../people/model'
 
 export type DirectorySource = components['schemas']['DirectorySource']
+export type RemovedDirectorySource = components['schemas']['RemovedDirectorySource']
 export type ImportPlan = components['schemas']['ImportPlanOut']
 export type ImportChange = components['schemas']['ImportChange']
 export type ImportGuard = components['schemas']['ImportGuard']
@@ -18,6 +19,8 @@ export type AgentTransferred = components['schemas']['AdminAgentTransferred']
 
 export const ADMIN_DIRECTORY_KEY = ['admin-directory'] as const
 export const sourcesKey = [...ADMIN_DIRECTORY_KEY, 'sources'] as const
+export const removedSourcesKey = [...ADMIN_DIRECTORY_KEY, 'removed-sources'] as const
+export const revertPlanKey = ['admin-directory-revert-plan'] as const
 export const correctionsKey = [...ADMIN_DIRECTORY_KEY, 'corrections'] as const
 export const orphansKey = [...ADMIN_DIRECTORY_KEY, 'orphans'] as const
 export const CORRECTIONS_PAGE = 100
@@ -64,7 +67,7 @@ export interface PlanRequest {
   generated_at?: string
   rows?: unknown[]
   csv?: string
-  columns?: Record<string, string>
+  columns?: Record<string, string | null>
   unit_path_separator?: string
 }
 
@@ -110,6 +113,8 @@ export function adminDirectoryApi(api: ApiClient) {
   return {
     sources: async (): Promise<DirectorySource[]> =>
       (await unwrap(api.GET('/api/admin/directory/sources'))).sources,
+    removedSources: async (): Promise<RemovedDirectorySource[]> =>
+      (await unwrap(api.GET('/api/admin/directory/sources'))).removed ?? [],
     corrections: (cursor?: string | null): Promise<CorrectionList> =>
       call(
         'GET',
@@ -152,6 +157,26 @@ export function serverMessage(error: unknown): string | undefined {
   if (!detail || typeof detail !== 'object') return undefined
   const { message } = detail as { message?: unknown }
   return typeof message === 'string' && message.trim() !== '' ? message.trim() : undefined
+}
+
+export function unrecognisedHeaders(error: unknown): string[] | null {
+  if (failureCode(error) !== 'import_email_column_missing') return null
+  const detail = error instanceof ApiError ? error.detail : null
+  const header =
+    detail && typeof detail === 'object' ? (detail as { header?: unknown }).header : null
+  return Array.isArray(header) ? header.filter((h): h is string => typeof h === 'string') : null
+}
+
+export function guessedColumns(error: unknown): Record<string, string> {
+  const detail = error instanceof ApiError ? error.detail : null
+  const columns =
+    detail && typeof detail === 'object' ? (detail as { columns?: unknown }).columns : null
+  if (!columns || typeof columns !== 'object') return {}
+  return Object.fromEntries(
+    Object.entries(columns).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  )
 }
 
 export function directoryFailure(error: unknown): string {

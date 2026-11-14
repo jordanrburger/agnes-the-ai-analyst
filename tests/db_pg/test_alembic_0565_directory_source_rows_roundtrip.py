@@ -122,11 +122,19 @@ def test_backfill_builds_source_rows_edits_and_ranks_and_a_round_trip_keeps_them
                 "VALUES ('p-erin', 'hidden', 'true'::jsonb, 'adm1')"
             )
         )
+        conn.execute(
+            sa.text(
+                "UPDATE directory_source_rows SET fields = fields || '{\"title\": \"Hr Title\", \"manager_email\": null}'::jsonb, "
+                "present_fields = present_fields || ARRAY['title', 'manager_email'] "
+                "WHERE source = 'hr' AND person_id = (SELECT id FROM directory_people WHERE primary_email = 'carol@example.com')"
+            )
+        )
         conn.execute(sa.text("UPDATE org_sources SET rank = 1 WHERE source = 'hr'"))
         conn.execute(sa.text("UPDATE org_sources SET rank = 2 WHERE source = 'lms'"))
         conn.execute(sa.text("UPDATE org_sources SET mass_removal_threshold = 7 WHERE source = 'hr'"))
 
     before = _scalar(pg_engine, "SELECT email, source, unit, title, filled_from FROM user_org_attributes ORDER BY email")
+    person_ids = dict(_scalar(pg_engine, "SELECT primary_email, id FROM directory_people"))
     command.downgrade(cfg, _PREV)
     command.upgrade(cfg, _THIS)
 
@@ -152,3 +160,16 @@ def test_backfill_builds_source_rows_edits_and_ranks_and_a_round_trip_keeps_them
     assert dict(_scalar(pg_engine, "SELECT source, rank FROM org_sources WHERE kind = 'import'")) == {"hr": 1, "lms": 2}
     assert _scalar(pg_engine, "SELECT mass_removal_threshold FROM org_sources WHERE source = 'hr'") == [(7,)]
     assert _scalar(pg_engine, "SELECT to_regclass('directory_downgrade_stash')") == [(None,)]
+    assert dict(_scalar(pg_engine, "SELECT primary_email, id FROM directory_people")) == person_ids
+    carol_row = _scalar(
+        pg_engine,
+        "SELECT r.fields ->> 'title', r.present_fields FROM directory_source_rows r "
+        "JOIN directory_people p ON p.id = r.person_id WHERE p.primary_email = 'carol@example.com' AND r.source = 'hr'",
+    )
+    assert carol_row[0][0] == "Hr Title"
+    assert sorted(carol_row[0][1]) == ["manager_email", "name", "title", "unit"]
+    assert _scalar(
+        pg_engine,
+        "SELECT e.value FROM directory_admin_edits e JOIN directory_people p ON p.id = e.person_id "
+        "WHERE p.primary_email = 'carol@example.com' AND e.field = 'title'",
+    ) == [("Pinned",)]

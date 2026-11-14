@@ -47,3 +47,24 @@ def test_an_inconsistent_last_row_is_refused_but_a_corrected_duplicate_is_not():
         [{"email": "a@x.com", "unit": "Sales", "unit_path": ["Eng"]}, {"email": "a@x.com", "unit": "Ops"}]
     )
     assert ok.rows[0]["unit"] == "Ops"
+
+
+def test_a_column_set_to_null_is_left_out_and_not_guessed_back():
+    parsed = parse_csv("email,title,unit\na@x.com,Boss,Ops\n", columns={"title": None})
+    assert parsed.rows[0]["present_fields"] == ["unit"]
+    assert parsed.ignored == ["title"]
+
+
+def test_an_email_needs_a_dot_in_its_domain_except_on_localhost():
+    parsed = parse_csv("email\na@b\ndev@localhost\nok@x.com\n")
+    assert [r["email"] for r in parsed.rows] == ["dev@localhost", "ok@x.com"]
+    assert parsed.invalid_emails == ["a@b"]
+
+
+def test_columns_naming_a_missing_header_and_repeated_headers_are_refused_by_name():
+    with pytest.raises(ImportParseError) as missing:
+        parse_csv("email,title\na@x.com,Boss\n", columns={"titel": "title"}, strict_columns=True)
+    assert (missing.value.code, missing.value.detail["headers"]) == ("import_columns_invalid", ["titel"])
+    with pytest.raises(ImportParseError) as repeated:
+        parse_csv("email,Title,title\na@x.com,Boss,Chief\n")
+    assert (repeated.value.code, repeated.value.detail["headers"]) == ("import_header_duplicate", ["title"])

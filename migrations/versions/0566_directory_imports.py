@@ -47,10 +47,66 @@ CREATE UNIQUE INDEX uq_directory_imports_source_key ON directory_imports (source
 """
 
 
+STASH = """
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM directory_imports) THEN
+        CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
+            field varchar NOT NULL, key varchar NOT NULL, value jsonb, PRIMARY KEY (field, key)
+        );
+        INSERT INTO directory_downgrade_stash (field, key, value)
+        SELECT 'directory_import', i.id,
+               jsonb_build_object(
+                   'source', i.source, 'mode', i.mode, 'status', i.status, 'base_version', i.base_version,
+                   'content_sha256', i.content_sha256, 'generated_at', i.generated_at, 'summary', i.summary,
+                   'changes', i.changes, 'guards', i.guards,
+                   'before_rows', encode(i.before_rows, 'base64'),
+                   'incoming_rows', encode(i.incoming_rows, 'base64'),
+                   'created_by', i.created_by, 'channel', i.channel, 'created_at', i.created_at,
+                   'applied_by', i.applied_by, 'applied_at', i.applied_at,
+                   'idempotency_key', i.idempotency_key, 'reverts', i.reverts)
+        FROM directory_imports i
+        ON CONFLICT DO NOTHING;
+    END IF;
+END $$
+"""
+
+RESTORE = """
+DO $$
+BEGIN
+    IF to_regclass('directory_downgrade_stash') IS NOT NULL THEN
+        INSERT INTO directory_imports
+            (id, source, mode, status, base_version, content_sha256, generated_at, summary, changes, guards,
+             before_rows, incoming_rows, created_by, channel, created_at, applied_by, applied_at, idempotency_key)
+        SELECT s.key, s.value ->> 'source', s.value ->> 'mode', s.value ->> 'status',
+               (s.value ->> 'base_version')::integer, s.value ->> 'content_sha256',
+               (s.value ->> 'generated_at')::timestamptz, s.value -> 'summary', s.value -> 'changes',
+               s.value -> 'guards', decode(s.value ->> 'before_rows', 'base64'),
+               decode(s.value ->> 'incoming_rows', 'base64'), s.value ->> 'created_by', s.value ->> 'channel',
+               (s.value ->> 'created_at')::timestamptz, s.value ->> 'applied_by',
+               (s.value ->> 'applied_at')::timestamptz, s.value ->> 'idempotency_key'
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'directory_import'
+        ON CONFLICT DO NOTHING;
+        UPDATE directory_imports i SET reverts = s.value ->> 'reverts'
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'directory_import' AND s.key = i.id AND s.value ->> 'reverts' IS NOT NULL
+          AND EXISTS (SELECT 1 FROM directory_imports r WHERE r.id = s.value ->> 'reverts');
+        DELETE FROM directory_downgrade_stash WHERE field = 'directory_import';
+        IF NOT EXISTS (SELECT 1 FROM directory_downgrade_stash) THEN
+            DROP TABLE directory_downgrade_stash;
+        END IF;
+    END IF;
+END $$
+"""
+
+
 def upgrade() -> None:
     for statement in CREATE_TABLE.split(";\n"):
         op.execute(statement)
+    op.execute(RESTORE)
 
 
 def downgrade() -> None:
+    op.execute(STASH)
     op.execute("DROP TABLE IF EXISTS directory_imports")

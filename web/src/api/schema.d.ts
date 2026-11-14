@@ -60133,10 +60133,10 @@ export interface components {
             accept?: string[];
             /**
              * Columns
-             * @description Map from a CSV header to a field; the source's saved map when left out.
+             * @description Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Csv
@@ -60238,10 +60238,10 @@ export interface components {
             added_count: number;
             /**
              * Columns
-             * @description The saved map from a file header to a field, used when an upload names none.
+             * @description The saved map from a file header to a field (`null`: left out), used when an upload names none.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Dry Run
@@ -60348,10 +60348,10 @@ export interface components {
             added_count: number;
             /**
              * Columns
-             * @description The saved map from a file header to a field, used when an upload names none.
+             * @description The saved map from a file header to a field (`null`: left out), used when an upload names none.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Generated At
@@ -60671,10 +60671,10 @@ export interface components {
         DirectorySource: {
             /**
              * Columns
-             * @description The saved map from a file header to a field, used when an upload names none.
+             * @description The saved map from a file header to a field (`null`: left out), used when an upload names none.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Generated At
@@ -60741,10 +60741,10 @@ export interface components {
         DirectorySourcePatch: {
             /**
              * Columns
-             * @description Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`.
+             * @description Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Mass Removal Threshold
@@ -60780,6 +60780,11 @@ export interface components {
         };
         /** DirectorySources */
         DirectorySources: {
+            /**
+             * Removed
+             * @description Sources that were removed and whose removal can still be reverted from their history.
+             */
+            removed?: components["schemas"]["RemovedDirectorySource"][];
             /** Sources */
             sources: components["schemas"]["DirectorySource"][];
         };
@@ -66479,7 +66484,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "added" | "changed" | "removed" | "kept";
+            kind: "added" | "changed" | "removed";
         };
         /** ImportExamplesResponse */
         ImportExamplesResponse: {
@@ -66665,10 +66670,10 @@ export interface components {
         ImportPlanRequest: {
             /**
              * Columns
-             * @description Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.
+             * @description Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or to `null` to leave that column out; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Csv
@@ -80072,6 +80077,18 @@ export interface components {
             content: string;
             /** Scope */
             scope?: string | null;
+        };
+        /** RemovedDirectorySource */
+        RemovedDirectorySource: {
+            /**
+             * Plan Id
+             * @description The import that removed the source; revert it to bring the source back.
+             */
+            plan_id: string;
+            /** Removed At */
+            removed_at?: string | null;
+            /** Source */
+            source: string;
         };
         /** RemovedOut */
         RemovedOut: {
@@ -102180,8 +102197,8 @@ export interface operations {
     get_import_api_admin_directory_sources__source__imports__import_id__get: {
         parameters: {
             query?: {
-                /** @description Only the changes of this kind; `without_account` lists people without an account. */
-                kind?: ("added" | "changed" | "removed" | "kept" | "without_account") | null;
+                /** @description Only the changes of this kind; `without_account` lists the changed people without an account. */
+                kind?: ("added" | "changed" | "removed" | "without_account") | null;
                 limit?: number;
                 /** @description `changes_cursor` of the previous page. */
                 cursor?: string | null;
