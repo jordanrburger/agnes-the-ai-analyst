@@ -382,7 +382,9 @@ export function useArtifactViewer(
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
       const section =
-        next || tab || shellHash(hashKey(window.location.hash)) ? '' : sectionHash(window.location.hash)
+        next || tab || shellHash(hashKey(window.location.hash))
+          ? ''
+          : sectionHash(window.location.hash)
       if (section) sendToFrame(frameRef.current, { type: 'pub-anchor', anchor: section.slice(1) })
     }
     window.addEventListener('hashchange', onHash)
