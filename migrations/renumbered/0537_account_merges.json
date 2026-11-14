@@ -23,7 +23,8 @@
     "0557_graph_match_key_sources",
     "0558_issue_connectors",
     "0559_issue_connector_filing",
-    "0560_issue_connector_feed"
+    "0560_issue_connector_feed",
+    "0561_issue_connector_responder"
   ],
-  "stamp": "0561_account_merges"
+  "stamp": "0562_account_merges"
 }

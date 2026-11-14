@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0560_issue_connector_feed"
+    "0560_issue_connector_feed",
+    "0561_issue_connector_responder"
   ],
-  "stamp": "0561_account_merges"
+  "stamp": "0562_account_merges"
 }
