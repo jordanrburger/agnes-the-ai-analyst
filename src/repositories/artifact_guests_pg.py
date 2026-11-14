@@ -26,6 +26,13 @@ class ArtifactRefusesGuests(Exception):
     pass
 
 
+class GuestInviteLimitReached(Exception):
+    pass
+
+
+PRUNE_BATCH = 500
+
+
 def _row(result: Any) -> dict | None:
     row = result.mappings().first()
     return dict(row) if row is not None else None
@@ -101,10 +108,16 @@ class ArtifactGuestsPgRepository:
         level: str,
         expires_at: datetime,
         invited_by: str,
+        daily_limits: tuple[int, int, int] | None = None,
     ) -> dict | None:
         with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"artifact-guest-inviter:{invited_by}"}
+            )
             if not self._artifact_accepts_guests(conn, artifact_id):
                 return None
+            if daily_limits is not None:
+                self._within_daily_limits(conn, artifact_id, email, invited_by, daily_limits)
             row = _row(
                 conn.execute(
                     sa.text(
@@ -129,7 +142,48 @@ class ArtifactGuestsPgRepository:
             )
             if row is not None:
                 self._close_challenges(conn, str(row["id"]))
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_guest_invites (artifact_id, invited_by, email_canonical) "
+                        "VALUES (:a, :by, :e)"
+                    ),
+                    {"a": artifact_id, "by": invited_by, "e": email},
+                )
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_guest_invites WHERE id IN (SELECT id FROM artifact_guest_invites "
+                        "WHERE created_at < now() - interval '2 days' ORDER BY created_at LIMIT :batch "
+                        "FOR UPDATE SKIP LOCKED)"
+                    ),
+                    {"batch": PRUNE_BATCH},
+                )
             return row
+
+    @staticmethod
+    def _within_daily_limits(
+        conn: Connection, artifact_id: str, email: str, invited_by: str, limits: tuple[int, int, int]
+    ) -> None:
+        per_inviter, per_artifact, per_recipient = limits
+        counts = (
+            conn.execute(
+                sa.text(
+                    "SELECT count(*) FILTER (WHERE invited_by = :by) AS inviter, "
+                    "count(*) FILTER (WHERE artifact_id = :a) AS artifact, "
+                    "count(*) FILTER (WHERE artifact_id = :a AND email_canonical = :e) AS recipient "
+                    "FROM artifact_guest_invites "
+                    "WHERE created_at > now() - interval '1 day' AND (invited_by = :by OR artifact_id = :a)"
+                ),
+                {"a": artifact_id, "by": invited_by, "e": email},
+            )
+            .mappings()
+            .one()
+        )
+        if (
+            int(counts["inviter"]) >= per_inviter
+            or int(counts["artifact"]) >= per_artifact
+            or int(counts["recipient"]) >= per_recipient
+        ):
+            raise GuestInviteLimitReached()
 
     def set_level(self, guest_id: str, level: str) -> dict | None:
         with self._engine.begin() as conn:
@@ -178,6 +232,64 @@ class ArtifactGuestsPgRepository:
                 )
             )
             if not keeps:
+                self._close_challenges(conn, guest_id)
+            return row
+
+    def update(
+        self,
+        guest_id: str,
+        *,
+        level: str | None,
+        expires_at: datetime | None,
+        extend_days: int | None = None,
+        max_days: int = 365,
+    ) -> dict | None:
+        with self._engine.begin() as conn:
+            artifact_id = conn.execute(
+                sa.text("SELECT artifact_id FROM artifact_guests WHERE id = :g"), {"g": guest_id}
+            ).scalar()
+            if artifact_id is None:
+                return None
+            changes_end = expires_at is not None or extend_days is not None
+            if changes_end and not self._artifact_accepts_guests(conn, str(artifact_id)):
+                raise ArtifactRefusesGuests()
+            current = _row(
+                conn.execute(
+                    sa.text(
+                        "SELECT g.level, g.expires_at > now() AS live, CASE WHEN CAST(:ed AS integer) IS NULL "
+                        "THEN CAST(:x AS timestamptz) ELSE LEAST(GREATEST(g.expires_at, now()) "
+                        "+ make_interval(days => CAST(:ed AS integer)), "
+                        "now() + make_interval(days => CAST(:cap AS integer))) END AS new_end, "
+                        "g.expires_at AS old_end "
+                        "FROM artifact_guests g WHERE g.id = :g AND g.revoked_at IS NULL FOR UPDATE"
+                    ),
+                    {"g": guest_id, "x": expires_at, "ed": extend_days, "cap": max_days},
+                )
+            )
+            if current is None:
+                return None
+            new_end = current["new_end"]
+            if extend_days is not None and new_end is not None and new_end < current["old_end"]:
+                new_end = current["old_end"]
+            role_changes = level is not None and level != current["level"]
+            if extend_days is not None:
+                ends_sessions = role_changes or not current["live"]
+            else:
+                later = bool(current["live"]) and new_end is not None and new_end > current["old_end"]
+                ends_sessions = role_changes or (new_end is not None and not later)
+            expires_at = new_end
+            row = _row(
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_guests AS g SET level = COALESCE(CAST(:l AS varchar), g.level), "
+                        "expires_at = COALESCE(CAST(:x AS timestamptz), g.expires_at), "
+                        "generation = CASE WHEN :bump THEN g.generation + 1 ELSE g.generation END "
+                        f"WHERE g.id = :g RETURNING {_GUEST_COLUMNS}"
+                    ),
+                    {"g": guest_id, "l": level, "x": expires_at, "bump": ends_sessions},
+                )
+            )
+            if ends_sessions:
                 self._close_challenges(conn, guest_id)
             return row
 
@@ -378,6 +490,42 @@ class ArtifactGuestsPgRepository:
                     {"g": guest_id},
                 )
             )
+
+    @staticmethod
+    def lock_live(conn: Connection, *, guest_id: str, artifact_id: str, generation: int, epoch: int) -> str | None:
+        eligible = conn.execute(
+            sa.text(
+                "SELECT 1 FROM artifacts WHERE id = :a AND status <> 'trashed' "
+                "AND COALESCE(data_mode, 'none') = 'none' FOR SHARE"
+            ),
+            {"a": artifact_id},
+        ).first()
+        if eligible is None:
+            return None
+        level = conn.execute(
+            sa.text(
+                "SELECT g.level FROM artifact_guests g "
+                "WHERE g.id = :g AND g.artifact_id = :a AND g.revoked_at IS NULL AND g.expires_at > now() "
+                "AND g.generation = :gen FOR SHARE"
+            ),
+            {"g": guest_id, "a": artifact_id, "gen": int(generation)},
+        ).scalar()
+        if level is None:
+            return None
+        current = conn.execute(
+            sa.text("SELECT 1 FROM artifact_guest_epoch WHERE id = 1 AND epoch = :ep AND observed_on FOR SHARE"),
+            {"ep": int(epoch)},
+        ).first()
+        return str(level) if current is not None else None
+
+    def display_names(self, guest_ids: list[str]) -> dict[str, str]:
+        if not guest_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, display_name FROM artifact_guests WHERE id = ANY(:ids)"), {"ids": list(guest_ids)}
+            ).all()
+        return {str(row[0]): str(row[1]) for row in rows}
 
     def _settle(
         self,

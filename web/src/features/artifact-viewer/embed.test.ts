@@ -9,9 +9,20 @@ function fakeApi(codes: Record<string, string>) {
 const artifact = { id: 'a1', url: 'http://reader.example.com/p/s1/' }
 
 describe('embedSrc', () => {
-  it('opens a Page through its own embed with a plain code bound to the Page', async () => {
+  it('reads a Page through its own embed with a view code bound to the Page', async () => {
     const { api, POST } = fakeApi({ '3': 'code' })
     const src = await embedSrc(api, artifact, 3, 2, { reading: true, pageId: 'ap_1' })
+    expect(POST.mock.calls[0]![1].body).toEqual({
+      versions: [3],
+      page_id: 'ap_1',
+      purpose: 'view',
+    })
+    expect(src).toBe('http://reader.example.com/p/s1/pages/ap_1/v/3/embed?c=code&view=1')
+  })
+
+  it('keeps a plain code for a Page shown outside reading', async () => {
+    const { api, POST } = fakeApi({ '3': 'code' })
+    const src = await embedSrc(api, artifact, 3, null, { pageId: 'ap_1' })
     expect(POST.mock.calls[0]![1].body).toEqual({ versions: [3], page_id: 'ap_1' })
     expect(src).toBe('http://reader.example.com/p/s1/pages/ap_1/v/3/embed?c=code')
   })
@@ -21,5 +32,11 @@ describe('embedSrc', () => {
     const src = await embedSrc(api, artifact, 2, 1, { reading: true })
     expect(POST.mock.calls[0]![1].body).toEqual({ versions: [2], purpose: 'view' })
     expect(src).toBe('http://reader.example.com/p/s1/v/2/embed?c=code&view=1&vs=1')
+  })
+
+  it('carries a section link into the reading embed', async () => {
+    const { api } = fakeApi({ '2': 'code' })
+    const src = await embedSrc(api, artifact, 2, null, { reading: true, hash: '#totals' })
+    expect(src).toBe('http://reader.example.com/p/s1/v/2/embed?c=code&view=1#totals')
   })
 })

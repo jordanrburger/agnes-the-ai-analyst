@@ -2470,11 +2470,15 @@ async def add_comment(
     # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
     background.add_task(deliver_comment, comment)
     from app.services.issue_reply_notify import REPLIED, clear_awaiting, notify_staff_reply
+    from app.services.issue_responders import announce_reply, close_reply_items
 
     if kind != "admin":
         background.add_task(clear_awaiting, row["id"], REPLIED)
-    elif not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
-        background.add_task(notify_staff_reply, row, comment)
+        await run_in_threadpool(announce_reply, row, author_id)
+    else:
+        await run_in_threadpool(close_reply_items, row["id"], author_id)
+        if not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
+            background.add_task(notify_staff_reply, row, comment)
     return {**comment, "uploads": uploads}
 
 
@@ -2662,8 +2666,10 @@ def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: 
 
     log_safe(user_id=actor.get("id"), action="issue.awaiting_reporter", resource=row["id"], params={"waiting": waiting})
     from app.services.issue_reply_notify import NO_LONGER_WAITING, clear_awaiting, notify_awaiting
+    from app.services.issue_responders import close_reply_items
 
     if waiting:
+        close_reply_items(done["id"], actor.get("id"))
         notify_awaiting(done, actor_id=actor.get("id"))
     else:
         clear_awaiting(done["id"], NO_LONGER_WAITING)

@@ -898,10 +898,12 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_recent_opens import router as artifact_recent_opens_router
+from app.api.artifact_viewer_state import router as artifact_viewer_state_router
 from app.api.artifact_assets import router as artifact_assets_router
 from app.api.artifact_pages import router as artifact_pages_router
 from app.api.artifact_sheets import router as artifact_sheets_router
 from app.api.artifact_starters import router as artifact_starters_router
+from app.api.artifact_guests import router as artifact_guests_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
@@ -4352,9 +4354,11 @@ def create_app() -> FastAPI:
     app.include_router(workflows_safety_router)
     app.include_router(workflows_bpmn_router)
     app.include_router(artifact_actions_router)
+    app.include_router(artifact_guests_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_follows_router)
     app.include_router(artifact_recent_opens_router)
+    app.include_router(artifact_viewer_state_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)

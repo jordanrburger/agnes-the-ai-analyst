@@ -3,10 +3,11 @@ export interface Arrival {
   comments: boolean
   thread: string | null
   present: boolean
+  slide: number | null
 }
 
 const THREAD_RE = /^rv-thread-([A-Za-z0-9_-]{1,128})$/
-const PRESENT_RE = /^present(?:=1)?$/
+const PRESENT_RE = /^present(?:=([1-9][0-9]{0,4}))?$/
 
 function hashKey(hash: string): string {
   const raw = hash.replace(/^#/, '')
@@ -15,6 +16,11 @@ function hashKey(hash: string): string {
   } catch {
     return raw
   }
+}
+
+function slideFrom(key: string): number | null {
+  const n = PRESENT_RE.exec(key)?.[1]
+  return n && Number(n) <= 10000 ? Number(n) : null
 }
 
 export function readArrival(location: { search: string; hash: string }): Arrival {
@@ -28,6 +34,7 @@ export function readArrival(location: { search: string; hash: string }): Arrival
     comments: params.get('comments') === '1' || thread !== null,
     thread,
     present: PRESENT_RE.test(key),
+    slide: slideFrom(key),
   }
 }
 
@@ -59,9 +66,31 @@ export function withVersion(
   return location.pathname + (rest ? `?${rest}` : '') + location.hash
 }
 
-export function arrivalVersion(asked: number | null, head: number | null): number | null {
-  if (asked === null || head === null || asked >= head) return null
+export function arrivalVersion(
+  asked: number | null,
+  head: number | null,
+  available: readonly number[],
+): number | null {
+  if (asked === null || head === null || asked === head || !available.includes(asked)) return null
   return asked
+}
+
+const SECTION_RE = /^[A-Za-z0-9_.:%-]{1,200}$/
+
+export function sectionHash(hash: string): string {
+  const raw = hash.replace(/^#/, '')
+  if (!SECTION_RE.test(raw)) return ''
+  const key = hashKey(hash)
+  if (THREAD_RE.test(key) || PRESENT_RE.test(key) || key === 'lifecycle') return ''
+  return `#${raw}`
+}
+
+export function documentHash(hash: string): string {
+  return hashKey(hash).startsWith('pd-') ? '' : sectionHash(hash)
+}
+
+export function reviewHref(reviewUrl: string, version?: number | null): string {
+  return stayOnReader(`${reviewUrl}${version ? `?v=${version}` : ''}`)
 }
 
 export function stayOnReader(url: string): string {
@@ -70,4 +99,15 @@ export function stayOnReader(url: string): string {
   const hash = cut < 0 ? '' : url.slice(cut + 1)
   const joiner = base.includes('?') ? '&' : '?'
   return `${base}${joiner}reader=1${hash ? `#${hash}` : ''}`
+}
+
+const UTM_PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const
+const UTM_UNSAFE = /[\p{Cc}\p{Cs}\p{Cf}\p{Zl}\p{Zp}]/u
+
+export function utmTags(search: string): [string, string][] {
+  const params = new URLSearchParams(search)
+  return UTM_PARAMS.flatMap((name): [string, string][] => {
+    const value = params.get(name)
+    return value && value.length <= 100 && !UTM_UNSAFE.test(value) ? [[name, value]] : []
+  })
 }

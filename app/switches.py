@@ -990,6 +990,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_responder_reply_items",
+        purpose="rollout",
+        issue=7447,
+        introduced="2026-11-13",
+        config_keys=("features", "issue_responder_reply_items"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "With issue responders on, a reply by the reporter or a participant on a report assigned to a responder "
+            "group gives the group's members a Needs you item, one per report and person, unless the report is "
+            "resolved. A reply from the group or an admin, marking it waiting on the reporter, a resolve or a "
+            "reassign closes it. Not for a report assigned to the support tracker. Off: a reply "
+            "notifies nobody on the responding side, as before. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_duplicates",
         purpose="rollout",
         issue=6172,
@@ -4925,8 +4945,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact guests: a person outside the organization, invited by email to one artifact, signs in on "
             "the reader host with a one-time code or link sent to that email and gets a guest session for that "
-            "artifact only, never an Agnes account. Off: every guest sign-in page and form on the reader host "
-            "answers 404, no code is sent and no guest session is accepted. Also needs "
+            "artifact only, never an Agnes account. Editors invite and manage guests in the artifact's Share "
+            "dialog. Off: every guest sign-in page and form on the reader host and every guest management route "
+            "answers 404, no code or invitation is sent and no guest session is accepted. Also needs "
             "`artifact_guests_enabled` and email delivery (SMTP). Postgres only. Live, read per request."
         ),
     ),

@@ -723,6 +723,8 @@ everything in it: people, groups, who can open the link, and comment rules. If a
 setting is invalid, such as a link password that is too short, nothing is saved
 and the dialog shows what to fix:
 
+These roles are for people and groups in {{ brand }}:
+
 | Role | Can |
 |---|---|
 | **Reader** | Read it, and comment while commenting is open to everyone who can open it |
@@ -779,7 +781,10 @@ which says how long the document's content stays valid and does not remove anyon
 An artifact shared with everyone does not reach service accounts: share it
 with the service account's own group or with the account directly.
 
-People outside {{ brand }} can read a public link but cannot comment.
+People outside {{ brand }} who open a public link can read it but cannot comment. Where your admins
+have turned on artifact guests, an Editor can also invite a person outside {{ brand }} by email as a
+guest of one artifact; guests have their own rules, described in
+[Guests on an artifact](/documentation/artifact-guests).
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
 add directly can be notified — by email, or in their linked Slack or
@@ -1864,7 +1869,48 @@ button), **Versions** (with **Compare**), **Decisions** and **Details**
 (summary, related artifacts, facts and your tags). **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
-you make it, with no Save button. On the
+you make it, with no Save button.
+
+A reader opens the version readers see; an Editor reads the current version,
+and the version picker says which version readers see when it is another one.
+When a new version is published while you read, the page stays where it is and
+a notice says so, with **Show it** to load the new version. A draft carries a
+Draft mark, and a Final artifact shows a warning shortly before it expires and
+once it has expired. A link to a heading in the document
+(`#section`) opens the viewer at that heading. A video embedded in the document
+plays in a window over the page; when the page asks for it without your click,
+the window waits for **Play**. A password-protected public link cannot be read inside
+the viewer: **Open to unlock** opens it on its own page, where you enter the
+password.
+
+An artifact with live data shows when its data was last updated next to the
+**Live data** mark; that menu has **Refresh data**, or says when the next
+refresh may run when the author limits how often it refreshes, how a refresh
+is going, and whether numbers may be incomplete, older or cut at a row limit.
+The notice under the bar says when a source needs connecting (**Connect …**
+opens Settings → Connections in a new tab), when you have no access to a
+source, when the daily limit was reached, and when a refresh did not start or
+failed. While a version's live data
+is held for a check, a note says so with **Contact the author**, and it stays
+on screen while presenting. **Present** shows the same page full screen: the
+arrow keys move between slides and Escape leaves; an artifact the author set
+to open as a presentation starts presenting by itself, and a link ending in
+`#present=3` starts on slide 3. Pages can be presented too. When live cursors
+are on, the bar shows who is reading now, and the first time you are asked
+whether to show your cursor and name to others; you can change it from the
+same menu at any time. A link inside the document to another page or version
+of an artifact opens it in the viewer when you click it; where the browser
+can't tell it was your click, you are asked first. In the **⋯** menu, **Copy
+link** copies the page and version you are reading, **Print…** opens the
+document on its own in a new tab to print it, **Open in {{ brand }} chat**
+starts a chat about it when Ask {{ brand }} is not offered, and **About
+artifacts** explains artifacts; an author can hide the copy link, chat and
+About items from readers. A comment's author and an Editor can delete it, and
+**Copy link** on a comment copies a link straight to that thread. When a space
+turns its navigation off, readers do not see the space trail or the space's
+contents.
+
+On the
 Artifacts page, Space (or the expand button on a row) opens a **Quick look**
 of the artifact, and ← and → step through the list.
 

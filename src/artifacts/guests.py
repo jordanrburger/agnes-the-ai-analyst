@@ -58,10 +58,16 @@ class GuestPrincipal:
     expires_at: datetime
     session_id: str
     generation: int
+    epoch: int = 0
+    session_expires_s: int = 0
 
     @property
     def label(self) -> str:
         return f"{self.display_name} (guest)"
+
+    @property
+    def quota_key(self) -> str:
+        return f"guest:{self.guest_id}"
 
 
 @dataclass(frozen=True)
@@ -278,7 +284,7 @@ def session_expiry(guest: dict, now: datetime | None = None) -> datetime:
     return min(moment + timedelta(seconds=SESSION_TTL_SECONDS), _aware(guest["expires_at"]))
 
 
-def principal_for(row: dict, *, session_id: str) -> GuestPrincipal:
+def principal_for(row: dict, *, session_id: str, epoch: int = 0) -> GuestPrincipal:
     return GuestPrincipal(
         guest_id=str(row["id"]),
         artifact_id=str(row["artifact_id"]),
@@ -288,6 +294,7 @@ def principal_for(row: dict, *, session_id: str) -> GuestPrincipal:
         expires_at=_aware(row["expires_at"]),
         session_id=session_id,
         generation=int(row["generation"]),
+        epoch=int(epoch),
     )
 
 
@@ -312,7 +319,59 @@ def live_principal(
         return None
     if row["level"] not in GUEST_LEVELS:
         return None
-    return principal_for(row, session_id=session_id)
+    return principal_for(row, session_id=session_id, epoch=int(epoch))
+
+
+def guest_actor(principal: GuestPrincipal) -> dict:
+    return {"guest": principal, "level": principal.level}
+
+
+def guest_of(actor: Any) -> GuestPrincipal | None:
+    if isinstance(actor, dict):
+        candidate = actor.get("guest")
+        if isinstance(candidate, GuestPrincipal):
+            return candidate
+    return None
+
+
+def guest_may_comment(principal: GuestPrincipal, artifact: dict) -> bool:
+    return (
+        principal.level == "contribute"
+        and str(artifact.get("id")) == principal.artifact_id
+        and artifact.get("status") != "trashed"
+    )
+
+
+def require_live_in(conn: Any, principal: GuestPrincipal, *, need_comment: bool) -> None:
+    from src.artifacts.errors import InsufficientLevel
+
+    if not guests_enabled() or external_access_denied():
+        raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
+    level = _repo().lock_live(
+        conn,
+        guest_id=principal.guest_id,
+        artifact_id=principal.artifact_id,
+        generation=principal.generation,
+        epoch=principal.epoch,
+    )
+    if level is None:
+        raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
+    if need_comment and level != "contribute":
+        raise InsufficientLevel("a guest Reader can read this artifact but not comment on it")
+    if external_access_denied():
+        raise InsufficientLevel("guest access to this artifact has ended", hint="ask the person who invited you")
+
+
+def guest_labels(guest_ids: Any) -> dict[str, str]:
+    wanted = sorted({str(g) for g in guest_ids if g})
+    if not wanted:
+        return {}
+    try:
+        rows = _repo().display_names(wanted)
+    except Exception:
+        logger.warning("artifact guests: could not look up guest names", exc_info=True)
+        return {}
+    return {guest_id: f"{name} (guest)" for guest_id, name in rows.items()}
 
 
 def _aware(value: Any) -> datetime:
@@ -346,7 +405,14 @@ def _validated_level(level: Any) -> str:
 
 
 def invite_guest(
-    artifact: dict, *, email: Any, display_name: Any, level: Any, expires_at: Any, actor_user_id: str
+    artifact: dict,
+    *,
+    email: Any,
+    display_name: Any,
+    level: Any,
+    expires_at: Any,
+    actor_user_id: str,
+    daily_limits: tuple[int, int, int] | None = None,
 ) -> dict:
     if not guests_enabled():
         raise GuestError("artifact_guests_disabled", "artifact guests are turned off")
@@ -360,15 +426,23 @@ def invite_guest(
     chosen = _validated_level(level)
     if not artifact_accepts_guests(artifact):
         raise GuestError("guests_not_allowed", "this artifact cannot have guests")
-    row = _repo().invite(
-        guest_id="agu_" + secrets.token_hex(16),
-        artifact_id=str(artifact["id"]),
-        email=canonical,
-        display_name=name,
-        level=chosen,
-        expires_at=moment,
-        invited_by=actor_user_id,
-    )
+    from src.repositories.artifact_guests_pg import GuestInviteLimitReached
+
+    try:
+        row = _repo().invite(
+            guest_id="agu_" + secrets.token_hex(16),
+            artifact_id=str(artifact["id"]),
+            email=canonical,
+            display_name=name,
+            level=chosen,
+            expires_at=moment,
+            invited_by=actor_user_id,
+            daily_limits=daily_limits,
+        )
+    except GuestInviteLimitReached:
+        raise GuestError(
+            "guest_invite_rate_limited", "too many invitations from you, to this artifact or to this address today"
+        ) from None
     if row is None:
         raise GuestError("guests_not_allowed", "this artifact cannot have guests")
     _audit(
@@ -411,6 +485,80 @@ def extend_guest(guest_id: str, expires_at: Any, *, actor_user_id: str) -> dict 
             params={"guest_id": guest_id, "expires_at": moment.isoformat()},
         )
     return row
+
+
+def validated_expiry(expires_at: Any) -> datetime:
+    return _validated_expiry(expires_at)
+
+
+def update_guest(
+    guest_id: str, *, level: Any, expires_at: Any, actor_user_id: str, extend_days: Any = None
+) -> dict | None:
+    from src.repositories.artifact_guests_pg import ArtifactRefusesGuests
+
+    chosen = None if level is None else _validated_level(level)
+    moment = None if expires_at is None else _validated_expiry(expires_at)
+    if extend_days is not None and (
+        moment is not None
+        or not isinstance(extend_days, int)
+        or isinstance(extend_days, bool)
+        or not 1 <= extend_days <= MAX_INVITATION_DAYS
+    ):
+        raise GuestError("invalid_expiry", f"extend by 1 to {MAX_INVITATION_DAYS} days, without a new end date")
+    if chosen is None and moment is None and extend_days is None:
+        raise GuestError("nothing_to_change", "give a new role, a new end date, or both")
+    if external_access_denied():
+        raise GuestError("guests_not_allowed", "this artifact cannot have guests")
+    try:
+        row = _repo().update(
+            guest_id, level=chosen, expires_at=moment, extend_days=extend_days, max_days=MAX_INVITATION_DAYS
+        )
+    except ArtifactRefusesGuests:
+        raise GuestError("guests_not_allowed", "this artifact cannot have guests") from None
+    if row is not None:
+        params: dict[str, Any] = {"guest_id": guest_id, "generation": int(row["generation"])}
+        if chosen is not None:
+            params["level"] = chosen
+        if moment is not None or extend_days is not None:
+            params["expires_at"] = _aware(row["expires_at"]).isoformat()
+        if extend_days is not None:
+            params["extend_days"] = int(extend_days)
+        _audit(
+            "artifact.guest.update",
+            actor_user_id=actor_user_id,
+            resource=f"artifact:{row['artifact_id']}",
+            params=params,
+        )
+    return row
+
+
+def guest_discussion_note(visibility: str | None) -> str | None:
+    if visibility == "all":
+        return "Invited guests can read this discussion, not only members."
+    if visibility == "own":
+        return "Invited guests can read the threads they start, including the replies in them."
+    return None
+
+
+def member_guest_visibility(artifact: dict, *, member: bool) -> str | None:
+    return guest_visibility(artifact) if member else None
+
+
+def guest_visibility(artifact: dict) -> str | None:
+    from src.repositories import RequiresPostgresBackend
+
+    if not guests_enabled():
+        return None
+    try:
+        rows = _repo().list_for_artifact(str(artifact["id"]))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.warning("artifact guests: could not count live guests", exc_info=True)
+        return None
+    if not any(row.get("live") for row in rows):
+        return None
+    return "all" if artifact.get("comments_visible", True) else "own"
 
 
 def revoke_guest(guest_id: str, *, actor_user_id: str) -> dict | None:

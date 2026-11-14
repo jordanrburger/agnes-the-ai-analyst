@@ -269,6 +269,34 @@ class TestRecentArtifactsSmoke:
 
 
 @pytest.mark.pg_only
+class TestArtifactViewerStateSmoke:
+    def test_viewer_state_routes_answer(self, seeded_app_both, monkeypatch):
+        from app import switches
+        from tests.artifacts.fakes import FakeObjectStore
+
+        store = FakeObjectStore()
+        real = switches.switch_value
+        on = {"artifact_viewer", "artifact_live_cursors"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke"}, headers=h)
+        assert made.status_code == 201, made.text
+        base = f"/api/artifacts/{made.json()['id']}"
+        status = c.get(f"{base}/data-status", params={"version": 1}, headers=h)
+        assert status.status_code == 200 and status.json()["mode"] == "none", status.text
+        assert status.json()["frame"]["state"] == "unknown"
+        progress = c.get(f"{base}/data-progress", params={"version": 1}, headers=h)
+        assert progress.status_code == 200 and progress.json() == {"state": "idle"}
+        roster = c.get(f"{base}/presence", params={"version": 1}, headers=h)
+        assert roster.status_code == 200 and set(roster.json()) == {"enabled", "visibility", "count", "people"}
+        choice = c.put("/api/me/artifact-live-cursors", json={"visibility": "hidden"}, headers=h)
+        assert choice.status_code == 200 and choice.json() == {"visibility": "hidden"}
+
+
+@pytest.mark.pg_only
 class TestDataAppTrashSmoke:
     def test_trash_hides_reserves_slug_and_restores(self, seeded_app_both, monkeypatch):
         from app import instance_config

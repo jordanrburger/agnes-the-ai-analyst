@@ -1329,7 +1329,8 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiSheetEngine` Sheet engine — Creates, imports, edits, reads and renders Sheet workbooks in a limited child process per operation [subprocess]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
-  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
+  - → `apiArtifactsReader` Artifacts reader host — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - → `apiAccess` Access gates — Owner and admin checks under the Reader, Commenter and Editor role model [in-process]
@@ -1376,7 +1377,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download. With the artifact guests switch on, a person invited by email to one artifact signs in on chrome pages outside the sandbox with an emailed one-time code or link and gets a separate host-only guest session that never becomes a member identity and is re-checked against the invitation, the guest switches and the artifact on every request.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, or the artifact viewer on the main origin, under the person's own browser session, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download. With the artifact guests switch on, a person invited by email to one artifact signs in on chrome pages outside the sandbox with an emailed one-time code or link and gets a separate host-only guest session that never becomes a member identity and is re-checked against the invitation, the guest switches and the artifact on every request.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
@@ -1388,6 +1389,8 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `appState` App state — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault [SQL]
   - → `smtpRelay` SMTP relay — Guest sign-in codes and links [SMTP]
   - → `apiProductEvents` Product events — Records product events [in-process]
+- Used by:
+  - ← `apiArtifacts` Artifacts API — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
 
@@ -1425,14 +1428,14 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 
 *Component · Python*
 
-Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced.
+Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Grantee, access-request and mention notifications [in-process]
   - → `wkDeliveries` Outbound deliveries — Watch digests and relays [job queue]
-  - → `smtpRelay` SMTP relay — Grant notification emails [SMTP]
+  - → `smtpRelay` SMTP relay — Grant notification and guest invitation emails [SMTP]
   - → `webhookReceivers` Webhook receivers — Signed test POST to a watch channel [HTTPS]
-  - → `appState` App state — Grants, access requests, watch channels and watches [SQL]
+  - → `appState` App state — Grants, access requests, watch channels, watches and guest invitations [SQL]
   - → `wkDeliveries` Outbound deliveries — Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test [in-process]
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Watches, grants and mention fan-out [in-process]
@@ -1460,7 +1463,7 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiPolicies` Table access policies — Policy revision a cached viewer result is bound to [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
-  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh [in-process]
+  - ← `apiArtifacts` Artifacts API — Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer [in-process]
   - ← `apiArtifactsReader` Artifacts reader host — Serves live data and queues a refresh [in-process]
   - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]
@@ -3550,7 +3553,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
-  - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels and watches [SQL]
+  - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels, watches and guest invitations [SQL]
   - ← `apiArtifactsLiveData` Artifacts live data — artifact_data snapshot rows [SQL]
   - ← `apiContentSystems` Content systems — Store entities a ref resolves to [SQL]
   - ← `apiStackApi` Stack and library API — Packages, subscriptions, recipes and grants [SQL]

@@ -1367,6 +1367,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/recent-artifacts": "artifact.recent.clear",
     "POST /api/me/recent-artifacts/remove": "artifact.recent.remove",
     "PUT /api/me/recent-artifacts/settings": "artifact.recent.settings_update",
+    "PUT /api/me/artifact-live-cursors": "user.artifact_live_cursors.update",
     "POST /api/artifacts/{artifact_id}/opened": "exempt:noise",
     "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
     "POST /api/me/personal-agent/missed": "personal_agent.missed.report",
@@ -1447,6 +1448,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/artifacts/gc": "artifact.gc",
     "POST /api/admin/artifact-guests/end-sessions": "artifact.guest.sessions_invalidated",
     "POST /api/admin/artifact-guests/challenge-key/rotate": "artifact.guest.challenge_key_rotate",
+    "POST /api/artifacts/{artifact_id}/guests": "artifact.guest.invite",
+    "PATCH /api/artifacts/{artifact_id}/guests/{guest_id}": "artifact.guest.update",
+    "DELETE /api/artifacts/{artifact_id}/guests/{guest_id}": "artifact.guest.revoke",
     # -- app.api.artifacts_reader (host) --------------------------------
     # The artifacts reader host (spec 2026-09-15 §8). Paths carry the internal
     # `/_pub` prefix the host middleware rewrites onto; they are unreachable
@@ -2754,6 +2758,7 @@ READ_POSTURE: dict[str, str] = {
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
     "GET /api/artifacts/{artifact_id}/visits": "artifact.visits.read",
+    "GET /api/artifacts/{artifact_id}/guests": "artifact.guest.list",
     # `/webhooks` (list) is left exempt: listing config a manager already has
     # full write access to carries no additional read signal.
     "GET /api/artifacts/{artifact_id}/webhooks": "exempt:ui_support",
@@ -2764,6 +2769,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/space-map": "artifact.read",
     "GET /api/artifacts/{artifact_id}/space-members": "artifact.read",
     "GET /api/artifacts/{artifact_id}/spaces": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/data-status": "exempt:ui_support",
+    "GET /api/artifacts/{artifact_id}/data-progress": "exempt:noise",
+    "GET /api/artifacts/{artifact_id}/presence": "artifact.presence.read",
     "GET /api/artifacts/{artifact_id}/pages": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages/{page_id}/content": "artifact.read",
@@ -2977,6 +2985,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v1/channel-seat/collab/artifact",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
         "GET /api/artifacts/{artifact_id}/archive",
+        "GET /api/artifacts/{artifact_id}/presence",
         "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",
@@ -3770,6 +3779,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_refresh": "artifact.data.refresh",
     "artifact_reads": "artifact.reads.read",
     "artifact_visits": "artifact.visits.read",
+    "artifact_guests": "artifact.guest.list",
     "artifact_utm_link": "artifact.read",
     "artifact_webhook_add": "artifact.webhook.create",
     "artifact_webhook_test": "artifact.webhook.test",

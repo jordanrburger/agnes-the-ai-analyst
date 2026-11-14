@@ -2352,7 +2352,7 @@ def data_app_trash(slug: str) -> dict:
 def data_app_restore(slug: str) -> dict:
     """Restore an app from trash - owner/Admin only.
 
-    The app comes back with its code, settings, collaborators and sharing, stopped until it is deployed.
+    The app comes back with its settings, collaborators and sharing; a hosted app also keeps its code and, if it was running, stays stopped until it is deployed. A linked app is simply listed again.
 
     Args:
         slug: The app's slug.

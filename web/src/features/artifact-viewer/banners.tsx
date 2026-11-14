@@ -5,10 +5,12 @@ import type { AccessRequest } from './api'
 
 export interface BannerInput {
   trashed: boolean
+  draftBar?: string | null
   showing: number | null
   head: number | null
   showingNote?: string | null
   onBackToCurrent: () => void
+  published?: { version: number; onShow: () => void } | null
   changes: Changes | null
   highlight: boolean
   onHighlight: (on: boolean) => void
@@ -31,13 +33,16 @@ function requester(r: AccessRequest): string {
   return r.requester?.name || r.requester?.email || 'Someone'
 }
 
-export function Banners(input: BannerInput) {
+export function bannerItems(input: BannerInput): NoteItem[] {
   if (input.trashed) {
-    return (
-      <Note tone="danger" heading="In trash">
-        Readers can’t open it at its link until it’s restored.
-      </Note>
-    )
+    return [
+      {
+        id: 'trashed',
+        tone: 'danger',
+        title: 'In trash',
+        detail: 'Readers can’t open it at its link until it’s restored.',
+      },
+    ]
   }
   const items: NoteItem[] = input.requests.map((r) => ({
     id: `request-${r.id}`,
@@ -66,7 +71,8 @@ export function Banners(input: BannerInput) {
         : undefined,
     })
   }
-  if (input.validUntil)
+  if (input.validUntil) {
+    const date = shortDate(new Date(`${input.validUntil.date}T12:00:00`))
     items.push({
       id: 'validity',
       tone: 'warn',
@@ -75,15 +81,19 @@ export function Banners(input: BannerInput) {
           ? 'Check this artifact before relying on it.'
           : 'This artifact’s validity ends soon.'
         : input.validUntil.ended
-          ? 'This may be out of date.'
-          : 'This is due for review soon.',
+          ? `Expired on ${date}`
+          : `Expires on ${date}`,
       detail: input.onReviewValidity
-        ? `Valid until ${shortDate(new Date(`${input.validUntil.date}T12:00:00`))}.`
-        : `Valid until ${shortDate(new Date(`${input.validUntil.date}T12:00:00`))}. Check with its owner before relying on it.`,
+        ? `Valid until ${date}.`
+        : input.validUntil.ended
+          ? 'The content may be out of date. Check with its owner before relying on it.'
+          : 'Check with its owner before relying on it after that date.',
       action: input.onReviewValidity
         ? { label: 'Review validity', onClick: input.onReviewValidity }
         : undefined,
     })
+  }
+  if (input.draftBar) items.push({ id: 'draft-bar', tone: 'neutral', title: input.draftBar })
   const version = versionItem(input)
   if (version) items.push(version)
   if (input.draftSavedAt) {
@@ -106,6 +116,10 @@ export function Banners(input: BannerInput) {
       action: { label: 'Continue editing', onClick: input.pageDraft.onContinue },
     })
   }
+  return items
+}
+
+export function NoticeSlot({ items }: { items: NoteItem[] }) {
   if (items.length === 0) return null
   if (items.length === 1) {
     const only = items[0]!
@@ -130,6 +144,15 @@ export function Banners(input: BannerInput) {
 }
 
 function versionItem(input: BannerInput): NoteItem | null {
+  if (input.published && input.showing !== null) {
+    return {
+      id: 'published',
+      tone: 'neutral',
+      title: `v${input.published.version} has been published`,
+      detail: `You are reading v${input.showing}.`,
+      action: { label: 'Show it', onClick: input.published.onShow },
+    }
+  }
   const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
   if (viewingOld) {
     return {

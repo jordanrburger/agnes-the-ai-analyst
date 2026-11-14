@@ -20,7 +20,7 @@ from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.issue_duplicates import (
     MOVE_DUPLICATE,
@@ -1296,6 +1296,35 @@ class IssueReportsPgRepository:
                 ).scalar()
             )
 
+    @contextmanager
+    def locked_reply_state(self, issue_id: str) -> Iterator[tuple[Connection, dict[str, Any] | None]]:
+        with self._engine.begin() as conn:
+            locked = conn.execute(
+                sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            if locked is None:
+                yield conn, None
+                return
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.status, "
+                        "(SELECT c.author_kind FROM issue_comments c WHERE c.issue_id = r.id "
+                        "AND c.author_kind <> 'support' ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS last_word, "
+                        "(SELECT max(c.created_at) FROM issue_comments c WHERE c.issue_id = r.id "
+                        "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
+                        "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
+                        "AND m.move = :awaited) AS awaited_at, "
+                        "t.responder_id, t.responder_kind, t.version "
+                        "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :id"
+                    ),
+                    {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},
+                )
+                .mappings()
+                .first()
+            )
+            yield conn, None if row is None else dict(row)
+
     def list_comments(self, issue_id: str) -> list[dict[str, Any]]:
         """One thread, each comment carrying the files uploaded onto it.
 
@@ -1513,7 +1542,7 @@ class IssueReportsPgRepository:
                     INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
                                                 author_team, body, attachments_expected, created_at)
                     VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team, :body,
-                            :attachments_expected, current_timestamp)
+                            :attachments_expected, clock_timestamp())
                     """
                 ),
                 {
@@ -1736,6 +1765,7 @@ class IssueReportsPgRepository:
         ``external_updated_at`` is compared, never ``updated_at`` — see the
         column's note in ``src/models/issue_reports.py``.
         """
+        declined_version: int | None = None
         with self._engine.begin() as conn:
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
@@ -1897,13 +1927,15 @@ class IssueReportsPgRepository:
                 )
             if applied and decline is not None and released_key is not None:
                 self._detach(conn, issue_id, history_key=released_key)
-                record_decline(conn, issue_id, released_key, decline, from_responder_id=from_responder_id)
+                declined_version = record_decline(
+                    conn, issue_id, released_key, decline, from_responder_id=from_responder_id
+                )
                 outcome["declined"] = True
         # After the commit, never inside it: a rollback would otherwise leave
         # a row that still says the bytes are here with the bytes gone.
         unlink_removed_files(issue_id, files)
-        if outcome["declined"] and decline is not None:
-            self._announce_decline(issue_id, decline)
+        if outcome["declined"] and decline is not None and declined_version is not None:
+            self._announce_decline(issue_id, decline, declined_version)
         elif (outcome.get("current") or {}).get("status") == "resolved":
             from app.services.issue_responders import RESOLVED, close_items
 
@@ -1924,13 +1956,12 @@ class IssueReportsPgRepository:
             is not None
         )
 
-    def _announce_decline(self, issue_id: str, decline: Decline) -> None:
+    def _announce_decline(self, issue_id: str, decline: Decline, version: int) -> None:
         from app.services.issue_responders import announce_assignment
-        from src.repositories import issue_triage_repo
 
-        row, triage = self.get(issue_id), issue_triage_repo().get(issue_id)
-        if row is not None and triage is not None:
-            announce_assignment(row, decline.responder, int(triage["version"]))
+        row = self.get(issue_id)
+        if row is not None:
+            announce_assignment(row, decline.responder, version)
 
     @staticmethod
     def _not_applied(reason: str, *, linked_key: str | None = None) -> dict[str, Any]:

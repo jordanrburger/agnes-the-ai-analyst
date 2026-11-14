@@ -97,3 +97,33 @@ describe('workbook download', () => {
     expect(download(viewerMenu(hidden, null, handlers()))).toBeUndefined()
   })
 })
+
+describe('reader menu parity', () => {
+  const hidden = {
+    ...artifact,
+    reader_menu_hidden: ['copy_link', 'chat', 'about'],
+  } as ArtifactView
+  const shown = 'https://artifacts.example.com/p/a1/pages/ap_1/v/3'
+  const on = () =>
+    handlers({ shownUrl: shown, printUrl: `${shown}?reader=once`, chatHref: '/chat?artifact=a1' })
+
+  it('copies the Page and version shown, prints it once and links About to the old target', () => {
+    const menu = on()
+    const items = viewerMenu(artifact, { level: 'read' } as never, menu)
+    items.find((i) => i.label === 'Copy link')?.onSelect?.()
+    expect(menu.copy).toHaveBeenCalledWith(shown, 'Link')
+    expect(items.find((i) => i.label === 'Print…')?.href).toBe(`${shown}?reader=once`)
+    expect(items.find((i) => i.label === 'Open in Agnes chat')?.href).toBe('/chat?artifact=a1')
+    expect(items.find((i) => i.label === 'About artifacts')?.href).toBe(
+      'https://artifacts.example.com/llms.txt',
+    )
+  })
+
+  it('hides Copy link, chat and About from a Reader when the author hid them, never from a Manager', () => {
+    const names = ['Copy link', 'Open in Agnes chat', 'About artifacts']
+    const reader = labels(viewerMenu(hidden, { level: 'read' } as never, on()))
+    expect(reader.filter((l) => names.includes(l))).toEqual([])
+    const manager = labels(viewerMenu(hidden, { level: 'manage' } as never, on()))
+    expect(manager.filter((l) => names.includes(l))).toEqual(names)
+  })
+})

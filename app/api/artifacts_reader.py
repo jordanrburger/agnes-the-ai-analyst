@@ -33,6 +33,7 @@ the store iterator; leaking those is how a process runs out of sockets.
 from __future__ import annotations
 
 import asyncio
+import functools
 import html as html_mod
 import itertools
 import json
@@ -62,7 +63,7 @@ from starlette.datastructures import QueryParams
 from starlette.requests import HTTPConnection
 
 from app.artifacts import embed_support, pages, viewer_links
-from app.artifacts.access import artifacts_enabled
+from app.artifacts.access import artifacts_enabled, person_label
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
     GATE_CSP,
@@ -171,6 +172,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
     "presence.js": ("artifacts/presence.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
+    "view-bridge.js": ("artifacts/view-bridge.js", "application/javascript; charset=utf-8"),
     "guest-reader.js": ("artifacts/guest-reader.js", "application/javascript; charset=utf-8"),
     "guest-reader.css": ("artifacts/guest-reader.css", "text/css; charset=utf-8"),
     "guest-theme.js": ("artifacts/guest-theme.js", "application/javascript; charset=utf-8"),
@@ -1099,6 +1101,9 @@ def _author_label(row: dict, names: dict[str, str]) -> str:
     user_id = row.get("author_user_id")
     if user_id:
         return str(names.get(f"user:{user_id}") or "a reader")
+    guest_id = row.get("author_guest_id")
+    if guest_id:
+        return str(names.get(f"guest:{guest_id}") or "a guest")
     return "former guest"
 
 
@@ -1109,6 +1114,7 @@ def _thread_payload(
     artifact_id: str = "",
     resolutions: dict[str, dict] | None = None,
     imported_first: bool = False,
+    viewer_guest_id: str | None = None,
 ) -> list[dict]:
     """Threads as a link holder may see them: display names, never raw ids;
     ``mine`` says which ones the caller wrote and ``author_key`` is a
@@ -1116,7 +1122,13 @@ def _thread_payload(
     from src.artifacts.secrets import comment_author_key
 
     def key_of(row: dict) -> str | None:
-        return comment_author_key(artifact_id, row.get("author_user_id"))
+        guest_id = row.get("author_guest_id")
+        return comment_author_key(artifact_id, row.get("author_user_id") or (f"guest:{guest_id}" if guest_id else None))
+
+    def mine(row: dict) -> bool:
+        if viewer_guest_id:
+            return not row.get("author_user_id") and row.get("author_guest_id") == viewer_guest_id
+        return bool(viewer_id) and row.get("author_user_id") == viewer_id
 
     out = []
     for thread in threads:
@@ -1145,8 +1157,8 @@ def _thread_payload(
                 "author_key": key_of(thread),
                 **_imported(thread, "imported_status_by_name"),
                 "imported_first": imported_first,
-                "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
-                "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
+                "mentions": [_mention_label(m, names) for m in thread.get("mentions") or []],
+                "mine": mine(thread),
                 "replies": [
                     {
                         "id": reply["id"],
@@ -1156,8 +1168,8 @@ def _thread_payload(
                         "author_key": key_of(reply),
                         **_imported(reply),
                         "imported_first": imported_first,
-                        "mine": bool(viewer_id) and reply.get("author_user_id") == viewer_id,
-                        "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
+                        "mine": mine(reply),
+                        "mentions": [_mention_label(m, names) for m in reply.get("mentions") or []],
                     }
                     for reply in thread.get("replies") or []
                 ],
@@ -1166,14 +1178,26 @@ def _thread_payload(
     return out
 
 
-def _author_names(artifact_id: str, threads: list[dict]) -> dict[str, str]:
+def _mention_label(mention: dict, names: dict[str, str]) -> dict:
+    return {"name": names.get(f"user:{mention.get('user_id')}") or mention.get("name")}
+
+
+def _author_names(artifact_id: str, threads: list[dict], *, signed_in: bool) -> dict[str, str]:
     """Resolve the user ids one comment or version list mentions."""
     user_ids = set()
+    guest_ids = set()
     for thread in threads:
         for row in [thread, *(thread.get("replies") or [])]:
             if row.get("author_user_id"):
                 user_ids.add(str(row["author_user_id"]))
+            elif row.get("author_guest_id"):
+                guest_ids.add(str(row["author_guest_id"]))
+            user_ids.update(str(m["user_id"]) for m in row.get("mentions") or [] if m.get("user_id"))
     names: dict[str, str] = {}
+    if guest_ids:
+        from src.artifacts.guests import guest_labels
+
+        names.update({f"guest:{guest_id}": label for guest_id, label in guest_labels(guest_ids).items()})
     if user_ids:
         from src.repositories import users_repo
 
@@ -1181,7 +1205,7 @@ def _author_names(artifact_id: str, threads: list[dict]) -> dict[str, str]:
         for user_id in user_ids:
             row = repo.get_by_id(user_id)
             if row:
-                names[f"user:{user_id}"] = str(row.get("name") or row.get("email") or "a reader")
+                names[f"user:{user_id}"] = str(person_label(row, signed_in=signed_in, fallback="a reader"))
     return names
 
 
@@ -1964,11 +1988,13 @@ def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
 
 
 def _measured_by_name(ctx: ReaderContext) -> bool:
+    if ctx.guest is not None:
+        return True
     return (
         ctx.actor is not None
         and not ctx.read_only
         and isinstance(ctx.binding, dict)
-        and ctx.binding.get("sb") == "cookie"
+        and ctx.binding.get("sb") in ("cookie", "code")
     )
 
 
@@ -2184,8 +2210,9 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
                 artifact_id=ctx.artifact_id,
                 version_number=version_number,
                 user_id=(ctx.actor or {}).get("id") if ctx.actor is not None else None,
-                anonymous=ctx.actor is None,
+                anonymous=ctx.actor is None and ctx.guest is None,
                 source=source,
+                guest_id=ctx.guest.guest_id if ctx.guest is not None else None,
             )
         except Exception:
             log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
@@ -2201,15 +2228,24 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
         usage_telemetry.emit(
             usage_telemetry.EVENT_READ,
             ctx.artifact,
-            actor=ctx.actor,
+            actor=ctx.actor if ctx.guest is None else ctx.service_actor,
             attributes={"agnes.read.route": source, "agnes.artifact.version": version_number},
         )
-        reader_email = (ctx.actor or {}).get("email")
-        reader_key = product_events.person_id_for(reader_email) if reader_email else "anon"
+        reader_id = (ctx.actor or {}).get("id")
+        reader_email = (ctx.actor or {}).get("email") or (ctx.user.get("email") if isinstance(ctx.user, dict) else None)
+        reader_key = (
+            product_events.person_id_for(reader_email)
+            if reader_email
+            else f"guest-{ctx.guest.guest_id}"
+            if ctx.guest is not None
+            else f"user:{reader_id}"
+            if reader_id
+            else "anon"
+        )
         product_events.record(
             "artifact.opened",
             actor=ctx.actor,
-            actor_kind="anonymous" if ctx.actor is None else None,
+            actor_kind=("guest" if ctx.guest is not None else "anonymous") if ctx.actor is None else None,
             object_id=ctx.artifact_id,
             client_kind="web" if ctx.actor is None else None,
             source_ref=("artifact_read", f"{ctx.artifact_id}:{reader_key}:{int(time.time() // 900)}"),
@@ -2219,6 +2255,15 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
 
 
 def _audit_view(ctx: ReaderContext, version_number: int, source: str) -> None:
+    if ctx.guest is not None and not ctx.read_only:
+        if _VIEW_AUDIT_GATE.should_log((ctx.guest.quota_key, ctx.artifact_id)):
+            log_safe(
+                user_id=None,
+                action="artifact.view",
+                resource=f"artifact:{ctx.artifact_id}",
+                params={"version": version_number, "route": source, "guest_id": ctx.guest.guest_id},
+            )
+        return
     if ctx.actor is None or ctx.read_only:
         return
     user_id = str(ctx.actor.get("id") or "")
@@ -2322,6 +2367,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
     pub = ctx.artifact
     forms = bool(pub.get("form_responses"))
     shown = number if number is not None else pub.get("head_version")
+    if ctx.guest is not None:
+        return _forms_only_tail(ctx, int(shown)) if shown is not None and _may_comment_now(ctx) else None
 
     def _bare() -> bytes | None:
         if not forms:
@@ -2380,7 +2427,7 @@ def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
         return None
 
 
-def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
+def _present_tail(ctx: ReaderContext, *, head: bool = False, entry: str | None = None) -> bytes:
     """The presenter tags (spec §3), appended on every route `_tail` covers.
 
     Independent of the reader-menu setting: entry is also possible via the
@@ -2394,7 +2441,7 @@ def _present_tail(ctx: ReaderContext, *, head: bool = False) -> bytes:
     presentation = str(ctx.artifact.get("presentation") or "available")
     if presentation == "start" and not head:
         presentation = "available"
-    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation)
+    tag = pages.present_script_tag(str(ctx.artifact["share_id"]), presentation=presentation, entry=entry)
     return ("\n" + tag).encode("utf-8")
 
 
@@ -2433,14 +2480,7 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
 
         row = users_repo().get_by_id(str(owner_id))
         if row:
-            name = row.get("name")
-            if name:
-                owner_name = str(name)
-            elif signed_in and row.get("email"):
-                # The email fallback is itself something an anonymous reader
-                # is not entitled to see -- an owner with no display name
-                # would otherwise leak it through data-owner-name.
-                owner_name = str(row["email"])
+            owner_name = str(person_label(row, signed_in=signed_in, fallback=owner_name))
             if signed_in:
                 owner_email = row.get("email")
 
@@ -2527,7 +2567,7 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
 def _engagement_tail(
     ctx: ReaderContext, request: Request, version_number: int | None, *, page_id: str | None = None
 ) -> bytes:
-    if ctx.read_only:
+    if ctx.read_only or ctx.guest is not None:
         return b""
     try:
         utm = parse_utm(request.query_params)
@@ -2571,11 +2611,15 @@ def _engagement_tail(
     return ("\n" + tag).encode("utf-8")
 
 
-def _presence_tail(ctx: ReaderContext, version_number: int | None, *, page_id: str | None = None) -> bytes:
+def _presence_tail(
+    ctx: ReaderContext, version_number: int | None, *, page_id: str | None = None, allow_code: bool = False
+) -> bytes:
     from app.artifacts import presence
 
+    if ctx.guest is not None:
+        return b""
     try:
-        tag = presence.script_tag(ctx, version_number, page_id)
+        tag = presence.script_tag(ctx, version_number, page_id, allow_code=allow_code)
     except Exception:
         log.warning("live cursors tag failed for artifact=%s", ctx.artifact_id, exc_info=True)
         return b""
@@ -2605,6 +2649,34 @@ def _space_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | None) -
     return ("\n" + tag).encode("utf-8")
 
 
+def _staying(request: Request, share_id: str) -> bool:
+    return bool(request.cookies.get(cookie_name(request, viewer_links.stay_cookie(share_id))))
+
+
+def _keep_stay(response: Response, request: Request, share_id: str) -> None:
+    set_reader_cookie(response, request, viewer_links.stay_cookie(share_id), "1", httponly=True)
+
+
+def _keeps_stay(func):
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        response = func(*args, **kwargs)
+        request = kwargs.get("request")
+        ctx = kwargs.get("ctx")
+        if (
+            isinstance(response, Response)
+            and isinstance(request, Request)
+            and isinstance(ctx, ReaderContext)
+            and viewer_links.opened_in_tab(request)
+            and not viewer_links.printing_once(request)
+            and _staying(request, ctx.share_id)
+        ):
+            _keep_stay(response, request, ctx.share_id)
+        return response
+
+    return wrapper
+
+
 def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
     try:
         from src.artifacts.follows import follow_on_open
@@ -2618,6 +2690,7 @@ def _follow_on_open(ctx: ReaderContext, request: Request) -> None:
 
 @router.get("/p/{share_id}", dependencies=[Depends(_require_host_scope)])
 @_content_route
+@_keeps_stay
 def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     """The head version, streamed, with the reader menu appended (spec §8.5)."""
     pub = ctx.artifact
@@ -2625,6 +2698,8 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         raise NotFound("this artifact has no live version")
     forward = _viewer_forward(request, ctx, viewer_links.Place())
     if forward is not None:
+        if ctx.user is not None and request.query_params.get(viewer_links.STAY) != "1":
+            _follow_on_open(ctx, request)
         return forward
     index = _space_index_response(request, ctx)
     if index is not None:
@@ -2652,19 +2727,17 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
 
 
 def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Place) -> Response | None:
-    if not viewer_links.opened_in_tab(request):
+    if not viewer_links.opened_in_tab(request) or viewer_links.printing_once(request):
         return None
     if request.query_params.get(viewer_links.STAY) == "1":
         stay = RedirectResponse(viewer_links.without_stay(request), status_code=302)
         apply_chrome_headers(stay)
         stay.headers["cache-control"] = "no-store"
-        set_reader_cookie(
-            stay, request, viewer_links.STAY_COOKIE, "1", max_age=viewer_links.STAY_COOKIE_MAX_AGE, httponly=True
-        )
+        _keep_stay(stay, request, ctx.share_id)
         return stay
-    if request.cookies.get(cookie_name(request, viewer_links.STAY_COOKIE)) or viewer_links.moving_inside_reader(
-        request
-    ):
+    if ctx.guest is not None:
+        return None
+    if _staying(request, ctx.share_id) or viewer_links.moving_inside_reader(request):
         return None
     from app.instance_config import get_artifact_viewer_enabled
     from src.artifacts.secrets import password_active
@@ -2672,6 +2745,11 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
     origin = main_origin()
     if not origin or ctx.read_only or password_active(ctx.artifact) or not get_artifact_viewer_enabled():
         return None
+    place = replace(
+        place,
+        tags=viewer_links.tags_from(request.query_params),
+        space=viewer_links.space_from(request.query_params),
+    )
     if ctx.user is not None:
         from app.artifacts.access import effective_level
 
@@ -2682,8 +2760,7 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         member = request.cookies.get(cookie_name(request, viewer_links.MEMBER_COOKIE))
         if not member or not viewer_links.opened_in_tab(request, strict=True):
             return None
-        tags = viewer_links.tags_from(request.query_params)
-        target = viewer_links.probe_url(origin, ctx.share_id, replace(place, tags=tags))
+        target = viewer_links.probe_url(origin, ctx.share_id, place)
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
@@ -2692,13 +2769,12 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
 
 def _guest_owner_name(ctx: ReaderContext) -> str:
     owner_id = ctx.artifact.get("owner_user_id")
+    row = None
     if owner_id:
         from src.repositories import users_repo
 
         row = users_repo().get_by_id(str(owner_id))
-        if row and row.get("name"):
-            return str(row["name"])
-    return "the owner"
+    return str(person_label(row, signed_in=False, fallback="the owner"))
 
 
 def _guest_expiry(value: Any, warning_days: Any) -> str | None:
@@ -2781,7 +2857,12 @@ def _guest_reader(
     page_id: str | None = None,
     page_version: int | None = None,
 ) -> Response | None:
-    if ctx.user is not None or ctx.read_only or not viewer_links.opened_in_tab(request, strict=True):
+    if (
+        ctx.user is not None
+        or ctx.read_only
+        or viewer_links.printing_once(request)
+        or not viewer_links.opened_in_tab(request, strict=True)
+    ):
         return None
     from app.instance_config import (
         artifacts_config,
@@ -2794,7 +2875,7 @@ def _guest_reader(
 
     pub = ctx.artifact
     head = pub.get("head_version")
-    if head is None or not get_artifact_viewer_enabled():
+    if head is None or not (get_artifact_viewer_enabled() or ctx.guest is not None):
         return None
     share = quote(ctx.share_id, safe="")
     frame_query: dict[str, str] = {}
@@ -2822,6 +2903,18 @@ def _guest_reader(
         hidden |= {"present", "markdown", "copy_for_ai", "xlsx"}
     presentable = str(pub.get("presentation") or "available") != "off"
     sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
+    sign_out_csrf = mint_csrf(request) if ctx.guest is not None else ""
+    guest_identity = (
+        pages.GuestIdentity(
+            label=ctx.guest.label,
+            csrf_token=sign_out_csrf,
+            comments_url=_page_path(ctx, page_id, page_version) + "/review"
+            if page_id
+            else f"/p/{share}/review" + (f"?v={int(number)}" if number else ""),
+        )
+        if ctx.guest is not None
+        else None
+    )
     xlsx_url = f"/p/{share}/sheet.xlsx?v={shown}" if not page_id and _serves_sheet(ctx, shown) else None
     page = pages.guest_reader_page(
         share_id=ctx.share_id,
@@ -2846,10 +2939,15 @@ def _guest_reader(
         look_next=look_mode() == "on",
         theme_head=_guest_theme_head(),
         head_prefix=(_preview_snippet(ctx) + _ai_snippet(ctx, number)).decode("utf-8"),
+        embeds=embed_support.embeds_enabled(),
+        guest=guest_identity,
     )
     response = HTMLResponse(page)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "no-store"
+    if sign_out_csrf:
+        set_csrf_cookie(response, request, sign_out_csrf)
+        _allow_own_form_origin(response)
     return response
 
 
@@ -3131,6 +3229,7 @@ def reader_map_asset(asset: str) -> Response:
 
 
 @router.get("/p/{share_id}/pages", dependencies=[Depends(_require_host_scope)])
+@_keeps_stay
 def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
     forward = _viewer_forward(request, ctx, viewer_links.Place())
     if forward is not None:
@@ -3247,6 +3346,7 @@ def _page_map(ctx: ReaderContext, rows: list, parent: dict | None) -> str:
 
 @router.get("/p/{share_id}/pages/{page_id}", dependencies=[Depends(_require_host_scope)])
 @_content_route
+@_keeps_stay
 def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
     if not raw and viewer_links.valid_id(page_id):
         forward = _viewer_forward(request, ctx, viewer_links.Place(page_id=page_id))
@@ -3262,6 +3362,7 @@ def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext
 
 @router.get("/p/{share_id}/pages/{page_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
 @_content_route
+@_keeps_stay
 def reader_page_version(
     request: Request, page_id: str, number: int, raw: int = 0, ctx: ReaderContext = _READ
 ) -> Response:
@@ -3495,6 +3596,7 @@ def sheet_workbook(v: int | None = None, ctx: ReaderContext = _READ) -> Response
 
 @router.get("/p/{share_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
 @_content_route
+@_keeps_stay
 def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
     """One specific (live) version.
 
@@ -3577,18 +3679,22 @@ def version_embed(
     them in the rendered page (:func:`_embed_diff_tail`). Anything else about
     ``vs`` -- garbage, the same number, a version the reader may not see --
     is ignored, never an error: the highlight is a hint, the preview is not.
+
+    ``?view=1`` with a code minted for ``purpose="view"`` (while the
+    ``artifact_viewer`` switch is on at redemption) is the artifact viewer's
+    reading canvas: the reading page's live-data tail (the per-reader data
+    routes keep holding rows from a version that is not approved, whatever
+    version is shown), ``review-helper.js`` bound to the main origin, and,
+    when the code is the reader's own rather than an admin's view-as, the
+    open is recorded as a read and measured (engagement, with the "reads are
+    recorded" notice when readership is on).
     """
     mode = "embed"
     if c:
         redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1", view=view == "1")
-        if redeemed is None:
-            return _embed_gate_response(request, share_id, "sign_in")
+        if isinstance(redeemed, str):
+            return _embed_gate_response(request, share_id, redeemed)
         ctx, mode = redeemed
-        if mode == "view":
-            from app.switches import switch_value
-
-            if not switch_value("artifact_viewer"):
-                mode = "embed"
     else:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
@@ -3607,20 +3713,22 @@ def version_embed(
     plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
     if plan.tail:
         body = _chain(body, plan.tail)
+    presence_tag = b""
     if mode == "ask":
         body = _chain(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
     elif mode == "view":
-        per_reader = (ctx.artifact.get("data_mode") or "none") == "viewer"
-        if per_reader and number != reader_version(ctx.artifact):
-            data = _forms_only_tail(ctx, number)
-        else:
-            data = _data_tail(ctx, number)
-        tail = (data or b"") + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
-        body = _chain(body, tail)
+        tail = (
+            (_data_tail(ctx, number) or b"")
+            + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+            + _view_frame_tail(ctx, parent)
+        )
         if _viewer_reads_as_self(ctx):
-            _record_read(replace(ctx, read_only=False), number, source="page")
+            presence_tag = _presence_tail(ctx, number, allow_code=True)
+            tail += _measured_tail(ctx, request, number) + presence_tag
+            _record_read(ctx, number, source="page")
+        body = _chain(body, tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
         response,
@@ -3636,10 +3744,18 @@ def version_embed(
             ask=mode != "embed",
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
+            presence=bool(presence_tag),
         ),
         parent_origin=parent,
     )
     return response
+
+
+def _view_frame_tail(ctx: ReaderContext, parent: str) -> bytes:
+    if not parent:
+        return b""
+    bridge = "\n" + pages.view_bridge_script_tag(parent, _host_origin())
+    return _present_tail(ctx, entry="parent") + bridge.encode("utf-8")
 
 
 def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
@@ -3652,7 +3768,14 @@ def _forms_only_tail(ctx: ReaderContext, number: int) -> bytes | None:
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
     binding = ctx.binding or {}
     actor = (ctx.actor or {}).get("id")
-    return bool(actor) and str(binding.get("cadm") or "") == str(actor)
+    return not ctx.read_only and bool(actor) and str(binding.get("cadm") or "") == str(actor)
+
+
+def _measured_tail(ctx: ReaderContext, request: Request, version_number: int, *, page_id: str | None = None) -> bytes:
+    notice = b""
+    if ctx.artifact.get("readership_enabled"):
+        notice = ("\n" + pages.read_notice_script_tag(named=_measured_by_name(ctx))).encode("utf-8")
+    return notice + _engagement_tail(ctx, request, version_number, page_id=page_id)
 
 
 def _readable_stream(artifact_id: str, number: int) -> Iterator[bytes] | None:
@@ -3667,7 +3790,14 @@ def _readable_stream(artifact_id: str, number: int) -> Iterator[bytes] | None:
 @router.get("/p/{share_id}/pages/{page_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def page_version_embed(
-    request: Request, share_id: str, page_id: str, number: int, c: str = "", vs: str = "", inert: str = ""
+    request: Request,
+    share_id: str,
+    page_id: str,
+    number: int,
+    c: str = "",
+    vs: str = "",
+    inert: str = "",
+    view: str = "",
 ) -> Response:
     """One version of one Page as a preview the MAIN Agnes origin may frame.
 
@@ -3683,23 +3813,34 @@ def page_version_embed(
     The home Page is the artifact itself and lives at :func:`version_embed`;
     a moved Page id answers ``404`` here rather than redirecting, since the
     code was minted for the id the caller holds.
+
+    ``?view=1`` with a Page code minted for ``purpose="view"`` is the
+    viewer's reading canvas on a Page: ``review-helper.js`` bound to the main
+    origin (links open outside the frame, passage comments work) and
+    ``connect-src`` naming the reader host. When the code is the reader's own,
+    the open is recorded as a read of the artifact, exactly as the reading
+    page records it, and the load is measured against this Page and its
+    version. A Page carries no live-data token here, as on the reading page.
     """
+    mode = "embed"
     if c:
-        redeemed = _embed_code_context(request, share_id, number, c, page_id=page_id)
-        if redeemed is None:
-            return _embed_gate_response(request, share_id, "sign_in")
-        ctx, _ = redeemed
+        redeemed = _embed_code_context(request, share_id, number, c, view=view == "1", page_id=page_id)
+        if isinstance(redeemed, str):
+            return _embed_gate_response(request, share_id, redeemed)
+        ctx, mode = redeemed
     else:
         ctx = resolve_reader_context(request, share_id, need="read")
     ref = resolve_page(ctx.artifact_id, page_id)
     if ref.is_home or ref.canonical_id != page_id:
         raise NotFound("Page not found")
     _, row = _reader_page(ctx, page_id, number)
+    page_number = int(row["number"])
     parent = main_origin()
+    reading = mode == "view" and _viewer_reads_as_self(ctx)
     body = _delivered(
-        _linked(_page_stream(ctx, row, record=False), ctx.artifact, row.get("source_type", "markdown")),
+        _linked(_page_stream(ctx, row, record=reading), ctx.artifact, row.get("source_type", "markdown")),
         ctx,
-        int(row["number"]),
+        page_number,
         page_id,
     )
     diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
@@ -3708,6 +3849,14 @@ def page_version_embed(
     plan = _embed_plan(request, ctx.artifact, mode=embed_support.FRAMED, parent_origin=parent, inert=inert == "1")
     if plan.tail:
         body = _chain(body, plan.tail)
+    presence_tag = b""
+    if mode == "view":
+        helper = "\n" + pages.review_helper_script_tag(parent, page_id=ref.canonical_id)
+        tail = helper.encode("utf-8") + _view_frame_tail(ctx, parent)
+        if reading:
+            presence_tag = _presence_tail(ctx, page_number, page_id=ref.canonical_id, allow_code=True)
+            tail += _measured_tail(ctx, request, page_number, page_id=ref.canonical_id) + presence_tag
+        body = _chain(body, tail)
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(
         response,
@@ -3720,9 +3869,10 @@ def page_version_embed(
         csp=embed_csp(
             asset_origin_for(request),
             parent,
-            ask=False,
+            ask=mode != "embed",
             assets=assets_source_for(request),
             google_frames=plan.google_frames,
+            presence=bool(presence_tag),
         ),
         parent_origin=parent,
     )
@@ -3934,15 +4084,11 @@ def _embed_code_context(
     ask: bool = False,
     view: bool = False,
     page_id: str | None = None,
-) -> tuple[ReaderContext, str] | None:
+) -> tuple[ReaderContext, str] | str:
     """Redeem a one-time embed code into a read-only :class:`ReaderContext`,
     plus the mode the response renders in: ``"ask"``, ``"view"`` or ``"embed"``.
 
-    ``None`` on ANY failure — unknown, spent, expired, minted for another
-    share, version or host, a trashed artifact, a user who no longer exists or
-    no longer has read access — and the caller answers with the embed gate a
-    signed-out frame gets, so a code cannot be used to probe which share ids
-    exist. The code is consumed first (``kv_delete`` is get-and-delete), so a
+    The code is consumed first (``kv_delete`` is get-and-delete), so a
     mismatched attempt spends it too. Nothing about the code is logged and no
     cookie is set: the preview is authorised for this one response only.
 
@@ -3963,14 +4109,15 @@ def _embed_code_context(
     from src.artifacts.secrets import embed_code_key
     from src.repositories import artifacts_repo
 
+    refused = "sign_in"
     raw = coordination().kv_delete(embed_code_key(code))
     if not raw:
-        return None
+        return refused
     try:
         ticket = json.loads(raw)
         bound_number = int(ticket.get("number"))
     except (AttributeError, TypeError, ValueError):
-        return None
+        return refused
     if (
         str(ticket.get("host") or "") != _host()
         or str(ticket.get("share_id") or "") != share_id
@@ -3978,14 +4125,14 @@ def _embed_code_context(
         or (ticket.get("page_id") or None) != page_id
         or not ticket.get("user_id")
     ):
-        return None
+        return refused
     artifact = artifacts_repo().get_by_share_id(share_id)
     if (
         artifact is None
         or artifact.get("status") == "trashed"
         or str(artifact.get("id")) != str(ticket.get("artifact_id") or "")
     ):
-        return None
+        return refused
     from app.artifacts.reader_auth import code_binding_user
 
     # Account state, the minting credential and the view-as epoch, all as of
@@ -3994,12 +4141,12 @@ def _embed_code_context(
     binding = ticket.get("binding")
     user = code_binding_user(binding, str(ticket["user_id"]))
     if user is None:
-        return None
+        return refused
     level = reader_level(user, artifact)
     if level is None:
-        return None
+        return refused
     if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
-        return None
+        return "password"
     # Ask mode needs the gate to hold NOW, not only when the code was
     # minted: a code lives 120 s, and the instance switch turned off in
     # between renders the plain preview — no data tail, no selection helper
@@ -4008,11 +4155,12 @@ def _embed_code_context(
     # reader who can read the artifact may dock it live beside a
     # conversation; the level re-checked above is what bounds them.
     from app.instance_config import artifact_chat_enabled
+    from app.switches import switch_value
 
     purpose = ticket.get("purpose")
     if bool(ask) and purpose == "ask" and artifact_chat_enabled():
         mode = "ask"
-    elif bool(view) and purpose == "view":
+    elif bool(view) and purpose == "view" and switch_value("artifact_viewer"):
         mode = "view"
     else:
         mode = "embed"
@@ -4034,7 +4182,9 @@ def _embed_code_context(
             read_only=True,
             asset_binding=code_binding,
         ), "embed"
-    reads_as_self = code_binding["cadm"] == str(human_id(user) or "")
+    from app.artifacts.reader_auth import interactive_origin
+
+    reads_as_self = code_binding["cadm"] == str(human_id(user) or "") and interactive_origin(code_binding["org"])
     return (
         ReaderContext(
             artifact=as_seen_at(artifact, level),
@@ -4204,6 +4354,7 @@ def live(ctx: ReaderContext = _META) -> Response:
 
 
 @router.get("/p/{share_id}/versions", dependencies=[Depends(_require_host_scope)])
+@_keeps_stay
 def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ) -> Response:
     """The version list, as JSON or as the picker page (``?format=html``)."""
     if format == "html":
@@ -4215,7 +4366,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
 
     rows = artifacts_repo().list_versions(ctx.artifact_id)
     head = ctx.current_version if ctx.current_version is not None else ctx.artifact.get("head_version")
-    names = _author_names(ctx.artifact_id, rows)
+    names = _author_names(ctx.artifact_id, rows, signed_in=ctx.actor is not None)
     by_number = {r["number"]: r for r in rows}
     payload = [_version_payload(row, head, names=names, by_number=by_number) for row in rows]
 
@@ -4328,7 +4479,7 @@ def guest_frame(
 ) -> Response:
     from app.instance_config import get_artifact_viewer_enabled
 
-    if not get_artifact_viewer_enabled():
+    if not get_artifact_viewer_enabled() and ctx.guest is None:
         raise NotFound("not found")
     pub = ctx.artifact
     notice = pages.read_notice_script_tag(named=_measured_by_name(ctx)) if pub.get("readership_enabled") else ""
@@ -4373,6 +4524,7 @@ def guest_frame(
 
 
 @router.get("/p/{share_id}/review", dependencies=[Depends(_require_host_scope)])
+@_keeps_stay
 def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -> Response:
     """The trusted review chrome (spec §8.4). Carries no author content.
 
@@ -4416,22 +4568,49 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             str(ctx.artifact["title"]),
             version=v if v is not None else ctx.artifact.get("head_version"),
             comments_open=_may_comment_now(ctx),
-            signed_in=ctx.actor is not None,
+            signed_in=ctx.actor is not None or ctx.guest is not None,
             base_url=_host_origin(),
             comment_flow=bool(switch_value("artifact_comment_flow")),
             embeds=embed_support.embeds_enabled(),
-            closed_note=(
-                "You are viewing as another person, read-only: comments are closed."
-                if ctx.read_only
-                else "Comments are closed for you on this artifact."
-                if ctx.actor is not None
-                else "Sign in to this Agnes instance to comment."
-            ),
+            closed_note=_closed_note(ctx),
+            identity=_guest_identity_note(ctx),
+            sign_out_csrf=token,
+            guest_note=_member_guest_note(ctx),
         )
     )
     set_csrf_cookie(response, request, token)
     apply_chrome_headers(response)
+    if ctx.guest is not None:
+        _allow_own_form_origin(response)
     return response
+
+
+def _member_guest_visibility(ctx: ReaderContext) -> str | None:
+    from src.artifacts.guests import member_guest_visibility
+
+    return member_guest_visibility(ctx.artifact, member=ctx.actor is not None and ctx.guest is None)
+
+
+def _member_guest_note(ctx: ReaderContext) -> str | None:
+    from src.artifacts.guests import guest_discussion_note
+
+    return guest_discussion_note(_member_guest_visibility(ctx))
+
+
+def _closed_note(ctx: ReaderContext) -> str:
+    if ctx.read_only:
+        return "You are viewing as another person, read-only: comments are closed."
+    if ctx.guest is not None:
+        return "As a guest Reader you can read this document and its comments, but not comment."
+    if ctx.actor is not None:
+        return "Comments are closed for you on this artifact."
+    return "Sign in to this Agnes instance to comment."
+
+
+def _guest_identity_note(ctx: ReaderContext) -> str | None:
+    if ctx.guest is None:
+        return None
+    return f"Signed in as {ctx.guest.label}. Reads and comments are recorded under this name."
 
 
 def _page_comments_enabled() -> bool:
@@ -4492,17 +4671,14 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             f"{page['title']} - {ctx.artifact['title']}",
             version=None,
             comments_open=_may_comment_now(ctx),
-            signed_in=ctx.actor is not None,
+            signed_in=ctx.actor is not None or ctx.guest is not None,
             base_url=_host_origin(),
             comment_flow=bool(switch_value("artifact_comment_flow")),
             embeds=embed_support.embeds_enabled(),
-            closed_note=(
-                "You are viewing as another person, read-only: comments are closed."
-                if ctx.read_only
-                else "Comments are closed for you on this artifact."
-                if ctx.actor is not None
-                else "Sign in to this Agnes instance to comment."
-            ),
+            closed_note=_closed_note(ctx),
+            identity=_guest_identity_note(ctx),
+            sign_out_csrf=token,
+            guest_note=_member_guest_note(ctx),
             page_id=str(page["id"]),
             revision=int(row["number"]),
             head_revision=int(page["head_version"]),
@@ -4511,6 +4687,8 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
     set_csrf_cookie(response, request, token)
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
+    if ctx.guest is not None:
+        _allow_own_form_origin(response)
     return response
 
 
@@ -4541,7 +4719,7 @@ def reader_page_review_frame(
 
 
 def _respond_state(ctx: ReaderContext) -> str:
-    if ctx.actor is None:
+    if ctx.actor is None and ctx.guest is None:
         return "anonymous"
     if ctx.read_only:
         return "read_only"
@@ -4559,6 +4737,8 @@ def _respond_audience(ctx: ReaderContext) -> str:
 
 
 def _reader_display_name(ctx: ReaderContext) -> str:
+    if ctx.guest is not None:
+        return str(ctx.guest.label)
     user = ctx.user or {}
     return str(user.get("name") or user.get("email") or "you")
 
@@ -4597,7 +4777,7 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
     marked ``origin='form'``: ``{"body": "<markdown>", "title"?, "version"?}``."""
     from src.artifacts.errors import ArtifactError
 
-    if ctx.actor is None:
+    if ctx.actor is None and ctx.guest is None:
         raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to send an answer")
     if ctx.read_only:
         raise view_as_read_only_error()
@@ -4640,7 +4820,10 @@ async def create_form_response(request: Request, ctx: ReaderContext = _READ) -> 
 
 def _may_comment_now(ctx: ReaderContext) -> bool:
     from app.artifacts.access import may_comment
+    from src.artifacts.guests import guest_may_comment
 
+    if ctx.guest is not None:
+        return not ctx.read_only and guest_may_comment(ctx.guest, ctx.artifact)
     return (
         ctx.actor is not None
         and not ctx.read_only
@@ -4716,7 +4899,7 @@ def list_comments(
     resolutions = None
     if page_id is not None:
         resolutions = _service().anchor_resolutions(ctx.artifact_id, page_id, revision, out["data"])
-    names = _author_names(ctx.artifact_id, out["data"])
+    names = _author_names(ctx.artifact_id, out["data"], signed_in=ctx.actor is not None)
     response = JSONResponse(
         {
             "share_id": ctx.share_id,
@@ -4730,6 +4913,7 @@ def list_comments(
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_attach_images": bool(out["may_comment"]) and not ctx.read_only and _comment_images_on(ctx),
             "may_moderate": out["may_moderate"],
+            "guest_visibility": _member_guest_visibility(ctx),
             "threads": _thread_payload(
                 out["data"],
                 names,
@@ -4737,6 +4921,7 @@ def list_comments(
                 ctx.artifact_id,
                 resolutions=resolutions,
                 imported_first=original_dates.imported_first(ctx.artifact),
+                viewer_guest_id=ctx.guest.guest_id if ctx.guest is not None else None,
             ),
         }
     )
@@ -4767,11 +4952,24 @@ def _require_comment_gate(ctx: ReaderContext) -> None:
     """
     from app.artifacts.access import may_comment
     from src.artifacts.errors import InsufficientLevel
+    from src.artifacts.guests import guest_may_comment
 
+    if ctx.guest is not None:
+        if not guest_may_comment(ctx.guest, ctx.artifact):
+            raise InsufficientLevel(
+                "a guest Reader can read this artifact but not comment on it",
+                hint="ask the person who invited you to make you a Commenter",
+            )
+        return
     if ctx.actor is None:
         raise InsufficientLevel("commenting needs a signed-in reader", hint="sign in to this Agnes instance")
     if not may_comment(ctx.level, ctx.artifact):
         raise InsufficientLevel("commenting is not open to you on this artifact")
+
+
+def _require_guest_commenter(ctx: ReaderContext) -> None:
+    if ctx.guest is not None:
+        _require_comment_gate(ctx)
 
 
 @router.post("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
@@ -4849,8 +5047,11 @@ async def upload_comment_image(request: Request, ctx: ReaderContext = _READ) -> 
     """Upload one image for a comment or reply: the raw bytes as
     ``application/octet-stream``, a signed-in reader who may comment only."""
     from app.artifacts import comment_image_upload
+    from src.artifacts.errors import InsufficientLevel
 
     _require_comment_gate(ctx)
+    if ctx.guest is not None:
+        raise InsufficientLevel("a guest cannot attach images to comments")
     row, created, user_id = await comment_image_upload.receive(
         request, svc=_service(), actor=ctx.service_actor, artifact=ctx.artifact
     )
@@ -4935,6 +5136,7 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
     stays available when commenting is closed or the artifact is trashed
     — the service's rule (Editors; an author withdrawing their own open
     comment) is the authority here."""
+    _require_guest_commenter(ctx)
     body = await _json_body(request)
     await asyncio.to_thread(_bind_thread, ctx, thread_id, body)
     raw_version = body.get("addressed_in_version")
@@ -4964,6 +5166,7 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
 
 @router.delete("/p/{share_id}/comments/{thread_id}", dependencies=[Depends(_require_host_scope)])
 def delete_thread(thread_id: str, ctx: ReaderContext = _READ) -> Response:
+    _require_guest_commenter(ctx)
     _service().delete_thread(actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id)
     _audit_comment(ctx, "artifact.comment.delete", thread_id)
     response = Response(status_code=204)
@@ -4996,11 +5199,12 @@ def _audit_comment(ctx: ReaderContext, action: str, thread_id: str, **extra: Any
     new one, its kind). No body, no quote, no selector — content never enters
     ``params``.
     """
+    guest = {"guest_id": ctx.guest.guest_id} if ctx.guest is not None else {}
     log_safe(
         user_id=(ctx.actor or {}).get("id"),
         action=action,
         resource=f"artifact:{ctx.share_id}",
-        params={"thread": thread_id, **extra, "surface": "reader_host"},
+        params={"thread": thread_id, **extra, **guest, "surface": "reader_host"},
     )
 
 

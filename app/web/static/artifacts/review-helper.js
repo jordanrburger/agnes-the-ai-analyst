@@ -37,6 +37,8 @@
   var ORIGIN = script ? String(script.getAttribute("data-origin") || "") : "";
   if (!ORIGIN) { return; }
   var VIEWER = !!script && script.getAttribute("data-mode") === "viewer";
+  var PAGE = VIEWER ? String(script.getAttribute("data-page") || "") : "";
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(PAGE)) { PAGE = ""; }
 
   var MAX_EXACT = 2000;
   var MAX_COPY = 100000;
@@ -65,6 +67,11 @@
     "mark[" + ATTR + "].pub-revealed{background:rgba(250,204,21,.85);" +
     "outline-width:3px;transition:background .3s}");
   (document.head || document.documentElement).appendChild(style);
+
+  function onPage(message) {
+    if (PAGE) { message.page = PAGE; }
+    return message;
+  }
 
   function post(message) {
     try { parent.postMessage(message, ORIGIN); } catch (err) { /* detached */ }
@@ -403,10 +410,10 @@
       prefix = flat.text.slice(Math.max(0, start - CTX), start);
       suffix = flat.text.slice(end, end + CTX);
     }
-    return {
+    return onPage({
       type: "pub-select", exact: exact, prefix: prefix, suffix: suffix,
       text: String(selection.toString()).slice(0, MAX_COPY)
-    };
+    });
   }
 
   var reported = false;
@@ -445,7 +452,7 @@
       event.preventDefault();
       event.stopPropagation();
       hideChip();
-      post({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix });
+      post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix }));
     });
     document.documentElement.appendChild(button);
     chip = button;
@@ -523,7 +530,7 @@
     /* The link first: a link inside a highlighted quote both opens its
        thread and follows — in a new tab, never inside this frame. */
     var link = linkOf(event.target);
-    if (link && opensInNewTab(link)) {
+    if (link && !event.defaultPrevented && opensInNewTab(link)) {
       link.setAttribute("target", "_blank");
       link.setAttribute("rel", "noopener noreferrer");
     }

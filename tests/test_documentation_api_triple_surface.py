@@ -597,6 +597,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
+    "/api/artifacts/{artifact_id}/guests": ("artifact guests list", "artifact_guests"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
@@ -1585,6 +1586,12 @@ _EXEMPT: dict[str, str] = {
         "write-only vault action that replaces the guest sign-in key server-side and never returns it, "
         "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
         "CONTRIBUTING.md; the CLI reaches it through `agnes admin artifact-guests rotate-key`"
+    ),
+    "/api/artifacts/{artifact_id}/guests/{guest_id}": (
+        "changing a guest's role, extending or removing a guest lets a person outside the organization in or "
+        "widens what they may do, so a person decides it, never an agent's tool call; inviting (POST on the "
+        "list path) is refused to agent credentials for the same reason and the MCP tool on that path only "
+        "lists; the CLI reaches it through `agnes artifact guests role|extend|remove`"
     ),
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "
@@ -5397,6 +5404,23 @@ _EXEMPT: dict[str, str] = {
         "web editor only: streams a stored asset to the editor's own page so a pasted image shows before it is "
         "published, a browser image request an agent or script has no use for. Their reading path is "
         "artifact asset show / artifact_asset_get, which answers the metadata and the `agnes-asset:` marker"
+    ),
+    "/api/artifacts/{artifact_id}/data-status": (
+        "artifact viewer chrome state: freshness, refusals and holds of the version the viewer shows, read by the "
+        "viewer's own bar for the person in their browser session. Scripts and agents read live data and its "
+        "freshness from GET /api/artifacts/{id}/data (artifact data / artifact_data)"
+    ),
+    "/api/artifacts/{artifact_id}/data-progress": (
+        "polling for the artifact viewer's progress line while the reader's own fetch run is under way; it answers "
+        "only a person in their own browser session, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/{artifact_id}/presence": (
+        "live cursors are for interactive readers only: the roster answers only a person in their own browser "
+        "session, and agents never take part in presence"
+    ),
+    "/api/me/artifact-live-cursors": (
+        "consent to being shown to other readers is given by the person in a browser, never by a tool (ART-6): "
+        "personal access tokens and agents are refused"
     ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "

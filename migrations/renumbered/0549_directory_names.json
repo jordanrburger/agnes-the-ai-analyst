@@ -9,7 +9,9 @@
     "0549_artifact_content_kind",
     "0550_sheet_drafts",
     "0551_artifact_guests",
-    "0552_artifact_guest_observed"
+    "0552_artifact_guest_observed",
+    "0553_artifact_guest_reads",
+    "0554_artifact_guest_invites"
   ],
-  "stamp": "0559_directory_names"
+  "stamp": "0561_directory_names"
 }
