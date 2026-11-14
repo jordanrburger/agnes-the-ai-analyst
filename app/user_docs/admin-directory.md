@@ -588,6 +588,9 @@ An alias is another address that reaches a person: a former email, or a second
 address an HR file or a provider uses. A manager named by an alias still links
 to the person, and `GET /api/directory/person` accepts the alias.
 
+In Review, **Aliases and account** in a row's menu opens with the aliases and
+linked provider records already on file, and each can be removed there.
+
 ```bash
 agnes admin directory alias add ana@example.com ana.old@example.com
 agnes admin directory alias remove ana@example.com ana.old@example.com

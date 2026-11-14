@@ -186,6 +186,7 @@ describe('Admin → Directory tabs', () => {
     mount(`${PATH}?tab=review`)
     expect(await screen.findByText('Cy Leaver')).toBeInTheDocument()
     expect(screen.getByText('Leaves the chart')).toBeInTheDocument()
+    expect(screen.getByText('1 person')).toBeInTheDocument()
   })
 
   it('moves a source down with the order controls', async () => {
@@ -243,6 +244,35 @@ describe('Admin → Directory tabs', () => {
         unmatched_id: 'u1',
       }),
     )
+  })
+
+  it('loads the current aliases and linked records when the person dialog opens and removes one', async () => {
+    handlers.set('GET /api/admin/directory/people/ana%40example.com', () =>
+      json({
+        person_id: 'p1',
+        email: 'ana@example.com',
+        user_id: 'u1',
+        aliases: ['former@example.com'],
+        linked: [{ id: 'l1', source: 'sync:entra', external_id: 'e1', email: 'ana@example.com' }],
+      }),
+    )
+    handlers.set(
+      'DELETE /api/admin/directory/people/ana%40example.com/aliases/former%40example.com',
+      () =>
+        json({ person_id: 'p1', email: 'ana@example.com', user_id: 'u1', aliases: [], linked: [] }),
+    )
+    mount(`${PATH}?tab=review`)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Actions for ana@example.com' }),
+    )
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Aliases and account' }))
+    expect(await screen.findByText('former@example.com')).toBeInTheDocument()
+    expect(screen.getByText('Linked to account u1')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Unlink ana@example.com from sync:entra' }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove alias former@example.com' }))
+    expect(await screen.findByText('This person has no aliases.')).toBeInTheDocument()
   })
 
   it('adds an alias from the person dialog and names a taken address', async () => {

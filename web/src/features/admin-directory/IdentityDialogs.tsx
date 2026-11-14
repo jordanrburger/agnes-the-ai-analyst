@@ -1,6 +1,7 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import { placeErrors } from '../../api/errorMessages'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
@@ -10,6 +11,7 @@ import {
   addAlias,
   linkAccount,
   linkRecord,
+  personRecord,
   removeAlias,
   unlinkAccount,
   unlinkRecord,
@@ -88,6 +90,15 @@ export function LinkRecordDialog({
   )
 }
 
+function aliasHelpText(aliases: string[] | null, loading: boolean, failure: unknown): string {
+  if (loading) return 'Loading the aliases on file…'
+  if (failure instanceof ApiError && failure.status === 404)
+    return 'This person has no directory record yet, so there are no aliases on file.'
+  if (failure) return 'The aliases on file could not be loaded. Adding or removing one still works.'
+  if (aliases === null) return 'Aliases already on file show here after you add or remove one.'
+  return aliases.length === 0 ? 'This person has no aliases.' : 'Aliases on file:'
+}
+
 export function PersonDialog({
   person,
   userId,
@@ -110,6 +121,12 @@ export function PersonDialog({
     refresh()
   }
   const failed = (error: unknown) => setFailure(error)
+  const loaded = useQuery({
+    queryKey: [...ADMIN_DIRECTORY_KEY, 'person', person],
+    queryFn: () => personRecord(person),
+    retry: false,
+  })
+  const known = current ?? loaded.data ?? null
   const placed = placeErrors(failure, {
     alias: ['directory_alias_taken', 'directory_alias_invalid'],
     account: ['directory_user_not_found', 'directory_user_already_linked'],
@@ -158,8 +175,13 @@ export function PersonDialog({
     attach.isPending ||
     detach.isPending ||
     detachRecord.isPending
-  const linkedUser = current ? current.user_id : (userId ?? null)
-  const aliases = current?.aliases ?? null
+  const linkedUser = known ? known.user_id : (userId ?? null)
+  const aliases = known?.aliases ?? null
+  const aliasHelp = aliasHelpText(
+    aliases,
+    current === null && loaded.isPending,
+    current === null ? loaded.error : null,
+  )
   return (
     <DialogShell
       open
@@ -198,13 +220,7 @@ export function PersonDialog({
           </Button>
         </div>
         {aliasError && <FormGroup.Error role="alert">{aliasError}</FormGroup.Error>}
-        <FormGroup.Help>
-          {aliases === null
-            ? 'Aliases already on file show here after you add or remove one.'
-            : aliases.length === 0
-              ? 'This person has no aliases.'
-              : 'Aliases on file:'}
-        </FormGroup.Help>
+        <FormGroup.Help>{aliasHelp}</FormGroup.Help>
         {aliases !== null && aliases.length > 0 && (
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
             {aliases.map((email) => (
@@ -265,11 +281,11 @@ export function PersonDialog({
         )}
         {accountError && <FormGroup.Error role="alert">{accountError}</FormGroup.Error>}
       </FormGroup>
-      {current?.linked && current.linked.length > 0 && (
+      {known?.linked && known.linked.length > 0 && (
         <FormGroup>
           <Label>Linked provider records</Label>
           <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
-            {current.linked?.map((record) => (
+            {known.linked.map((record) => (
               <li key={record.id} className="tw:flex tw:items-center tw:justify-between tw:gap-2">
                 <span className="tw:min-w-0 tw:break-all tw:text-sm">{`${record.email} · ${record.source}`}</span>
                 <Button

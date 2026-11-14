@@ -3051,7 +3051,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Directory Person Record
+         * @description One person's directory record as an admin sees it: the `record` the directory shows now, all their admin `edits`, their `aliases` and the provider records linked to them (`linked`: `id`, `source`, `external_id`, `email`), in the same shape `PATCH /api/admin/directory/people/{person}` and the link and alias routes answer. `{person}` is an email or a person id; `404 directory_person_not_found` when nobody in the directory has it. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["get_directory_person_record_api_admin_directory_people__person__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -102171,6 +102175,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrphanList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_directory_person_record_api_admin_directory_people__person__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
                 };
             };
             /** @description Not authenticated */

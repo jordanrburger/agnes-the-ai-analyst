@@ -363,7 +363,7 @@ export function DepartedSection() {
           onChange: setTerm,
           searchText: (row) => [row.email, row.name ?? ''],
         }}
-        count={{ noun: 'person' }}
+        count={{ noun: 'person', plural: 'people' }}
         empty={<NothingToReview text="No identity provider reports anyone as having left." />}
         nothingFound="Nobody who left matches this search."
         body={{

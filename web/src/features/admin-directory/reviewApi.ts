@@ -57,6 +57,9 @@ export async function unmatched(): Promise<UnmatchedRecord[] | null> {
 export const departed = (): Promise<DepartedPerson[]> =>
   everyPage<DirectoryDeparted>(`${BASE}/departed`) as Promise<DepartedPerson[]>
 
+export const personRecord = (person: string): Promise<DirectoryPersonOut> =>
+  call('GET', personPath(person))
+
 export const linkRecord = (person: string, unmatchedId: string): Promise<DirectoryPersonOut> =>
   call('POST', `${personPath(person)}/link`, { unmatched_id: unmatchedId })
 
