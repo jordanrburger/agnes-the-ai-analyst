@@ -1,7 +1,7 @@
 """issue_answer_holds: a triaged report waits for the answer-first connector before it is routed
 
-Revision ID: 0562_issue_answer_holds
-Revises: 0561_issue_connector_responder
+Revision ID: 0563_issue_answer_holds
+Revises: 0562_kr_share_stops
 Create Date: 2026-11-14
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0562_issue_answer_holds"
-down_revision: str | Sequence[str] | None = "0561_issue_connector_responder"
+revision: str = "0563_issue_answer_holds"
+down_revision: str | Sequence[str] | None = "0562_kr_share_stops"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
