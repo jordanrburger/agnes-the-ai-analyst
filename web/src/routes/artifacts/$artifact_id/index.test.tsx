@@ -1034,6 +1034,48 @@ describe('artifact viewer parity with the reader', () => {
     expect(await screen.findByRole('heading', { name: 'EMEA detail' })).toBeInTheDocument()
   })
 
+  it('posts a passage comment on a Page against that Page and its version, and on the home document without them', async () => {
+    const posted: unknown[] = []
+    const record = () =>
+      handlers.set(`POST /api/artifacts/${ID}/comments`, async (req) => {
+        posted.push(await req.json())
+        return json({ id: 't9', kind: 'passage', status: 'open', page_id: null }, 201)
+      })
+    const comment = async (page?: string) => {
+      const user = userEvent.setup()
+      const frame = await readingFrame()
+      await settled()
+      fromFrame(frame, { type: 'pub-comment', exact: 'EMEA grew', ...(page ? { page } : {}) })
+      await user.type(await screen.findByPlaceholderText('Comment on this passage…'), 'Looks off')
+      await user.click(screen.getByRole('button', { name: 'Post' }))
+    }
+    withPages()
+    mount('read', {}, `/artifacts/${ID}?page=p1`)
+    record()
+    await screen.findByRole('heading', { name: 'EMEA detail' })
+    await comment('p1')
+    await waitFor(() =>
+      expect(posted).toEqual([
+        {
+          body: 'Looks off',
+          selector: { exact: 'EMEA grew', prefix: '', suffix: '' },
+          version: 3,
+          page_id: 'p1',
+        },
+      ]),
+    )
+    cleanup()
+    posted.length = 0
+    mount('read')
+    record()
+    await comment()
+    await waitFor(() =>
+      expect(posted).toEqual([
+        { body: 'Looks off', selector: { exact: 'EMEA grew', prefix: '', suffix: '' }, version: 2 },
+      ]),
+    )
+  })
+
   it('takes a passage from a frame only for the page it shows', async () => {
     mount('read')
     const frame = await readingFrame()
