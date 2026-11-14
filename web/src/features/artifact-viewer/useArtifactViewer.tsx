@@ -359,6 +359,7 @@ export function useArtifactViewer(
   const [dialog, setDialog] = useState<ViewerDialog>(null)
   const [sharing, setSharing] = useState(false)
   const [shareExtraDirty, setShareExtraDirty] = useState(false)
+  const [shareGuestDraft, setShareGuestDraft] = useState(false)
   const detailClient = useMemo(() => artifactDetailApi(api), [api])
   const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
@@ -1624,8 +1625,10 @@ export function useArtifactViewer(
             editPeople: true,
           }}
           extraDirty={shareExtraDirty}
+          draftDirty={shareGuestDraft}
           onClose={() => {
             setShareExtraDirty(false)
+            setShareGuestDraft(false)
             setSharing(false)
           }}
           onDeclinesSeen={() => undefined}
@@ -1638,10 +1641,17 @@ export function useArtifactViewer(
               publicLinks={bootstrap.artifacts?.public_links !== false}
               people={people}
               onDirtyChange={setShareExtraDirty}
+              guests={
+                spaceContext.data?.guests_enabled === true &&
+                at(data.viewer?.level, 'manage') &&
+                !trashed
+              }
+              onGuestDraftChange={setShareGuestDraft}
               onCommentSettings={
                 at(data.viewer?.level, 'manage')
                   ? () => {
                       setShareExtraDirty(false)
+                      setShareGuestDraft(false)
                       setSharing(false)
                       setSettings('pd-comments')
                     }

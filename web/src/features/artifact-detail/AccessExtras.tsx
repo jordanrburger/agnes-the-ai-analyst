@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { useEffect, useMemo } from 'react'
 import type { ExtraSave, PeopleEditor } from '../share-dialog/ShareDialog'
 import type { ArtifactDetail, ArtifactDetailApi } from './api'
+import { GuestsSection } from './GuestsSection'
 import { LinkReach } from './LinkReach'
 import { PeopleGrants } from './PeopleGrants'
 
@@ -13,6 +14,8 @@ export interface AccessExtrasProps {
   people: PeopleEditor
   onDirtyChange: (dirty: boolean) => void
   onCommentSettings?: () => void
+  guests?: boolean
+  onGuestDraftChange?: (dirty: boolean) => void
 }
 
 export function AccessExtras({
@@ -23,6 +26,8 @@ export function AccessExtras({
   people,
   onDirtyChange,
   onCommentSettings,
+  guests = false,
+  onGuestDraftChange,
 }: AccessExtrasProps) {
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
   const { registerSave } = people
@@ -58,6 +63,13 @@ export function AccessExtras({
             Comment settings
           </Button>
         </div>
+      )}
+      {guests && (
+        <GuestsSection
+          client={client}
+          artifactId={artifact.id}
+          onDirtyChange={onGuestDraftChange}
+        />
       )}
     </div>
   )

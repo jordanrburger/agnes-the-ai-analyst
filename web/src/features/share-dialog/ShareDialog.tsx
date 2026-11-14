@@ -116,6 +116,7 @@ export interface ShareDialogProps {
   onMarkedReady?: () => void
   extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
+  draftDirty?: boolean
 }
 
 export function ShareDialog({
@@ -127,6 +128,7 @@ export function ShareDialog({
   onMarkedReady,
   extra,
   extraDirty = false,
+  draftDirty = false,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -199,6 +201,7 @@ export function ShareDialog({
   )
   const summary = model ? changeSummary(model) : null
   const dirty = Boolean(summary?.dirty) || extraDirty
+  const unsaved = dirty || draftDirty
   const footerText = summary?.dirty
     ? extraDirty
       ? `${summary.text} Link and comment changes save too.`
@@ -223,7 +226,7 @@ export function ShareDialog({
 
   const requestClose = () => {
     if (busy) return
-    if (dirty) setConfirmDiscard(true)
+    if (unsaved) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -430,13 +433,13 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (dirty) {
+            if (unsaved) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (dirty) {
+            if (unsaved) {
               e.preventDefault()
               requestClose()
             }
