@@ -381,8 +381,7 @@ export function useArtifactViewer(
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
       const section = next || tab ? '' : documentHash(window.location.hash)
-      if (section)
-        sendToFrame(frameRef.current, { type: 'pub-anchor', anchor: section.slice(1) })
+      if (section) sendToFrame(frameRef.current, { type: 'pub-anchor', anchor: section.slice(1) })
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
