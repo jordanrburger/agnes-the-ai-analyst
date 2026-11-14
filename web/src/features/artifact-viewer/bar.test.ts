@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { editHref, editLabel, viewerMenu, type MenuHandlers } from './bar'
+import { editHref, editLabel, viewerGuestsEnabled, viewerMenu, type MenuHandlers } from './bar'
 import type { ArtifactView } from './api'
 
 const artifact = {
@@ -125,5 +125,18 @@ describe('reader menu parity', () => {
     expect(reader.filter((l) => names.includes(l))).toEqual([])
     const manager = labels(viewerMenu(hidden, { level: 'manage' } as never, on()))
     expect(manager.filter((l) => names.includes(l))).toEqual(names)
+  })
+})
+
+describe('guests in the Share dialog', () => {
+  it('offers guests only to an Editor or above while guests are on and the artifact is not in the trash', () => {
+    const on = { guests_enabled: true }
+    expect(viewerGuestsEnabled(on, 'manage', false)).toBe(true)
+    expect(viewerGuestsEnabled(on, 'owner', false)).toBe(true)
+    expect(viewerGuestsEnabled(on, 'read', false)).toBe(false)
+    expect(viewerGuestsEnabled(on, 'contribute', false)).toBe(false)
+    expect(viewerGuestsEnabled(on, 'manage', true)).toBe(false)
+    expect(viewerGuestsEnabled({ guests_enabled: false }, 'manage', false)).toBe(false)
+    expect(viewerGuestsEnabled(undefined, 'manage', false)).toBe(false)
   })
 })

@@ -37,6 +37,7 @@ export function ReachSection({
   groups,
   onShare,
   onData,
+  onGuests,
 }: {
   ctx: SettingsContext
   owner: boolean
@@ -46,6 +47,7 @@ export function ReachSection({
   groups?: SharedGroup[]
   onShare: () => void
   onData: () => void
+  onGuests?: () => void
 }) {
   const r = ctx.reach
   const account = isAdmin && r.data.account_id && r.data.account_name ? r.data : null
@@ -87,6 +89,17 @@ export function ReachSection({
                 </Button>
               ) : null
             }
+          />
+        )}
+        {onGuests && !trashed && (
+          <SettingRow
+            label="Guests"
+            description="Invite people outside the organization to read or comment on this artifact."
+            control={() => (
+              <Button variant="secondary" size="small" onClick={onGuests}>
+                Manage guests…
+              </Button>
+            )}
           />
         )}
       </SettingGroup>
