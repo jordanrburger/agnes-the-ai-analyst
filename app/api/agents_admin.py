@@ -274,6 +274,9 @@ class UpdateAgentRequest(BaseModel):
     )
     backup_user_id: str | None = None
     leads_unit: str | None = None
+    responsibilities: (
+        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]] | None
+    ) = Field(default=None, max_length=10)
     computer: str | None = Field(default=None, max_length=64)
 
 
@@ -2041,6 +2044,7 @@ async def get_agent(
     capabilities = _capabilities(row["id"], user["id"])
     if capabilities is not None:
         out["capabilities"] = capabilities
+    _attach_responsibilities(out, row["id"])
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
@@ -2223,6 +2227,7 @@ async def update_agent(
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
     place_requested = _requested_place(supplied, before, user)
+    responsibilities = _requested_responsibilities(supplied, before, user)
     refuse_restricted_control_fields(user, set(supplied))
     if before["owner_user_id"] != user["id"] and user.get("credential_surface") not in (None, "all"):
         raise _err(403, "agent_not_owned", "Only the owner can edit this agent with this credential")
@@ -2456,6 +2461,16 @@ async def update_agent(
 
         apply_place(before, place_values, user["id"])
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(place_requested)})
+    if responsibilities is not None:
+        from src.people.agent_responsibilities import apply_responsibilities
+
+        apply_responsibilities(agent_id, responsibilities, user["id"], None)
+        _audit(
+            user["id"],
+            "agent.update",
+            agent_id,
+            {"fields": ["responsibilities"], "counts": {"responsibilities": len(responsibilities)}},
+        )
     if computer is not None:
         from app.api.agent_settings_fields import apply_computer
 
@@ -2473,7 +2488,32 @@ async def update_agent(
     places = _accountability([updated], user) if updated else None
     if places and agent_id in places:
         out["accountability"] = places[agent_id]
+    _attach_responsibilities(out, agent_id)
     return out
+
+
+def _requested_responsibilities(supplied: dict[str, Any], before: dict[str, Any], user: dict) -> list[str] | None:
+    if "responsibilities" not in supplied:
+        return None
+    asked = supplied.pop("responsibilities")
+    if asked is None:
+        return None
+    from app.api.people_gate import require_people_for_agent_route
+
+    require_people_for_agent_route()
+    if before.get("owner_user_id") != user["id"]:
+        raise _err(403, "agent_not_owned", "Only the owner can change what this agent answers for")
+    return list(dict.fromkeys(asked))
+
+
+def _attach_responsibilities(out: dict[str, Any], agent_id: str) -> None:
+    from src.people.switch import people_enabled
+
+    if not use_pg() or not people_enabled():
+        return
+    from src.people.agent_responsibilities import responsibilities_view
+
+    out["responsibilities"] = responsibilities_view([agent_id]).get(agent_id, [])
 
 
 def _requested_place(supplied: dict[str, Any], before: dict[str, Any], user: dict) -> dict[str, Any]:

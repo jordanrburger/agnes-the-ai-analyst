@@ -31,7 +31,15 @@ from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import require_enabled
 from src.audit_helpers import log_safe
+from src.people import capabilities as caps
 from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
+from src.people.agent_responsibilities import (
+    BY_AGENT,
+    apply_capabilities,
+    apply_responsibilities,
+    held_capabilities,
+    texts_of,
+)
 from src.people.place import place_settings
 from src.repositories import (
     agent_schedules_repo,
@@ -56,7 +64,8 @@ PROPOSAL_TTL = timedelta(hours=24)
 MAX_PENDING_PER_AGENT = 5
 AGENT_FIELDS = (*PATCHABLE, "connections", "sign_in_modes", "action_policy", "status", "runtime", "run_review")
 PLACE_FIELDS = ("parent_agent_id", "unit_path", "backup_user_id", "leads_unit")
-SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before", *PLACE_FIELDS, *SETTINGS)
+ORG_FIELDS = ("responsibilities", "capabilities")
+SETTING_FIELDS = (*AGENT_FIELDS, "priorities", "schedules", "check_before", *PLACE_FIELDS, *ORG_FIELDS, *SETTINGS)
 LIST_FIELDS = ("knowledge", "plugins", "connections")
 MODE_FIELDS = ("plugins_mode", "connections_mode", "tables_mode", "memory_mode")
 STALE_APPLYING = timedelta(minutes=5)
@@ -87,6 +96,8 @@ LABELS = {
     "unit_path": "Unit",
     "backup_user_id": "Backup",
     "leads_unit": "Leads unit",
+    "responsibilities": "Responsibilities",
+    "capabilities": "Capabilities",
     "status": "Status",
     "runtime": "Runtime",
     "run_review": "Review answers before delivery",
@@ -109,6 +120,7 @@ MESSAGES = {
     "trigger_not_found": "That trigger does not exist.",
     "unknown_git_host": "Agnes cannot store a token for that Git host.",
     "unknown_secret_kind": "Agnes cannot store that kind of secret.",
+    "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
 }
 
 
@@ -121,6 +133,13 @@ class AgentSettingsScheduleItem(BaseModel):
     schedule_local: str
     prompt: str
     enabled: bool = True
+
+
+class AgentCapabilityItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
 
 
 class AgentSettingsPatch(BaseModel):
@@ -164,6 +183,10 @@ class AgentSettingsPatch(BaseModel):
     )
     backup_user_id: str | None = None
     leads_unit: str | None = None
+    responsibilities: (
+        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]] | None
+    ) = Field(default=None, max_length=10)
+    capabilities: list[AgentCapabilityItem] | None = Field(default=None, max_length=10)
 
 
 class AgentSettingsChangeRequest(BaseModel):
@@ -171,6 +194,7 @@ class AgentSettingsChangeRequest(BaseModel):
 
     agent_id: str | None = None
     patch: AgentSettingsPatch
+    reason: str | None = Field(default=None, max_length=300)
 
 
 def _schedule_rows(agent_id: str) -> list[dict[str, Any]]:
@@ -200,13 +224,28 @@ def current_settings(agent: dict[str, Any], owner_id: str) -> dict[str, Any]:
 
     if people_enabled():
         out.update(place_settings(str(agent["id"])))
+        out.update(org_settings(str(agent["id"])))
     for key, setting in SETTINGS.items():
         if setting.available():
             out[key] = setting.read(agent)
     return out
 
 
+def org_settings(agent_id: str) -> dict[str, Any]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return dict.fromkeys(ORG_FIELDS)
+    return {"responsibilities": texts_of(agent_id), "capabilities": held_capabilities(agent_id)}
+
+
+def _capability_key(items: Any) -> list[tuple[str, str]]:
+    return sorted((str(i["name"]).lower(), str(i.get("description") or "")) for i in items or [])
+
+
 def _same(field: str, left: Any, right: Any) -> bool:
+    if field == "capabilities":
+        return _capability_key(left) == _capability_key(right)
     if field in LIST_FIELDS:
         return sorted(left or []) == sorted(right or [])
     if field == "schedules":
@@ -248,6 +287,34 @@ def _planned_place(
     if agent is None:
         return {}
     return validated_place(agent, {key: getattr(body, key) for key in asked}, owner_id, admin=admin)
+
+
+def _planned_org(body: AgentSettingsPatch, agent: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
+    from app.api.capabilities import _description, _name
+    from app.api.people_gate import require_people_for_agent_route
+
+    asked = [key for key in ORG_FIELDS if key in body.model_fields_set and getattr(body, key) is not None]
+    if not asked:
+        return {}
+    require_people_for_agent_route()
+    if agent is None:
+        return {}
+    values: dict[str, Any] = {}
+    if "responsibilities" in asked:
+        values["responsibilities"] = list(dict.fromkeys(body.responsibilities or []))
+    if "capabilities" in asked:
+        merged = {str(i["name"]).lower(): dict(i) for i in current.get("capabilities") or []}
+        for item in body.capabilities or []:
+            name = _name(item.name)
+            held = merged.get(name.lower())
+            description = (
+                _description(item.description) if item.description is not None else (held or {}).get("description")
+            )
+            merged[name.lower()] = {"name": name, "description": description}
+        if len(merged) > caps.MAX_ACTIVE:
+            raise _err(409, "capability_limit")
+        values["capabilities"] = list(merged.values())
+    return values
 
 
 def plan_patch(
@@ -305,6 +372,7 @@ def plan_patch(
             values.get("instructions", current["instructions"]), body.check_before
         )
     values.update(_planned_place(body, agent, str(owner["id"]), admin))
+    values.update(_planned_org(body, agent, current))
     values = {key: value for key, value in values.items() if not _same(key, current.get(key), value)}
     ignored = sorted({key for key in raw if key not in values and key not in TEMPLATE_KEYS} | set(unavailable))
     return values, ignored
@@ -374,6 +442,19 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change
         from src.people.place import apply_place
 
         apply_place(agent, values, str(ctx.owner["id"]), change_id)
+    if any(key in values for key in ORG_FIELDS):
+        from app.api.people_gate import require_people_for_agent_route
+
+        require_people_for_agent_route()
+        if "responsibilities" in values:
+            apply_responsibilities(
+                str(agent["id"]),
+                list(values["responsibilities"] or []),
+                str(ctx.owner["id"]),
+                BY_AGENT if values.get("_proposed_by") == BY_AGENT else None,
+            )
+        if "capabilities" in values:
+            apply_capabilities(str(agent["id"]), list(values["capabilities"] or []), str(ctx.owner["id"]))
     for key, setting in SETTINGS.items():
         if key in values:
             try:
@@ -521,10 +602,21 @@ def _change_rows(
             row["after"] = CHECK_BEFORE[new]
         elif field in PLACE_FIELDS:
             row["before"], row["after"] = _place_names(field, [old, new])
+        elif field == "responsibilities":
+            row["before"], row["after"] = _numbered(old), _numbered(new)
+        elif field == "capabilities":
+            was = {str(i["name"]).lower(): i["name"] for i in old or []}
+            now = {str(i["name"]).lower(): i["name"] for i in new or []}
+            row["added"] = [name for key, name in now.items() if key not in was]
+            row["removed"] = [name for key, name in was.items() if key not in now]
         else:
             row["before"], row["after"] = old, new
         rows.append(row)
     return rows
+
+
+def _numbered(items: Any) -> str | None:
+    return "\n".join(f"{n}. {text}" for n, text in enumerate(items or [], 1)) or None
 
 
 def _group_name(group_id: str) -> str:
@@ -641,6 +733,7 @@ def _audit(action: str, owner_id: str, row: dict[str, Any], result: str = "succe
             "agent_id": row["agent_id"],
             "change_id": row["id"],
             "fields": sorted(k for k in row["patch"].get("values", {}) if not k.startswith("_")),
+            "counts": {k: len(v or []) for k, v in row["patch"].get("values", {}).items() if k in ORG_FIELDS},
             "origin": row["origin"],
             "critical": bool(row["critical"]),
         },
@@ -723,9 +816,10 @@ def _tell_owner(agent: dict[str, Any], owner_id: str, row: dict[str, Any]) -> No
 
     owner = users_repo().get_by_id(owner_id) or {}
     repo = agent_conversation_repo()
+    note = row["patch"].get("values", {}).get("_note")
     content = (
         f"{agent.get('name') or 'This agent'} proposes a change to its settings. Nothing changes until "
-        f"you apply it.\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
+        f"you apply it.{f' Its reason: {note}' if note else ''}\n\n```{CHANGE_FENCE}\n{row['id']}\n```"
     )
     try:
         main = repo.get_main(str(owner.get("email") or ""), str(agent["id"]))
@@ -796,6 +890,8 @@ def record_change(
     ctx: Ctx,
 ) -> dict[str, Any]:
     owner_id = str(owner["id"])
+    if "responsibilities" in values:
+        values = {**values, "_proposed_by": "person" if human else BY_AGENT}
     if not human or is_critical(values, current) or _stops_this_turn(values, agent, session_id):
         return propose_change(
             agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
@@ -870,7 +966,7 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
     session_id, owner_id, _email = principal
     owner = _owner(owner_id)
     session = chat_session_repo().get_session(session_id)
@@ -884,6 +980,8 @@ def change_agent_settings(
         values["_instructions_asked"] = True
     if not [key for key in values if not key.startswith("_")]:
         raise _err(400, "nothing_to_change", ignored=ignored)
+    if body.reason and body.reason.strip():
+        values["_note"] = body.reason.strip()
     try:
         _validate_reach(owner_id, session_id, authenticated, values, current)
     except HTTPException as exc:
