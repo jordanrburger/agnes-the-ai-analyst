@@ -40,6 +40,7 @@ RESOLVED = "Resolved"
 ANSWERED = "Answered"
 MOVED_ON = "Assigned to another responder"
 SWITCHED_OFF = "Responder queues are off"
+AWAITING = "awaiting_customer"
 
 
 def event_key(issue_id: str, version: int) -> str:
@@ -340,6 +341,28 @@ def close_reply_items(issue_id: str, by_user_id: str | None, *, after_reply: boo
     resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, ANSWERED, by_user_id=by_user_id)
 
 
+def _awaited_reply_status(issue_id: str) -> str | None:
+    from src.repositories import issue_reports_repo
+
+    current = issue_reports_repo().get(issue_id)
+    if current is None or current.get("status") == "resolved" or not _reporter_spoke_last(issue_id):
+        return None
+    return str(current.get("status"))
+
+
+def _settled_since(issue_id: str, status: str) -> str | None:
+    from src.repositories import issue_reports_repo
+
+    current = issue_reports_repo().get(issue_id)
+    if current is not None and current.get("status") == "resolved":
+        return RESOLVED
+    if current is None or not _reporter_spoke_last(issue_id):
+        return ANSWERED
+    if current.get("status") == AWAITING and status != AWAITING:
+        return ANSWERED
+    return None
+
+
 def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
     try:
         if not reply_items_on():
@@ -347,12 +370,12 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         rubric = active_rubric()
         if rubric is None:
             return
-        from app.notifications import inbox_envelope, publish_notification
-        from src.repositories import issue_reports_repo, issue_triage_repo, notifications_inbox_repo
+        from app.notifications import inbox_envelope, publish_notification, resolve_target_notifications
+        from src.repositories import issue_triage_repo, notifications_inbox_repo
 
         issue_id = str(row["id"])
-        current = issue_reports_repo().get(issue_id)
-        if current is None or current.get("status") == "resolved" or not _reporter_spoke_last(issue_id):
+        status = _awaited_reply_status(issue_id)
+        if status is None:
             return
         triage = issue_triage_repo().get(issue_id)
         if triage is None or triage.get("responder_kind") != "group":
@@ -368,7 +391,12 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         envelope = inbox_envelope(payload)
         if not fresh or envelope is None:
             return
-        for member_id in inbox.upsert_rolling_many(user_ids=fresh, **envelope):
+        written = inbox.upsert_rolling_many(user_ids=fresh, **envelope)
+        settled = _settled_since(issue_id, status)
+        if settled is not None:
+            resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, settled)
+            return
+        for member_id in written:
             publish_notification(member_id, {**payload, **envelope}, inbox=False)
     except Exception:
         logger.warning("issue %s: could not tell its responder group about a reply", row.get("id"), exc_info=True)

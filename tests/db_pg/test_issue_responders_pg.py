@@ -1482,6 +1482,51 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     assert dict(_reply_items("member1"))[moved["id"]] == "Assigned to another responder"
 
 
+@pytest.mark.parametrize(
+    ("move", "resolution"), [("answer", "Answered"), ("resolve", "Resolved"), ("await", "Answered")]
+)
+def test_a_reply_item_written_after_the_group_settled_the_report_is_closed_not_left_open(
+    env, monkeypatch, move, resolution
+):
+    from app.services.issue_responders import announce_reply
+    from src.repositories import notifications_inbox_repo
+
+    env["flags"]["issue_awaiting_reporter"] = True
+    row = _triaged(env)
+    member = env["member"]
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    assert _reply_items("member1") == []
+
+    def _settle() -> None:
+        if move == "answer":
+            add_comment(env["client"], row["id"], member, "fixed now")
+            return
+        version = _version(env, row["id"], member)
+        if move == "resolve":
+            done = env["client"].post(
+                f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(member)
+            )
+        else:
+            done = _await(env, row["id"], member, version=version)
+        assert done.status_code == 200, done.text
+
+    inbox = type(notifications_inbox_repo())
+    original = inbox.upsert_rolling_many
+    settled: list[str] = []
+
+    def _settle_first(self, **kw):
+        if not settled:
+            settled.append(move)
+            _settle()
+        return original(self, **kw)
+
+    monkeypatch.setattr(inbox, "upsert_rolling_many", _settle_first)
+    env["flags"]["issue_responder_reply_items"] = True
+    announce_reply(row, "analyst1")
+    assert settled == [move]
+    assert _reply_items("member1") == [(row["id"], resolution)]
+
+
 def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):
     from app.services.issue_responders import reconcile_items
 
