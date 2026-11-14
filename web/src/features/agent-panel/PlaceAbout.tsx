@@ -3,19 +3,27 @@ import { Note, SidePanelSection, StateView } from '../../patterns'
 import { call } from '../people/api'
 import type { AgentAccountability, AgentResponsibility } from '../people/model'
 import { PlaceSection } from '../people/PlaceSection'
-import type { AgentPanel } from './api'
+import { readBootstrap } from '../../bootstrap'
 import { ResponsibilitiesSection } from './ResponsibilitiesSection'
 import { responsibilitiesKey } from './responsibilitiesApi'
 
 export const placeKey = responsibilitiesKey
 
-export function PlaceAbout({ panel }: { panel: AgentPanel }) {
+export function peopleAvailable(): boolean {
+  try {
+    return readBootstrap().nav?.can.can_people === true
+  } catch {
+    return false
+  }
+}
+
+export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
   const query = useQuery({
-    queryKey: placeKey(panel.agent_id),
+    queryKey: placeKey(agentId),
     queryFn: () =>
       call<{ accountability?: AgentAccountability; responsibilities?: AgentResponsibility[] }>(
         'GET',
-        `/api/v1/agents/${encodeURIComponent(panel.agent_id)}`,
+        `/api/v1/agents/${encodeURIComponent(agentId)}`,
       ),
     retry: false,
   })
@@ -35,14 +43,13 @@ export function PlaceAbout({ panel }: { panel: AgentPanel }) {
     )
   const accountability = query.data.accountability
   if (!accountability) return null
-  const canEdit = panel.relation === 'owner'
   return (
     <>
       <SidePanelSection title="Place">
-        <PlaceSection agentId={panel.agent_id} accountability={accountability} canEdit={canEdit} />
+        <PlaceSection agentId={agentId} accountability={accountability} canEdit={canEdit} />
       </SidePanelSection>
       <ResponsibilitiesSection
-        agentId={panel.agent_id}
+        agentId={agentId}
         items={query.data.responsibilities ?? []}
         canEdit={canEdit}
       />
