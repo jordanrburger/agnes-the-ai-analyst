@@ -3505,3 +3505,22 @@ def test_the_table_row_rule_joins_the_prompt_only_with_its_switch_and_a_row_quot
         '"evidence": [{"quote": "| Northwind renewal | Contoso Ltd |"}]}'
     )
     assert fe.verbatim_failures(edges, chunk_texts=[text], filename="deals.xlsx", path="/deals.xlsx") == []
+
+
+def test_a_long_document_is_cut_into_sections_at_line_boundaries_with_its_opening_text():
+    from connectors.sharepoint.facts_empty_reply import split_sections
+
+    lines = ["Price list, valid from May.", *[f"SKU-{i:03d} Widget {i} costs {i}.50 EUR" for i in range(20)]]
+    text = "\n".join(lines)
+
+    sections = split_sections(text, max_rows=50, max_chars=200)
+
+    assert len(sections) > 2
+    assert sections[0].startswith("Price list")
+    assert all(section.startswith("Price list, valid from May.\n\n") for section in sections[1:])
+    body = [line for section in sections for line in section.split("\n") if line.startswith("SKU-")]
+    assert body == lines[1:]
+    table = _price_list(7)
+    parts = split_sections(table, max_rows=3, max_chars=10_000)
+    assert all("| SKU | Item | Price |\n| --- | --- | --- |" in part for part in parts)
+    assert [part.count("| SKU-") for part in parts] == [2, 3, 2]
