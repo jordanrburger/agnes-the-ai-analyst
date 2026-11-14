@@ -227,7 +227,7 @@ Each with the default the rest of this document assumes. **Decided 7 Nov 2026, Z
 - **D3, kept whole.** The agent-led unit is built as a record of its own (`agent_units`: lead agent, name, created by whom and when) under the `people` switch, in the third PR below; its members are the agents under its lead, it sits under the lead's effective unit in the tree, and nobody reports to it.
 - **D8, delivery order.** The slices land on `rnd` in three PRs, each behind its switch and each merged by the build once verified locally: **PR A** People section (S1, S3, S4 without the agent-led unit, S5 Help Records) from `claude/people-section-rnd`; **PR B** Directory sync (S2) from `claude/rnd-directory-sync`; **PR C** the agent-led unit and Capabilities (S4 remainder, S5 remainder: the Capability model, holder and receiver confirmations, the automatic evidence kinds, "who can help with…" on web, CLI and MCP) from `claude/rnd-agent-led-units-capabilities`. S1 goes before S2 because the R&D instance already has an imported directory (D8's own alternative), and S2 is built in parallel, not after.
 - **D9.** Nothing built; recorded as the follow-up it names.
-- **D2, D4, D7, D10, D11.** As stated. The plans: [`2026-11-07-people-section-rnd.md`](../plans/2026-11-07-people-section-rnd.md) (PR A, with the completion checklist for all three), [`2026-11-07-directory-sync-rnd.md`](../plans/2026-11-07-directory-sync-rnd.md) (PR B), [`2026-11-07-agent-led-units-and-capabilities-rnd.md`](../plans/2026-11-07-agent-led-units-and-capabilities-rnd.md) (PR C).
+- **D2, D4, D7, D10, D11.** As stated.
 
 **Settled while building PR B and PR C (rozhodnuto 7. 11., Zdeněk delegoval):**
 
