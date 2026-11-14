@@ -85,5 +85,4 @@ def test_a_write_in_another_process_is_seen_by_the_next_search(tmp_path, monkeyp
         assert done.returncode == 0, done.stderr
         assert names("Zebulon") == ["Zebulon"]
     finally:
-        time.sleep(0.3)
         reset_coordination_for_tests()

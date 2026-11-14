@@ -66,8 +66,19 @@ def _on_commit(conn):
         conn.info[COMMITTED_FLAG] = True
 
 
+def _live_info(conn) -> dict | None:
+    if getattr(conn, "invalidated", False) or getattr(conn, "closed", False):
+        return None
+    try:
+        return conn.info
+    except Exception:
+        return None
+
+
 def _on_rollback(conn):
-    conn.info.pop("people_snapshot_dirty", None)
+    info = _live_info(conn)
+    if info is not None:
+        info.pop("people_snapshot_dirty", None)
 
 
 def _after_commit_landed(info: dict) -> None:
@@ -77,7 +88,9 @@ def _after_commit_landed(info: dict) -> None:
 
 
 def _on_begin(conn):
-    _after_commit_landed(conn.info)
+    info = _live_info(conn)
+    if info is not None:
+        _after_commit_landed(info)
 
 
 def _on_checkin(dbapi_connection, connection_record):
