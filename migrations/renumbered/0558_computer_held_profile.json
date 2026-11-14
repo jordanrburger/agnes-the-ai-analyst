@@ -2,7 +2,8 @@
   "apply": [
     "0558_issue_connectors",
     "0559_issue_connector_filing",
-    "0560_issue_connector_feed"
+    "0560_issue_connector_feed",
+    "0561_issue_connector_responder"
   ],
-  "stamp": "0561_computer_held_profile"
+  "stamp": "0562_computer_held_profile"
 }
