@@ -10,13 +10,16 @@ const STATUS: Record<ImportHistoryItem['status'], string> = {
   refused: 'Refused by a guard',
   expired: 'Expired',
   reverted: 'Reverted',
+  superseded: 'Discarded by a later revert',
 }
 
 function describe(item: ImportHistoryItem): string {
   const { added, changed, removed, no_change } = item.summary
   if (no_change) return `${item.mode} via ${item.channel} · no change`
   const undo = item.reverts ? ', undoes an earlier import' : ''
-  return `${item.mode} via ${item.channel}${undo} · +${added} ~${changed} −${removed}`
+  const discarded =
+    item.status === 'superseded' ? ', in force again once that revert is reverted' : ''
+  return `${item.mode} via ${item.channel}${undo}${discarded} · +${added} ~${changed} −${removed}`
 }
 
 export function ImportHistoryPanel({

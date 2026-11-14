@@ -96,6 +96,8 @@ def plan_removal(*, source: str, created_by: str | None, channel: str, reverts: 
         agent_owners=repo.agent_owners(everyone),
         skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL),
     )
+    plan.no_change = False
+    plan.summary["no_change"] = False
     extra: dict[str, Any] = {"remove_source": True}
     return repo.create(
         source=source,
@@ -112,9 +114,15 @@ def plan_removal(*, source: str, created_by: str | None, channel: str, reverts: 
 
 def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict[str, Any]:
     repo = directory_imports_repo()
-    original = repo.get(import_id)
+    original = repo.get(import_id, with_changes=False, as_read=True)
     if original is None:
         raise DirectoryImportError("import_plan_not_found", "No import plan has that id.")
+    if original["status"] == "superseded":
+        raise DirectoryImportError(
+            "import_not_revertable",
+            f"Import {import_id} was discarded by the revert of {original['superseded_reverts'] or 'an earlier import'}"
+            f" (revert {original['superseded_by']}); revert that revert to bring it back in force.",
+        )
     before = repo.before_state(import_id) if original["status"] == "applied" else None
     if before is None:
         raise DirectoryImportError(
@@ -122,18 +130,18 @@ def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict
             f"Import {import_id} is {original['status']}; only an applied import that changed something and was not reverted can be reverted.",
         )
     source = original["source"]
-    open_plan = repo.open_revert(import_id, base_version=repo.source_state(source).version, created_by=created_by)
-    if open_plan is not None:
-        return open_plan
-    meta = before.get("meta")
-    if meta is None:
-        return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id)
     state = repo.source_state(source)
     if not state.exists and repo.latest_removal(source) != import_id:
         raise DirectoryImportError(
             "import_not_revertable",
             f"The source {source!r} was removed; revert its removal first.",
         )
+    open_plan = repo.open_revert(import_id, base_version=state.version, created_by=created_by)
+    if open_plan is not None:
+        return open_plan
+    meta = before.get("meta")
+    if meta is None:
+        return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id)
     incoming = list(before["rows"])
     everyone = set(state.rows) | {r["email"] for r in incoming}
     generated_at = datetime.fromisoformat(meta["generated_at"]) if meta.get("generated_at") else datetime.now(UTC)

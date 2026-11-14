@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0554_artifact_guest_invites"
+_PREV = "0559_issue_connector_filing"
 _BEFORE = "0566_directory_names"
 _THIS = "0567_directory_source_rows"
 
@@ -133,15 +133,36 @@ def test_backfill_builds_source_rows_edits_and_ranks_and_a_round_trip_keeps_them
         conn.execute(sa.text("UPDATE org_sources SET rank = 2 WHERE source = 'lms'"))
         conn.execute(sa.text("UPDATE org_sources SET mass_removal_threshold = 7 WHERE source = 'hr'"))
 
+    from src.directory.derive import derive
+
+    with pg_engine.begin() as conn:
+        derive(conn, [r[0] for r in conn.execute(sa.text("SELECT id FROM directory_people")).all()], locked=True)
     before = _scalar(pg_engine, "SELECT email, source, unit, title, filled_from FROM user_org_attributes ORDER BY email")
     person_ids = dict(_scalar(pg_engine, "SELECT primary_email, id FROM directory_people"))
     command.downgrade(cfg, _PREV)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE user_org_attributes SET title = 'Changed while rolled back' "
+                "WHERE email IN ('alice@example.com', 'carol@example.com', 'bob@example.com')"
+            )
+        )
     command.upgrade(cfg, _THIS)
 
     assert _scalar(pg_engine, "SELECT email, source, unit, title, filled_from FROM user_org_attributes ORDER BY email") == [
-        (e, s, u, t, f if e != "bob@example.com" else {"unit": "admin", "title": "admin"}) for e, s, u, t, f in before
-        if s != "sync:okta"
+        row for row in before if row[1] != "sync:okta"
     ]
+    assert _scalar(pg_engine, "SELECT title FROM user_org_attributes WHERE email = 'alice@example.com'") == [("Hr Title",)]
+    counts = {
+        r[0]: tuple(r[1:])
+        for r in _scalar(
+            pg_engine,
+            "SELECT o.source, o.row_count, o.matched_count, o.unmatched_count, "
+            "(SELECT count(*) FROM directory_source_rows r WHERE r.source = o.source) "
+            "FROM org_sources o WHERE o.kind = 'import'",
+        )
+    }
+    assert counts == {"hr": (2, 0, 2, 2), "lms": (1, 0, 1, 1)}
     assert _scalar(
         pg_engine,
         "SELECT set_by, reason FROM directory_admin_edits e JOIN directory_people p ON p.id = e.person_id "

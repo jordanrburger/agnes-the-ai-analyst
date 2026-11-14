@@ -9400,7 +9400,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def admin_directory_import_history(source: str, limit: int = 20, cursor: str = "") -> dict:
-        """The imports of one directory source, newest first (admin only): each plan with its status (``planned``, ``applied``, ``refused``, ``expired``, ``reverted``), the channel it came by, who made and applied it, its summary and guards, and whether it can be reverted. Read one plan in full with ``admin_directory_import_get``. Mirrors ``GET /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory history``.
+        """The imports of one directory source, newest first (admin only): each plan with its status (``planned``, ``applied``, ``refused``, ``expired``, ``reverted``, or ``superseded`` when a later revert of an older import discarded it, with ``superseded_by`` naming that revert), the channel it came by, who made and applied it, its summary and guards, and whether it can be reverted. Read one plan in full with ``admin_directory_import_get``. Mirrors ``GET /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory history``.
 
         Args:
             source: The source's name.
@@ -9529,7 +9529,7 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def admin_directory_import_revert(source: str, plan_id: str) -> dict:
-        """Plan the undo of an applied import: a new plan that brings the source back to what it held before (admin only; nothing is written until ``admin_directory_import_apply`` applies the new plan). Mirrors ``POST /api/admin/directory/sources/{source}/imports/{id}/revert`` and ``agnes admin directory plan revert``. 409 ``import_not_revertable``.
+        """Plan the undo of an applied import: a new plan that brings the source back to what it held before (admin only; nothing is written until ``admin_directory_import_apply`` applies the new plan). Mirrors ``POST /api/admin/directory/sources/{source}/imports/{id}/revert`` and ``agnes admin directory plan revert``. 409 ``import_not_revertable`` (also for a ``superseded`` import and for an import of a removed source whose removal is not reverted).
 
         Args:
             source: The source the import belongs to.

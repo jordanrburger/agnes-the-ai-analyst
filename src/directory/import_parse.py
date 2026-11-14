@@ -12,7 +12,7 @@ from src.user_identity import normalize_email
 DEFAULT_SEPARATOR = "/"
 LOGICAL_FIELDS = ("email", "unit", "unit_path", "manager_email", "title", "name")
 MAX_ROWS = 100_000
-MAX_CSV_CHARS = 32_000_000
+MAX_CSV_BYTES = 32_000_000
 MAX_SEPARATOR = 8
 
 _EMAIL_ADDRESS = re.compile(r"[^@\s]+@(localhost|[^@\s.]+(\.[^@\s.]+)+)")
@@ -81,15 +81,28 @@ def auto_field(header: str) -> str | None:
     return _ALIASES.get(key) or _ALIASES.get(header_key(header))
 
 
+def _remember(originals: dict[str, str], key: str, header: Any) -> None:
+    if key in originals:
+        raise ImportParseError(
+            "import_columns_invalid",
+            f"Columns {originals[key]!r} and {str(header)!r} name the same header once case and surrounding "
+            "spaces are ignored; keep one of them.",
+            headers=[originals[key], str(header)],
+        )
+    originals[key] = str(header)
+
+
 def validate_columns(columns: dict[str, Any] | None) -> dict[str, str | None]:
     if columns is None:
         return {}
     if not isinstance(columns, dict):
         raise ImportParseError("import_columns_invalid", "`columns` must map a file header to a field.")
     cleaned: dict[str, str | None] = {}
+    originals: dict[str, str] = {}
     for header, target in columns.items():
         key = header_key(header)
         if target is None and key:
+            _remember(originals, key, header)
             cleaned[key] = None
             continue
         if not key or not isinstance(target, str) or target.strip() not in LOGICAL_FIELDS:
@@ -97,6 +110,7 @@ def validate_columns(columns: dict[str, Any] | None) -> dict[str, str | None]:
                 "import_columns_invalid",
                 f"Column {header!r} must map to one of: {', '.join(LOGICAL_FIELDS)}, or null to leave it out.",
             )
+        _remember(originals, key, header)
         cleaned[key] = target.strip()
     targets = [t for t in cleaned.values() if t is not None]
     for target in LOGICAL_FIELDS:
@@ -126,6 +140,34 @@ def map_headers(headers: list[str], columns: dict[str, str | None] | None) -> tu
 def ignored_headers(headers: list[str], columns: dict[str, str | None] | None) -> list[str]:
     explicit = columns or {}
     return [h for h in headers if header_key(h) in explicit and explicit[header_key(h)] is None]
+
+
+def saved_map_hides_email(headers: list[str], explicit: dict[str, str | None]) -> str | None:
+    for header in headers:
+        if header_key(header) in explicit and explicit[header_key(header)] is None and auto_field(header) == "email":
+            return header
+    return None
+
+
+def _email_missing(
+    headers: list[str], explicit: dict[str, str | None], strict_columns: bool, mapping: dict[str, str]
+) -> ImportParseError:
+    hidden = None if strict_columns else saved_map_hides_email(headers, explicit)
+    if hidden is not None:
+        return ImportParseError(
+            "import_email_column_missing",
+            f"The source's saved column map leaves the email column {hidden!r} out. Pass `columns` to map it to "
+            "`email`, or change the saved map with `set-source --columns` (REST `PATCH /api/admin/directory/sources/"
+            "{source}`).",
+            header=headers,
+            columns=mapping,
+        )
+    return ImportParseError(
+        "import_email_column_missing",
+        "No column holds the email address; map one to `email` with `columns`.",
+        header=headers,
+        columns=mapping,
+    )
 
 
 def check_known_columns(headers: list[str], explicit: dict[str, str | None]) -> None:
@@ -245,9 +287,9 @@ def parse_csv(
 ) -> ParsedImport:
     separator = _clean_separator(unit_path_separator)
     explicit = validate_columns(columns)
-    if len(text) > MAX_CSV_CHARS:
+    if len(text) > MAX_CSV_BYTES or len(text.encode("utf-8")) > MAX_CSV_BYTES:
         raise ImportParseError(
-            "import_too_large", f"The file is larger than {MAX_CSV_CHARS // 1_000_000} MB; split it or send fewer rows."
+            "import_too_large", f"The file is larger than {MAX_CSV_BYTES // 1_000_000} MB; split it or send fewer rows."
         )
     reader = csv.reader(io.StringIO(text.lstrip("﻿"), newline=""))
     try:
@@ -262,12 +304,7 @@ def parse_csv(
         check_known_columns(header, explicit)
     mapping, unmapped = map_headers(header, explicit)
     if "email" not in mapping.values():
-        raise ImportParseError(
-            "import_email_column_missing",
-            "No column holds the email address; map one to `email` with `columns`.",
-            header=header,
-            columns=mapping,
-        )
+        raise _email_missing(header, explicit, strict_columns, mapping)
     spoken = set(mapping.values())
     records: list[tuple[dict[str, Any], set[str]]] = []
     try:

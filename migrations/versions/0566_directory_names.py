@@ -2,6 +2,10 @@
 
 Revision ID: 0566_directory_names
 Revises: 0565_capability_evidence_asks
+
+The downgrade stashes the names and the ``name`` field of the directory rows, and the corrections whose field it
+rewrites to ``other``, into ``directory_downgrade_stash``, and the upgrade restores them. A correction that was
+removed while the database was rolled back is skipped.
 """
 
 from __future__ import annotations
@@ -39,6 +43,37 @@ END $$
 """
 
 
+STASH_CORRECTION_NAMES = """
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM directory_corrections WHERE field = 'name') THEN
+        CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
+            field varchar NOT NULL, key varchar NOT NULL, value jsonb, PRIMARY KEY (field, key)
+        );
+        INSERT INTO directory_downgrade_stash (field, key, value)
+        SELECT 'correction_name', id, 'true'::jsonb FROM directory_corrections WHERE field = 'name'
+        ON CONFLICT DO NOTHING;
+    END IF;
+END $$
+"""
+
+
+RESTORE_CORRECTION_NAMES = """
+DO $$
+BEGIN
+    IF to_regclass('directory_downgrade_stash') IS NOT NULL THEN
+        UPDATE directory_corrections c SET field = 'name'
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'correction_name' AND s.key = c.id AND c.field = 'other';
+        DELETE FROM directory_downgrade_stash WHERE field = 'correction_name';
+        IF NOT EXISTS (SELECT 1 FROM directory_downgrade_stash) THEN
+            DROP TABLE directory_downgrade_stash;
+        END IF;
+    END IF;
+END $$
+"""
+
+
 RESTORE_FROM_STASH = """
 DO $$
 BEGIN
@@ -69,10 +104,12 @@ def upgrade() -> None:
         "ALTER TABLE directory_corrections ADD CONSTRAINT ck_directory_corrections_field "
         "CHECK (field IN ('manager', 'unit', 'title', 'name', 'other'))"
     )
+    op.execute(RESTORE_CORRECTION_NAMES)
 
 
 def downgrade() -> None:
     op.execute(STASH_DOWNGRADE)
+    op.execute(STASH_CORRECTION_NAMES)
     op.execute("ALTER TABLE directory_corrections DROP CONSTRAINT ck_directory_corrections_field")
     op.execute("UPDATE directory_corrections SET field = 'other' WHERE field = 'name'")
     op.execute(
