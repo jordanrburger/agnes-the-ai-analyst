@@ -5135,6 +5135,33 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Directory sync changed a person's unit, manager or title from their identity provider.",
     ),
+    "directory.sweep": AuditEvent(
+        "directory.sweep",
+        "mutation",
+        "A scheduled or manual directory sweep read one identity provider and updated the directory.",
+    ),
+    "directory.link": AuditEvent(
+        "directory.link",
+        "mutation",
+        "An admin linked an account or a provider record to a person in the directory.",
+    ),
+    "directory.unlink": AuditEvent(
+        "directory.unlink",
+        "mutation",
+        "An admin undid the link of an account or a provider record to a person in the directory.",
+    ),
+    "directory.alias": AuditEvent(
+        "directory.alias", "mutation", "An admin added or removed an alias address of a person in the directory."
+    ),
+    "directory.unmatched_read": AuditEvent(
+        "directory.unmatched_read", "read", "An admin read the provider records waiting for a decision."
+    ),
+    "directory.departed_read": AuditEvent(
+        "directory.departed_read", "read", "An admin read the people the identity providers report as having left."
+    ),
+    "directory.departure": AuditEvent(
+        "directory.departure", "mutation", "A person was marked as having left because their identity provider says so."
+    ),
     "directory.sync_status_read": AuditEvent(
         "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."
     ),

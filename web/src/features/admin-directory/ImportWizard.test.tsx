@@ -87,7 +87,7 @@ describe('ImportWizard', () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={queryClient}>
-        <ImportWizard open onOpenChange={() => {}} />
+        <ImportWizard open onOpenChange={() => {}} onRevert={() => {}} />
       </QueryClientProvider>,
     )
     const user = userEvent.setup()
@@ -119,5 +119,80 @@ describe('ImportWizard', () => {
     const apply = calls.find((call) => call.path.endsWith('/apply'))
     expect(apply?.body).toEqual({ accept: ['mass_removal'] })
     expect(await screen.findByRole('button', { name: 'Revert this import' })).toBeInTheDocument()
+  })
+
+  it('opens the Columns step when no header is recognised as the email and sends Not imported as null', async () => {
+    const original = globalThis.fetch
+    let first = true
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body =
+        typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null
+      calls.push({
+        method: init?.method ?? 'GET',
+        path: new URL(String(input), 'http://localhost').pathname,
+        body,
+      })
+      if (first) {
+        first = false
+        return new Response(
+          JSON.stringify({
+            detail: {
+              error: 'import_email_column_missing',
+              message: 'No column.',
+              header: ['Login', 'Cost centre'],
+            },
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return original(input, init)
+    })
+    guards = []
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ImportWizard open onOpenChange={() => {}} />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await user.type(document.getElementById('dir-import-source') as HTMLInputElement, 'hr')
+    const file = new File(['Login,Cost centre\neve@example.com,7\n'], 'hr.csv', {
+      type: 'text/csv',
+    })
+    await user.upload(document.getElementById('dir-import-file') as HTMLInputElement, file)
+    await user.click(screen.getByRole('button', { name: 'Read the file' }))
+
+    await screen.findByText(/No column was recognised as the email address/)
+    await user.click(screen.getByRole('combobox', { name: 'Field for Login' }))
+    await user.click(await screen.findByRole('option', { name: 'Email' }))
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByLabelText('People in the import')
+    const second = calls.filter(
+      (call) => call.path.endsWith('/imports') && call.method === 'POST',
+    )[1]
+    expect(second?.body?.columns).toEqual({ Login: 'email', 'Cost centre': null })
+  })
+
+  it('shows the revert plan for review, says later imports are discarded and applies only on the button', async () => {
+    guards = []
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ImportWizard
+          open
+          onOpenChange={() => {}}
+          revert={{ source: 'hr', importId: 'i1', later: 2 }}
+        />
+      </QueryClientProvider>,
+    )
+    const user = userEvent.setup()
+    await screen.findByText(/also discards the 2 later imports of hr/)
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      path: '/api/admin/directory/sources/hr/imports/i1/revert',
+    })
+    expect(calls.some((call) => call.path.endsWith('/apply'))).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Apply the revert' }))
+    await waitFor(() => expect(calls.some((call) => call.path.endsWith('/apply'))).toBe(true))
   })
 })

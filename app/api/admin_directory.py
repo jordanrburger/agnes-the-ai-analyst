@@ -13,7 +13,7 @@ from src.audit_helpers import log_safe
 from src.directory.derive import HIDDEN_FIELD
 from src.directory.import_parse import ImportParseError, validate_columns
 from src.people.corrections import is_email_address
-from src.repositories import directory_repo, users_repo
+from src.repositories import directory_imports_repo, directory_repo, users_repo
 from src.repositories.directory_pg import reserved_source_error
 from src.user_identity import normalize_email
 
@@ -55,8 +55,8 @@ class DirectoryImport(BaseModel):
     csv: str | None = Field(
         default=None, description="The text of a CSV file with a header row, read on the server like `rows`."
     )
-    columns: dict[str, str] | None = Field(
-        default=None, description="Map from a CSV header to a field; the source's saved map when left out."
+    columns: dict[str, str | None] | None = Field(
+        default=None, description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out."
     )
     unit_path_separator: str | None = Field(
         default=None, max_length=8, description="Splits a `unit_path` cell of the CSV into levels; `/` when left out."
@@ -93,8 +93,8 @@ class DirectorySource(BaseModel):
         default=None, description="Position in the source order, 1 first; only imported sources have one."
     )
     version: int = Field(default=0, description="How many times the source was imported.")
-    columns: dict[str, str] | None = Field(
-        default=None, description="The saved map from a file header to a field, used when an upload names none."
+    columns: dict[str, str | None] | None = Field(
+        default=None, description="The saved map from a file header to a field (`null`: left out), used when an upload names none."
     )
     stale_after_hours: int | None = Field(
         default=None, description="Hours after the last import when the source counts as stale; `null` means never."
@@ -170,8 +170,18 @@ class DirectorySourceRemoved(BaseModel):
     removed_truncated: bool
 
 
+class RemovedDirectorySource(BaseModel):
+    source: str
+    plan_id: str = Field(description="The import that removed the source; revert it to bring the source back.")
+    removed_at: datetime | None = None
+
+
 class DirectorySources(BaseModel):
     sources: list[DirectorySource]
+    removed: list[RemovedDirectorySource] = Field(
+        default_factory=list,
+        description="Sources that were removed and whose removal can still be reverted from their history.",
+    )
 
 
 def _clean(value: str | None) -> str | None:
@@ -208,6 +218,13 @@ class DirectoryEdit(BaseModel):
     report_id: str | None = Field(default=None, description="The correction report this edit applied, if any.")
 
 
+class DirectoryLinkedRecord(BaseModel):
+    id: str = Field(description="The `id` the unmatched list gave this record; pass it as `unmatched_id` to unlink.")
+    source: str
+    external_id: str
+    email: str
+
+
 class DirectoryPersonOut(BaseModel):
     person_id: str
     email: str
@@ -218,6 +235,12 @@ class DirectoryPersonOut(BaseModel):
         description="What the directory shows for the person now; `null` while the person is hidden or no source knows them."
     )
     edits: list[DirectoryEdit]
+    aliases: list[str] = Field(
+        default_factory=list, description="Other addresses that reach this person: a former email, a provider's alias."
+    )
+    linked: list[DirectoryLinkedRecord] = Field(
+        default_factory=list, description="Provider records an admin linked to this person from the unmatched list."
+    )
 
 
 class DirectoryPersonPatch(BaseModel):
@@ -257,9 +280,9 @@ class DirectorySourcePatch(BaseModel):
     """Settings of one imported source. Only the fields present in the body are changed; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`."""
 
     rank: int | None = Field(default=None, ge=1, description="The new 1-based position among the imported sources.")
-    columns: dict[str, str] | None = Field(
+    columns: dict[str, str | None] | None = Field(
         default=None,
-        description="Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`.",
+        description="Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.",
     )
     stale_after_hours: int | None = Field(default=None, ge=1, le=2160)
     mass_removal_threshold: int | None = Field(
@@ -283,7 +306,8 @@ def list_directory_sources(
     """The sources the directory was imported from, one row each, imported sources first in source order (`rank` 1 wins a field first): when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). `admin` counts the people with an admin edit. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     sources = current_sources()
     log_safe(user_id=user.get("id"), action="directory.sources_read", resource=RESOURCE)
-    return DirectorySources(sources=sources)
+    removed = [RemovedDirectorySource(**r) for r in directory_imports_repo().removed_sources()]
+    return DirectorySources(sources=sources, removed=removed)
 
 
 def _stale(row: dict[str, Any]) -> bool:
@@ -332,6 +356,8 @@ def _person_out(person: dict[str, Any]) -> DirectoryPersonOut:
         hidden=any(e["field"] == HIDDEN_FIELD for e in edits),
         record=DirectoryRecord(**record) if record else None,
         edits=[DirectoryEdit(**{k: e[k] for k in DirectoryEdit.model_fields}) for e in edits],
+        aliases=repo.aliases(person["id"]),
+        linked=[DirectoryLinkedRecord(**row) for row in repo.linked_unmatched(person["id"])],
     )
 
 
@@ -411,6 +437,274 @@ def release_directory_edit(
         params={"person_id": found["id"], "field": field},
     )
     return _person_out(found)
+
+
+class UnmatchedCandidate(BaseModel):
+    person_id: str
+    email: str
+    user_id: str | None = None
+
+
+class UnmatchedRecord(BaseModel):
+    id: str = Field(description="Pass it as `unmatched_id` to link this record to a person.")
+    provider: Literal["entra", "okta", "google"]
+    source: str
+    external_id: str = Field(description="The provider's own id for this record.")
+    email: str
+    name: str | None = None
+    reason: Literal["duplicate_email", "ambiguous", "email_taken", "no_email"] = Field(
+        description="Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`) or the record has no email (`no_email`)."
+    )
+    title: str | None = None
+    unit_path: list[str] | None = None
+    manager_email: str | None = None
+    aliases: list[str] = Field(default_factory=list)
+    account_status: Literal["active", "suspended", "disabled", "deleted"] = "active"
+    candidates: list[UnmatchedCandidate] = Field(description="The people it could be, empty when none.")
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class DirectoryUnmatched(BaseModel):
+    data: list[UnmatchedRecord]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+class DirectoryLinkIn(BaseModel):
+    """What to link to the person. Send `user_id`, `unmatched_id` or both."""
+
+    user_id: str | None = Field(
+        default=None, max_length=320, description="The Agnes account that is this person, by account id or email."
+    )
+    unmatched_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="An unmatched provider record (`id` in `GET /unmatched`) that is this person.",
+    )
+
+
+class DirectoryAliasIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320, description="An address that should reach this person.")
+
+
+class DepartedProvider(BaseModel):
+    source: str
+    account_status: Literal["active", "suspended", "disabled", "deleted"]
+
+
+class DepartedPerson(BaseModel):
+    person_id: str
+    email: str
+    name: str | None = None
+    user_id: str | None = None
+    departed_at: datetime
+    grace_ends_at: datetime = Field(description="When the person drops out of the chart, counts and search.")
+    past_grace: bool = Field(description="True once the grace period is over and the person is out of the chart.")
+    providers: list[DepartedProvider]
+
+
+class DirectoryDeparted(BaseModel):
+    data: list[DepartedPerson]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+@router.get("/unmatched", response_model=DirectoryUnmatched)
+def list_unmatched_people(
+    limit: int = Query(default=100, ge=1, le=200),
+    cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
+    user: dict = Depends(require_admin),
+    _gate: None = Depends(require_directory),
+) -> DirectoryUnmatched:
+    """The provider records directory sync could not pair with exactly one person, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    try:
+        after = decode_key_cursor(cursor, parts=2)
+    except ValueError:
+        raise_invalid_cursor()
+    items, has_more = directory_repo().unmatched(limit, after)
+    log_safe(user_id=user.get("id"), action="directory.unmatched_read", resource=RESOURCE)
+    return DirectoryUnmatched(
+        data=[UnmatchedRecord(**item) for item in items],
+        has_more=has_more,
+        next_cursor=encode_key_cursor([items[-1]["email"].lower(), items[-1]["id"]]) if has_more and items else None,
+    )
+
+
+@router.post("/people/{person}/link", response_model=DirectoryPersonOut)
+def link_directory_person(
+    body: DirectoryLinkIn,
+    person: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)] = Path(
+        description="The person's email or directory person id."
+    ),
+    user: dict = Depends(require_admin),
+    _gate: None = Depends(require_directory),
+) -> DirectoryPersonOut:
+    """Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    if not body.user_id and not body.unmatched_id:
+        raise _invalid("directory_link_nothing_to_set", "Send user_id, unmatched_id or both.")
+    found = _find_person(person, create=True)
+    repo = directory_repo()
+    if body.user_id:
+        account_ref = body.user_id.strip()
+        if "@" in account_ref:
+            account = users_repo().get_by_email_ci(normalize_email(account_ref))
+            account_ref = str(account["id"]) if account else account_ref
+        outcome = repo.link_account(found["id"], account_ref)
+        if outcome == "user_not_found":
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "directory_user_not_found", "message": f"No account has the id {body.user_id!r}."},
+            )
+        if outcome == "user_already_linked":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "directory_user_already_linked",
+                    "message": "Another person in the directory already has that account.",
+                },
+            )
+    if body.unmatched_id:
+        outcome = repo.link_unmatched(found["id"], body.unmatched_id)
+        if outcome == "unmatched_not_found":
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "directory_unmatched_not_found",
+                    "message": "That record is not waiting in the unmatched list.",
+                },
+            )
+        if outcome == "identity_taken":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "directory_identity_taken",
+                    "message": "The provider's id already belongs to another person.",
+                },
+            )
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.link",
+        resource=RESOURCE,
+        params={
+            "person_id": found["id"],
+            "account": bool(body.user_id),
+            "unmatched_id": body.unmatched_id,
+        },
+    )
+    return _person_out(repo.resolve_person(found["id"]) or found)
+
+
+@router.delete("/people/{person}/link", response_model=DirectoryPersonOut)
+def unlink_directory_person(
+    unmatched_id: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Unlink this provider record instead of the account; it returns to the unmatched list.",
+    ),
+    person: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)] = Path(
+        description="The person's email or directory person id."
+    ),
+    user: dict = Depends(require_admin),
+    _gate: None = Depends(require_directory),
+) -> DirectoryPersonOut:
+    """Undo a link. Without `unmatched_id` the Agnes account is unlinked from the person (an alias that came from it stays; remove it with `DELETE /api/admin/directory/people/{person}/aliases/{email}`). With `unmatched_id` the provider record is unbound from the person, the values it supplied are dropped from them and the record goes back to `GET /unmatched`. `404 directory_person_not_found`, `404 directory_link_not_found` when there is nothing of that kind linked. Answers the person. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    found = _find_person(person, create=False)
+    repo = directory_repo()
+    done = repo.unlink_unmatched(found["id"], unmatched_id) if unmatched_id else repo.unlink_account(found["id"])
+    if not done:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "directory_link_not_found", "message": "Nothing of that kind is linked to this person."},
+        )
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.unlink",
+        resource=RESOURCE,
+        params={"person_id": found["id"], "unmatched_id": unmatched_id},
+    )
+    return _person_out(repo.resolve_person(found["id"]) or found)
+
+
+@router.post("/people/{person}/aliases", response_model=DirectoryPersonOut)
+def add_directory_alias(
+    body: DirectoryAliasIn,
+    person: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)] = Path(
+        description="The person's email or directory person id."
+    ),
+    user: dict = Depends(require_admin),
+    _gate: None = Depends(require_directory),
+) -> DirectoryPersonOut:
+    """Add an address that reaches this person: a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases after the provider id and the primary email, a manager given by an alias resolves to the person, and `GET /api/directory/person` accepts the alias. `{person}` is an email or a person id. `422 directory_alias_invalid` when it is not an email, `409 directory_alias_taken` when the address already belongs to another person; adding an address the person already has is not an error. Answers the person with their `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    found = _find_person(person, create=True)
+    address = normalize_email(body.email)
+    if not is_email_address(address):
+        raise _invalid("directory_alias_invalid", "`email` must be an email address.")
+    outcome = directory_repo().add_alias(found["id"], address)
+    if outcome == "alias_taken":
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "directory_alias_taken", "message": "That address already belongs to another person."},
+        )
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.alias",
+        resource=RESOURCE,
+        params={"person_id": found["id"], "change": "added"},
+    )
+    return _person_out(found)
+
+
+@router.delete("/people/{person}/aliases/{email}", response_model=DirectoryPersonOut)
+def remove_directory_alias(
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=320)] = Path(
+        description="The alias to remove."
+    ),
+    person: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)] = Path(
+        description="The person's email or directory person id."
+    ),
+    user: dict = Depends(require_admin),
+    _gate: None = Depends(require_directory),
+) -> DirectoryPersonOut:
+    """Remove one alias of a person. The primary email is not an alias and stays. `404 directory_person_not_found`, `404 directory_alias_not_found` when the person has no such alias. Answers the person with their remaining `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    found = _find_person(person, create=False)
+    if not directory_repo().remove_alias(found["id"], email):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "directory_alias_not_found", "message": "This person has no such alias."},
+        )
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.alias",
+        resource=RESOURCE,
+        params={"person_id": found["id"], "change": "removed"},
+    )
+    return _person_out(found)
+
+
+@router.get("/departed", response_model=DirectoryDeparted)
+def list_departed_people(
+    limit: int = Query(default=100, ge=1, le=200),
+    cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
+    user: dict = Depends(require_admin),
+    _gate: None = Depends(require_directory),
+) -> DirectoryDeparted:
+    """The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    try:
+        after = decode_key_cursor(cursor, parts=2)
+    except ValueError:
+        raise_invalid_cursor()
+    items, has_more = directory_repo().departed(limit, after)
+    log_safe(user_id=user.get("id"), action="directory.departed_read", resource=RESOURCE)
+    return DirectoryDeparted(
+        data=[DepartedPerson(**item) for item in items],
+        has_more=has_more,
+        next_cursor=(
+            encode_key_cursor([items[-1]["departed_at"].isoformat(), items[-1]["person_id"]])
+            if has_more and items
+            else None
+        ),
+    )
 
 
 @router.get("/differences", response_model=DirectoryDifferences)

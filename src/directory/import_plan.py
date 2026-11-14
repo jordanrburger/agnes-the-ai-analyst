@@ -59,6 +59,18 @@ def stored_row(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def state_fingerprint(state: SourceState) -> str:
+    body = json.dumps(
+        {
+            "exists": state.exists,
+            "rows": sorted((stored_row(r) for r in state.rows.values()), key=lambda r: r["email"]),
+        },
+        sort_keys=True,
+        default=str,
+    )
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
 def _value(row: dict[str, Any], name: str) -> Any:
     if name == "unit":
         return unit_path_of(row.get("unit"), row.get("unit_path"))
@@ -166,18 +178,21 @@ def build_plan(
                 entry(email, "changed", fields)
             else:
                 unchanged += 1
-                entry(email, "kept")
         if mode == "replace":
             removals = sorted(set(current) - set(incoming_by_email))
         else:
-            for email in sorted(set(current) - set(incoming_by_email)):
-                unchanged += 1
-                entry(email, "kept")
+            unchanged += len(set(current) - set(incoming_by_email))
     for email in removals:
         entry(email, "removed", _diff(current[email], None))
-    changes.sort(key=lambda c: ({"added": 0, "changed": 1, "removed": 2, "kept": 3}[c["kind"]], c["email"]))
+    changes.sort(key=lambda c: ({"added": 0, "changed": 1, "removed": 2}[c["kind"]], c["email"]))
     no_change = state.exists and not added and not changed and not removals
-    held_after_without_account = sum(1 for c in changes if c["kind"] != "removed" and not c["has_account"])
+    if mode == "replace":
+        held_after = set(incoming_by_email)
+    elif mode == "upsert":
+        held_after = set(current) | set(incoming_by_email)
+    else:
+        held_after = set(current) - set(removals)
+    held_after_without_account = sum(1 for e in held_after if e not in accounts)
     elsewhere = set(held_elsewhere)
     summary: dict[str, Any] = {
         "mode": mode,

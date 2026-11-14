@@ -6,18 +6,21 @@ import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import { ADMIN_DIRECTORY_KEY, directoryFailure } from './api'
 import { DirectorySettings } from './DirectorySettings'
+import { REMOVED_META, removedColumns, type RemovedRow } from './removedSources'
 import { moveSource } from './reviewApi'
 import { sourceColumns, sourcesMeta, type SourceRow } from './sources'
 
 export function SourcesTab({
   api,
   query,
+  removed,
   peopleOn,
   onHistory,
   onRemove,
 }: {
   api: ApiClient
   query: QueryLike<SourceRow[]>
+  removed: QueryLike<RemovedRow[]>
   peopleOn: boolean
   onHistory: (source: string) => void
   onRemove: (row: SourceRow) => void
@@ -88,6 +91,37 @@ export function SourcesTab({
           },
         }}
       />
+      {(removed.data?.length ?? 0) > 0 && (
+        <IndexSection
+          anchorId="removed-sources"
+          title="Removed sources"
+          meta={REMOVED_META}
+          query={removed}
+          toolbarLabel="Search removed sources"
+          search={{
+            label: 'Search removed sources',
+            placeholder: 'Search removed sources…',
+            value: term,
+            onChange: setTerm,
+            searchText: (row: RemovedRow) => [row.name],
+          }}
+          count={{ noun: 'removed source' }}
+          nothingFound="No removed sources match this search."
+          body={{
+            columns: removedColumns(),
+            rowKey: (row: RemovedRow) => row.key,
+            rowActions: {
+              label: (row: RemovedRow) => `Actions for ${row.name}`,
+              menu: (row: RemovedRow) => [{ label: 'History', onSelect: () => onHistory(row.key) }],
+            },
+            messages: {
+              loading: 'Loading removed sources…',
+              empty: '',
+              failed: 'The removed sources did not load. Reload the page to try again.',
+            },
+          }}
+        />
+      )}
       <DirectorySettings api={api} />
     </>
   )

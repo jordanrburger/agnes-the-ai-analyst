@@ -2984,6 +2984,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/departed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Departed People
+         * @description The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["list_departed_people_api_admin_directory_departed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/differences": {
         parameters: {
             query?: never;
@@ -3044,6 +3064,46 @@ export interface paths {
         patch: operations["set_directory_person_api_admin_directory_people__person__patch"];
         trace?: never;
     };
+    "/api/admin/directory/people/{person}/aliases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Directory Alias
+         * @description Add an address that reaches this person: a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases after the provider id and the primary email, a manager given by an alias resolves to the person, and `GET /api/directory/person` accepts the alias. `{person}` is an email or a person id. `422 directory_alias_invalid` when it is not an email, `409 directory_alias_taken` when the address already belongs to another person; adding an address the person already has is not an error. Answers the person with their `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["add_directory_alias_api_admin_directory_people__person__aliases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/people/{person}/aliases/{email}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Directory Alias
+         * @description Remove one alias of a person. The primary email is not an alias and stays. `404 directory_person_not_found`, `404 directory_alias_not_found` when the person has no such alias. Answers the person with their remaining `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        delete: operations["remove_directory_alias_api_admin_directory_people__person__aliases__email__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/people/{person}/edits/{field}": {
         parameters: {
             query?: never;
@@ -3059,6 +3119,30 @@ export interface paths {
          * @description Release one admin edit of a person, so the field follows the sources again: the first source in source order that speaks for it, then directory sync. `{person}` is an email or a person id (`404 directory_person_not_found`); `404 directory_edit_not_found` when the person has no admin edit of that field. Answers the person's `record` as the directory shows it now plus the `edits` that remain. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         delete: operations["release_directory_edit_api_admin_directory_people__person__edits__field__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/people/{person}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link Directory Person
+         * @description Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["link_directory_person_api_admin_directory_people__person__link_post"];
+        /**
+         * Unlink Directory Person
+         * @description Undo a link. Without `unmatched_id` the Agnes account is unlinked from the person (an alias that came from it stays; remove it with `DELETE /api/admin/directory/people/{person}/aliases/{email}`). With `unmatched_id` the provider record is unbound from the person, the values it supplied are dropped from them and the record goes back to `GET /unmatched`. `404 directory_person_not_found`, `404 directory_link_not_found` when there is nothing of that kind linked. Answers the person. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        delete: operations["unlink_directory_person_api_admin_directory_people__person__link_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3205,7 +3289,7 @@ export interface paths {
         };
         /**
          * Directory Sync Status
-         * @description The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and last read successfully (`last_success_at`), the last error code, and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), and people whose provider value differs from what an admin edit or an import holds (shadowed). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and until reading from an identity provider is released `409 directory_sync_unavailable`, whatever the instance configures.
+         * @description The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and when a sweep last finished without an error (`last_sweep_at`, with `interval_minutes` between sweeps and the age of the change cursor in `cursor_age_seconds`), the last error code and the provider's own words for it (`last_error`, `last_error_message`), and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), people whose provider value differs from what an admin edit or an import holds (shadowed), people it reports as having left who are still inside the grace period (`departures_pending`) and people it lists that could not be paired with one person (`unmatched`). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.
          */
         get: operations["directory_sync_status_api_admin_directory_sync_get"];
         put?: never;
@@ -3227,9 +3311,29 @@ export interface paths {
         put?: never;
         /**
          * Run Directory Sync
-         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due (not counting the blocked); run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A person whose read failed on a missing permission is `blocked`, not `remaining`; `missing_scope` names the permission to grant. `recently_read` counts people skipped because they were read in the last fifteen minutes. `email` re-reads that one person now whatever their last read (`404 directory_sync_person_unknown` for an email no active account has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While the People section is off it answers `409 people_disabled`, and until reading from an identity provider is released `409 directory_sync_unavailable`, whatever the instance configures.
+         * @description Sweep one identity provider (`provider`) or every configured one now, outside the schedule: every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's own id, then email, then alias. `limit` is accepted for older callers and no longer limits anything. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone) and failed on (`failed` is 1 when the sweep ended on an error, and `message` carries the provider's words). A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A sweep that failed on a missing permission is `blocked`; `missing_scope` names the permission to grant. `timed_out` is true when the time ran out first. `email` re-reads that one person now (`404 directory_sync_person_unknown` for an email that no active account and no directory person has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.
          */
         post: operations["run_directory_sync_api_admin_directory_sync_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/unmatched": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unmatched People
+         * @description The provider records directory sync could not pair with exactly one person, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["list_unmatched_people_api_admin_directory_unmatched_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -22641,6 +22745,26 @@ export interface paths {
          * @description Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: "not_in_directory"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["search_people_api_directory_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/people/{person}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Person Photo
+         * @description A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`.
+         */
+        get: operations["get_person_photo_api_directory_people__person__photo_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -59695,6 +59819,45 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** DepartedPerson */
+        DepartedPerson: {
+            /**
+             * Departed At
+             * Format: date-time
+             */
+            departed_at: string;
+            /** Email */
+            email: string;
+            /**
+             * Grace Ends At
+             * Format: date-time
+             * @description When the person drops out of the chart, counts and search.
+             */
+            grace_ends_at: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Past Grace
+             * @description True once the grace period is over and the person is out of the chart.
+             */
+            past_grace: boolean;
+            /** Person Id */
+            person_id: string;
+            /** Providers */
+            providers: components["schemas"]["DepartedProvider"][];
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** DepartedProvider */
+        DepartedProvider: {
+            /**
+             * Account Status
+             * @enum {string}
+             */
+            account_status: "active" | "suspended" | "disabled" | "deleted";
+            /** Source */
+            source: string;
+        };
         /** DeployRequest */
         DeployRequest: {
             /** Mode */
@@ -60082,6 +60245,23 @@ export interface components {
              */
             unavailable_count: number;
         };
+        /** DirectoryAliasIn */
+        DirectoryAliasIn: {
+            /**
+             * Email
+             * @description An address that should reach this person.
+             */
+            email: string;
+        };
+        /** DirectoryDeparted */
+        DirectoryDeparted: {
+            /** Data */
+            data: components["schemas"]["DepartedPerson"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** DirectoryDifference */
         DirectoryDifference: {
             /**
@@ -60157,10 +60337,10 @@ export interface components {
             accept?: string[];
             /**
              * Columns
-             * @description Map from a CSV header to a field; the source's saved map when left out.
+             * @description Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Csv
@@ -60262,10 +60442,10 @@ export interface components {
             added_count: number;
             /**
              * Columns
-             * @description The saved map from a file header to a field, used when an upload names none.
+             * @description The saved map from a file header to a field (`null`: left out), used when an upload names none.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Dry Run
@@ -60372,10 +60552,10 @@ export interface components {
             added_count: number;
             /**
              * Columns
-             * @description The saved map from a file header to a field, used when an upload names none.
+             * @description The saved map from a file header to a field (`null`: left out), used when an upload names none.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Generated At
@@ -60445,6 +60625,36 @@ export interface components {
              * @default 0
              */
             version: number;
+        };
+        /**
+         * DirectoryLinkIn
+         * @description What to link to the person. Send `user_id`, `unmatched_id` or both.
+         */
+        DirectoryLinkIn: {
+            /**
+             * Unmatched Id
+             * @description An unmatched provider record (`id` in `GET /unmatched`) that is this person.
+             */
+            unmatched_id?: string | null;
+            /**
+             * User Id
+             * @description The Agnes account that is this person, by account id or email.
+             */
+            user_id?: string | null;
+        };
+        /** DirectoryLinkedRecord */
+        DirectoryLinkedRecord: {
+            /** Email */
+            email: string;
+            /** External Id */
+            external_id: string;
+            /**
+             * Id
+             * @description The `id` the unmatched list gave this record; pass it as `unmatched_id` to unlink.
+             */
+            id: string;
+            /** Source */
+            source: string;
         };
         /** DirectoryPerson */
         DirectoryPerson: {
@@ -60608,12 +60818,22 @@ export interface components {
         };
         /** DirectoryPersonOut */
         DirectoryPersonOut: {
+            /**
+             * Aliases
+             * @description Other addresses that reach this person: a former email, a provider's alias.
+             */
+            aliases?: string[];
             /** Edits */
             edits: components["schemas"]["DirectoryEdit"][];
             /** Email */
             email: string;
             /** Hidden */
             hidden: boolean;
+            /**
+             * Linked
+             * @description Provider records an admin linked to this person from the unmatched list.
+             */
+            linked?: components["schemas"]["DirectoryLinkedRecord"][];
             /** Person Id */
             person_id: string;
             /** @description What the directory shows for the person now; `null` while the person is hidden or no source knows them. */
@@ -60695,10 +60915,10 @@ export interface components {
         DirectorySource: {
             /**
              * Columns
-             * @description The saved map from a file header to a field, used when an upload names none.
+             * @description The saved map from a file header to a field (`null`: left out), used when an upload names none.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Generated At
@@ -60765,10 +60985,10 @@ export interface components {
         DirectorySourcePatch: {
             /**
              * Columns
-             * @description Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`.
+             * @description Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Mass Removal Threshold
@@ -60804,11 +61024,22 @@ export interface components {
         };
         /** DirectorySources */
         DirectorySources: {
+            /**
+             * Removed
+             * @description Sources that were removed and whose removal can still be reverted from their history.
+             */
+            removed?: components["schemas"]["RemovedDirectorySource"][];
             /** Sources */
             sources: components["schemas"]["DirectorySource"][];
         };
         /** DirectorySyncCounts */
         DirectorySyncCounts: {
+            /**
+             * Departures Pending
+             * @description People this provider reports as having left who are still inside the grace period.
+             * @default 0
+             */
+            departures_pending: number;
             /**
              * Filled
              * @description People of another source with at least one field filled from this provider.
@@ -60834,6 +61065,12 @@ export interface components {
              * @description People this provider stopped reporting; their values stay.
              */
             stale: number;
+            /**
+             * Unmatched
+             * @description People this provider lists that could not be paired with one person and wait for an admin.
+             * @default 0
+             */
+            unmatched: number;
         };
         /** DirectorySyncProvider */
         DirectorySyncProvider: {
@@ -60843,18 +61080,39 @@ export interface components {
              */
             configured: boolean;
             counts: components["schemas"]["DirectorySyncCounts"];
+            /**
+             * Cursor Age Seconds
+             * @description Age of the stored change cursor (Entra delta link, Okta last-updated mark); null before the first sweep.
+             */
+            cursor_age_seconds?: number | null;
             /** Hint */
             hint?: string | null;
+            /**
+             * Interval Minutes
+             * @description Minutes between sweeps of this provider.
+             * @default 60
+             */
+            interval_minutes: number;
             /** Label */
             label: string;
             /** Last Error */
             last_error?: string | null;
             /** Last Error At */
             last_error_at?: string | null;
+            /**
+             * Last Error Message
+             * @description The last error in the provider's own words, when it gave any.
+             */
+            last_error_message?: string | null;
             /** Last Run At */
             last_run_at?: string | null;
             /** Last Success At */
             last_success_at?: string | null;
+            /**
+             * Last Sweep At
+             * @description When a sweep of this provider last finished without an error.
+             */
+            last_sweep_at?: string | null;
             /**
              * Missing Scope
              * @description The permission to grant, while `scope` is `missing`.
@@ -60977,6 +61235,15 @@ export interface components {
             unit: string;
             /** Unit Path */
             unit_path: string[];
+        };
+        /** DirectoryUnmatched */
+        DirectoryUnmatched: {
+            /** Data */
+            data: components["schemas"]["UnmatchedRecord"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * DisablePluginRequest
@@ -66503,7 +66770,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "added" | "changed" | "removed" | "kept";
+            kind: "added" | "changed" | "removed";
         };
         /** ImportExamplesResponse */
         ImportExamplesResponse: {
@@ -66689,10 +66956,10 @@ export interface components {
         ImportPlanRequest: {
             /**
              * Columns
-             * @description Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.
+             * @description Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or to `null` to leave that column out; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.
              */
             columns?: {
-                [key: string]: string;
+                [key: string]: string | null;
             } | null;
             /**
              * Csv
@@ -80097,6 +80364,18 @@ export interface components {
             /** Scope */
             scope?: string | null;
         };
+        /** RemovedDirectorySource */
+        RemovedDirectorySource: {
+            /**
+             * Plan Id
+             * @description The import that removed the source; revert it to bring the source back.
+             */
+            plan_id: string;
+            /** Removed At */
+            removed_at?: string | null;
+            /** Source */
+            source: string;
+        };
         /** RemovedOut */
         RemovedOut: {
             /** Instruction Id */
@@ -91620,6 +91899,74 @@ export interface components {
             /** Unmapped */
             unmapped: components["schemas"]["UnmappedDatasetOut"][];
         };
+        /** UnmatchedCandidate */
+        UnmatchedCandidate: {
+            /** Email */
+            email: string;
+            /** Person Id */
+            person_id: string;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** UnmatchedRecord */
+        UnmatchedRecord: {
+            /**
+             * Account Status
+             * @default active
+             * @enum {string}
+             */
+            account_status: "active" | "suspended" | "disabled" | "deleted";
+            /** Aliases */
+            aliases?: string[];
+            /**
+             * Candidates
+             * @description The people it could be, empty when none.
+             */
+            candidates: components["schemas"]["UnmatchedCandidate"][];
+            /** Email */
+            email: string;
+            /**
+             * External Id
+             * @description The provider's own id for this record.
+             */
+            external_id: string;
+            /**
+             * First Seen At
+             * Format: date-time
+             */
+            first_seen_at: string;
+            /**
+             * Id
+             * @description Pass it as `unmatched_id` to link this record to a person.
+             */
+            id: string;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "entra" | "okta" | "google";
+            /**
+             * Reason
+             * @description Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`) or the record has no email (`no_email`).
+             * @enum {string}
+             */
+            reason: "duplicate_email" | "ambiguous" | "email_taken" | "no_email";
+            /** Source */
+            source: string;
+            /** Title */
+            title?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+        };
         /** UnreadCount */
         UnreadCount: {
             /** Admin Signals */
@@ -101702,6 +102049,55 @@ export interface operations {
             };
         };
     };
+    list_departed_people_api_admin_directory_departed_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryDeparted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_directory_differences_api_admin_directory_differences_get: {
         parameters: {
             query?: {
@@ -101848,6 +102244,108 @@ export interface operations {
             };
         };
     };
+    add_directory_alias_api_admin_directory_people__person__aliases_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryAliasIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_directory_alias_api_admin_directory_people__person__aliases__email__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description The alias to remove. */
+                email: string;
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     release_directory_edit_api_admin_directory_people__person__edits__field__delete: {
         parameters: {
             query?: never;
@@ -101856,6 +102354,109 @@ export interface operations {
             };
             path: {
                 field: "unit" | "manager_email" | "title" | "name" | "hidden";
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_directory_person_api_admin_directory_people__person__link_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryLinkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_directory_person_api_admin_directory_people__person__link_delete: {
+        parameters: {
+            query?: {
+                /** @description Unlink this provider record instead of the account; it returns to the unmatched list. */
+                unmatched_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
                 /** @description The person's email or directory person id. */
                 person: string;
             };
@@ -102204,8 +102805,8 @@ export interface operations {
     get_import_api_admin_directory_sources__source__imports__import_id__get: {
         parameters: {
             query?: {
-                /** @description Only the changes of this kind; `without_account` lists people without an account. */
-                kind?: ("added" | "changed" | "removed" | "kept" | "without_account") | null;
+                /** @description Only the changes of this kind; `without_account` lists the changed people without an account. */
+                kind?: ("added" | "changed" | "removed" | "without_account") | null;
                 limit?: number;
                 /** @description `changes_cursor` of the previous page. */
                 cursor?: string | null;
@@ -102430,6 +103031,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectorySyncRunResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unmatched_people_api_admin_directory_unmatched_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryUnmatched"];
                 };
             };
             /** @description Not authenticated */
@@ -144273,6 +144923,61 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PeopleSearchResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_person_photo_api_directory_people__person__photo_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description The photo has not changed. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

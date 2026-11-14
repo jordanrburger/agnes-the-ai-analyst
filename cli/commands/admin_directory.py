@@ -595,6 +595,150 @@ def differences(
     typer.echo("Release one with: agnes admin directory person release EMAIL FIELD")
 
 
+def _print_aliases(result: dict) -> None:
+    if result.get("aliases"):
+        typer.echo(f"  Aliases: {', '.join(result['aliases'])}")
+    for record in result.get("linked") or []:
+        typer.echo(f"  Linked record: {record['source']} {record['external_id']} ({record['email']})")
+
+
+@admin_directory_app.command("unmatched")
+def unmatched(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List provider records that could not be paired with one person."""
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/unmatched", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo("No provider record is waiting for a decision.")
+        return
+    for item in body["data"]:
+        typer.echo(f"{item['id']}  {item['provider']}  {item['email']}  ({item['reason']})")
+        for candidate in item["candidates"]:
+            typer.echo(f"    could be {candidate['email']} ({candidate['person_id']})")
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
+    typer.echo("Decide with: agnes admin directory link EMAIL --unmatched ID")
+
+
+@admin_directory_app.command("link")
+def link(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    account: str | None = typer.Option(None, "--account", help="The Agnes account that is this person (id or email)"),
+    unmatched_id: str | None = typer.Option(None, "--unmatched", help="An unmatched provider record's id"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Link an account or an unmatched provider record to a person."""
+    body = {"user_id": account, "unmatched_id": unmatched_id}
+    resp = api_post(f"{BASE}/people/{quote(email, safe='')}/link", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"Linked to {result['email']}.")
+    _print_aliases(result)
+
+
+@admin_directory_app.command("unlink")
+def unlink(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    unmatched_id: str | None = typer.Option(None, "--unmatched", help="Unlink this provider record instead"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Undo a link: the account, or with --unmatched a provider record."""
+    params = {"unmatched_id": unmatched_id} if unmatched_id else None
+    resp = api_delete(f"{BASE}/people/{quote(email, safe='')}/link", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"Unlinked from {result['email']}.")
+    _print_aliases(result)
+
+
+alias_app = typer.Typer(help="Add or remove an address that reaches one person.")
+
+
+@alias_app.command("add")
+def alias_add(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    alias: str = typer.Argument(..., help="The address to add"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Add an alias address to a person."""
+    resp = api_post(f"{BASE}/people/{quote(email, safe='')}/aliases", json={"email": alias})
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"{alias} now reaches {result['email']}.")
+    _print_aliases(result)
+
+
+@alias_app.command("remove")
+def alias_remove(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    alias: str = typer.Argument(..., help="The alias to remove"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Remove an alias address from a person."""
+    resp = api_delete(f"{BASE}/people/{quote(email, safe='')}/aliases/{quote(alias, safe='')}")
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"{alias} no longer reaches {result['email']}.")
+    _print_aliases(result)
+
+
+admin_directory_app.add_typer(alias_app, name="alias")
+
+
+@admin_directory_app.command("departed")
+def departed(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List people the identity providers report as having left."""
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/departed", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo("Nobody is reported as having left.")
+        return
+    for item in body["data"]:
+        state = "out of the chart" if item["past_grace"] else f"in the chart until {item['grace_ends_at']}"
+        typer.echo(f"{item['email']}: left {item['departed_at']}, {state}")
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
+
+
 plan_app = typer.Typer(help="Show, apply or revert an import plan.")
 
 

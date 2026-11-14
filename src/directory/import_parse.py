@@ -12,9 +12,10 @@ from src.user_identity import normalize_email
 DEFAULT_SEPARATOR = "/"
 LOGICAL_FIELDS = ("email", "unit", "unit_path", "manager_email", "title", "name")
 MAX_ROWS = 100_000
+MAX_CSV_CHARS = 32_000_000
 MAX_SEPARATOR = 8
 
-_EMAIL_ADDRESS = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)*")
+_EMAIL_ADDRESS = re.compile(r"[^@\s]+@(localhost|[^@\s.]+(\.[^@\s.]+)+)")
 
 _ALIASES = {
     "email": "email",
@@ -60,6 +61,7 @@ class ParsedImport:
     header: list[str] = field(default_factory=list)
     columns: dict[str, str] = field(default_factory=dict)
     unmapped: list[str] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)
     duplicates: list[str] = field(default_factory=list)
     invalid_emails: list[str] = field(default_factory=list)
     blank_rows: int = 0
@@ -79,43 +81,78 @@ def auto_field(header: str) -> str | None:
     return _ALIASES.get(key) or _ALIASES.get(header_key(header))
 
 
-def validate_columns(columns: dict[str, Any] | None) -> dict[str, str]:
+def validate_columns(columns: dict[str, Any] | None) -> dict[str, str | None]:
     if columns is None:
         return {}
     if not isinstance(columns, dict):
         raise ImportParseError("import_columns_invalid", "`columns` must map a file header to a field.")
-    cleaned: dict[str, str] = {}
+    cleaned: dict[str, str | None] = {}
     for header, target in columns.items():
         key = header_key(header)
+        if target is None and key:
+            cleaned[key] = None
+            continue
         if not key or not isinstance(target, str) or target.strip() not in LOGICAL_FIELDS:
             raise ImportParseError(
                 "import_columns_invalid",
-                f"Column {header!r} must map to one of: {', '.join(LOGICAL_FIELDS)}.",
+                f"Column {header!r} must map to one of: {', '.join(LOGICAL_FIELDS)}, or null to leave it out.",
             )
         cleaned[key] = target.strip()
-    targets = list(cleaned.values())
+    targets = [t for t in cleaned.values() if t is not None]
     for target in LOGICAL_FIELDS:
         if targets.count(target) > 1:
             raise ImportParseError("import_columns_invalid", f"More than one column maps to {target!r}.")
     return cleaned
 
 
-def map_headers(headers: list[str], columns: dict[str, str] | None) -> tuple[dict[str, str], list[str]]:
+def map_headers(headers: list[str], columns: dict[str, str | None] | None) -> tuple[dict[str, str], list[str]]:
     explicit = columns or {}
     mapping: dict[str, str] = {}
     for header in headers:
         key = header_key(header)
-        if key in explicit:
+        if explicit.get(key) is not None:
             mapping[header] = explicit[key]
     claimed = set(mapping.values())
     for header in headers:
-        if header in mapping:
+        if header in mapping or (header_key(header) in explicit and explicit[header_key(header)] is None):
             continue
         guess = auto_field(header)
         if guess and guess not in claimed and guess not in mapping.values():
             mapping[header] = guess
     unmapped = [h for h in headers if h not in mapping]
     return mapping, unmapped
+
+
+def ignored_headers(headers: list[str], columns: dict[str, str | None] | None) -> list[str]:
+    explicit = columns or {}
+    return [h for h in headers if header_key(h) in explicit and explicit[header_key(h)] is None]
+
+
+def check_known_columns(headers: list[str], explicit: dict[str, str | None]) -> None:
+    known = {header_key(h) for h in headers}
+    missing = sorted(key for key in explicit if key not in known)
+    if missing:
+        raise ImportParseError(
+            "import_columns_invalid",
+            f"`columns` names headers the file does not have: {', '.join(missing)}.",
+            headers=missing,
+        )
+
+
+def check_unique_headers(headers: list[str]) -> None:
+    seen: set[str] = set()
+    repeated: list[str] = []
+    for h in headers:
+        key = header_key(h)
+        if key in seen and key not in repeated:
+            repeated.append(key)
+        seen.add(key)
+    if repeated:
+        raise ImportParseError(
+            "import_header_duplicate",
+            f"The file has more than one column named {', '.join(repr(h) for h in repeated)}.",
+            headers=repeated,
+        )
 
 
 def _text(value: Any) -> str | None:
@@ -200,10 +237,18 @@ def _build(records: list[tuple[dict[str, Any], set[str]]], separator: str) -> Pa
 
 
 def parse_csv(
-    text: str, *, columns: dict[str, Any] | None = None, unit_path_separator: str | None = None
+    text: str,
+    *,
+    columns: dict[str, Any] | None = None,
+    unit_path_separator: str | None = None,
+    strict_columns: bool = False,
 ) -> ParsedImport:
     separator = _clean_separator(unit_path_separator)
     explicit = validate_columns(columns)
+    if len(text) > MAX_CSV_CHARS:
+        raise ImportParseError(
+            "import_too_large", f"The file is larger than {MAX_CSV_CHARS // 1_000_000} MB; split it or send fewer rows."
+        )
     reader = csv.reader(io.StringIO(text.lstrip("﻿"), newline=""))
     try:
         header = next(reader)
@@ -212,12 +257,16 @@ def parse_csv(
     except csv.Error as exc:
         raise ImportParseError("import_csv_invalid", f"The file is not valid CSV: {exc}") from None
     header = [h.strip() for h in header]
+    check_unique_headers(header)
+    if strict_columns:
+        check_known_columns(header, explicit)
     mapping, unmapped = map_headers(header, explicit)
     if "email" not in mapping.values():
         raise ImportParseError(
             "import_email_column_missing",
             "No column holds the email address; map one to `email` with `columns`.",
             header=header,
+            columns=mapping,
         )
     spoken = set(mapping.values())
     records: list[tuple[dict[str, Any], set[str]]] = []
@@ -227,23 +276,32 @@ def parse_csv(
                 continue
             record = {mapping[h]: (cells[i] if i < len(cells) else "") for i, h in enumerate(header) if h in mapping}
             records.append((record, spoken))
+            if len(records) > MAX_ROWS:
+                raise ImportParseError("import_too_many_rows", f"An import holds at most {MAX_ROWS} rows.")
     except csv.Error as exc:
         raise ImportParseError("import_csv_invalid", f"The file is not valid CSV: {exc}") from None
     parsed = _build(records, separator)
     parsed.header = header
     parsed.columns = {h: f for h, f in mapping.items()}
     parsed.unmapped = unmapped
+    parsed.ignored = ignored_headers(header, explicit)
     return parsed
 
 
 def parse_json_rows(
-    rows: list[Any], *, columns: dict[str, Any] | None = None, unit_path_separator: str | None = None
+    rows: list[Any],
+    *,
+    columns: dict[str, Any] | None = None,
+    unit_path_separator: str | None = None,
+    strict_columns: bool = False,
 ) -> ParsedImport:
     separator = _clean_separator(unit_path_separator)
     explicit = validate_columns(columns)
     records: list[tuple[dict[str, Any], set[str]]] = []
     headers: list[str] = []
     mapped: dict[str, str] = {}
+    if len(rows) > MAX_ROWS:
+        raise ImportParseError("import_too_many_rows", f"An import holds at most {MAX_ROWS} rows.")
     for row in rows:
         if not isinstance(row, dict):
             raise ImportParseError("import_rows_invalid", "Every row must be an object.")
@@ -253,8 +311,11 @@ def parse_json_rows(
         mapped.update(mapping)
         record = {mapping[k]: v for k, v in row.items() if k in mapping}
         records.append((record, set(record)))
+    if strict_columns:
+        check_known_columns(headers, explicit)
     parsed = _build(records, separator)
     parsed.header = headers
     parsed.columns = mapped
     parsed.unmapped = [h for h in headers if h not in mapped]
+    parsed.ignored = ignored_headers(headers, explicit)
     return parsed

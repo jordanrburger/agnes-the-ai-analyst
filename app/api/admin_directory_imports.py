@@ -57,7 +57,7 @@ class ImportFieldChange(BaseModel):
 
 class ImportChange(BaseModel):
     email: str
-    kind: Literal["added", "changed", "removed", "kept"]
+    kind: Literal["added", "changed", "removed"]
     has_account: bool
     fields: dict[str, ImportFieldChange] | None = None
 
@@ -141,9 +141,9 @@ class ImportPlanRequest(BaseModel):
     )
     rows: list[dict[str, Any]] | None = Field(default=None, max_length=100_000)
     csv: str | None = Field(default=None, description="The CSV text; the header is matched case-insensitively.")
-    columns: dict[str, str] | None = Field(
+    columns: dict[str, str | None] | None = Field(
         default=None,
-        description="Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.",
+        description="Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or to `null` to leave that column out; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.",
     )
     unit_path_separator: str | None = Field(
         default=None,
@@ -185,7 +185,7 @@ def _parse_input(
     csv: str | None,
     columns: dict[str, str] | None,
     separator: str | None,
-) -> tuple[ParsedImport, dict[str, str] | None]:
+) -> tuple[ParsedImport, dict[str, str | None] | None]:
     if (rows is None) == (csv is None):
         raise HTTPException(
             status_code=422,
@@ -198,15 +198,20 @@ def _parse_input(
         explicit = validate_columns(columns) if columns else None
         mapping = effective_columns(source, explicit)
         if csv is not None:
-            parsed = parse_csv(csv, columns=mapping, unit_path_separator=separator)
+            parsed = parse_csv(csv, columns=mapping, unit_path_separator=separator, strict_columns=explicit is not None)
             return parsed, saved_columns(parsed)
-        parsed = parse_json_rows(rows or [], columns=mapping, unit_path_separator=separator)
+        parsed = parse_json_rows(
+            rows or [], columns=mapping, unit_path_separator=separator, strict_columns=explicit is not None
+        )
         return parsed, explicit
     except ImportParseError as exc:
-        raise HTTPException(status_code=422, detail={"error": exc.code, "message": exc.message, **exc.detail}) from exc
+        status = 413 if exc.code == "import_too_large" else 422
+        raise HTTPException(
+            status_code=status, detail={"error": exc.code, "message": exc.message, **exc.detail}
+        ) from exc
 
 
-def _parse(source: str, body: ImportPlanRequest) -> tuple[ParsedImport, dict[str, str] | None]:
+def _parse(source: str, body: ImportPlanRequest) -> tuple[ParsedImport, dict[str, str | None] | None]:
     return _parse_input(source, rows=body.rows, csv=body.csv, columns=body.columns, separator=body.unit_path_separator)
 
 
@@ -295,16 +300,25 @@ def _audit_refuse(user: dict, record: dict[str, Any], pending: list[dict[str, An
     _audit_plan(user, record, "directory.import_refuse", refused=[g["code"] for g in pending])
 
 
-def _apply(import_id: str, user: dict, *, accept: list[str], idempotency_key: str | None) -> dict[str, Any]:
+def _apply(
+    import_id: str, user: dict, *, accept: list[str], idempotency_key: str | None, with_changes: bool = True
+) -> dict[str, Any]:
     repo = directory_imports_repo()
-    before = repo.get(import_id)
     try:
-        record = repo.apply(import_id, applied_by=user.get("id"), accept=accept, idempotency_key=idempotency_key)
+        record = repo.apply(
+            import_id,
+            applied_by=user.get("id"),
+            accept=accept,
+            idempotency_key=idempotency_key,
+            with_changes=with_changes,
+        )
     except DirectoryImportError as exc:
-        if exc.code == "import_guard_not_accepted" and before is not None:
-            _audit_refuse(user, before, exc.detail.get("guards", []))
+        if exc.code == "import_guard_not_accepted":
+            before = repo.get(import_id, with_changes=False)
+            if before is not None:
+                _audit_refuse(user, before, exc.detail.get("guards", []))
         raise _error(exc) from exc
-    if before is not None and before["status"] in ("planned", "refused"):
+    if record.pop("applied_now", False):
         _audit_apply(user, record)
     return record
 
@@ -381,8 +395,8 @@ def list_imports(
     )
 
 
-def _existing(source: str, import_id: str) -> dict[str, Any]:
-    record = directory_imports_repo().get(import_id)
+def _existing(source: str, import_id: str, *, with_changes: bool = True) -> dict[str, Any]:
+    record = directory_imports_repo().get(import_id, with_changes=with_changes)
     if record is None or record["source"] != source:
         raise _error(
             DirectoryImportError("import_plan_not_found", f"No import plan {import_id} for source {source!r}.")
@@ -394,8 +408,9 @@ def _existing(source: str, import_id: str) -> dict[str, Any]:
 def get_import(
     source: SourceName = Path(description="Name of the imported source."),
     import_id: str = Path(description="The import plan's id."),
-    kind: Literal["added", "changed", "removed", "kept", "without_account"] | None = Query(
-        default=None, description="Only the changes of this kind; `without_account` lists people without an account."
+    kind: Literal["added", "changed", "removed", "without_account"] | None = Query(
+        default=None,
+        description="Only the changes of this kind; `without_account` lists the changed people without an account.",
     ),
     limit: int = Query(default=_PAGE, ge=1, le=500),
     cursor: str | None = Query(default=None, description="`changes_cursor` of the previous page."),
@@ -427,7 +442,7 @@ def apply_import(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=200)] = None,
 ) -> ImportPlanOut:
     """Apply an import plan: write the rows, derive the directory and bump the source's version. `accept` lists the guard codes to accept; a guard the plan lists and `accept` does not is `409 import_guard_not_accepted` with the guards still unaccepted, and nothing changes. `409 import_plan_stale` when the source changed since the plan was made, `409 import_plan_expired` after 24 hours; plan again. Applying a plan that is already applied answers it unchanged, and a repeated `Idempotency-Key` returns the first result, so a retry never applies twice. Only a person who is an admin can apply; an agent run gets `403`. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    _existing(source, import_id)
+    _existing(source, import_id, with_changes=False)
     record = _apply(import_id, user, accept=(body.accept if body else []), idempotency_key=idempotency_key)
     return plan_out(record)
 
@@ -441,7 +456,7 @@ def revert_import(
     channel_header: Annotated[str | None, Header(alias="X-Agnes-Channel")] = None,
 ) -> ImportPlanOut:
     """Make a new plan that brings `source` back to the state before an applied import: the rows it held then, as a `replace`. Nothing is written until the new plan is applied with `POST /sources/{source}/imports/{id}/apply`; the guards apply to it as to any plan, and applying it marks the original import `reverted`. Reverting the first import of a source plans the removal of the source, and reverting a source's removal plans bringing it back with its settings and place in the source order. `409 import_not_revertable` for an import that is not applied or was reverted already; `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    _existing(source, import_id)
+    _existing(source, import_id, with_changes=False)
     try:
         record = plan_revert(
             import_id=import_id,
@@ -495,7 +510,6 @@ def run_shorthand(
     except DirectoryImportError as exc:
         raise _error(exc) from exc
     summary = record["summary"]
-    changes = record["changes"]
     if body.dry_run:
         _audit_plan(user, record)
         added = [] if counts_only else _held_emails(record, "added")
@@ -529,7 +543,7 @@ def run_shorthand(
                 "guards": pending,
             },
         )
-    applied = _apply(record["id"], user, accept=body.accept, idempotency_key=None)
+    applied = _apply(record["id"], user, accept=body.accept, idempotency_key=None, with_changes=False)
     header = _header(source)
     counts = {
         "added_count": summary["added"],
@@ -546,7 +560,7 @@ def run_shorthand(
         plan_id=applied["id"],
         no_change=bool(summary.get("no_change")),
         notices=[ImportNotice(**n) for n in summary.get("notices", [])],
-        unmatched_emails=sorted(c["email"] for c in changes if c["kind"] != "removed" and not c["has_account"]),
+        unmatched_emails=directory_imports_repo().unmatched_emails(source),
         removed_count=summary["removed"],
         removed_emails=removed,
         removed_truncated=cut,

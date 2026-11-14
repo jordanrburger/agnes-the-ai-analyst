@@ -1214,8 +1214,17 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_person_set",
     "admin_directory_person_release",
     "admin_directory_differences",
+    "admin_directory_unmatched",
+    "admin_directory_link",
+    "admin_directory_unlink",
+    "admin_directory_alias_add",
+    "admin_directory_alias_remove",
+    "admin_directory_departed",
     "admin_directory_source_rank",
+    "admin_directory_source_update",
     "admin_directory_import_plan",
+    "admin_directory_import_get",
+    "admin_directory_import_history",
     "admin_directory_import_apply",
     "admin_directory_import_revert",
     "admin_directory_sources",
@@ -2244,8 +2253,17 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_person_set",
         "admin_directory_person_release",
         "admin_directory_differences",
+        "admin_directory_unmatched",
+        "admin_directory_link",
+        "admin_directory_unlink",
+        "admin_directory_alias_add",
+        "admin_directory_alias_remove",
+        "admin_directory_departed",
         "admin_directory_source_rank",
+        "admin_directory_source_update",
         "admin_directory_import_plan",
+        "admin_directory_import_get",
+        "admin_directory_import_history",
         "admin_directory_import_apply",
         "admin_directory_import_revert",
         "admin_directory_sources",
@@ -8999,11 +9017,11 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def admin_directory_sync_status() -> dict:
-        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last read and its counts.
+        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last sweep and its counts.
 
-        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_error`` and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``).
+        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
 
-        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_unavailable`` until reading from an identity provider is released.
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)
@@ -9012,14 +9030,14 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def admin_directory_sync_run(provider: str = "", limit: int = 100, email: str = "") -> dict:
-        """Read up to ``limit`` signed-in people's name, manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
+        """Sweep the identity provider now (admin only): every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's id, then email, then alias. It never overwrites what an admin edit or an import holds; it fills only empty fields.
 
         Args:
             provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
-            limit: How many people to read per provider, 1 to 500.
-            email: Re-read this one person now, even when they were read in the last fifteen minutes; empty reads whoever is due.
+            limit: Accepted for older callers; it no longer limits anything.
+            email: Re-read this one person now; empty sweeps the whole provider.
 
-        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``not_eligible``, ``remaining``, ``blocked`` (people whose read failed on a missing permission, not counted as remaining), ``recently_read`` (people skipped because they were read in the last fifteen minutes), ``missing_scope`` (the permission to grant) and ``message`` (the next step, for example how to connect a provider that is not configured); run it again while ``remaining`` is above zero. 404 ``directory_sync_person_unknown`` for an ``email`` no active account has. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
+        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``blocked`` (the sweep failed on a missing permission), ``missing_scope`` (the permission to grant) and ``message`` (the provider's words or the next step, for example how to connect a provider that is not configured). 404 ``directory_sync_person_unknown`` for an ``email`` that no active account and no directory person has; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
         """
         body = {"provider": provider.strip() or None, "limit": limit, "email": email.strip() or None}
         async with _self_call_client() as c:
@@ -9202,6 +9220,124 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=True)
+    async def admin_directory_unmatched(limit: int = 100, cursor: str = "") -> dict:
+        """The provider records directory sync could not pair with exactly one person (admin only). A record is paired by the provider's id, then its email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has ``id``, ``provider``, ``email``, ``reason`` (``duplicate_email``, ``ambiguous``, ``email_taken`` or ``no_email``), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_link(email: str, user_id: str = "", unmatched_id: str = "") -> dict:
+        """Tell the directory who someone is (admin only): link an Agnes account, or an unmatched provider record, to a person. This is a write to the directory, gated and audited like ``POST /api/admin/directory/people/{person}/link``, so do it only when the admin you work for says so.
+
+        Args:
+            email: The person's email, or their directory person id.
+            user_id: The Agnes account that is this person, by account id or email.
+            unmatched_id: An item's ``id`` from ``admin_directory_unmatched``: the provider's id is bound to the person and its values fill what imports and admin edits leave empty.
+
+        Pass either or both. Answers the person with their ``aliases`` and ``linked`` records. Undo with ``admin_directory_unlink``. Mirrors ``POST /api/admin/directory/people/{person}/link`` and ``agnes admin directory link``. 404 ``directory_person_not_found``, ``directory_user_not_found``, ``directory_unmatched_not_found``; 409 ``directory_user_already_linked``, ``directory_identity_taken``; 422 ``directory_link_nothing_to_set``.
+        """
+        body = {"user_id": user_id.strip() or None, "unmatched_id": unmatched_id.strip() or None}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_unlink(email: str, unmatched_id: str = "") -> dict:
+        """Undo a link (admin only): the Agnes account of a person, or with ``unmatched_id`` a provider record, which goes back to ``admin_directory_unmatched``. Gated and audited like ``DELETE /api/admin/directory/people/{person}/link``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            unmatched_id: The provider record to unlink; empty unlinks the account.
+
+        Answers the person. Mirrors ``DELETE /api/admin/directory/people/{person}/link`` and ``agnes admin directory unlink``. 404 ``directory_person_not_found`` and ``directory_link_not_found``.
+        """
+        params = {"unmatched_id": unmatched_id.strip()} if unmatched_id.strip() else None
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_alias_add(email: str, alias: str) -> dict:
+        """Add an address that reaches a person (admin only): a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases, and a manager given by an alias resolves to the person. Gated and audited like ``POST /api/admin/directory/people/{person}/aliases``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The address to add.
+
+        Answers the person with their ``aliases``. Mirrors ``POST /api/admin/directory/people/{person}/aliases`` and ``agnes admin directory alias add``. 404 ``directory_person_not_found``; 409 ``directory_alias_taken``; 422 ``directory_alias_invalid``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases",
+                headers=headers_fn(),
+                json={"email": alias.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_alias_remove(email: str, alias: str) -> dict:
+        """Remove one alias address of a person (admin only). The primary email stays. Gated and audited like ``DELETE /api/admin/directory/people/{person}/aliases/{email}``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The alias to remove.
+
+        Answers the person with their remaining ``aliases``. Mirrors ``DELETE /api/admin/directory/people/{person}/aliases/{email}`` and ``agnes admin directory alias remove``. 404 ``directory_person_not_found`` and ``directory_alias_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases/{_path_segment(alias)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_departed(limit: int = 100, cursor: str = "") -> dict:
+        """The people the identity providers report as having left (admin only), newest first: those still inside the grace period (``past_grace`` false, still in the chart) and those past it (out of the chart, counts and search). Nothing is deleted.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has the person, ``departed_at``, ``grace_ends_at``, ``past_grace`` and what each provider says in ``providers``. Mirrors ``GET /api/admin/directory/departed`` and ``agnes admin directory departed``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/departed", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=False)
     async def admin_directory_source_rank(source: str, rank: int) -> dict:
         """Move an imported directory source to a position in the source order (admin only): per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
@@ -9222,6 +9358,90 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False)
+    async def admin_directory_source_update(
+        source: str,
+        columns: dict[str, str | None] | None = None,
+        stale_after_hours: int | None = None,
+        mass_removal_threshold: int | None = None,
+    ) -> dict:
+        """Change the settings of an imported directory source (admin only): the saved map from file headers to fields, the hours after which it shows as stale and the percent of its people an import may remove before the ``mass_removal`` guard refuses it. Only the settings you send change; send ``0`` for ``stale_after_hours`` or ``mass_removal_threshold`` to clear it, and an empty ``columns`` object to clear the map. Gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``admin_directory_sources`` lists it.
+            columns: Map from a file header (any case) to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out of every import.
+            stale_after_hours: 1 to 2160, or ``0`` to clear.
+            mass_removal_threshold: 1 to 100 percent, or ``0`` to clear (20 percent applies).
+
+        Answers every source in its order. Mirrors ``PATCH /api/admin/directory/sources/{source}``. 404 ``directory_source_not_found``; 422 ``import_columns_invalid``, ``directory_source_nothing_to_set``.
+        """
+        body: dict[str, Any] = {}
+        if columns is not None:
+            body["columns"] = columns or None
+        if stale_after_hours is not None:
+            body["stale_after_hours"] = stale_after_hours or None
+        if mass_removal_threshold is not None:
+            body["mass_removal_threshold"] = mass_removal_threshold or None
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_history(source: str, limit: int = 20, cursor: str = "") -> dict:
+        """The imports of one directory source, newest first (admin only): each plan with its status (``planned``, ``applied``, ``refused``, ``expired``, ``reverted``), the channel it came by, who made and applied it, its summary and guards, and whether it can be reverted. Read one plan in full with ``admin_directory_import_get``. Mirrors ``GET /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory history``.
+
+        Args:
+            source: The source's name.
+            limit: 1 to 50.
+            cursor: ``next_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_import_get(
+        source: str, plan_id: str, kind: str = "", limit: int = 100, cursor: str = ""
+    ) -> dict:
+        """One import plan or applied import in full (admin only): its summary, guards, notices and a page of per-person, per-field ``changes``. Use it to review a plan before ``admin_directory_import_apply``. Mirrors ``GET /api/admin/directory/sources/{source}/imports/{id}`` and ``agnes admin directory plan show``. 404 ``import_plan_not_found``.
+
+        Args:
+            source: The source the plan belongs to.
+            plan_id: The plan's ``plan_id``.
+            kind: Only the changes of this kind: ``added``, ``changed``, ``removed`` or ``without_account``.
+            limit: 1 to 500 changes per page.
+            cursor: ``changes_cursor`` of the previous page.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if kind.strip():
+            params["kind"] = kind.strip()
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/imports/{_path_segment(plan_id)}",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def admin_directory_sources() -> dict:
         """The directory's sources in source order (admin only): each imported source with its `rank` (1 wins a field first), when it was produced and imported, how many people it holds and how many have an account, whether it is `stale`, its saved `columns` map, `stale_after_hours` and `mass_removal_threshold`. Mirrors ``GET /api/admin/directory/sources`` and ``agnes admin directory sources``."""
@@ -9237,7 +9457,7 @@ def register_foundation_tools(
         csv: str = "",
         mode: str = "replace",
         generated_at: str = "",
-        columns: dict[str, str] | None = None,
+        columns: dict[str, str | None] | None = None,
         unit_path_separator: str = "",
     ) -> dict:
         """Plan an import of one directory source and write nothing (admin only). Send ``rows`` (row objects with ``email`` and any of ``unit``, ``unit_path``, ``manager_email``, ``title``, ``name``) or ``csv`` (the text of a CSV file with a header row), not both. The answer is a plan: a ``summary`` (added, changed, removed, unchanged), the per-person ``changes`` (first page, more with ``changes_cursor``), ``guards`` that refuse the import until accepted (``empty``, ``mass_removal``, ``older_snapshot``, ``invalid_email``, each with its ``accept`` value), ``notices`` and the ``plan_id``. Apply it with ``admin_directory_import_apply``.
@@ -9248,7 +9468,7 @@ def register_foundation_tools(
             csv: CSV text; headers match case-insensitively.
             mode: ``replace`` (the rows are everyone the source holds), ``upsert`` (add or update only the people named) or ``delete`` (remove the people named from this source).
             generated_at: When the source produced the rows (ISO 8601); now when empty.
-            columns: Map from a file header to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``.
+            columns: Map from a file header to ``email``, ``unit``, ``unit_path``, ``manager_email``, ``title`` or ``name``, or to ``null`` to leave that column out.
             unit_path_separator: Splits a ``unit_path`` cell into levels; ``/`` when empty. Never applied to ``unit``.
 
         Mirrors ``POST /api/admin/directory/sources/{source}/imports`` and ``agnes admin directory import --dry-run``. 422 ``import_body_invalid``, ``import_columns_invalid``, ``import_email_column_missing``, ``directory_rows_inconsistent``.
@@ -9274,7 +9494,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False)
+    @tool(read_only=False, destructive=True)
     async def admin_directory_import_apply(
         source: str, plan_id: str, accept: list[str] | None = None, idempotency_key: str = ""
     ) -> dict:

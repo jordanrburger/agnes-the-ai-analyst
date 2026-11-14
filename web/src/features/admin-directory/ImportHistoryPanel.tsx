@@ -1,17 +1,8 @@
 import { Alert, Button } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { FactList, SidePanel, StateView, Timestamp, type Fact } from '../../patterns'
-import { toast } from '../../patterns/toast'
-import { PEOPLE_KEY } from '../people/api'
-import {
-  ADMIN_DIRECTORY_KEY,
-  applyPlan,
-  directoryFailure,
-  importHistory,
-  revertImport,
-  type ImportHistoryItem,
-} from './api'
+import { ADMIN_DIRECTORY_KEY, importHistory, type ImportHistoryItem } from './api'
+import { laterApplied, type RevertTarget } from './revertTarget'
 
 const STATUS: Record<ImportHistoryItem['status'], string> = {
   planned: 'Planned, not applied',
@@ -27,63 +18,38 @@ function describe(item: ImportHistoryItem): string {
   return `${item.mode} via ${item.channel}${undo} · +${added} ~${changed} −${removed}`
 }
 
-function Item({
-  item,
+export function ImportHistoryPanel({
   source,
-  onFailed,
+  onClose,
+  onRevert,
 }: {
-  item: ImportHistoryItem
   source: string
-  onFailed: (message: string) => void
+  onClose: () => void
+  onRevert: (target: RevertTarget) => void
 }) {
-  const queryClient = useQueryClient()
-  const revert = useMutation({
-    mutationFn: async () => {
-      const undo = await revertImport(source, item.plan_id)
-      return applyPlan(source, undo.plan_id, [])
-    },
-    meta: { success: { inPlace: true }, errorShownInline: true },
-    onSuccess: () => {
-      toast.success(`Reverted the import of ${source}.`)
-      void queryClient.invalidateQueries({ queryKey: ADMIN_DIRECTORY_KEY })
-      void queryClient.invalidateQueries({ queryKey: PEOPLE_KEY })
-    },
-    onError: (failure) => onFailed(directoryFailure(failure)),
-  })
-  return (
-    <>
-      {item.revertable && (
-        <Button
-          type="button"
-          variant="secondary"
-          size="small"
-          isLoading={revert.isPending}
-          onClick={() => {
-            onFailed('')
-            revert.mutate()
-          }}
-        >
-          Revert
-        </Button>
-      )}
-    </>
-  )
-}
-
-export function ImportHistoryPanel({ source, onClose }: { source: string; onClose: () => void }) {
-  const [error, setError] = useState('')
   const history = useQuery({
     queryKey: [...ADMIN_DIRECTORY_KEY, 'history', source],
     queryFn: () => importHistory(source),
   })
   const items = history.data?.data ?? []
-  const facts: Fact[] = items.map((item) => ({
+  const facts: Fact[] = items.map((item, index) => ({
     label: STATUS[item.status],
     key: item.plan_id,
     value: (
       <>
         {describe(item)} · <Timestamp value={item.applied_at ?? item.created_at} />{' '}
-        <Item item={item} source={source} onFailed={setError} />
+        {item.revertable && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={() =>
+              onRevert({ source, importId: item.plan_id, later: laterApplied(items, index) })
+            }
+          >
+            Revert
+          </Button>
+        )}
       </>
     ),
   }))
@@ -92,9 +58,8 @@ export function ImportHistoryPanel({ source, onClose }: { source: string; onClos
       open
       onOpenChange={(open) => !open && onClose()}
       title={`History of ${source}`}
-      subtitle="The last 20 applied imports. Revert brings the source back to what it held before."
+      subtitle="The last 20 applied imports. Revert shows what changes before anything is written."
     >
-      {error && <Alert variant="error">{error}</Alert>}
       {history.isPending && <StateView state="loading" message="Loading the history…" />}
       {history.isError && <Alert variant="error">The history did not load.</Alert>}
       {history.isSuccess && items.length === 0 && <p>No imports of {source} yet.</p>}

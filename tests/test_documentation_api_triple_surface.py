@@ -58,12 +58,20 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin_directory_person_release",
     ),
     "/api/admin/directory/differences": ("admin directory differences", "admin_directory_differences"),
+    "/api/admin/directory/unmatched": ("admin directory unmatched", "admin_directory_unmatched"),
+    "/api/admin/directory/people/{person}/link": ("admin directory link", "admin_directory_link"),
+    "/api/admin/directory/people/{person}/aliases": ("admin directory alias add", "admin_directory_alias_add"),
+    "/api/admin/directory/people/{person}/aliases/{email}": (
+        "admin directory alias remove",
+        "admin_directory_alias_remove",
+    ),
+    "/api/admin/directory/departed": ("admin directory departed", "admin_directory_departed"),
     "/api/admin/directory/sources": ("admin directory sources", "admin_directory_sources"),
     "/api/admin/directory/sources/{source}": ("admin directory remove-source", "admin_directory_source_remove"),
     "/api/admin/directory/sources/{source}/imports": ("admin directory import", "admin_directory_import_plan"),
     "/api/admin/directory/sources/{source}/imports/{import_id}": (
         "admin directory plan show",
-        "admin_directory_import_plan",
+        "admin_directory_import_get",
     ),
     "/api/admin/directory/sources/{source}/imports/{import_id}/apply": (
         "admin directory plan apply",
@@ -5033,6 +5041,10 @@ _EXEMPT: dict[str, str] = {
         "— sync_history / llm_usage / agent_scope_snapshots) — admin/scheduler "
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/directory/people/{person}/photo": (
+        "an image the web UI draws next to a person, served from the identity provider through the instance; "
+        "binary content an agent or script has no use for, so no CLI/MCP surface"
     ),
     "/api/v1/agents/avatar-looks": (
         "presentation read model for the glass-bot avatar the web UI draws next to an agent; "

@@ -97,3 +97,8 @@ def test_a_person_only_an_admin_knew_keeps_only_the_edited_field_as_an_edit_once
     assert (held["source"], held["manager_email"], held["unit"], held["title"]) == ("hr", "boss@x.com", "Ops", "Boss")
     assert [e["field"] for e in repo.admin_edits([zed])] == ["title"]
     assert [s["row_count"] for s in repo.list_sources() if s["source"] == "admin"] == [1]
+    repo.set_admin_edits(zed, {"unit": "Ops"}, set_by="adm1")
+    assert [s["row_count"] for s in repo.list_sources() if s["source"] == "admin"] == [1]
+    repo.release_admin_edit(zed, "unit")
+    repo.release_admin_edit(zed, "title")
+    assert [s["row_count"] for s in repo.list_sources() if s["source"] == "admin"] == [0]

@@ -188,3 +188,49 @@ def test_a_removed_source_comes_back_with_its_place_and_the_first_import_reverts
     undo = client.post(f"{BASE}/hr/imports/{first['plan_id']}/revert", headers=admin).json()
     assert _apply(client, admin, undo["plan_id"]).status_code == 200
     assert _held(client, admin) is None
+
+
+def test_a_no_change_import_refreshes_the_source_and_an_old_plan_dies_with_a_removed_source(
+    tmp_path, monkeypatch, pg_engine
+):
+    import sqlalchemy as sa
+
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": OLD, "rows": _rows(3)}, headers=admin).status_code == 200
+
+    def header():
+        with pg_engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT imported_at, generated_at, version FROM org_sources WHERE source = 'hr'")
+            ).one()
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE org_sources SET imported_at = now() - interval '3 days' WHERE source = 'hr'"))
+    stale = header()
+    same = _plan(client, admin, rows=_rows(3))
+    assert same.json()["no_change"] is True
+    assert _apply(client, admin, same.json()["plan_id"]).status_code == 200
+    fresh = header()
+    assert fresh.imported_at > stale.imported_at
+    assert fresh.generated_at > stale.generated_at
+    assert fresh.version == stale.version
+
+    old = _plan(client, admin, rows=_rows(3, unit="Ops"))
+    assert client.delete(f"{BASE}/hr", headers=admin).status_code == 200
+    assert (
+        client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(3, unit="Legal")}, headers=admin).status_code
+        == 200
+    )
+    late = _apply(client, admin, old.json()["plan_id"])
+    assert (late.status_code, late.json()["detail"]["error"]) == (409, "import_plan_stale")
+
+
+def test_a_removed_source_is_listed_with_its_removal_until_it_is_reverted(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert client.put(f"{BASE}/hr", json={"generated_at": NEW, "rows": _rows(3)}, headers=admin).status_code == 200
+    removed = client.delete(f"{BASE}/hr", headers=admin).json()
+    listed = client.get(BASE, headers=admin).json()
+    assert [(r["source"], r["plan_id"]) for r in listed["removed"]] == [("hr", removed["plan_id"])]
+    undo = client.post(f"{BASE}/hr/imports/{removed['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, undo["plan_id"]).status_code == 200
+    assert client.get(BASE, headers=admin).json()["removed"] == []

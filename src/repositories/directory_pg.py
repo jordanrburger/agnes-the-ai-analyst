@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -25,7 +23,24 @@ from src.directory.derive import lock_all as _lock_all
 from src.directory.derive import lock_emails as _lock_emails
 from src.directory.derive import row_of as _row
 from src.directory.derive import sync_precedence as _precedence
-from src.directory.sync import SYNC_FIELDS, SYNC_PREFIX, SYNC_SOURCES, OrgProfile
+from src.directory.pairing import (
+    Applied,
+    add_identity,
+    apply_user,
+    email_holders,
+    listed_from_profile,
+    people_referring_to,
+    provider_of,
+    recompute_departure,
+)
+from src.directory.sync import (
+    SYNC_FIELDS,
+    SYNC_PREFIX,
+    SYNC_SOURCES,
+    ListedUser,
+    OrgProfile,
+    departure_grace_days,
+)
 from src.directory.units import unit_path_of
 from src.user_identity import normalize_email
 
@@ -34,6 +49,7 @@ _SOURCE_COLUMNS = (
     "kind, last_error, last_error_at, missing_scope, renamed_from, rank, version, columns, stale_after_hours, "
     "mass_removal_threshold"
 )
+_SYNC_SOURCE_COLUMNS = _SOURCE_COLUMNS + ", sync_cursor, last_sweep_at, last_error_detail"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
 _EDIT_BATCH = 500
@@ -52,19 +68,16 @@ def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
     )
 
 
-_DEFERRED_HEADERS: ContextVar[dict[str, bool] | None] = ContextVar("directory_deferred_sync_headers", default=None)
-
-
 def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
-    deferred = _DEFERRED_HEADERS.get()
-    if deferred is not None:
-        deferred[source] = deferred.get(source, False) or succeeded
-        return
     _write_sync_header(conn, source, succeeded=succeeded)
 
 
 def _write_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
-    success = ", last_error = NULL, missing_scope = NULL, generated_at = now()" if succeeded else ""
+    success = (
+        ", last_error = NULL, last_error_detail = NULL, missing_scope = NULL, generated_at = now()"
+        if succeeded
+        else ""
+    )
     conn.execute(
         sa.text(
             f"""UPDATE org_sources SET
@@ -105,39 +118,39 @@ def _write_import_counts(conn: sa.Connection, source: str) -> None:
     )
 
 
-def _write_admin_header(conn: sa.Connection, imported_by: str | None) -> None:
+def _has_visible_edit(conn: sa.Connection, person_id: str) -> bool:
+    return (
+        conn.execute(
+            sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field <> 'hidden' LIMIT 1"),
+            {"person": person_id},
+        ).first()
+        is not None
+    )
+
+
+def _write_admin_header(conn: sa.Connection, imported_by: str | None, person_id: str, *, had: bool) -> None:
+    delta = int(_has_visible_edit(conn, person_id)) - int(had)
     conn.execute(
         sa.text(
             f"""UPDATE org_sources SET
                  imported_at = now(),
                  imported_by = COALESCE(:imported_by, org_sources.imported_by),
-                 row_count = counts.total,
-                 matched_count = counts.matched,
-                 unmatched_count = counts.total - counts.matched
+                 row_count = org_sources.row_count + :delta,
+                 matched_count = org_sources.matched_count + :delta * m.matched,
+                 unmatched_count = org_sources.unmatched_count + :delta * (1 - m.matched)
                FROM (
-                 SELECT count(*) AS total,
-                        count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="p.primary_email")}) AS matched
-                 FROM directory_people p
-                 WHERE EXISTS (
-                   SELECT 1 FROM directory_admin_edits e WHERE e.person_id = p.id AND e.field <> 'hidden'
-                 )
-               ) AS counts
+                 SELECT CASE WHEN {_ACCOUNT_MATCH.format(email="p.primary_email")} THEN 1 ELSE 0 END AS matched
+                 FROM directory_people p WHERE p.id = :person
+               ) AS m
                WHERE org_sources.source = :source"""
         ),
-        {"source": ADMIN_SOURCE, "imported_by": imported_by},
+        {"source": ADMIN_SOURCE, "imported_by": imported_by, "person": person_id, "delta": delta},
     )
 
 
-_SYNC_PEOPLE = """FROM users u
-    LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
-    WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human' AND u.email IS NOT NULL"""
-_DUE_FOR_SYNC = (
-    _SYNC_PEOPLE
-    + """
-      AND (s.attempted_at IS NULL
-           OR s.attempted_at < now() - make_interval(secs => :older_than)
-           OR s.last_outcome LIKE 'unavailable:%')"""
-)
+def _json_list(value: Any) -> list[dict[str, Any]]:
+    loaded = json.loads(value) if isinstance(value, str) else value
+    return loaded if isinstance(loaded, list) else []
 
 
 def reserved_source_error(source: str) -> str | None:
@@ -394,7 +407,10 @@ def write_source_rows(
                 for r in sorted(rows, key=lambda r: r["email"])
             ],
         )
-    affected = set(held.values()) | set(kept_people)
+    if replace:
+        affected = set(held.values()) | set(kept_people)
+    else:
+        affected = {held[e] for e in removal_emails} | set(kept_people)
     derive(conn, affected, locked=True)
     _write_import_counts(conn, source)
     header = (
@@ -718,9 +734,10 @@ class DirectoryPgRepository:
         report_id: str | None,
     ) -> None:
         ensure_admin_source(conn, set_by)
+        had = _has_visible_edit(conn, person_id)
         _write_edits(conn, person_id, edits, set_by=set_by, reason=reason, report_id=report_id)
         derive(conn, [person_id], locked=True)
-        _write_admin_header(conn, set_by)
+        _write_admin_header(conn, set_by, person_id, had=had)
 
     def set_admin_edits(
         self,
@@ -751,6 +768,7 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             email = _person_email(conn, person_id)
             _lock_emails(conn, [email])
+            had = _has_visible_edit(conn, person_id)
             released = (
                 conn.execute(
                     sa.text("DELETE FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
@@ -760,7 +778,7 @@ class DirectoryPgRepository:
             )
             if released:
                 derive(conn, [person_id], locked=True)
-                _write_admin_header(conn, None)
+                _write_admin_header(conn, None, person_id, had=had)
         return released
 
     def derived_for_person(self, person_id: str) -> dict[str, Any] | None:
@@ -876,18 +894,418 @@ class DirectoryPgRepository:
             derive(conn, shared, locked=True)
         return True
 
-    @contextmanager
-    def batched_sync_headers(self) -> Iterator[None]:
-        pending: dict[str, bool] = {}
-        token = _DEFERRED_HEADERS.set(pending)
-        try:
-            yield
-        finally:
-            _DEFERRED_HEADERS.reset(token)
-            if pending:
-                with self._engine.begin() as conn:
-                    for source, succeeded in pending.items():
-                        _write_sync_header(conn, source, succeeded=succeeded)
+    def apply_listed(self, source: str, users: Sequence[ListedUser], *, batch_size: int = 200) -> dict[str, Any]:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        tally: dict[str, Any] = {
+            "read": 0,
+            "created": 0,
+            "updated": 0,
+            "unmatched": 0,
+            "renamed": 0,
+            "departed": [],
+            "returned": [],
+            "seen": set(),
+        }
+        for start in range(0, max(len(users), 1), batch_size):
+            chunk = users[start : start + batch_size]
+            with self._engine.begin() as conn:
+                _lock_all(conn)
+                _ensure_sync_source(conn, source)
+                touched: set[str] = set()
+                for listed in chunk:
+                    applied: Applied = apply_user(conn, source, listed)
+                    tally["read"] += 1
+                    tally["seen"].add(listed.external_id)
+                    touched |= applied.touched
+                    tally["created"] += int(applied.created)
+                    tally["unmatched"] += int(applied.outcome == "unmatched")
+                    tally["renamed"] += int(applied.renamed_from is not None)
+                flips = recompute_departure(conn, touched)
+                tally["departed"] += [p for p, status in flips.items() if status == "departed"]
+                tally["returned"] += [p for p, status in flips.items() if status == "active"]
+                changed = derive(conn, touched, locked=True)
+                tally["updated"] += len(changed)
+        return tally
+
+    def finish_sweep(
+        self, source: str, *, cursor: str | None, seen: set[str] | None, header: bool = True
+    ) -> dict[str, Any]:
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        provider = source[len(SYNC_PREFIX) :]
+        grace = departure_grace_days()
+        result: dict[str, Any] = {"gone": 0, "departed": [], "returned": [], "expired": 0, "managers": 0}
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            _ensure_sync_source(conn, source)
+            touched: set[str] = set()
+            if seen is not None:
+                gone = conn.execute(
+                    sa.text(
+                        """UPDATE directory_sync_rows SET account_status = 'deleted',
+                                  stale_since = COALESCE(stale_since, now())
+                           WHERE source = :s AND external_id IS NOT NULL AND account_status <> 'deleted'
+                             AND NOT (external_id = ANY(:seen)) RETURNING person_id"""
+                    ),
+                    {"s": source, "seen": sorted(seen)},
+                ).all()
+                result["gone"] = len(gone)
+                touched.update(r[0] for r in gone if r[0])
+            by_id = conn.execute(
+                sa.text(
+                    """UPDATE directory_sync_rows r SET manager_email = lower(p.primary_email)
+                       FROM directory_identities i JOIN directory_people p ON p.id = i.person_id
+                       WHERE r.source = :s AND r.manager_external_id IS NOT NULL
+                         AND i.kind = :provider AND lower(i.value) = lower(r.manager_external_id)
+                         AND r.manager_email IS DISTINCT FROM lower(p.primary_email)
+                       RETURNING r.person_id"""
+                ),
+                {"s": source, "provider": provider},
+            ).all()
+            by_alias = conn.execute(
+                sa.text(
+                    """UPDATE directory_sync_rows r SET manager_email = lower(p.primary_email)
+                       FROM directory_identities i JOIN directory_people p ON p.id = i.person_id
+                       WHERE r.source = :s AND r.manager_external_id IS NULL AND r.manager_email IS NOT NULL
+                         AND i.kind = 'alias' AND lower(i.value) = lower(r.manager_email)
+                         AND lower(p.primary_email) <> lower(r.manager_email)
+                         AND NOT EXISTS (SELECT 1 FROM directory_identities e
+                                         WHERE e.kind = 'email' AND lower(e.value) = lower(r.manager_email))
+                       RETURNING r.person_id"""
+                ),
+                {"s": source},
+            ).all()
+            fixed = {r[0] for r in (*by_id, *by_alias) if r[0]}
+            result["managers"] = len(fixed)
+            touched |= fixed
+            flips = recompute_departure(conn, touched)
+            result["departed"] = [p for p, status in flips.items() if status == "departed"]
+            result["returned"] = [p for p, status in flips.items() if status == "active"]
+            due = {
+                r[0]
+                for r in conn.execute(
+                    sa.text(
+                        """SELECT p.id FROM directory_people p
+                           WHERE p.status = 'departed' AND p.departed_at IS NOT NULL
+                             AND ((p.departed_at + make_interval(days => :grace) <= now()
+                                   AND EXISTS (SELECT 1 FROM user_org_attributes a WHERE a.email = lower(p.primary_email)))
+                               OR (p.departed_at + make_interval(days => :grace) > now()
+                                   AND NOT EXISTS (SELECT 1 FROM user_org_attributes a
+                                                   WHERE a.email = lower(p.primary_email))))"""
+                    ),
+                    {"grace": grace},
+                ).all()
+            }
+            result["expired"] = len(due - touched)
+            derive(conn, touched | due, locked=True)
+            if header:
+                _write_sync_header(conn, source, succeeded=True)
+                conn.execute(
+                    sa.text(
+                        """UPDATE org_sources SET last_sweep_at = now(),
+                                  sync_cursor = COALESCE(:cursor, sync_cursor)
+                           WHERE source = :s"""
+                    ),
+                    {"s": source, "cursor": cursor},
+                )
+        return result
+
+    def mark_account_gone(self, source: str, email: str) -> bool:
+        email = normalize_email(email)
+        if source not in SYNC_SOURCES:
+            raise ValueError(f"{source!r} is not a directory sync source")
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            marked = conn.execute(
+                sa.text(
+                    """UPDATE directory_sync_rows SET account_status = 'deleted',
+                              stale_since = COALESCE(stale_since, now())
+                       WHERE source = :s AND lower(email) = :email AND account_status <> 'deleted'
+                       RETURNING person_id"""
+                ),
+                {"s": source, "email": email},
+            ).all()
+            people = {r[0] for r in marked if r[0]}
+            recompute_departure(conn, people)
+            derive(conn, people, locked=True)
+        return bool(marked)
+
+    def unmatched(
+        self, limit: int, after: tuple[str, str] | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT id, source, external_id, email, name, reason, candidates, profile,
+                                  first_seen_at, last_seen_at
+                           FROM directory_unmatched
+                           WHERE person_id IS NULL
+                             AND (CAST(:email AS text) IS NULL OR (lower(email), id) > (:email, :id))
+                           ORDER BY lower(email), id LIMIT :limit"""
+                    ),
+                    {"email": after[0] if after else None, "id": after[1] if after else None, "limit": limit + 1},
+                )
+                .mappings()
+                .all()
+            )
+            found = [dict(r) for r in rows[:limit]]
+            user_ids: dict[str, str | None] = {}
+            wanted = sorted({c["person_id"] for item in found for c in _json_list(item["candidates"])})
+            if wanted:
+                user_ids = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        sa.text("SELECT id, user_id FROM directory_people WHERE id = ANY(:ids)"), {"ids": wanted}
+                    ).all()
+                }
+        items = []
+        for item in found:
+            profile = item["profile"] if isinstance(item["profile"], dict) else json.loads(item["profile"] or "{}")
+            items.append(
+                {
+                    "id": item["id"],
+                    "provider": provider_of(item["source"]),
+                    "source": item["source"],
+                    "external_id": item["external_id"],
+                    "email": item["email"],
+                    "name": item["name"],
+                    "reason": item["reason"],
+                    "title": profile.get("title"),
+                    "unit_path": profile.get("unit_path"),
+                    "manager_email": profile.get("manager_email"),
+                    "aliases": profile.get("aliases") or [],
+                    "account_status": profile.get("account_status") or "active",
+                    "candidates": [
+                        {**c, "user_id": user_ids.get(c["person_id"])} for c in _json_list(item["candidates"])
+                    ],
+                    "first_seen_at": item["first_seen_at"],
+                    "last_seen_at": item["last_seen_at"],
+                }
+            )
+        return items, len(rows) > limit
+
+    def link_account(self, person_id: str, user_id: str) -> str:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            account = conn.execute(
+                sa.text("SELECT lower(email) FROM users WHERE id = :id"), {"id": user_id}
+            ).first()
+            if account is None:
+                return "user_not_found"
+            taken = conn.execute(
+                sa.text("SELECT 1 FROM directory_people WHERE user_id = :u AND id <> :p LIMIT 1"),
+                {"u": user_id, "p": person_id},
+            ).first()
+            if taken:
+                return "user_already_linked"
+            conn.execute(sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id})
+            email = account[0]
+            if email and email not in email_holders(conn, [email]):
+                add_identity(conn, person_id, "alias", email, "account")
+            derive(conn, {person_id} | people_referring_to(conn, email or ""), locked=True)
+        return "linked"
+
+    def unlink_account(self, person_id: str) -> bool:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            return (
+                conn.execute(
+                    sa.text("UPDATE directory_people SET user_id = NULL WHERE id = :p AND user_id IS NOT NULL"),
+                    {"p": person_id},
+                ).rowcount
+                > 0
+            )
+
+    def link_unmatched(self, person_id: str, unmatched_id: str) -> str:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            held = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, source, external_id, profile FROM directory_unmatched "
+                        "WHERE id = :id AND person_id IS NULL FOR UPDATE"
+                    ),
+                    {"id": unmatched_id},
+                )
+                .mappings()
+                .first()
+            )
+            if held is None:
+                return "unmatched_not_found"
+            provider = provider_of(held["source"])
+            bound = conn.execute(
+                sa.text(
+                    "SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"
+                ),
+                {"k": provider, "v": held["external_id"]},
+            ).first()
+            if bound and bound[0] != person_id:
+                return "identity_taken"
+            add_identity(conn, person_id, provider, held["external_id"], held["source"])
+            conn.execute(
+                sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"),
+                {"p": person_id, "id": unmatched_id},
+            )
+            profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
+            applied = apply_user(
+                conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True
+            )
+            touched = applied.touched | {person_id}
+            recompute_departure(conn, touched)
+            derive(conn, touched, locked=True)
+        return "linked"
+
+    def unlink_unmatched(self, person_id: str, unmatched_id: str) -> bool:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            held = (
+                conn.execute(
+                    sa.text(
+                        "SELECT source, external_id FROM directory_unmatched "
+                        "WHERE id = :id AND person_id = :p FOR UPDATE"
+                    ),
+                    {"id": unmatched_id, "p": person_id},
+                )
+                .mappings()
+                .first()
+            )
+            if held is None:
+                return False
+            conn.execute(
+                sa.text("DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) = lower(:v)"),
+                {"p": person_id, "k": provider_of(held["source"]), "v": held["external_id"]},
+            )
+            conn.execute(
+                sa.text("DELETE FROM directory_sync_rows WHERE source = :s AND external_id = :e AND person_id = :p"),
+                {"s": held["source"], "e": held["external_id"], "p": person_id},
+            )
+            conn.execute(sa.text("UPDATE directory_unmatched SET person_id = NULL WHERE id = :id"), {"id": unmatched_id})
+            recompute_departure(conn, {person_id})
+            derive(conn, {person_id}, locked=True)
+        return True
+
+    def linked_unmatched(self, person_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, source, external_id, email FROM directory_unmatched WHERE person_id = :p ORDER BY id"
+                    ),
+                    {"p": person_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def aliases(self, person_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            return [
+                r[0]
+                for r in conn.execute(
+                    sa.text(
+                        "SELECT lower(value) FROM directory_identities WHERE person_id = :p AND kind = 'alias' "
+                        "ORDER BY lower(value)"
+                    ),
+                    {"p": person_id},
+                ).all()
+            ]
+
+    def add_alias(self, person_id: str, email: str, *, source: str | None = "admin") -> str:
+        address = normalize_email(email)
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            holders = email_holders(conn, [address]).get(address, set())
+            if holders - {person_id}:
+                return "alias_taken"
+            if person_id in holders:
+                return "exists"
+            add_identity(conn, person_id, "alias", address, source)
+            derive(conn, {person_id} | people_referring_to(conn, address), locked=True)
+        return "added"
+
+    def remove_alias(self, person_id: str, email: str) -> bool:
+        address = normalize_email(email)
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            removed = (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = 'alias' "
+                        "AND lower(value) = :v"
+                    ),
+                    {"p": person_id, "v": address},
+                ).rowcount
+                > 0
+            )
+            if removed:
+                derive(conn, {person_id} | people_referring_to(conn, address), locked=True)
+        return removed
+
+    def departed(
+        self, limit: int, after: tuple[str, str] | None = None
+    ) -> tuple[list[dict[str, Any]], bool]:
+        grace = departure_grace_days()
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """SELECT p.id AS person_id, lower(p.primary_email) AS email, p.user_id, p.departed_at,
+                                  p.departed_at + make_interval(days => :grace) AS grace_ends_at,
+                                  p.departed_at + make_interval(days => :grace) <= now() AS past_grace,
+                                  COALESCE(a.name, (SELECT r.name FROM directory_sync_rows r
+                                                    WHERE r.person_id = p.id AND r.name IS NOT NULL
+                                                    ORDER BY r.reported_at DESC LIMIT 1)) AS name,
+                                  COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                                              'source', r.source, 'account_status', r.account_status)
+                                              ORDER BY r.source)
+                                            FROM directory_sync_rows r WHERE r.person_id = p.id),
+                                           '[]'::jsonb) AS providers
+                           FROM directory_people p
+                           LEFT JOIN user_org_attributes a ON a.email = lower(p.primary_email)
+                           WHERE p.status = 'departed' AND p.departed_at IS NOT NULL
+                             AND (CAST(:at AS timestamptz) IS NULL OR (p.departed_at, p.id) < (:at, :id))
+                           ORDER BY p.departed_at DESC, p.id DESC LIMIT :limit"""
+                    ),
+                    {
+                        "grace": grace,
+                        "at": after[0] if after else None,
+                        "id": after[1] if after else None,
+                        "limit": limit + 1,
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        items = [dict(r) for r in rows[:limit]]
+        for item in items:
+            item["providers"] = item["providers"] if isinstance(item["providers"], list) else json.loads(item["providers"])
+        return items, len(rows) > limit
+
+    def photo_sources(self, person_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT source, email, external_id, photo_etag FROM directory_sync_rows "
+                        "WHERE person_id = :p AND external_id IS NOT NULL "
+                        "ORDER BY (stale_since IS NOT NULL), source"
+                    ),
+                    {"p": person_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_photo_etag(self, source: str, external_id: str, etag: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE directory_sync_rows SET photo_etag = :e WHERE source = :s AND external_id = :x"),
+                {"e": etag, "s": source, "x": external_id},
+            )
 
     def record_sync_profile(self, source: str, *, email: str, user_id: str, profile: OrgProfile) -> list[str]:
         if source not in SYNC_SOURCES:
@@ -915,6 +1333,7 @@ class DirectoryPgRepository:
                          name = EXCLUDED.name,
                          reported_at = now(),
                          stale_since = NULL,
+                         account_status = 'active',
                          person_id = EXCLUDED.person_id"""
                 ),
                 {
@@ -971,7 +1390,9 @@ class DirectoryPgRepository:
             found.setdefault(email, {"source": source, "since": since})
         return found
 
-    def record_sync_error(self, source: str, *, code: str, missing_scope: str | None) -> None:
+    def record_sync_error(
+        self, source: str, *, code: str, missing_scope: str | None, detail: str | None = None
+    ) -> None:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")
         with self._engine.begin() as conn:
@@ -982,10 +1403,11 @@ class DirectoryPgRepository:
                          imported_at = now(),
                          last_error = :code,
                          last_error_at = now(),
-                         missing_scope = :missing_scope
+                         missing_scope = :missing_scope,
+                         last_error_detail = :detail
                        WHERE source = :source"""
                 ),
-                {"source": source, "code": code, "missing_scope": missing_scope},
+                {"source": source, "code": code, "missing_scope": missing_scope, "detail": detail},
             )
 
     def sync_state(self) -> dict[str, dict[str, Any]]:
@@ -995,7 +1417,7 @@ class DirectoryPgRepository:
             with conn.begin():
                 headers = (
                     conn.execute(
-                        sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE source = ANY(:sources)"),
+                        sa.text(f"SELECT {_SYNC_SOURCE_COLUMNS} FROM org_sources WHERE source = ANY(:sources)"),
                         {"sources": sources},
                     )
                     .mappings()
@@ -1019,6 +1441,28 @@ class DirectoryPgRepository:
                         sa.text(
                             "SELECT source, count(*) FROM user_org_attributes "
                             "WHERE source = ANY(:sources) GROUP BY source"
+                        ),
+                        {"sources": sources},
+                    ).all()
+                }
+                pending: dict[str, int] = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT r.source, count(DISTINCT r.person_id) FROM directory_sync_rows r "
+                            "JOIN directory_people p ON p.id = r.person_id "
+                            "WHERE r.source = ANY(:sources) AND p.status = 'departed' "
+                            "AND p.departed_at + make_interval(days => :grace) > now() GROUP BY r.source"
+                        ),
+                        {"sources": sources, "grace": departure_grace_days()},
+                    ).all()
+                }
+                unresolved: dict[str, int] = {
+                    r[0]: r[1]
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT source, count(*) FROM directory_unmatched "
+                            "WHERE source = ANY(:sources) AND person_id IS NULL GROUP BY source"
                         ),
                         {"sources": sources},
                     ).all()
@@ -1088,59 +1532,8 @@ class DirectoryPgRepository:
                     "owned": owned.get(source, 0),
                     "filled": filled.get(source, 0),
                     "shadowed": shadowed.get(source, 0),
+                    "departures_pending": pending.get(source, 0),
+                    "unmatched": unresolved.get(source, 0),
                 },
             }
         return {source: state[source] for source in SYNC_SOURCES if source in state}
-
-    def due_for_sync(self, clock_source: str, limit: int, older_than_seconds: float) -> list[dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT u.id, u.email {_DUE_FOR_SYNC} ORDER BY s.attempted_at NULLS FIRST, u.id LIMIT :limit"
-                    ),
-                    {"clock": clock_source, "older_than": float(older_than_seconds), "limit": limit},
-                )
-                .mappings()
-                .all()
-            )
-        return [dict(r) for r in rows]
-
-    def count_due(self, clock_source: str, older_than_seconds: float, exclude_outcomes: Iterable[str] = ()) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        f"SELECT count(*) {_DUE_FOR_SYNC} "
-                        "AND COALESCE(s.last_outcome, '') <> ALL(CAST(:excluded AS text[]))"
-                    ),
-                    {
-                        "clock": clock_source,
-                        "older_than": float(older_than_seconds),
-                        "excluded": sorted(set(exclude_outcomes)),
-                    },
-                ).scalar_one()
-            )
-
-    def count_blocked(self, clock_source: str, outcomes: Iterable[str]) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(f"SELECT count(*) {_SYNC_PEOPLE} AND s.last_outcome = ANY(CAST(:outcomes AS text[]))"),
-                    {"clock": clock_source, "outcomes": sorted(set(outcomes))},
-                ).scalar_one()
-            )
-
-    def count_recently_read(self, clock_source: str, older_than_seconds: float) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        f"SELECT count(*) {_SYNC_PEOPLE} "
-                        "AND s.attempted_at >= now() - make_interval(secs => :older_than) "
-                        "AND COALESCE(s.last_outcome, '') NOT LIKE 'unavailable:%' "
-                        "AND COALESCE(s.last_outcome, '') <> 'not_eligible'"
-                    ),
-                    {"clock": clock_source, "older_than": float(older_than_seconds)},
-                ).scalar_one()
-            )
