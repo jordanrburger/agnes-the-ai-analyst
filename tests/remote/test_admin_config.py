@@ -554,6 +554,8 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
     "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
+    "graph_write_time_resolution": SweptFlag(("features", "graph_write_time_resolution")),
+    "graph_auto_reconcile": SweptFlag(("features", "graph_auto_reconcile")),
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
