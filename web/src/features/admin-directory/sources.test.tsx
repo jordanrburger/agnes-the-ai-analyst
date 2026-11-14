@@ -11,6 +11,7 @@ const source = (patch: Partial<DirectorySource>): DirectorySource => ({
   matched_count: 4,
   unmatched_count: 0,
   kind: 'import',
+  version: 1,
   ...patch,
 })
 

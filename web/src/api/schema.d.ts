@@ -2975,9 +2975,29 @@ export interface paths {
         put?: never;
         /**
          * Decide Directory Correction
-         * @description Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): no later import or sync overwrites it, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`, which no import overwrites or deletes; a person an import supplied still leaves the directory when a later import of that source no longer lists them. A manager who is the person themselves (`422 correction_manager_is_self`) or is nobody in the directory and has no account (`422 correction_manager_unknown`) is refused and the report stays open. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.
+         * @description Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): it is stored as an admin edit that names the report, no later import or sync overwrites it, and it stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`; the edit survives an import that no longer lists the person. A manager who is the person themselves (`422 correction_manager_is_self`) or is nobody in the directory and has no account (`422 correction_manager_unknown`) is refused and the report stays open. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`.
          */
         post: operations["decide_directory_correction_api_admin_directory_corrections__correction_id__decide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/differences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Directory Differences
+         * @description The admin edits whose value differs from what the sources alone would give, by email and field, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. Each item has the person, the `field`, the `admin_value`, the `source_value` the sources give without the edit (`null` when no source speaks for the field) and the `source` that gives it. Release an edit with `DELETE /api/admin/directory/people/{person}/edits/{field}` to take the source value. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["list_directory_differences_api_admin_directory_differences_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3004,6 +3024,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/people/{person}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Directory Person
+         * @description Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. Answers the person's `record` as the directory shows it now plus all their `edits`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        patch: operations["set_directory_person_api_admin_directory_people__person__patch"];
+        trace?: never;
+    };
+    "/api/admin/directory/people/{person}/edits/{field}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Release Directory Edit
+         * @description Release one admin edit of a person, so the field follows the sources again: the first source in source order that speaks for it, then directory sync. `{person}` is an email or a person id (`404 directory_person_not_found`); `404 directory_edit_not_found` when the person has no admin edit of that field. Answers the person's `record` as the directory shows it now plus the `edits` that remain. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        delete: operations["release_directory_edit_api_admin_directory_people__person__edits__field__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/sources": {
         parameters: {
             query?: never;
@@ -3013,7 +3073,7 @@ export interface paths {
         };
         /**
          * List Directory Sources
-         * @description The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description The sources the directory was imported from, one row each, imported sources first in source order (`rank` 1 wins a field first): when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). `admin` counts the people with an admin edit. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         get: operations["list_directory_sources_api_admin_directory_sources_get"];
         put?: never;
@@ -3034,18 +3094,22 @@ export interface paths {
         get?: never;
         /**
          * Replace Directory Source
-         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. The answer also says how many were added (`added_count`), kept (`kept_count`) and who left: `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut) name the people the source held before and the import no longer lists. An import that names nobody with an email is refused with `409 directory_import_empty`, because it would remove everyone the source holds; remove a source on purpose with `DELETE /api/admin/directory/sources/{source}`. With `dry_run: true` the import is validated exactly the same way and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count` and the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`). A person appears once across all sources: the latest import that names them wins, except a person an admin corrected (source `admin`), whom no import overwrites; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. The answer also says how many were added (`added_count`), kept (`kept_count`) and who left: `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut) name the people the source held before and the import no longer lists. An import that names nobody with an email is refused with `409 directory_import_empty`, because it would remove everyone the source holds; remove a source on purpose with `DELETE /api/admin/directory/sources/{source}`. With `dry_run: true` the import is validated exactly the same way and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count` and the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`). Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out of the rows says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
         post?: never;
         /**
          * Remove Directory Source
-         * @description Remove an imported source and the people it holds, with the same effect as an import that no longer lists any of them: each person leaves the directory unless directory sync still reports them, and a field an admin corrected leaves with them. Answers `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Remove an imported source and the people it holds, with the same effect as an import that no longer lists any of them: each person leaves the directory unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. Answers `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         delete: operations["remove_directory_source_api_admin_directory_sources__source__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rank Directory Source
+         * @description Move an imported source to a position in the source order (1 is first): the source in front wins a field before the ones behind it. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. The other sources close up around it; a position past the last one means last. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        patch: operations["rank_directory_source_api_admin_directory_sources__source__patch"];
         trace?: never;
     };
     "/api/admin/directory/sync": {
@@ -59890,6 +59954,69 @@ export interface components {
              */
             unavailable_count: number;
         };
+        /** DirectoryDifference */
+        DirectoryDifference: {
+            /**
+             * Admin Value
+             * @description What the admin edit says; a unit is its path as a list.
+             */
+            admin_value: unknown;
+            /** Email */
+            email: string;
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "unit" | "manager_email" | "title" | "name";
+            /** Person Id */
+            person_id: string;
+            /**
+             * Source
+             * @description The source that gives `source_value`.
+             */
+            source: string | null;
+            /**
+             * Source Value
+             * @description What the sources alone would give; `null` when no source speaks for the field.
+             */
+            source_value: unknown;
+        };
+        /** DirectoryDifferences */
+        DirectoryDifferences: {
+            /** Data */
+            data: components["schemas"]["DirectoryDifference"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** DirectoryEdit */
+        DirectoryEdit: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "unit" | "manager_email" | "title" | "name" | "hidden";
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Report Id
+             * @description The correction report this edit applied, if any.
+             */
+            report_id?: string | null;
+            /**
+             * Set At
+             * Format: date-time
+             */
+            set_at: string;
+            /** Set By */
+            set_by?: string | null;
+            /**
+             * Value
+             * @description For `unit` an object with `unit` and `unit_path`; `null` means the admin says the field is empty; `true` for `hidden`.
+             */
+            value: unknown;
+        };
         /**
          * DirectoryImport
          * @description Every person one source knows. It replaces what an earlier import from the same source stored.
@@ -59993,6 +60120,11 @@ export interface components {
             /** Matched Count */
             matched_count: number;
             /**
+             * Rank
+             * @description Position in the source order, 1 first; only imported sources have one.
+             */
+            rank?: number | null;
+            /**
              * Removed Count
              * @description People the source held before and no longer holds.
              */
@@ -60020,6 +60152,12 @@ export interface components {
             unmatched_count: number;
             /** Unmatched Emails */
             unmatched_emails: string[];
+            /**
+             * Version
+             * @description How many times the source was imported.
+             * @default 0
+             */
+            version: number;
         };
         /** DirectoryPerson */
         DirectoryPerson: {
@@ -60181,9 +60319,73 @@ export interface components {
             /** User Id */
             user_id?: string | null;
         };
+        /** DirectoryPersonOut */
+        DirectoryPersonOut: {
+            /** Edits */
+            edits: components["schemas"]["DirectoryEdit"][];
+            /** Email */
+            email: string;
+            /** Hidden */
+            hidden: boolean;
+            /** Person Id */
+            person_id: string;
+            /** @description What the directory shows for the person now; `null` while the person is hidden or no source knows them. */
+            record: components["schemas"]["DirectoryRecord"] | null;
+            /** Status */
+            status: string;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /**
+         * DirectoryPersonPatch
+         * @description The fields to set as admin edits. Only the fields present in the body are touched; a present `null` is an edit that says the field is empty.
+         */
+        DirectoryPersonPatch: {
+            /**
+             * Hidden
+             * @description `true` removes the person from the directory; `false` releases that edit.
+             */
+            hidden?: boolean | null;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+        };
+        /** DirectoryRecord */
+        DirectoryRecord: {
+            /**
+             * Filled From
+             * @description Per field, the source it came from when that is not `source`; `admin` for an admin edit.
+             */
+            filled_from?: {
+                [key: string]: string;
+            } | null;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source: string;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /**
          * DirectoryRowIn
-         * @description One person as the directory has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit.
+         * @description One person as a source has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit. A key you leave out of a row means the source says nothing about that field; a key sent as `null` or empty means the source says the field is empty.
          */
         DirectoryRowIn: {
             /** Email */
@@ -60224,6 +60426,11 @@ export interface components {
             /** Matched Count */
             matched_count: number;
             /**
+             * Rank
+             * @description Position in the source order, 1 first; only imported sources have one.
+             */
+            rank?: number | null;
+            /**
              * Renamed From
              * @description The name this source had before the migration renamed it because that name became reserved.
              */
@@ -60234,6 +60441,20 @@ export interface components {
             source: string;
             /** Unmatched Count */
             unmatched_count: number;
+            /**
+             * Version
+             * @description How many times the source was imported.
+             * @default 0
+             */
+            version: number;
+        };
+        /** DirectorySourceRank */
+        DirectorySourceRank: {
+            /**
+             * Rank
+             * @description The new 1-based position among the imported sources.
+             */
+            rank: number;
         };
         /** DirectorySourceRemoved */
         DirectorySourceRemoved: {
@@ -100837,6 +101058,55 @@ export interface operations {
             };
         };
     };
+    list_directory_differences_api_admin_directory_differences_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryDifferences"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_orphaned_agents_api_admin_directory_orphans_get: {
         parameters: {
             query?: never;
@@ -100855,6 +101125,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrphanList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_directory_person_api_admin_directory_people__person__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryPersonPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    release_directory_edit_api_admin_directory_people__person__edits__field__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                field: "unit" | "manager_email" | "title" | "name" | "hidden";
+                /** @description The person's email or directory person id. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPersonOut"];
                 };
             };
             /** @description Not authenticated */
@@ -101000,6 +101371,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectorySourceRemoved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rank_directory_source_api_admin_directory_sources__source__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the imported source to move. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectorySourceRank"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySources"];
                 };
             };
             /** @description Not authenticated */
