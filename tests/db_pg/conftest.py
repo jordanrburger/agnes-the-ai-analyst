@@ -355,10 +355,31 @@ def _pg_url(pg_backend, testrun_uid, worker_id) -> Iterator[str]:
         raise ValueError(f"unknown backend {pg_backend!r}")
 
 
+_CREATE_CLUSTER_ROLE = """
+DO $do$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN
+        CREATE ROLE {role} NOLOGIN;
+    END IF;
+EXCEPTION
+    WHEN duplicate_object OR unique_violation OR insufficient_privilege THEN NULL;
+END
+$do$
+"""
+
+
+def _create_cluster_roles(engine: Engine) -> None:
+    from scripts.debug_access import ROLE
+
+    with engine.begin() as conn:
+        conn.execute(sa.text(_CREATE_CLUSTER_ROLE.format(role=ROLE)))
+
+
 @pytest.fixture(scope="session")
 def _pg_engine_session(_pg_url) -> Iterator[Engine]:
     engine = sa.create_engine(_pg_url, future=True)
     try:
+        _create_cluster_roles(engine)
         yield engine
     finally:
         engine.dispose()
