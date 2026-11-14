@@ -99,10 +99,11 @@ def test_a_thread_request_brings_its_comments_and_survives_an_expired_cursor(env
     (request,) = fake.poll()
     assert request["type"] == "thread.requested" and request["thread_ref"] is None
     mirror = fake.thread_for(charts)
-    assert fake.bodies(mirror) == ["Still blank"]
+    assert fake.bodies(mirror) == ["Charts blank", "Still blank"]
+    assert mirror.messages[0].author == "Analyst"
     _comment(env, charts, "Any news")
     fake.poll()
-    assert fake.bodies(mirror) == ["Still blank", "Any news"]
+    assert fake.bodies(mirror) == ["Charts blank", "Still blank", "Any news"]
 
     resynced = client.post(f"/api/admin/issue-connectors/{env['connector']['id']}/resync", headers=env["admin"])
     assert resynced.status_code == 200, resynced.text
@@ -110,9 +111,9 @@ def test_a_thread_request_brings_its_comments_and_survives_an_expired_cursor(env
     login = _file_in_agnes(env, "Login slow")
     _comment(env, login, "Since noon")
     assert fake.poll() == [] and fake.resyncs == 1
-    assert fake.bodies(mirror) == ["Still blank", "Any news", "Hello?"]
+    assert fake.bodies(mirror) == ["Charts blank", "Still blank", "Any news", "Hello?"]
     opened = fake.thread_for(login)
-    assert fake.bodies(opened) == ["Since noon"] and opened.status == "open"
+    assert fake.bodies(opened) == ["Login slow", "Since noon"] and opened.status == "open"
 
     links = fake.links()
     assert links["thread_requests"] == [] and sorted(link["report"]["id"] for link in links["data"]) == sorted(
@@ -120,7 +121,7 @@ def test_a_thread_request_brings_its_comments_and_survives_an_expired_cursor(env
     )
     assert all(link["pending_comments"] == [] for link in links["data"])
     assert fake.poll() == []
-    echo = fake.send(opened, BOT, "Since noon", opened.messages[0].message_id)
+    echo = fake.send(opened, BOT, "Since noon", opened.messages[1].message_id)
     assert echo["echo"] is True
     _comment(env, login, "Still slow")
     (event,) = fake.poll()

@@ -105,7 +105,7 @@ class FakeConnector:
         again = True
         while again:
             page = self.links()
-            requests = [self._open_thread(r["event_id"], r["report"]["id"]) for r in page["thread_requests"]]
+            requests = [self._open_thread(r) for r in page["thread_requests"]]
             again = self._ack(requests) or page["thread_requests_more"]
             while True:
                 for link in page["data"]:
@@ -122,7 +122,7 @@ class FakeConnector:
         if event["event_id"] in self.delivered:
             return self.delivered[event["event_id"]]
         if event["type"] == "thread.requested":
-            return self._open_thread(event["event_id"], event["report"]["id"])
+            return self._open_thread(event)
         thread = self.threads.get(event["thread_ref"])
         data = event["data"]
         if thread is None:
@@ -140,11 +140,15 @@ class FakeConnector:
         self.delivered[event["event_id"]] = ack
         return ack
 
-    def _open_thread(self, event_id: str, report_id: str) -> dict:
-        thread_ref = self._id("T")
-        self.threads[thread_ref] = Thread(thread_ref, report_id)
-        self.delivered[event_id] = {"event_id": event_id, "message_id": self._id("B"), "thread_ref": thread_ref}
-        return self.delivered[event_id]
+    def _open_thread(self, request: dict) -> dict:
+        thread = Thread(self._id("T"), request["report"]["id"])
+        self.threads[thread.thread_ref] = thread
+        data = request["data"]
+        root = "\n\n".join(part for part in (data["title"], data.get("body")) if part)
+        message_id = self._append(thread, data["reporter"]["name"], root)
+        ack = {"event_id": request["event_id"], "message_id": message_id, "thread_ref": thread.thread_ref}
+        self.delivered[request["event_id"]] = ack
+        return ack
 
     def _catch_up(self, thread: Thread, comments: list[dict]) -> None:
         self._ack(
