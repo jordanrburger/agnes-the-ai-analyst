@@ -6530,6 +6530,67 @@ the `support-sync` retry row appears, changes cadence or goes away within about
 a minute of the change (it is dropped only after two consecutive checks find it
 unconfigured, so a brief vault or database error does not unregister it).
 
+### Issue connector API
+
+- /api/admin/issue-connectors
+- /api/admin/issue-connectors/{connector_id}
+- /api/admin/issue-connectors/{connector_id}/token
+- /api/admin/issue-connectors/{connector_id}/resync
+- /api/issue-connector/v1/me
+
+An Issue Connector is a program that carries issue reports between this instance
+and a chat or ticketing tool. Each connector is its own service account. It
+calls `/api/issue-connector/v1/` with a token carrying the server-minted
+`write:issue-connector` scope, which no other route admits (`401
+pat_scope_forbidden`) and the hand-mint path refuses (`422
+token_scope_invalid`). Every route here needs the `issue_connectors` switch
+(off: `404 not_found`) and Postgres app-state. Errors are `{"error",
+"message"}` under `detail`.
+
+**Admin routes** (`require_admin`; CLI `agnes admin issue connector
+create|list|show|update|rotate-token|resync`; MCP `issue_connector_list` and
+`issue_connector_get`, the writes are not on MCP because they mint or revoke
+credentials):
+
+- `POST /api/admin/issue-connectors` — body `{name, opens_threads?,
+  match_email_domains?, filing_cap_per_min?, comment_cap_per_min?,
+  token_expires_in_days?}`. Creates the service account (purpose `Issue
+  Connector`, owned by Admin), the connector (`icn_<16 hex>`) and a token,
+  and answers `201 {connector, token: {id, prefix, token, expires_at}}`; the
+  token is shown once. Needs an interactive session (`403` for a PAT).
+  `409 name_taken` (names compare case-insensitively), `422 invalid_domain`.
+  Audited as `issue_connector.create`.
+- `GET /api/admin/issue-connectors` answers `{data, has_more, next_cursor}`
+  with every connector in `data` (`has_more` false, `next_cursor` null), and
+  `GET /api/admin/issue-connectors/{connector_id}` one connector: `id`, `name`,
+  `service_account_id`, `service_account_email`, `service_account_active`,
+  `enabled`, `opens_threads`, `match_email_domains`, `filing_cap_per_min`,
+  `comment_cap_per_min`, `filing_paused_at`, `filing_paused_reason`,
+  `cursor_epoch`, `last_feed_read_at`, `last_feed_position`, `created_at`,
+  `created_by`, `updated_at`. `404 connector_not_found`.
+- `PATCH /api/admin/issue-connectors/{connector_id}` — any of `name`,
+  `enabled`, `opens_threads`, `match_email_domains` (replaces the list),
+  `filing_cap_per_min`, `comment_cap_per_min` (1 to 10,000), and
+  `resume_filing: true`, which clears a filing pause. A field left out stays.
+  Domains are lowercased and deduplicated; an empty list matches nobody.
+  Audited as `issue_connector.update` with the changed field names.
+- `POST /api/admin/issue-connectors/{connector_id}/token` — body
+  `{expires_in_days?}`. Mints a new token, revokes every earlier one, and
+  answers `{connector, token, revoked_tokens}`. Needs an interactive session.
+  Audited as `issue_connector.token_rotate`.
+- `POST /api/admin/issue-connectors/{connector_id}/resync` — adds one to
+  `cursor_epoch`, which expires every feed cursor the connector holds.
+  Audited as `issue_connector.resync`.
+
+A token minted without an expiry lasts `service_accounts.default_token_ttl_days`.
+
+**Connector routes** (the connector's own token; `403 not_a_connector` for any
+other caller, `403 connector_disabled` while an admin has disabled it):
+
+- `GET /api/issue-connector/v1/me` — the connector's own `id`, `name`,
+  `opens_threads`, `match_email_domains`, `filing_cap_per_min`,
+  `comment_cap_per_min` and `filing_paused_at`.
+
 ### `/api/artifacts` — Artifacts (spec 2026-09-15)
 
 Self-contained HTML/Markdown documents published at a stable link on a
