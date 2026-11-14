@@ -150,6 +150,12 @@ marked one.
 A report filed from a page that needs a right, such as a conversation
 transcript or the audit log, can only take participants who hold that right.
 
+## Issue Connectors
+
+With **Issue Connectors** (`issue_connectors`) on, create a connector with
+`agnes admin issue connector create --name <name>` and give the token it
+prints to whoever runs the connector.
+
 ## Setting up triage
 
 Triage reads each new report against your responders' names and descriptions

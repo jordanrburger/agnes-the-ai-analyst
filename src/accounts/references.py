@@ -384,6 +384,8 @@ _ISSUE_REFS: tuple[Ref, ...] = (
     *_not_refs("issue_responder_moves", "actor_name"),
     *_moves("issue_triage", "set_by"),
     *_moves("issue_triage_rubric", "updated_by"),
+    *_keeps("issue_connectors", "user_id", SERVICE_ACCOUNT_REF, "service_account_id"),
+    *_labels("issue_connectors", "created_by"),
     *_moves("notifications", "resolved_by"),
     *_moves("session_annotations", "updated_by"),
     *_labels("session_annotations", "updated_by_email"),

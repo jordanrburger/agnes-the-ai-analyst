@@ -32,7 +32,8 @@
     "0554_artifact_guest_invites",
     "0555_debug_ro_role",
     "0556_graph_match_keys",
-    "0557_graph_match_key_sources"
+    "0557_graph_match_key_sources",
+    "0558_issue_connectors"
   ],
-  "stamp": "0558_account_merges"
+  "stamp": "0559_account_merges"
 }
