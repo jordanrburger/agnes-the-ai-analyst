@@ -9,8 +9,8 @@ import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { SectionCard } from '../../patterns/SectionCard'
 import { useNarrow } from '../../patterns/useNarrow'
 import { peopleApi } from './api'
-import { LinesTree } from './LinesTree'
-import { linesMissing, linesName, personHref, type LinesNode } from './model'
+import { ReportingFocus } from './FocusView'
+import { linesChain, linesMissing, linesName, personHref, type LinesNode } from './model'
 import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
 import {
   EXPAND_CARD_LIMIT,
@@ -27,7 +27,7 @@ import { emptyAdminAction } from './PeopleIndex'
 import { NOT_IN_DIRECTORY_PARAM } from './UnitTreePane'
 
 export type ReportingLinesShow = 'people' | 'agents'
-export type ReportingLinesLayout = 'chart' | 'list'
+export type ReportingLinesLayout = 'chart' | 'focus'
 
 const FIND_LIMIT = 8
 const RETRY_LABEL = 'These people could not be loaded. Press Enter to try again.'
@@ -87,7 +87,7 @@ export function ReportingTree({
 }) {
   const findId = useId()
   const narrow = useNarrow()
-  const chart = (layout ?? (narrow ? 'list' : 'chart')) === 'chart'
+  const chart = (layout ?? (narrow ? 'focus' : 'chart')) === 'chart'
   const includeAgents = show === 'agents'
   const {
     first,
@@ -119,23 +119,10 @@ export function ReportingTree({
   })
   useEffect(() => {
     if (!focus || !focusId) return
-    const row = document.querySelector<HTMLElement>(
-      `[data-lines-id="${CSS.escape(focusId)}"], [data-chart-id="${CSS.escape(focusId)}"]`,
-    )
-    row?.scrollIntoView({ block: 'center', inline: 'center' })
-    row?.focus({ preventScroll: true })
+    document
+      .querySelector<HTMLElement>(`[data-chart-id="${CSS.escape(focusId)}"]`)
+      ?.focus({ preventScroll: true })
   }, [focus, focusId])
-  const scrolled = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (chart || focus || !you || focusId !== you || scrolled.current === resetKey) return
-    const row = document.querySelector<HTMLElement>(
-      `[data-lines-id="${CSS.escape(you)}"], [data-chart-id="${CSS.escape(you)}"]`,
-    )
-    if (!row) return
-    scrolled.current = resetKey
-    const box = row.getBoundingClientRect()
-    if (box.bottom > window.innerHeight) row.scrollIntoView({ block: 'center' })
-  }, [chart, focus, focusId, you, resetKey])
 
   const chartTree = toChartTree(tree, you, isOpen)
   const expansion = expandLimit > 0 ? expandAllState(chartTree, expandLimit) : undefined
@@ -249,21 +236,15 @@ export function ReportingTree({
           onMore: moreRoots,
         }
       : undefined
-  const rest = {
-    tree,
-    isOpen,
-    onToggle: toggle,
-    onLoadAll: request,
-    loading,
-    failed,
-    path,
-    you,
-    active: focusId ?? (you && tree.nodes.has(you) ? you : undefined),
-    rootsMissing,
-    rootsLoading: Boolean(lastPage?.isPending),
-    rootsError: lastPage?.isError ? lastPage.error : undefined,
-    onMoreRoots: moreRoots,
-  }
+  const crumbs = linesChain(tree, focusId ?? you).flatMap((id) => {
+    const node = tree.nodes.get(id)
+    return node ? [{ id, label: linesName(node) }] : []
+  })
+  const mine =
+    viewer && you && !first.data.viewer_outside_directory
+      ? { id: you, label: 'My place', onFar: () => onFind(viewer) }
+      : undefined
+  const active = focusId ?? (you && tree.nodes.has(you) ? you : undefined)
 
   return (
     <SectionCard
@@ -278,8 +259,11 @@ export function ReportingTree({
             'You are not in the directory yet, so the tree opens from the top. '}
           A card is a person; <b>Agent</b> marks an agent under the person who answers for it and{' '}
           <b>Agent-led</b> an agent that leads a unit. A collapsed card says how many sit under it;
-          open it to load them. Arrow keys move through the {chart ? 'chart' : 'tree'} and open or
-          close a card. A line is wrong?{' '}
+          open it to load them.{' '}
+          {chart
+            ? 'Arrow keys follow the drawing: Up to the manager, Down to the first report (it opens a closed card), Left and Right between colleagues, Shift+Up closes a card, Enter opens the person. '
+            : 'Click a card to move the view to that person. '}
+          A line is wrong?{' '}
           {correctionHref ? (
             <AppLink href={correctionHref}>Report a correction</AppLink>
           ) : (
@@ -290,22 +274,12 @@ export function ReportingTree({
       }
       actions={
         <div className="org-chart__actions">
-          {!chart && (
-            <>
-              <Button variant="secondary" size="small" onClick={expandAll}>
-                Expand all
-              </Button>
-              <Button variant="secondary" size="small" onClick={collapseAll}>
-                Collapse all
-              </Button>
-            </>
-          )}
           <Button
             variant="secondary"
             size="small"
-            onClick={() => onLayout(chart ? 'list' : 'chart')}
+            onClick={() => onLayout(chart ? 'focus' : 'chart')}
           >
-            {chart ? 'Show as list' : 'Show as chart'}
+            {chart ? 'Show focus view' : 'Show as chart'}
           </Button>
         </div>
       }
@@ -347,7 +321,7 @@ export function ReportingTree({
             failed={new Map([...failed].map(([id, error]) => [id, failedMessage(error)]))}
             retryLabel={RETRY_LABEL}
             path={path}
-            active={rest.active}
+            active={active}
             start={from ? personId(from) : undefined}
             resetKey={resetKey}
             stubs={stubs}
@@ -356,6 +330,14 @@ export function ReportingTree({
               if (node) openStub(node)
             }}
             top={topMore}
+            crumbs={crumbs}
+            crumbsLabel="Reporting chain"
+            onCrumb={(id) => {
+              const node = tree.nodes.get(id)
+              if (node) onFind(node.email ?? node.id)
+            }}
+            mine={mine}
+            exportName="reporting-lines"
           />
         </>
       ) : (
@@ -363,8 +345,19 @@ export function ReportingTree({
           <div className="org-chart__start">
             <StartChip startLabel={startLabel} fromTop={Boolean(from || focus)} onTop={goTop} />
           </div>
-          {notice}
-          <LinesTree {...rest} />
+          <ReportingFocus
+            tree={tree}
+            focusId={focusId}
+            you={you}
+            show={show}
+            loading={loading}
+            failed={failed}
+            onLoadAll={request}
+            rootsMissing={rootsMissing}
+            rootsLoading={Boolean(lastPage?.isPending)}
+            rootsError={lastPage?.isError ? lastPage.error : undefined}
+            onMoreRoots={moreRoots}
+          />
         </>
       )}
       {outside > 0 && !from && (

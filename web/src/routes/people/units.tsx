@@ -4,13 +4,13 @@ import { ListPanePage, StateView } from '../../patterns'
 import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { peopleApi, unitsKey } from '../../features/people/api'
 import { findUnit, flattenUnits, unitParam } from '../../features/people/model'
-import { UnitDetail, type UnitDisplay } from '../../features/people/UnitDetail'
+import { UnitDetail } from '../../features/people/UnitDetail'
 import { UnitTreePane } from '../../features/people/UnitTreePane'
 import { PeopleTabs } from '../../features/people/PeopleTabs'
 import { OutsideDirectory } from '../../features/people/OutsideDirectory'
 import { NOT_IN_DIRECTORY_PARAM } from '../../features/people/UnitTreePane'
 
-type UnitsSearch = { unit?: string; q?: string; display?: 'tree' }
+type UnitsSearch = { unit?: string; q?: string }
 
 function validateSearch(raw: Record<string, unknown>): UnitsSearch {
   const text = (value: unknown) =>
@@ -18,7 +18,6 @@ function validateSearch(raw: Record<string, unknown>): UnitsSearch {
   return {
     unit: text(raw.unit),
     q: text(raw.q),
-    ...(raw.display === 'tree' && { display: 'tree' as const }),
   }
 }
 
@@ -38,7 +37,6 @@ function UnitsRoute() {
   const units = tree.data?.units
   const picked = search.unit ?? (!narrow && units?.[0] ? unitParam(units[0].unit_path) : undefined)
   const node = picked && units ? findUnit(units, picked) : undefined
-  const display: UnitDisplay = search.display ?? 'list'
   const open = (unit: string | undefined, push = true) =>
     void navigate({
       search: (prev) => ({ ...prev, unit }),
@@ -80,20 +78,7 @@ function UnitsRoute() {
         picked === NOT_IN_DIRECTORY_PARAM ? (
           <OutsideDirectory backHref={backHref} />
         ) : picked && units && units.length > 0 ? (
-          <UnitDetail
-            api={api}
-            param={picked}
-            node={node}
-            display={display}
-            onDisplay={(next) =>
-              void navigate({
-                search: (prev) => ({ ...prev, display: next === 'tree' ? 'tree' : undefined }),
-                replace: true,
-                resetScroll: false,
-              })
-            }
-            backHref={backHref}
-          />
+          <UnitDetail api={api} param={picked} node={node} backHref={backHref} />
         ) : null
       }
       empty={

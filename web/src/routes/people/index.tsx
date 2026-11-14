@@ -14,7 +14,7 @@ type ReportingLinesSearch = {
   from?: string
   focus?: string
   show?: 'agents'
-  layout?: 'chart' | 'list'
+  layout?: 'chart' | 'focus'
   levels?: number
 }
 
@@ -29,7 +29,9 @@ function validateSearch(raw: Record<string, unknown>): ReportingLinesSearch {
     ...(from && { from }),
     ...(focus && { focus }),
     ...(raw.show === 'agents' && { show: 'agents' as const }),
-    ...((raw.layout === 'chart' || raw.layout === 'list') && { layout: raw.layout }),
+    ...((raw.layout === 'chart' || raw.layout === 'focus' || raw.layout === 'list') && {
+      layout: raw.layout === 'list' ? ('focus' as const) : raw.layout,
+    }),
     ...(levelsOf(raw.levels) !== DEFAULT_LEVELS && { levels: levelsOf(raw.levels) }),
   }
 }
