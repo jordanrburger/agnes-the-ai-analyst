@@ -22,7 +22,12 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.issue_answer_hold import OUTCOME_STAFF
+from src.issue_answer_hold import (
+    OUTCOME_ESCALATED,
+    OUTCOME_STAFF,
+    VERDICT_SOLVED,
+    resolve_after,
+)
 from src.issue_duplicates import (
     MOVE_DUPLICATE,
     MOVE_DUPLICATE_RECEIVED,
@@ -57,6 +62,7 @@ from src.issue_triage import (
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
     MOVE_SUPPORT_RESOLVE,
+    MOVE_ANSWER_SOLVED,
     MOVE_WITHDRAW,
     PASSED_ON_MOVES,
     RECEIVED_MOVES,
@@ -77,6 +83,7 @@ from src.models.issue_reports import (
 )
 from src.repositories.issue_triage_pg import (
     ANSWER_HELD_SQL,
+    AUTOMATED_COMMENT_SQL,
     KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
     TRACKER_HOLDS_SQL,
@@ -300,6 +307,59 @@ def _row(mapping: Any) -> dict[str, Any]:
     if isinstance(ctx, str):
         d["context_json"] = json.loads(ctx)
     return d
+
+
+class AnswerRefused(Exception):
+    def __init__(self, code: str, outcome: str | None = None) -> None:
+        super().__init__(code)
+        self.code, self.outcome = code, outcome
+
+
+def _insert_comment(conn: Connection, values: dict[str, Any]) -> None:
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
+                                        author_team, author_display_name, body, attachments_expected,
+                                        created_at)
+            VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team,
+                    :author_display_name, :body, :attachments_expected, clock_timestamp())
+            """
+        ),
+        values,
+    )
+
+
+def _same_answer(
+    conn: Connection,
+    hold: Mapping[str, Any],
+    *,
+    connector_id: str,
+    verdict: str,
+    body: str | None,
+    message_id: str | None,
+) -> bool:
+    if hold["answer_comment_id"] is None:
+        return body is None and hold["verdict"] == verdict
+    return message_id is not None and (
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM issue_connector_messages WHERE connector_id = :c AND external_message_id = :m "
+                "AND comment_id = :k"
+            ),
+            {"c": connector_id, "m": message_id, "k": hold["answer_comment_id"]},
+        ).first()
+        is not None
+    )
+
+
+def _touch_activity(conn: Connection, issue_id: str) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE issue_reports SET last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+        ),
+        {"id": issue_id},
+    )
 
 
 class IssueReportsPgRepository:
@@ -1366,7 +1426,10 @@ class IssueReportsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM issue_comments WHERE issue_id = :id ORDER BY created_at, id"),
+                    sa.text(
+                        f"SELECT c.*, {AUTOMATED_COMMENT_SQL} AS automated FROM issue_comments c "
+                        "WHERE c.issue_id = :id ORDER BY c.created_at, c.id"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -1563,21 +1626,12 @@ class IssueReportsPgRepository:
                 follow_up=replies_on_closed,
             ):
                 raise IssueRepliesClosed(issue_id)
-            owner = report["created_by"]
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
-                                                author_team, author_display_name, body, attachments_expected,
-                                                created_at)
-                    VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team,
-                            :author_display_name, :body, :attachments_expected, clock_timestamp())
-                    """
-                ),
+            _insert_comment(
+                conn,
                 {
                     "id": comment_id,
                     "issue_id": issue_id,
-                    "owner": owner,
+                    "owner": report["created_by"],
                     "author_id": author_id,
                     "author_email": author_email,
                     "author_kind": author_kind,
@@ -1591,12 +1645,7 @@ class IssueReportsPgRepository:
                 in_transaction(conn, comment_id)
             if author_kind == "admin":
                 end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=True)
-            conn.execute(
-                sa.text(
-                    "UPDATE issue_reports SET last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"id": issue_id},
-            )
+            _touch_activity(conn, issue_id)
             if (
                 reopens_awaiting
                 and author_kind in ("reporter", "participant")
@@ -1617,6 +1666,109 @@ class IssueReportsPgRepository:
                 .first()
             )
         return dict(row)
+
+    def record_answer(
+        self,
+        issue_id: str,
+        *,
+        connector_id: str,
+        connector_name: str,
+        author_id: str,
+        verdict: str,
+        body: str | None,
+        message_id: str | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            report = conn.execute(
+                sa.text("SELECT created_by FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            if report is None:
+                raise KeyError(issue_id)
+            current = lock_triage(conn, issue_id)
+            hold = (
+                conn.execute(
+                    sa.text("SELECT * FROM issue_answer_holds WHERE issue_id = :id FOR UPDATE"), {"id": issue_id}
+                )
+                .mappings()
+                .first()
+            )
+            if hold is None or hold["connector_id"] != connector_id:
+                raise AnswerRefused("not_held")
+            if hold["verdict"] is not None:
+                if _same_answer(
+                    conn, hold, connector_id=connector_id, verdict=verdict, body=body, message_id=message_id
+                ):
+                    return {"comment_id": hold["answer_comment_id"], "verdict": hold["verdict"], "replayed": True}
+                raise AnswerRefused("already_answered")
+            if hold["state"] != "answering" or current is None or current["responder_id"] is None:
+                raise AnswerRefused("not_held", hold["outcome"])
+            comment_id = None
+            if body is not None:
+                comment_id = f"isc_{uuid4().hex[:16]}"
+                _insert_comment(
+                    conn,
+                    {
+                        "id": comment_id,
+                        "issue_id": issue_id,
+                        "owner": report[0],
+                        "author_id": author_id,
+                        "author_email": None,
+                        "author_kind": "admin",
+                        "author_team": None,
+                        "author_display_name": connector_name,
+                        "body": body,
+                        "attachments_expected": 0,
+                    },
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO issue_connector_messages (connector_id, external_message_id, issue_id, "
+                        "comment_id, direction) VALUES (:c, :m, :i, :k, 'in')"
+                    ),
+                    {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
+                )
+                _touch_activity(conn, issue_id)
+            answered_at = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+            solved = verdict == VERDICT_SOLVED
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_answer_holds SET verdict = :verdict, answered_at = :at, answer_comment_id = :k, "
+                    "state = CASE WHEN :solved THEN 'solved' ELSE state END, "
+                    "resolve_after = CASE WHEN :solved THEN CAST(:resolve_after AS timestamptz) END "
+                    "WHERE issue_id = :id"
+                ),
+                {
+                    "id": issue_id,
+                    "verdict": verdict,
+                    "at": answered_at,
+                    "k": comment_id,
+                    "solved": solved,
+                    "resolve_after": resolve_after(answered_at),
+                },
+            )
+            if solved:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET status = 'awaiting_customer', updated_at = current_timestamp, "
+                        "last_activity_at = current_timestamp WHERE id = :id AND status = 'open'"
+                    ),
+                    {"id": issue_id},
+                )
+                insert_move(
+                    conn,
+                    issue_id,
+                    move=MOVE_ANSWER_SOLVED,
+                    from_responder_id=None,
+                    to_id=current["responder_id"],
+                    to_kind=current["responder_kind"],
+                    confidence=None,
+                    reason=None,
+                    actor_id=None,
+                    actor_name=connector_name,
+                )
+            else:
+                end_hold(conn, issue_id, outcome=OUTCOME_ESCALATED, route=True, states=("answering",))
+        return {"comment_id": comment_id, "verdict": verdict, "replayed": False}
 
     def resolve(
         self,

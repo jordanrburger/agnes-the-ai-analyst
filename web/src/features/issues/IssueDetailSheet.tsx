@@ -164,6 +164,7 @@ function recentErrors(detail: IssueDetail): string[] {
 
 function authorName(comment: IssueComment): string {
   const who = comment.author_display_name || comment.author_email || comment.author_id || '—'
+  if (comment.automated) return 'Automated answer via ' + who
   return who + viaSuffix(comment.via)
 }
 

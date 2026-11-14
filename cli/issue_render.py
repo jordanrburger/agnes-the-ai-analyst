@@ -66,4 +66,6 @@ def via_suffix(item: dict[str, Any]) -> str:
 
 def comment_author(comment: dict[str, Any]) -> str:
     who = comment.get("author_display_name") or comment.get("author_email") or comment.get("author_id") or "—"
+    if comment.get("automated"):
+        return f"Automated answer via {who}"
     return f"{who}{via_suffix(comment)}"

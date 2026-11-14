@@ -4156,6 +4156,9 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.connector_resolved": AuditEvent(
         "issue.connector_resolved", "mutation", "An Issue Connector resolved a report in the name of its responder."
     ),
+    "issue.connector_answered": AuditEvent(
+        "issue.connector_answered", "mutation", "The answer-first Issue Connector answered a held report."
+    ),
     "issue.connector_acked": AuditEvent(
         "issue.connector_acked", "mutation", "An Issue Connector acked the events it posted to its threads."
     ),

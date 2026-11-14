@@ -2079,6 +2079,9 @@ class TestIssueConnectorsSmoke:
         resolve = {"thread_ref": "T1", "actor": poster}
         refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
+        answer = {"thread_ref": "T1", "verdict": "escalate"}
+        unheld = client.post("/api/issue-connector/v1/answer", json=answer, headers=token)
+        assert unheld.status_code == 404 and unheld.json()["detail"]["error"] == "not_found", unheld.text
         feed = client.get("/api/issue-connector/v1/feed", params={"from": "now"}, headers=token)
         assert feed.status_code == 200 and feed.json()["events"] == [], feed.text
         acks = {"acks": [{"event_id": "ice_missing", "message_id": "M3"}]}
@@ -2142,6 +2145,7 @@ class TestIssueConnectorsSmoke:
             ("POST", "/api/issue-connector/v1/reports"),
             ("POST", "/api/issue-connector/v1/comments"),
             ("POST", "/api/issue-connector/v1/resolve"),
+            ("POST", "/api/issue-connector/v1/answer"),
             ("GET", "/api/issue-connector/v1/feed"),
             ("POST", "/api/issue-connector/v1/acks"),
             ("GET", "/api/issue-connector/v1/links"),

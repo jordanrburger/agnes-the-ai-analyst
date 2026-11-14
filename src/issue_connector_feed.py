@@ -15,6 +15,7 @@ from src.issue_connectors import (
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
 MAINTENANCE_SEQUENCE_ROUNDS = 20
 THREAD_REQUESTS_MAX = 100
+ANSWER_REQUESTS_MAX = 100
 
 
 def _repo() -> Any:
@@ -39,6 +40,7 @@ def comment_view(comment: Mapping[str, Any]) -> dict[str, Any]:
         },
         "files": int(comment["files"]),
         "created_at": comment["created_at"],
+        "automated": bool(comment["automated"]),
     }
 
 
@@ -65,6 +67,23 @@ def responder_view(responder_id: str | None, kind: str | None, names: _Responder
     return {"id": responder_id, "name": names(responder_id), "kind": kind}
 
 
+def _responder_fields(row: Mapping[str, Any], names: _ResponderNames) -> dict[str, Any]:
+    responder = responder_view(row["responder_id"], row["responder_kind"], names)
+    if row["held"]:
+        return {"responder": None, "answer": {"responder": responder}}
+    return {"responder": responder, "answer": None}
+
+
+def _answer_data(row: Mapping[str, Any], names: _ResponderNames) -> dict[str, Any]:
+    return {
+        "title": row["title"],
+        "body": row["body"],
+        "reporter": {"name": row["reporter_name"]},
+        "responder": responder_view(row["responder_id"], row["responder_kind"], names),
+        "answer_by": row["answer_by"],
+    }
+
+
 def _event_data(
     candidate: Mapping[str, Any],
     report: Mapping[str, Any],
@@ -82,6 +101,8 @@ def _event_data(
         return {"responder": responder_view(data.get("to_responder_id"), data.get("to_responder_kind"), names)}
     if kind == "thread.requested":
         return {"title": report["title"], "body": report["body"], "reporter": {"name": report["reporter_name"]}}
+    if kind == "answer.requested" and report["hold_state"] == "answering":
+        return _answer_data(report, names)
     return None
 
 
@@ -178,6 +199,21 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
     return requests, len(rows) > THREAD_REQUESTS_MAX
 
 
+def answer_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str, Any]], bool]:
+    rows = _repo().pending_answer_requests(connector_id, limit=ANSWER_REQUESTS_MAX + 1)
+    names = _ResponderNames()
+    requests = [
+        {
+            "report": {"id": row["issue_id"], "number": row["number"], "url": report_url(base_url, row["issue_id"])},
+            "thread_ref": row["thread_ref"],
+            "data": _answer_data(row, names),
+        }
+        for row in rows[:ANSWER_REQUESTS_MAX]
+        if not withheld_from_connectors(row)
+    ]
+    return requests, len(rows) > ANSWER_REQUESTS_MAX
+
+
 def links_page(
     connector_id: str, *, after: str | None, limit: int, base_url: str
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -202,7 +238,7 @@ def links_page(
                 },
                 "thread_ref": row["thread_ref"],
                 "role": row["role"],
-                "responder": responder_view(row["responder_id"], row["responder_kind"], names),
+                **_responder_fields(row, names),
                 "pending_comments": [comment_view(c) for c in comments],
                 "pending_more": pending_more,
             }
@@ -212,10 +248,7 @@ def links_page(
 
 def thread_state(issue_id: str) -> dict[str, Any]:
     state = _repo().thread_state(issue_id)
-    return {
-        "status": state["status"],
-        "responder": responder_view(state["responder_id"], state["responder_kind"], _ResponderNames()),
-    }
+    return {"status": state["status"], **_responder_fields(state, _ResponderNames())}
 
 
 def run_maintenance_job(payload: dict) -> dict:

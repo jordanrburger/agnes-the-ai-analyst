@@ -2264,6 +2264,10 @@ _Avoid_: Bot, auto-reply connector, deflection
 The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
 _Avoid_: Parked, deflection, pending (unqualified)
 
+**Automated answer**:
+The answer-first connector's one answer to a held report, stored as a staff comment named after the connector and marked automated, with a verdict: solved (the report waits on its reporter) or escalate (the report is routed).
+_Avoid_: Bot answer, auto-reply, deflection
+
 ## Issue Triage
 
 Who answers each issue report, decided when it is filed.

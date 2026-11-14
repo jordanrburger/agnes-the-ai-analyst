@@ -23161,6 +23161,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Connector Report
+         * @description Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves
+         *     the report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff
+         *     comment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the
+         *     `issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),
+         *     `409 already_answered`, `409 message_id_taken`.
+         */
+        post: operations["answer_connector_report_api_issue_connector_v1_answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-connector/v1/comments": {
         parameters: {
             query?: never;
@@ -54846,6 +54870,13 @@ export interface components {
         };
         /** ConnectorAckLink */
         ConnectorAckLink: {
+            /**
+             * Answer
+             * @description While the report is held for an automated answer: `responder` is null and `answer.responder` names the responder it is held for.
+             */
+            answer?: {
+                [key: string]: unknown;
+            } | null;
             /** Event Id */
             event_id: string;
             /** Link Id */
@@ -54883,6 +54914,54 @@ export interface components {
         ConnectorAcks: {
             /** Acks */
             acks: components["schemas"]["ConnectorAck"][];
+        };
+        /** ConnectorAnswerCreate */
+        ConnectorAnswerCreate: {
+            /**
+             * Body
+             * @description The answer; required with `solved`.
+             */
+            body?: string | null;
+            /**
+             * Message Id
+             * @description The answer's idempotency key; required with a body.
+             */
+            message_id?: string | null;
+            /**
+             * Report Id
+             * @description The report's id, in place of `thread_ref`.
+             */
+            report_id?: string | null;
+            /** Thread Ref */
+            thread_ref?: string | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "solved" | "escalate";
+        };
+        /** ConnectorAnswerRequest */
+        ConnectorAnswerRequest: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            report: components["schemas"]["ConnectorEventReport"];
+            /** Thread Ref */
+            thread_ref?: string | null;
+        };
+        /** ConnectorAnswered */
+        ConnectorAnswered: {
+            /** Comment Id */
+            comment_id?: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            report: components["schemas"]["ConnectorReportRef"];
+            /** Verdict */
+            verdict: string;
         };
         /** ConnectorCommentAdded */
         ConnectorCommentAdded: {
@@ -54923,6 +55002,12 @@ export interface components {
             author: {
                 [key: string]: unknown;
             };
+            /**
+             * Automated
+             * @description True for the answer-first connector's automated answer.
+             * @default false
+             */
+            automated: boolean;
             /** Body */
             body: string;
             /** Comment Id */
@@ -54953,7 +55038,7 @@ export interface components {
             thread_ref?: string | null;
             /**
              * Type
-             * @description comment.created, status.changed, responder.changed or thread.requested.
+             * @description comment.created, status.changed, responder.changed, thread.requested or answer.requested.
              */
             type: string;
         };
@@ -54980,6 +55065,13 @@ export interface components {
         };
         /** ConnectorLinkEntry */
         ConnectorLinkEntry: {
+            /**
+             * Answer
+             * @description While the report is held for an automated answer: `responder` is null and `answer.responder` names the responder it is held for.
+             */
+            answer?: {
+                [key: string]: unknown;
+            } | null;
             /** Link Id */
             link_id: string;
             /** Pending Comments */
@@ -55011,6 +55103,16 @@ export interface components {
         };
         /** ConnectorLinksPage */
         ConnectorLinksPage: {
+            /**
+             * Answer Requests
+             * @description First page only: the reports this connector was asked to answer and has not, each in the shape of its `answer.requested` event.
+             */
+            answer_requests?: components["schemas"]["ConnectorAnswerRequest"][];
+            /**
+             * Answer Requests More
+             * @default false
+             */
+            answer_requests_more: boolean;
             /** Data */
             data: components["schemas"]["ConnectorLinkEntry"][];
             /** Has More */
@@ -65990,6 +66092,12 @@ export interface components {
              * @description The responder team a staff reply was written for, when the report had one; null otherwise.
              */
             author_team?: string | null;
+            /**
+             * Automated
+             * @description True for the answer-first connector's automated answer to the report.
+             * @default false
+             */
+            automated: boolean;
             /** Body */
             body: string;
             /**
@@ -103606,7 +103714,7 @@ export interface operations {
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
                 /** @description Only these move kinds. */
-                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone" | "answer_routed")[];
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone" | "answer_routed" | "answer_solved")[];
                 /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;
@@ -143258,6 +143366,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorAckResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_connector_report_api_issue_connector_v1_answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorAnswerCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorAnswered"];
                 };
             };
             /** @description Not authenticated */

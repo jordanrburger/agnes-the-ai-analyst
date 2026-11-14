@@ -45,6 +45,7 @@ MOVE_AWAIT_REPORTER = "await_reporter"
 MOVE_REPORTER_REPLIED = "reporter_replied"
 MOVE_AWAIT_UNDONE = "await_undone"
 MOVE_ANSWER_ROUTED = "answer_routed"
+MOVE_ANSWER_SOLVED = "answer_solved"
 HistoryMove = Literal[
     "triage",
     "triage_unsure",
@@ -63,6 +64,7 @@ HistoryMove = Literal[
     "reporter_replied",
     "await_undone",
     "answer_routed",
+    "answer_solved",
 ]
 RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
 PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)
