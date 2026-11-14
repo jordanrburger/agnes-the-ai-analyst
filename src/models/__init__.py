@@ -155,7 +155,15 @@ from src.models.graph_merge import GraphMergeLog, GraphMergeRetainedClaim
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.directory import DirectorySyncRow, OrgSource, UserOrgAttributes
+from src.models.directory import (
+    DirectoryAdminEdit,
+    DirectoryIdentity,
+    DirectoryPerson,
+    DirectorySourceRow,
+    DirectorySyncRow,
+    OrgSource,
+    UserOrgAttributes,
+)
 from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
 from src.models.people import AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
@@ -555,6 +563,10 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectoryAdminEdit",
+    "DirectoryIdentity",
+    "DirectoryPerson",
+    "DirectorySourceRow",
     "DirectorySyncRow",
     "OtlpInboxRow",
     "UserOrgAttributes",
