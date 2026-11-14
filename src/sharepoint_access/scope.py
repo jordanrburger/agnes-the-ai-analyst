@@ -238,6 +238,10 @@ def _visibility_mode() -> str:
     return mode if mode == "all_evidence" else "any_evidence"
 
 
+def merges_cross_collections() -> bool:
+    return _visibility_mode() == "any_evidence"
+
+
 def _and(*clauses: str) -> str:
     kept = [c for c in clauses if c != "TRUE"]
     if not kept:

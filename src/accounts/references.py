@@ -316,6 +316,7 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_moves("decision_request_votes", "user_id"),
     *_moves("decision_requests", "closed_by", "linked_by"),
     *_moves("file_corpora", "created_by"),
+    *_moves("graph_keep_apart", "created_by"),
     *_moves("graph_merge_log", "applied_by", "undone_by"),
     *_moves("improvement_proposal_evidence", "user_id"),
     *_not_refs("improvement_proposal_evidence", "confirmed_by_user"),

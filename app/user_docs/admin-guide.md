@@ -1309,10 +1309,13 @@ document removed, replaced or extracted again since the merge cannot come back;
 undo tells you how many. So undo works best before those documents are next
 extracted.
 
-Merge after your last planned re-extraction. A later extraction with another
-model or prompt can name an entity differently, which creates a new entity to
-review, or stop naming it, which removes the entity and the merge with it. After
-any such change, build and review a new list.
+Without **Join new names to the Node they belong to** (below), merge after your
+last planned re-extraction. A later extraction with another model or prompt can
+name an entity differently, which creates a new entity to review, or stop naming
+it, which removes the entity and the merge with it. After any such change, build
+and review a new list. With that setting on, a merge is remembered by name: an
+entity that is dropped and named again comes back as one, and an undone merge or
+a separation keeps its names apart from then on.
 
 To pull apart an entity that fused two things, use `agnes admin graph separate
 <node> --alias <name> --file-glob '<pattern>'` (or `--claim-id`). Quotes on its
@@ -1324,6 +1327,73 @@ merge would change what the correction covers. If the same quote gives the two
 entities different values for one attribute, the merge is also refused until you
 set `keep_canonical_attr_values` to `true` on it; the other value comes back on
 undo.
+
+### Keep one entity on one Node as documents are extracted
+
+Two settings in **Server configuration**, both off by default, stop duplicates
+from forming in the first place:
+
+- **Join new names to the Node they belong to.** When extraction writes a name
+  the graph has not seen, it joins the existing entity whose name is the same
+  once case, punctuation, legal forms ("Ltd", "GmbH", "Incorporated") and a
+  trailing type word ("Store") are dropped. It also joins on an **Identifying
+  Attribute** the ontology marks (below). A name that matches two entities
+  becomes a review item, and so does a name match where the two entities give
+  different values for the same Identifying Attribute.
+- **Merge Nodes that turn out to be one entity.** After each extraction batch,
+  it merges entities that the same rules now match, for example when a product's
+  SKU arrives after both of its names were written. At most 50 merges a batch;
+  each appears in `agnes admin graph merges` and can be undone like yours. It
+  works without the first setting too: names are recorded but not joined as
+  they arrive. The entity kept is the one with the most names, then the first
+  by name, so the same documents give the same merges every time. When the
+  match is on the name, a different spelling of the name itself does not block
+  the merge: the kept entity keeps its name and the other stays one of its
+  names. A different value for any other attribute still turns the merge into a
+  review item. When matching entities cannot all be merged together, because
+  of their collections or a keep-apart, each one joins the first group, in
+  that same order, it can join with every member; the groups that result
+  become review items against each other.
+
+Whether a match may join entities from different collections follows **Who can
+see a graph node**:
+
+- **If any of its supporting documents is readable** (the default): a match
+  joins or merges across collections. Each reader still sees only the names,
+  values, relationships and quotes from collections they can read, and nothing
+  shows them that the entity was joined with one they cannot read.
+- **Only if all of them are**: a match joins only an entity whose documents are
+  in the same collections, and a match across collections becomes a review item.
+  In this mode an entity with evidence from several collections is hidden from
+  anyone who cannot read all of them, so joining across collections would hide
+  entities people could see before.
+
+Switching to the second mode later does not split entities already joined.
+
+A name is remembered only while a document that names it still exists. Deleting
+a document or a collection removes its names from what these settings match,
+while extracting a document again keeps them. That is what lets a merge survive
+re-extraction, and it means editing a name out of a document and extracting it
+again does not forget the name: while the file stays, so does what it once
+named. To erase a name, delete the file or the collection that held it; once
+its entity has no other documents, a keep-apart that named it goes too.
+
+Mark Identifying Attributes in the ontology with `identity`:
+`identity: true` for an identifier unique to one entity (a SKU, a project code),
+`identity: alias` for another stated name such as a former name, and
+`identity: person_name` for a person's name, so "Nakamura, Quinn" matches
+"Quinn Nakamura" and "Q. Nakamura" joins only while exactly one person has that
+initial and surname. A value matches only the same attribute: a SKU of 42 never
+matches a serial number of 42. Never mark an attribute that points at another
+entity, such as a customer id. The ontology-building guide has the details.
+
+Before you turn either on for a graph that already exists, build a list to
+review (technical): `scripts/facts_resolution_plan.py --out plan.json --csv
+plan.csv`. It reads only, uses the same rules, leaves out anything kept apart,
+and suggests attributes that look like identifiers. Apply it as above, with
+`agnes admin graph merge --plan`. Add `--write-keys` once to record the names
+already in the graph, so the settings recognise them, and to keep together the
+names of every entity merged before; it merges nothing.
 
 ## SharePoint
 
