@@ -157,9 +157,10 @@ END $$
 DROP_STASH_IF_EMPTY = """
 DO $$
 BEGIN
-    IF to_regclass('directory_downgrade_stash') IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM directory_downgrade_stash) THEN
-        DROP TABLE directory_downgrade_stash;
+    IF to_regclass('directory_downgrade_stash') IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM directory_downgrade_stash) THEN
+            DROP TABLE directory_downgrade_stash;
+        END IF;
     END IF;
 END $$
 """
