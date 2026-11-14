@@ -68,9 +68,15 @@ export interface GuestsSectionProps {
   client: ArtifactDetailApi
   artifactId: string
   onDirtyChange?: (dirty: boolean) => void
+  titled?: boolean
 }
 
-export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSectionProps) {
+export function GuestsSection({
+  client,
+  artifactId,
+  onDirtyChange,
+  titled = true,
+}: GuestsSectionProps) {
   const ids = { email: useId(), name: useId(), role: useId(), validity: useId() }
   const Heading = useSectionSubheadingTag()
   const queryClient = useQueryClient()
@@ -150,7 +156,7 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
-      <Heading className={HEADING}>Guests</Heading>
+      {titled && <Heading className={HEADING}>Guests</Heading>}
       <p className="tw:m-0 tw:text-muted-foreground">
         People outside your organization, invited by email to this artifact only. They sign in with
         a code sent to that email and never get an account.
@@ -248,7 +254,14 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
             <Note tone="neutral">You cannot invite guests: {refusal.message}</Note>
           ) : (
             data && (
-              <div className="tw:flex tw:flex-col tw:gap-2">
+              <form
+                noValidate
+                className="tw:flex tw:flex-col tw:gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  if (!invite.isPending && !missing) invite.mutate()
+                }}
+              >
                 <Heading className={HEADING}>Invite a guest</Heading>
                 <Note tone="warn">{guestsWarning(data.comments_visible)}</Note>
                 <div className="tw:grid tw:gap-2 tw:sm:grid-cols-2">
@@ -304,14 +317,14 @@ export function GuestsSection({ client, artifactId, onDirtyChange }: GuestsSecti
                 )}
                 <div>
                   <Button
+                    type="submit"
                     disabled={invite.isPending || !!missing}
                     disabledReason={invite.isPending ? 'Sending the invitation.' : missing}
-                    onClick={() => invite.mutate()}
                   >
                     {invite.isPending ? 'Inviting…' : 'Invite guest'}
                   </Button>
                 </div>
-              </div>
+              </form>
             )
           )}
         </>
