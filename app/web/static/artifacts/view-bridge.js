@@ -10,13 +10,14 @@
   var PATH = /^\/p\/([A-Za-z0-9_-]{1,128})(?:\/pages\/([A-Za-z0-9_-]{1,128}))?(?:\/v\/([1-9][0-9]{0,5}))?\/?$/;
   var ANCHOR = /^(?:rv-thread-[A-Za-z0-9_-]{1,128}|present(?:=[1-9][0-9]{0,4})?|[A-Za-z][A-Za-z0-9_-]{0,127})$/;
   var REQUEST = /^[A-Za-z0-9_-]{1,64}$/;
-  var SECTION = /^[A-Za-z][A-Za-z0-9_-]{0,127}$/;
+  var SECTION = /^[A-Za-z0-9_.:%-]{1,200}$/;
   var KEYS = ["ArrowRight", "ArrowLeft", " ", "PageDown", "PageUp", "Home", "End"];
   var HINT_MS = 1000;
   var REFRESH_MS = 5000;
   var SYNC_MS = 1000;
   var NAVIGATE_MS = 1000;
   var MAX_SLIDES = 10000;
+  var MAX_PATH = 2048;
 
   function attempt(work) {
     try { return work(); } catch (err) { return undefined; }
@@ -73,7 +74,9 @@
 
   function reveal(anchor) {
     if (typeof anchor !== "string" || !SECTION.test(anchor)) { return; }
-    var target = document.getElementById(anchor) || document.getElementsByName(anchor)[0] || null;
+    var decoded = attempt(function () { return decodeURIComponent(anchor); }) || anchor;
+    var target = document.getElementById(decoded) || document.getElementById(anchor) ||
+      document.getElementsByName(decoded)[0] || null;
     if (target && typeof target.scrollIntoView === "function") {
       attempt(function () { target.scrollIntoView({ block: "start" }); });
     }
@@ -192,12 +195,20 @@
     return null;
   }
 
-  function readerUrl(link) {
+  function linkUrl(link) {
     if (link.hasAttribute("download")) { return null; }
     var raw = String(link.getAttribute("href") || "");
     if (!raw || raw.charAt(0) === "#") { return null; }
     var url = attempt(function () { return new URL(raw, document.baseURI); });
-    return url && url.origin === READER ? url : null;
+    return url && (url.origin === READER || url.origin === ORIGIN) ? url : null;
+  }
+
+  function appPath(link, url) {
+    if (url.origin !== ORIGIN || authorTarget(link) || url.username || url.password) { return null; }
+    var path = url.pathname + url.search + url.hash;
+    if (path.length > MAX_PATH || path.charAt(0) !== "/" || path.charAt(1) === "/" || path.charAt(1) === "\\") { return null; }
+    if (/[\u0000-\u001f\u007f]/.test(path)) { return null; }
+    return { type: "pub-app-link", path: path };
   }
 
   function authorTarget(link) {
@@ -235,9 +246,10 @@
     if (!navigationReady || !event.isTrusted || event.defaultPrevented || event.button !== 0) { return; }
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return; }
     var link = linkOf(event.target);
-    var url = link ? readerUrl(link) : null;
+    var url = link ? linkUrl(link) : null;
     if (!url) { return; }
-    var request = destination(link, url);
+    var request = url.origin === READER ? destination(link, url) : null;
+    if (!request) { request = appPath(link, url); }
     if (!request) {
       outOfFrame(link);
       return;

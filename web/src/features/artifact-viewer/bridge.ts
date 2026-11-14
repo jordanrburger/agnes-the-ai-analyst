@@ -1,3 +1,5 @@
+import { sectionHash } from './arrival'
+
 export type FrameMessage = Record<string, unknown> & { type: string }
 
 export const OPAQUE_ORIGIN = 'null'
@@ -66,6 +68,62 @@ export function navigateRequest(msg: FrameMessage): NavigateRequest | null {
     anchor = msg.anchor
   }
   return { share, page, pageVersion, version, anchor }
+}
+
+const MAX_OPEN_PATH = 2048
+
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 32 || code === 127) return true
+  }
+  return false
+}
+
+export function openRequest(msg: FrameMessage, origin: string): string | null {
+  if (msg.type !== 'pub-app-link' || typeof msg.path !== 'string') return null
+  const path = msg.path
+  if (path.length === 0 || path.length > MAX_OPEN_PATH) return null
+  if (path[0] !== '/' || path[1] === '/' || path[1] === '\\') return null
+  if (hasControl(path)) return null
+  let url: URL
+  try {
+    url = new URL(path, origin)
+  } catch {
+    return null
+  }
+  return url.origin === origin ? url.href : null
+}
+
+export type SamePageLink =
+  | { kind: 'section'; anchor: string }
+  | { kind: 'shell'; hash: string }
+  | { kind: 'clear' }
+  | { kind: 'none' }
+
+export function samePageLink(
+  currentHash: string,
+  targetHash: string,
+  shellOwned: (key: string) => boolean,
+): SamePageLink {
+  const target = targetHash.replace(/^#/, '')
+  if (target) {
+    if (shellOwned(decodedHash(target))) return { kind: 'shell', hash: targetHash }
+    const section = sectionHash(targetHash)
+    return section ? { kind: 'section', anchor: section.slice(1) } : { kind: 'none' }
+  }
+  const current = currentHash.replace(/^#/, '')
+  return current && !shellOwned(decodedHash(current)) && sectionHash(currentHash)
+    ? { kind: 'clear' }
+    : { kind: 'none' }
+}
+
+function decodedHash(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
 }
 
 export function spaceTrailFor(

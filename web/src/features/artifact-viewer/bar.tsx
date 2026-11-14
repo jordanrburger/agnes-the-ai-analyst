@@ -369,6 +369,7 @@ export interface MenuHandlers {
   presentUrl?: string | null
   narrow: boolean
   present?: () => void
+  cursor?: OverflowMenuItem
   brand: string
   copy: (text: string, what: string) => void
   watch: () => void
@@ -440,6 +441,7 @@ export function viewerMenu(
   }
   const take: OverflowMenuItem[] = []
   if (live && on.present) take.push({ label: 'Present', onSelect: on.present })
+  if (live && on.cursor) take.push(on.cursor)
   if (on.versions && !hides.has('versions'))
     take.push({ label: 'Version history', onSelect: on.versions })
   if (live && !hides.has('markdown'))

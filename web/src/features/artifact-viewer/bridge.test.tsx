@@ -4,6 +4,8 @@ import {
   frameMessage,
   navigateRequest,
   openHref,
+  openRequest,
+  samePageLink,
   postToFrame,
   spaceTrailFor,
   userActivation,
@@ -73,6 +75,54 @@ describe('navigateRequest', () => {
       { type: 'pub-data', share: 's1' },
     ])
       expect(navigateRequest(msg)).toBeNull()
+  })
+})
+
+describe('openRequest', () => {
+  const APP = 'https://agnes.example.com'
+  const open = (path: unknown) => openRequest({ type: 'pub-app-link', path }, APP)
+
+  it('opens a path of the app itself', () => {
+    expect(open('/artifacts/abc?page=p1#top')).toBe(`${APP}/artifacts/abc?page=p1#top`)
+  })
+
+  it('refuses another origin, a protocol-relative or backslash path, control characters and an over-long path', () => {
+    expect(open('//evil.com')).toBeNull()
+    expect(open('https://evil.com')).toBeNull()
+    expect(open('/\\evil')).toBeNull()
+    expect(open('/\tx')).toBeNull()
+    expect(open(`/${'a'.repeat(2048)}`)).toBeNull()
+    expect(open('')).toBeNull()
+    expect(open(42)).toBeNull()
+    expect(openRequest({ type: 'pub-navigate', path: '/artifacts' }, APP)).toBeNull()
+    expect(openRequest({ type: 'pub-open', tid: 't1' }, APP)).toBeNull()
+  })
+})
+
+describe('samePageLink', () => {
+  const shell = (key: string) => key === 'pd-comments-section'
+
+  it('reveals a document section, hands a shell hash to the shell, and clears a stale section', () => {
+    expect(samePageLink('#intro', '#totals', shell)).toEqual({ kind: 'section', anchor: 'totals' })
+    expect(samePageLink('#totals', '#totals', shell)).toEqual({ kind: 'section', anchor: 'totals' })
+    expect(samePageLink('#intro', '#pd-comments-section', shell)).toEqual({
+      kind: 'shell',
+      hash: '#pd-comments-section',
+    })
+    expect(samePageLink('#intro', '#pd-overview', shell)).toEqual({
+      kind: 'section',
+      anchor: 'pd-overview',
+    })
+    expect(samePageLink('#intro', '', shell)).toEqual({ kind: 'clear' })
+    expect(samePageLink('#pd-comments-section', '', shell)).toEqual({ kind: 'none' })
+    expect(samePageLink('', '', shell)).toEqual({ kind: 'none' })
+    expect(samePageLink('#intro', '#2026', shell)).toEqual({ kind: 'section', anchor: '2026' })
+    expect(samePageLink('#intro', '#table.1', shell)).toEqual({
+      kind: 'section',
+      anchor: 'table.1',
+    })
+    expect(samePageLink('#intro', '#rv-thread-t1', shell)).toEqual({ kind: 'none' })
+    expect(samePageLink('#intro', '#9"]', shell)).toEqual({ kind: 'none' })
   })
 })
 

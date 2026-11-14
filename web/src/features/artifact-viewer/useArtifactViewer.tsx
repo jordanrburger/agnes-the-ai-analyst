@@ -56,6 +56,7 @@ import { humanError } from '../../api/errorMessages'
 import {
   arrivalVersion,
   documentHash,
+  sectionHash,
   hasArrival,
   readArrival,
   stayOnReader,
@@ -69,6 +70,8 @@ import {
   frameMessage,
   navigateRequest,
   openHref,
+  openRequest,
+  samePageLink,
   postToFrame as sendToFrame,
   requestId,
   slideOf,
@@ -151,6 +154,16 @@ function hashKey(hash: string): string {
 
 function panelFor(hash: string): string | null {
   return PANEL_HASHES[hashKey(hash)] ?? null
+}
+
+function shellHash(key: string): boolean {
+  return (
+    key in PANEL_HASHES ||
+    key === 'pd-watch' ||
+    key.startsWith('rv-thread-') ||
+    /^present(?:=|$)/.test(key) ||
+    (SHEET_TARGETS as readonly string[]).includes(key)
+  )
 }
 
 function sheetTarget(hash: string): string | null {
@@ -368,6 +381,11 @@ export function useArtifactViewer(
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
+      const section =
+        next || tab || shellHash(hashKey(window.location.hash))
+          ? ''
+          : sectionHash(window.location.hash)
+      if (section) sendToFrame(frameRef.current, { type: 'pub-anchor', anchor: section.slice(1) })
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -878,7 +896,9 @@ export function useArtifactViewer(
     if (presentingRef.current) setPresenting(false)
   }
   const [navigating, setNavigating] = useState(false)
-  const [navConfirm, setNavConfirm] = useState<NavigateRequest | null>(null)
+  const [navConfirm, setNavConfirm] = useState<
+    { kind: 'navigate'; request: NavigateRequest } | { kind: 'open'; url: string } | null
+  >(null)
   useEffect(() => {
     const onShow = () => setNavigating(false)
     window.addEventListener('pageshow', onShow)
@@ -961,16 +981,37 @@ export function useArtifactViewer(
         .finally(() => setNavigating(false))
     }
   }
+  const openApp = (url: string) => {
+    const target = new URL(url)
+    const here = window.location
+    if (target.pathname === here.pathname && target.search === here.search) {
+      const link = samePageLink(here.hash, target.hash, shellHash)
+      if (link.kind === 'shell') {
+        if (link.hash !== here.hash) here.hash = link.hash
+      } else if (link.kind === 'section') {
+        if (`#${link.anchor}` !== here.hash) here.hash = link.anchor
+        else postToFrame({ type: 'pub-anchor', anchor: link.anchor })
+      } else if (link.kind === 'clear') {
+        window.history.pushState(null, '', `${here.pathname}${here.search}`)
+      }
+      return
+    }
+    setNavigating(true)
+    here.assign(url)
+  }
   const onNavigate = (msg: Record<string, unknown>) => {
     const request = navigateRequest(msg as never)
-    if (!request || navigating || navConfirm) return
+    const url = request ? null : openRequest(msg as never, window.location.origin)
+    if ((!request && !url) || navigating || navConfirm) return
     const now = Date.now()
     if (now - navAt.current < 1000) return
     const activation = userActivation()
     if (activation === 'inactive') return
     navAt.current = now
-    if (activation === 'unknown') setNavConfirm(request)
-    else followLink(request)
+    if (activation === 'unknown')
+      setNavConfirm(request ? { kind: 'navigate', request } : { kind: 'open', url: url! })
+    else if (request) followLink(request)
+    else openApp(url!)
   }
   onFrameLoad.current = (node) => {
     if (node !== frameRef.current) return
@@ -1003,6 +1044,7 @@ export function useArtifactViewer(
         onPresentState(msg)
         return true
       case 'pub-navigate':
+      case 'pub-app-link':
         onNavigate(msg)
         return true
       default:
@@ -1253,6 +1295,19 @@ export function useArtifactViewer(
           !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')
             ? () => askPresent({ auto: false })
             : undefined,
+        cursor: presence.roster
+          ? presence.roster.visibility === 'visible'
+            ? {
+                label: 'Hide my cursor',
+                onSelect: () => presence.choose('hidden'),
+                disabled: presence.busy,
+              }
+            : {
+                label: 'Show my cursor',
+                onSelect: () => presence.choose('visible'),
+                disabled: presence.busy,
+              }
+          : undefined,
         shownUrl: shownUrl(a),
         presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
         printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
@@ -1472,21 +1527,24 @@ export function useArtifactViewer(
           tone="primary"
           title="Open this link?"
           body={
-            navConfirm.share !== data.share_id
-              ? 'The document asks to open another artifact here.'
-              : navConfirm.page
-                ? 'The document asks to open one of its Pages here.'
-                : navConfirm.version
-                  ? `The document asks to open version ${navConfirm.version} here.`
-                  : 'The document asks to open its first page here.'
+            navConfirm.kind === 'open'
+              ? `The document asks to open another page of ${brand} here.`
+              : navConfirm.request.share !== data.share_id
+                ? 'The document asks to open another artifact here.'
+                : navConfirm.request.page
+                  ? 'The document asks to open one of its Pages here.'
+                  : navConfirm.request.version
+                    ? `The document asks to open version ${navConfirm.request.version} here.`
+                    : 'The document asks to open its first page here.'
           }
           confirmLabel="Open"
           busy={false}
           onCancel={() => setNavConfirm(null)}
           onConfirm={() => {
-            const request = navConfirm
+            const intent = navConfirm
             setNavConfirm(null)
-            followLink(request)
+            if (intent.kind === 'open') openApp(intent.url)
+            else followLink(intent.request)
           }}
         />
       )}
