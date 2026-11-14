@@ -22,6 +22,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.issue_answer_hold import OUTCOME_STAFF
 from src.issue_duplicates import (
     MOVE_DUPLICATE,
     MOVE_DUPLICATE_RECEIVED,
@@ -75,9 +76,11 @@ from src.models.issue_reports import (
     WIRE_UPLOAD_MAX_BYTES,
 )
 from src.repositories.issue_triage_pg import (
+    ANSWER_HELD_SQL,
     KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
     TRACKER_HOLDS_SQL,
+    end_hold,
     insert_move,
     lock_triage,
     record_decline,
@@ -760,6 +763,7 @@ class IssueReportsPgRepository:
             on_tracker = current["responder_kind"] == "support_tracker"
             if withdraws and not (allow_withdraw and on_tracker):
                 raise DuplicateRefused(REFUSED_WITHDRAW)
+            end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             target = (
                 default_responder
                 if on_tracker
@@ -1329,7 +1333,7 @@ class IssueReportsPgRepository:
                         "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
                         "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
                         "AND m.move = :awaited) AS awaited_at, "
-                        "t.responder_id, t.responder_kind, t.version "
+                        f"t.responder_id, t.responder_kind, t.version, {ANSWER_HELD_SQL} AS answer_held "
                         "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :id"
                     ),
                     {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},
@@ -1585,6 +1589,8 @@ class IssueReportsPgRepository:
             )
             if in_transaction is not None:
                 in_transaction(conn, comment_id)
+            if author_kind == "admin":
+                end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=True)
             conn.execute(
                 sa.text(
                     "UPDATE issue_reports SET last_activity_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
@@ -1684,6 +1690,7 @@ class IssueReportsPgRepository:
                 if row["relinking"] and row["status"] != "resolved":
                     raise IssueExternallyManaged(row["relinking"])
                 raise IssueAlreadyResolved(issue_id)
+            end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
                 raise IssueChangedMeanwhile(issue_id)
         return self.get(issue_id)
@@ -1735,6 +1742,7 @@ class IssueReportsPgRepository:
                 if row["held"]:
                     raise IssueExternallyManaged(row["external_key"] or "")
                 raise IssueStatusNotMovable(issue_id, status=row["status"])
+            end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=True)
             move = MOVE_AWAIT_REPORTER if waiting else MOVE_AWAIT_UNDONE
             if not record_status_move(conn, issue_id, move=move, actor_id=actor_id, version=triage_version):
                 raise IssueChangedMeanwhile(issue_id)

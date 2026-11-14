@@ -282,6 +282,8 @@ from app.worker.registry import (
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
+from src.issue_answer_hold import ROUTE_JOB_KIND as ANSWER_ROUTE_JOB_KIND
+from src.issue_answer_hold import TIMEOUT_JOB_KIND as ANSWER_TIMEOUT_JOB_KIND
 from src.models.issue_triage import TRIAGE_JOB_KIND, TRIAGE_RETRY_IN_SECONDS
 from src.ops_export.settings import RUN_LEASE_S
 
@@ -2453,6 +2455,18 @@ def _run_issue_triage_sweep(payload: dict) -> dict:
     return sweep(payload)
 
 
+def _run_issue_answer_route(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import route
+
+    return route(payload)
+
+
+def _run_issue_answer_timeout(payload: dict) -> dict:
+    from app.worker.kinds_issue_triage import time_out
+
+    return time_out(payload)
+
+
 def _run_session_topic_findings(payload: dict) -> dict:
     from app.worker.kinds_session_topic_findings import run
 
@@ -4039,6 +4053,24 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name=ANSWER_ROUTE_JOB_KIND,
+            handler=_run_issue_answer_route,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=TRIAGE_RETRY_IN_SECONDS,
+        )
+    )
+    register_kind(
+        JobKind(
+            name=ANSWER_TIMEOUT_JOB_KIND,
+            handler=_run_issue_answer_timeout,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=TRIAGE_RETRY_IN_SECONDS,
         )
     )
     register_kind(

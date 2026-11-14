@@ -160,6 +160,11 @@ Name the email domains whose posters should be recognised as users with
 an external reporter.
 Add `--opens-threads` to have the connector open a thread for each report
 filed in Agnes.
+With triage and **Automated answers** (`issue_answer_first`) on,
+`agnes admin issue connector update <name> --answers-first` has that connector
+answer each report before it reaches its responder, and
+`--answer-timeout <minutes>` sets how long a report waits for it.
+Add `"sensitive": true` to a rubric responder to send its reports straight to it.
 
 ## Setting up triage
 

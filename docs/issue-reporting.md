@@ -1183,6 +1183,46 @@ thread request not acked yet while its report is open; a cursor
 behind the deleted ones, or one taken before an admin's resync, is refused,
 and the connector catches up from its links.
 
+## Automated answers
+
+Behind the `issue_answer_first` switch, one Issue Connector per instance can
+answer each report before a person sees it: its `answers_first` setting (see the
+[API reference](api-reference.md#issue-connector-api)). With `issue_connectors`
+and triage (its rubric on) also on, the triage job that picks a responder starts
+an answer hold in the same transaction, instead of routing the report
+(`issue_answer_holds`, one row per report). A report is held only when the
+answer-first connector is enabled, triage decided or failed (a restricted report
+is skipped, so never held), the report is not withheld from connectors, it has
+no tracker key, and the chosen responder is not marked `sensitive` in the rubric.
+Any other report routes at once, as before.
+
+While a hold is active the report has its responder but nothing acts on it: no
+Needs you or reply item, no admin queue item, no send to the support tracker
+(`held_from_tracker` and the send queue's predicate both see the hold), and no
+`responder.changed` on the connector feed (the feed trigger skips it). The
+responder queue leaves the report out; it can still be opened by link.
+
+The hold ends in one of three ways, each in the transaction that causes it:
+
+- **The timeout.** `issue-answer-timeout` runs at the hold's `answer_by`, which
+  is stamped when the hold starts from the connector's `answer_timeout_minutes`
+  (default 15). If the hold is still answering, it routes the report.
+  `issue-triage-sweep` also routes holds more than five minutes past
+  `answer_by`, in case that job was lost. A disabled or deleted connector
+  answers nothing, so its holds time out.
+- **A staff action.** A staff reply or marking the report as waiting on its
+  reporter ends the hold and routes the report. A reassign, a resolve or
+  marking it a duplicate ends the hold without routing: the reassign routes the
+  report as usual, and the other two close it.
+- **Routing.** It writes one `responder.changed` naming the current responder,
+  for a linked report, and queues `issue-answer-route`, which gives a group
+  responder its Needs you items or sends a support tracker pick to the tracker.
+
+Each end writes an `answer_routed` history move with why it ended. While a
+report is held, a triaged support tracker responder does not make the tracker
+own it: nothing has been sent, so staff can resolve it here. Once routed, the
+tracker owns its status as for any other report it holds.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the

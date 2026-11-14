@@ -3234,6 +3234,8 @@ JOB_POSTURE: dict[str, str] = {
     "session-failure-signatures-backfill": "job.run",
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
+    "issue-answer-route": "job.run",
+    "issue-answer-timeout": "job.run",
     "session-topic-findings": "job.run",
     "skill-draft": "job.run",
     "route-compare": "job.run",

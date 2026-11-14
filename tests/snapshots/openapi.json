@@ -73198,6 +73198,14 @@
       },
       "IssueConnectorMe": {
         "properties": {
+          "answer_timeout_minutes": {
+            "title": "Answer Timeout Minutes",
+            "type": "integer"
+          },
+          "answers_first": {
+            "title": "Answers First",
+            "type": "boolean"
+          },
           "comment_cap_per_min": {
             "title": "Comment Cap Per Min",
             "type": "integer"
@@ -73244,13 +73252,25 @@
           "opens_threads",
           "match_email_domains",
           "filing_cap_per_min",
-          "comment_cap_per_min"
+          "comment_cap_per_min",
+          "answers_first",
+          "answer_timeout_minutes"
         ],
         "title": "IssueConnectorMe",
         "type": "object"
       },
       "IssueConnectorResponse": {
         "properties": {
+          "answer_timeout_minutes": {
+            "description": "How long a held report waits for its answer.",
+            "title": "Answer Timeout Minutes",
+            "type": "integer"
+          },
+          "answers_first": {
+            "description": "Whether this connector answers each report before it is routed.",
+            "title": "Answers First",
+            "type": "boolean"
+          },
           "comment_cap_per_min": {
             "title": "Comment Cap Per Min",
             "type": "integer"
@@ -73395,6 +73415,8 @@
           "match_email_domains",
           "filing_cap_per_min",
           "comment_cap_per_min",
+          "answers_first",
+          "answer_timeout_minutes",
           "cursor_epoch",
           "created_at",
           "updated_at"
@@ -110447,6 +110469,12 @@
             "description": "Display name.",
             "title": "Name",
             "type": "string"
+          },
+          "sensitive": {
+            "default": false,
+            "description": "Its reports skip the answer-first hold and go straight to it (`issue_answer_first`).",
+            "title": "Sensitive",
+            "type": "boolean"
           }
         },
         "required": [
@@ -143957,6 +143985,32 @@
       },
       "UpdateIssueConnectorRequest": {
         "properties": {
+          "answer_timeout_minutes": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.",
+            "title": "Answer Timeout Minutes"
+          },
+          "answers_first": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Answer each report before it is routed; one connector per instance. Needs `issue_answer_first`.",
+            "title": "Answers First"
+          },
           "comment_cap_per_min": {
             "anyOf": [
               {
@@ -167564,7 +167618,7 @@
         ]
       },
       "patch": {
-        "description": "Change a connector's name, enabled, opens_threads, email domains or caps; `resume_filing: true` clears a\nfiling pause. A field left out stays as it is.",
+        "description": "Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning\nanswers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.",
         "operationId": "update_issue_connector_api_admin_issue_connectors__connector_id__patch",
         "parameters": [
           {
@@ -167919,7 +167973,8 @@
                   "duplicate_received",
                   "await_reporter",
                   "reporter_replied",
-                  "await_undone"
+                  "await_undone",
+                  "answer_routed"
                 ],
                 "type": "string"
               },
