@@ -1699,16 +1699,12 @@ def test_an_assignment_announced_after_the_report_was_resolved_writes_no_item(en
 
 
 def test_a_decline_announced_after_a_reassignment_writes_no_item_for_the_group_it_declined_to(env, monkeypatch):
-    reports = type(repo())
-    real = reports._announce_decline
-    held: list[tuple] = []
-    monkeypatch.setattr(reports, "_announce_decline", lambda *args: held.append(args))
+    held = _Held(monkeypatch, "announce_assignment")
     row = _declined(env)
-    monkeypatch.setattr(reports, "_announce_decline", real)
+    held.stop()
     _move_to(env, row["id"], "data")
     assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
-    assert len(held) == 1
-    real(*held[0])
+    held.release()
     assert _open_items("coord1") == []
     assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
 
