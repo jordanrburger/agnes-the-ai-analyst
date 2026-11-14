@@ -38,7 +38,7 @@ import { TransferDialog } from '../../features/admin-directory/TransferDialog'
 import { personName, type CorrectionOut, type OrphanAgent } from '../../features/people/model'
 
 const SUBTITLE =
-  'Where Agnes learns who sits where. Admin edits always win, an import supplies a person, and sync from your identity provider arrives in a later release. Nothing here grants access.'
+  'Where Agnes learns who sits where. Admin edits always win and an import supplies a person. Nothing here grants access.'
 
 const DOCS_HREF = '/documentation/admin-directory'
 

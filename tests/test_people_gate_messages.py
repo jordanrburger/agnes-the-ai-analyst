@@ -59,7 +59,7 @@ def test_people_off_refuses_with_people_disabled_and_sync_off_names_where_to_tur
     flags["people"] = True
     monkeypatch.setattr("app.api.admin_directory_sync.directory_sync_enabled", lambda: False)
     detail = _refusal(require_directory_sync)
-    assert detail["error"] == "directory_sync_off"
+    assert detail["error"] == "directory_sync_unavailable"
     assert detail["message"]
 
 

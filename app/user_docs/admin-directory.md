@@ -138,13 +138,12 @@ says which name it had before.
 
 The Sources table lists every source in its precedence even before the first
 import: Admin edits, then the HR export ("Not imported yet" until the first
-file), then the directory sync of each identity provider. Under it,
+file). Under it,
 **Settings** (who is left out of People, help counts), **Agents in the
 directory** (how many agents sit in units, the agent-led units, what happens
 to the agents of a person who leaves) and **Switch** (People) show what is on,
 with **Change** to the setting under Admin → Instance settings → Privacy &
-data kept → Advanced → Optional pages. A line under the sources says that sync
-from your identity provider arrives in a later release.
+data kept → Advanced → Optional pages.
 While **Directory** is off, opening Admin → Directory shows that it is not
 turned on here and links to the switch.
 
@@ -199,8 +198,7 @@ setup is one source for the whole company.
 - `agnes admin directory sources` lists every source in the order it wins:
   Admin edits, the imports (when the export was generated, when it was
   imported, how many people it holds, how many of them have an account today
-  and how many do not), then the directory sync of each identity provider, or
-  **Not connected**. Admins only.
+  and how many do not). Admins only.
 - `agnes directory unit "Data Platform"` shows one unit: its place in the
   tree, its sub-units, how many people are in it or below it and the people
   whose own unit it is (those of its sub-units are not listed). The directory
@@ -246,11 +244,12 @@ and when it was imported, so an admin can tell how old the directory is.
 
 ## Directory sync
 
-Sync from your identity provider is not available yet and arrives in a later
-release. Nothing reads from Microsoft Entra, Okta or Google Workspace, there is
-no setting that turns it on, and the sync commands answer that it is off and
-that it arrives in a later release. Import a file instead (above). The rest of
-this section describes what sync will do once it is released.
+Reading people from an identity provider is not available yet: it arrives
+with the scheduled sync. Nothing reads from Microsoft Entra, Okta or Google
+Workspace, there is no setting that turns it on, and the sync routes, commands
+and tools answer `409 directory_sync_unavailable`. For now an import is the way
+into the directory (above). The rest of this section describes what sync will
+do once it is released.
 
 When your instance already reads people's groups from Microsoft Entra, Okta or
 Google Workspace, it will be able to read each person's name, manager, title
