@@ -83,7 +83,10 @@ _HAS_UNIT = (
 
 BACKFILL_PEOPLE = """
 INSERT INTO directory_people (id, primary_email, user_id)
-SELECT replace(gen_random_uuid()::text, '-', ''), e.email,
+SELECT COALESCE(
+           (SELECT st.value ->> 'id' FROM directory_downgrade_stash st WHERE st.field = 'person_id' AND st.key = e.email),
+           replace(gen_random_uuid()::text, '-', '')),
+       e.email,
        (SELECT u.id FROM users u WHERE lower(u.email) = e.email ORDER BY u.id LIMIT 1)
 FROM (
     SELECT lower(email) AS email FROM user_org_attributes
@@ -157,7 +160,18 @@ FROM (
     SELECT source, ROW_NUMBER() OVER (ORDER BY imported_at DESC, source) AS n
     FROM org_sources WHERE kind = 'import'
 ) r
-WHERE o.source = r.source
+WHERE o.source = r.source;
+UPDATE org_sources SET
+    row_count = counts.total,
+    matched_count = counts.matched,
+    unmatched_count = counts.total - counts.matched
+FROM (
+    SELECT count(*) AS total,
+           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = p.primary_email)) AS matched
+    FROM directory_people p
+    WHERE EXISTS (SELECT 1 FROM directory_admin_edits e WHERE e.person_id = p.id AND e.field <> 'hidden')
+) AS counts
+WHERE org_sources.source = 'admin'
 """
 
 _EDIT_EMAIL = r"substring(s.key from '^(.*)\|[^|]*$')"
@@ -170,14 +184,20 @@ DO $$
 BEGIN
     IF to_regclass('directory_downgrade_stash') IS NOT NULL THEN
         INSERT INTO directory_people (id, primary_email, user_id)
-        SELECT replace(gen_random_uuid()::text, '-', ''), k.email,
+        SELECT COALESCE(
+                   (SELECT st.value ->> 'id' FROM directory_downgrade_stash st
+                    WHERE st.field = 'person_id' AND st.key = k.email),
+                   replace(gen_random_uuid()::text, '-', '')),
+               k.email,
                (SELECT u.id FROM users u WHERE lower(u.email) = k.email ORDER BY u.id LIMIT 1)
         FROM (
             SELECT DISTINCT lower({_EDIT_EMAIL}) AS email FROM directory_downgrade_stash s
-            WHERE s.field = 'admin_edit' AND {_EDIT_FIELD} = 'hidden'
+            WHERE s.field = 'admin_edit'
             UNION
             SELECT DISTINCT lower({_ROW_EMAIL}) FROM directory_downgrade_stash s
             WHERE s.field = 'source_row'
+            UNION
+            SELECT DISTINCT s.key FROM directory_downgrade_stash s WHERE s.field = 'person_id'
         ) k
         WHERE k.email <> '' AND NOT EXISTS (SELECT 1 FROM directory_people p WHERE lower(p.primary_email) = k.email);
         INSERT INTO directory_identities (person_id, kind, value)
@@ -193,23 +213,24 @@ BEGIN
         JOIN directory_people p ON lower(p.primary_email) = lower({_ROW_EMAIL})
         JOIN org_sources o ON o.source = {_ROW_SOURCE} AND o.kind = 'import'
         WHERE s.field = 'source_row' AND o.imported_at = (s.value ->> 'source_imported_at')::timestamptz
-        ON CONFLICT (source, person_id) DO NOTHING;
-        UPDATE directory_admin_edits e
-        SET set_by = s.value ->> 'set_by',
-            set_at = COALESCE((s.value ->> 'set_at')::timestamptz, e.set_at),
-            reason = s.value ->> 'reason',
-            report_id = (SELECT c.id FROM directory_corrections c WHERE c.id = s.value ->> 'report_id')
-        FROM directory_downgrade_stash s
-        JOIN directory_people p ON lower(p.primary_email) = lower({_EDIT_EMAIL})
-        WHERE s.field = 'admin_edit' AND e.person_id = p.id AND e.field = {_EDIT_FIELD};
+        ON CONFLICT (source, person_id) DO UPDATE
+        SET email = EXCLUDED.email, fields = EXCLUDED.fields, present_fields = EXCLUDED.present_fields,
+            generated_at = EXCLUDED.generated_at, imported_at = EXCLUDED.imported_at;
         INSERT INTO directory_admin_edits (person_id, field, value, set_by, set_at, reason, report_id)
-        SELECT p.id, 'hidden', s.value -> 'value', s.value ->> 'set_by',
+        SELECT p.id, {_EDIT_FIELD}, s.value -> 'value', s.value ->> 'set_by',
                COALESCE((s.value ->> 'set_at')::timestamptz, now()), s.value ->> 'reason',
                (SELECT c.id FROM directory_corrections c WHERE c.id = s.value ->> 'report_id')
         FROM directory_downgrade_stash s
         JOIN directory_people p ON lower(p.primary_email) = lower({_EDIT_EMAIL})
-        WHERE s.field = 'admin_edit' AND {_EDIT_FIELD} = 'hidden'
-        ON CONFLICT (person_id, field) DO NOTHING;
+        WHERE s.field = 'admin_edit'
+        ON CONFLICT (person_id, field) DO UPDATE
+        SET value = EXCLUDED.value, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,
+            reason = EXCLUDED.reason, report_id = EXCLUDED.report_id;
+        UPDATE directory_people p
+        SET status = COALESCE(s.value ->> 'status', p.status),
+            departed_at = (s.value ->> 'departed_at')::timestamptz
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'person_id' AND s.key = lower(p.primary_email);
         UPDATE org_sources o
         SET version = COALESCE((s.value ->> 'version')::integer, o.version),
             columns = NULLIF(s.value -> 'columns', 'null'::jsonb),
@@ -228,7 +249,7 @@ BEGIN
             WHERE o2.kind = 'import'
         ) r
         WHERE o.source = r.source;
-        DELETE FROM directory_downgrade_stash WHERE field IN ('admin_edit', 'source_row', 'source_meta');
+        DELETE FROM directory_downgrade_stash WHERE field IN ('admin_edit', 'source_row', 'source_meta', 'person_id');
     END IF;
 END $$
 """
@@ -248,6 +269,7 @@ STASH_DOWNGRADE = """
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM directory_admin_edits)
+       OR EXISTS (SELECT 1 FROM directory_people)
        OR EXISTS (SELECT 1 FROM org_sources WHERE kind = 'import') THEN
         CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
             field varchar NOT NULL, key varchar NOT NULL, value jsonb, PRIMARY KEY (field, key)
@@ -266,9 +288,11 @@ BEGIN
         FROM directory_source_rows r
         JOIN directory_people p ON p.id = r.person_id
         JOIN org_sources o ON o.source = r.source
-        WHERE NOT EXISTS (
-            SELECT 1 FROM user_org_attributes a WHERE a.email = lower(p.primary_email) AND a.source = r.source
-        )
+        ON CONFLICT DO NOTHING;
+        INSERT INTO directory_downgrade_stash (field, key, value)
+        SELECT 'person_id', lower(p.primary_email),
+               jsonb_build_object('id', p.id, 'status', p.status, 'departed_at', p.departed_at)
+        FROM directory_people p
         ON CONFLICT DO NOTHING;
         INSERT INTO directory_downgrade_stash (field, key, value)
         SELECT 'source_meta', source,
@@ -300,7 +324,15 @@ def _run(script: str) -> None:
             op.execute(statement)
 
 
+ENSURE_STASH = """
+CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
+    field varchar NOT NULL, key varchar NOT NULL, value jsonb, PRIMARY KEY (field, key)
+)
+"""
+
+
 def upgrade() -> None:
+    op.execute(ENSURE_STASH)
     _run(CREATE_TABLES)
     for script in (BACKFILL_PEOPLE, BACKFILL_SOURCE_ROWS, BACKFILL_ADMIN_EDITS, BACKFILL_LINKS):
         _run(script)

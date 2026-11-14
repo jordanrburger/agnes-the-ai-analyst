@@ -104,26 +104,33 @@ def _write_import_counts(conn: sa.Connection, source: str) -> None:
     )
 
 
-def _write_admin_header(conn: sa.Connection, imported_by: str | None) -> None:
+def _has_visible_edit(conn: sa.Connection, person_id: str) -> bool:
+    return (
+        conn.execute(
+            sa.text("SELECT 1 FROM directory_admin_edits WHERE person_id = :person AND field <> 'hidden' LIMIT 1"),
+            {"person": person_id},
+        ).first()
+        is not None
+    )
+
+
+def _write_admin_header(conn: sa.Connection, imported_by: str | None, person_id: str, *, had: bool) -> None:
+    delta = int(_has_visible_edit(conn, person_id)) - int(had)
     conn.execute(
         sa.text(
             f"""UPDATE org_sources SET
                  imported_at = now(),
                  imported_by = COALESCE(:imported_by, org_sources.imported_by),
-                 row_count = counts.total,
-                 matched_count = counts.matched,
-                 unmatched_count = counts.total - counts.matched
+                 row_count = org_sources.row_count + :delta,
+                 matched_count = org_sources.matched_count + :delta * m.matched,
+                 unmatched_count = org_sources.unmatched_count + :delta * (1 - m.matched)
                FROM (
-                 SELECT count(*) AS total,
-                        count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="p.primary_email")}) AS matched
-                 FROM directory_people p
-                 WHERE EXISTS (
-                   SELECT 1 FROM directory_admin_edits e WHERE e.person_id = p.id AND e.field <> 'hidden'
-                 )
-               ) AS counts
+                 SELECT CASE WHEN {_ACCOUNT_MATCH.format(email="p.primary_email")} THEN 1 ELSE 0 END AS matched
+                 FROM directory_people p WHERE p.id = :person
+               ) AS m
                WHERE org_sources.source = :source"""
         ),
-        {"source": ADMIN_SOURCE, "imported_by": imported_by},
+        {"source": ADMIN_SOURCE, "imported_by": imported_by, "person": person_id, "delta": delta},
     )
 
 
@@ -688,9 +695,10 @@ class DirectoryPgRepository:
         report_id: str | None,
     ) -> None:
         ensure_admin_source(conn, set_by)
+        had = _has_visible_edit(conn, person_id)
         _write_edits(conn, person_id, edits, set_by=set_by, reason=reason, report_id=report_id)
         derive(conn, [person_id], locked=True)
-        _write_admin_header(conn, set_by)
+        _write_admin_header(conn, set_by, person_id, had=had)
 
     def set_admin_edits(
         self,
@@ -721,6 +729,7 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             email = _person_email(conn, person_id)
             _lock_emails(conn, [email])
+            had = _has_visible_edit(conn, person_id)
             released = (
                 conn.execute(
                     sa.text("DELETE FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
@@ -730,7 +739,7 @@ class DirectoryPgRepository:
             )
             if released:
                 derive(conn, [person_id], locked=True)
-                _write_admin_header(conn, None)
+                _write_admin_header(conn, None, person_id, had=had)
         return released
 
     def derived_for_person(self, person_id: str) -> dict[str, Any] | None:
