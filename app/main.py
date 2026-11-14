@@ -5025,9 +5025,6 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (see app/api/sharepoint_webhooks.py). It can never
         # answer 401/403.
         "/api/webhooks/sharepoint/{connection_id}",
-        # Personio webhook receiver — Personio is the only caller, admitted by
-        # the delivery's HMAC signature, never a session/PAT (see
-        # app/api/directory_webhooks.py).
         "/api/directory/sources/{name}/webhook",
         # Inbound agent-trigger receiver — an external system is the caller,
         # admitted by the trigger's own HMAC signature and gated by
