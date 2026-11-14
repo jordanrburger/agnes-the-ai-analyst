@@ -237,7 +237,7 @@ Two **notices** never block: `agent_owner_removed` (a removed person owns
 agents; see Agents without an active owner) and `manager_unknown` (a manager
 named in the file is neither in the directory nor an account).
 
-An agent run may make a plan, which the history shows as planned by the agent.
+Only an admin plans and applies an import; an agent run is refused.
 Only an admin can apply it: an agent gets `403` with "Ask an admin to apply
 plan ‹id›". Over MCP the tools are `admin_directory_import_plan`,
 `admin_directory_import_apply`, `admin_directory_import_revert`,

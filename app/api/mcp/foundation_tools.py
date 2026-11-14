@@ -9224,7 +9224,7 @@ def register_foundation_tools(
         columns: dict[str, str] | None = None,
         unit_path_separator: str = "",
     ) -> dict:
-        """Plan an import of one directory source and write nothing (admin only; an agent may plan, only an admin applies). Send ``rows`` (row objects with ``email`` and any of ``unit``, ``unit_path``, ``manager_email``, ``title``, ``name``) or ``csv`` (the text of a CSV file with a header row), not both. The answer is a plan: a ``summary`` (added, changed, removed, unchanged), the per-person ``changes`` (first page, more with ``changes_cursor``), ``guards`` that refuse the import until accepted (``empty``, ``mass_removal``, ``older_snapshot``, ``invalid_email``, each with its ``accept`` value), ``notices`` and the ``plan_id``. Apply it with ``admin_directory_import_apply``.
+        """Plan an import of one directory source and write nothing (admin only). Send ``rows`` (row objects with ``email`` and any of ``unit``, ``unit_path``, ``manager_email``, ``title``, ``name``) or ``csv`` (the text of a CSV file with a header row), not both. The answer is a plan: a ``summary`` (added, changed, removed, unchanged), the per-person ``changes`` (first page, more with ``changes_cursor``), ``guards`` that refuse the import until accepted (``empty``, ``mass_removal``, ``older_snapshot``, ``invalid_email``, each with its ``accept`` value), ``notices`` and the ``plan_id``. Apply it with ``admin_directory_import_apply``.
 
         Args:
             source: The source's name, such as ``hr``.

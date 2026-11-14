@@ -3127,7 +3127,7 @@ export interface paths {
         put?: never;
         /**
          * Create Import Plan
-         * @description Plan an import of `source` and write nothing. Send JSON: `mode` (`replace`, the default, makes the rows everyone the source holds; `upsert` adds or updates the people named and keeps the rest; `delete` removes the people named from this source only), `generated_at` (when the source produced the rows; now when left out), and either `rows` (row objects) or `csv` (the text of a CSV file with a header row, matched case-insensitively, a byte order mark ignored). `columns` maps file headers to `email`, `unit`, `unit_path`, `manager_email`, `title` and `name`; left out, the source's saved map and then the usual header names apply, and the map used is saved on the source when the plan is applied. `unit_path_separator` (default `/`) splits a `unit_path` cell into levels and is never applied to `unit`, so `Sales/Marketing` in `unit` stays one unit. A source speaks for the columns present in the file, and an empty cell in a present column clears that field. The answer is `201` with a plan: a `summary` (added, changed, removed, unchanged, how many have no account, duplicates, rows with no valid email), `changes` per person and per field (a page of 100, more with `changes_cursor` or `GET /sources/{source}/imports/{id}`), `guards` that refuse the import until accepted (`empty`, `mass_removal`, `older_snapshot`, `invalid_email`, each with the `accept` value to send), `notices` that do not block (`agent_owner_removed`, `manager_unknown`), and `plan_id`. A plan whose `no_change` is true changes nothing when applied. A plan expires after 24 hours. An agent run may create a plan; it shows as planned by the agent and only an admin can apply it. Apply with `POST /sources/{source}/imports/{id}/apply`. `422 directory_rows_inconsistent`, `422 import_columns_invalid`, `422 import_email_column_missing`, `422 import_body_invalid`; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `404 directory_source_not_found` for mode `delete` on a source that does not exist. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Plan an import of `source` and write nothing. Send JSON: `mode` (`replace`, the default, makes the rows everyone the source holds; `upsert` adds or updates the people named and keeps the rest; `delete` removes the people named from this source only), `generated_at` (when the source produced the rows; now when left out), and either `rows` (row objects) or `csv` (the text of a CSV file with a header row, matched case-insensitively, a byte order mark ignored). `columns` maps file headers to `email`, `unit`, `unit_path`, `manager_email`, `title` and `name`; left out, the source's saved map and then the usual header names apply, and the map used is saved on the source when the plan is applied. `unit_path_separator` (default `/`) splits a `unit_path` cell into levels and is never applied to `unit`, so `Sales/Marketing` in `unit` stays one unit. A source speaks for the columns present in the file, and an empty cell in a present column clears that field. The answer is `201` with a plan: a `summary` (added, changed, removed, unchanged, how many have no account, duplicates, rows with no valid email), `changes` per person and per field (a page of 100, more with `changes_cursor` or `GET /sources/{source}/imports/{id}`), `guards` that refuse the import until accepted (`empty`, `mass_removal`, `older_snapshot`, `invalid_email`, each with the `accept` value to send), `notices` that do not block (`agent_owner_removed`, `manager_unknown`), and `plan_id`. A plan whose `no_change` is true changes nothing when applied. A plan expires after 24 hours. Only an admin plans; an agent run gets `403`. Apply with `POST /sources/{source}/imports/{id}/apply`. `422 directory_rows_inconsistent`, `422 import_columns_invalid`, `422 import_email_column_missing`, `422 import_body_invalid`; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `404 directory_source_not_found` for mode `delete` on a source that does not exist. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         post: operations["create_import_plan_api_admin_directory_sources__source__imports_post"];
         delete?: never;
@@ -3167,7 +3167,7 @@ export interface paths {
         put?: never;
         /**
          * Apply Import
-         * @description Apply an import plan: write the rows, derive the directory and bump the source's version. `accept` lists the guard codes to accept; a guard the plan lists and `accept` does not is `409 import_guard_not_accepted` with the guards still unaccepted, and nothing changes. `409 import_plan_stale` when the source changed since the plan was made, `409 import_plan_expired` after 24 hours; plan again. Applying a plan that is already applied answers it unchanged, and a repeated `Idempotency-Key` returns the first result, so a retry never applies twice. Only a person who is an admin can apply: an agent run gets `403` asking for an admin. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Apply an import plan: write the rows, derive the directory and bump the source's version. `accept` lists the guard codes to accept; a guard the plan lists and `accept` does not is `409 import_guard_not_accepted` with the guards still unaccepted, and nothing changes. `409 import_plan_stale` when the source changed since the plan was made, `409 import_plan_expired` after 24 hours; plan again. Applying a plan that is already applied answers it unchanged, and a repeated `Idempotency-Key` returns the first result, so a retry never applies twice. Only a person who is an admin can apply; an agent run gets `403`. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         post: operations["apply_import_api_admin_directory_sources__source__imports__import_id__apply_post"];
         delete?: never;
@@ -66570,8 +66570,6 @@ export interface components {
             mode: "replace" | "upsert" | "delete";
             /** Plan Id */
             plan_id: string;
-            /** Planned By */
-            planned_by?: string | null;
             /** Revertable */
             revertable: boolean;
             /** Reverts */
@@ -66646,11 +66644,6 @@ export interface components {
             notices: components["schemas"]["ImportNotice"][];
             /** Plan Id */
             plan_id: string;
-            /**
-             * Planned By
-             * @description The agent that made the plan, when an agent did.
-             */
-            planned_by?: string | null;
             /**
              * Reverts
              * @description The import this plan undoes.
@@ -66757,8 +66750,6 @@ export interface components {
              * @default 0
              */
             not_held: number;
-            /** Planned By */
-            planned_by?: string | null;
             /**
              * Removed
              * @default 0

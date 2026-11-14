@@ -20,9 +20,7 @@ from app.api.admin_directory import (
     current_sources,
 )
 from app.api.directory import require_directory
-from app.auth.access import is_user_admin, require_admin
-from app.auth.dependencies import _get_db, get_current_user
-from app.auth.session_principal import AgentPrincipal
+from app.auth.access import require_admin
 from app.auth.token_scopes import directory_import_scope, require_directory_import_scope
 from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from src.audit_helpers import client_kind_from_user, log_safe
@@ -82,7 +80,6 @@ class ImportSummary(BaseModel):
     source_rows_before: int = 0
     columns: dict[str, str] | None = None
     unmapped_columns: list[str] = Field(default_factory=list)
-    planned_by: str | None = None
     accepted: list[str] = Field(default_factory=list)
     result: dict[str, Any] | None = Field(default=None, description="After apply: the source's `version` and counts.")
 
@@ -98,7 +95,6 @@ class ImportPlanOut(BaseModel):
     expires_at: datetime
     created_by: str | None = None
     channel: Literal["web", "cli", "mcp", "job"]
-    planned_by: str | None = Field(default=None, description="The agent that made the plan, when an agent did.")
     applied_by: str | None = None
     applied_at: datetime | None = None
     reverts: str | None = Field(default=None, description="The import this plan undoes.")
@@ -118,7 +114,6 @@ class ImportHistoryItem(BaseModel):
     channel: Literal["web", "cli", "mcp", "job"]
     created_at: datetime
     created_by: str | None = None
-    planned_by: str | None = None
     applied_at: datetime | None = None
     applied_by: str | None = None
     reverts: str | None = None
@@ -181,43 +176,6 @@ def _channel(user: Any, header: str | None) -> str:
         return str(header)
     kind = client_kind_from_user(user)
     return kind if kind in _CHANNELS else "web"
-
-
-def _agent_caller(user: Any) -> tuple[dict[str, Any], str] | None:
-    if isinstance(user, AgentPrincipal):
-        return {"id": user.caller_user_id or user.owner_user_id, "email": user.caller_email or user.owner_email}, (
-            f"agent {user.agent_id}"
-        )
-    if isinstance(user, dict) and user.get("admin_gate_closed"):
-        return user, "agent"
-    return None
-
-
-def require_admin_or_agent_planner(user=Depends(get_current_user), conn=Depends(_get_db)) -> dict:
-    agent = _agent_caller(user)
-    if agent is None:
-        return require_admin(user, conn)
-    caller, label = agent
-    if not caller.get("id") or not is_user_admin(caller["id"], conn):
-        raise HTTPException(status_code=403, detail="Admin access required")
-    return {**caller, "planned_by_agent": label}
-
-
-def require_admin_to_apply(
-    import_id: Annotated[str, Path(description="The import plan's id.")],
-    user=Depends(get_current_user),
-    conn=Depends(_get_db),
-) -> dict:
-    if _agent_caller(user) is not None:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "import_apply_needs_admin",
-                "message": f"Ask an admin to apply plan {import_id}.",
-                "plan_id": import_id,
-            },
-        )
-    return require_admin(user, conn)
 
 
 def _parse_input(
@@ -289,7 +247,6 @@ def plan_out(
         expires_at=record["expires_at"],
         created_by=record["created_by"],
         channel=record["channel"],
-        planned_by=summary.get("planned_by"),
         applied_by=record["applied_by"],
         applied_at=record["applied_at"],
         reverts=record["reverts"],
@@ -356,14 +313,13 @@ def _apply(import_id: str, user: dict, *, accept: list[str], idempotency_key: st
 def create_import_plan(
     body: ImportPlanRequest,
     source: SourceName = Path(description="Name of the directory the rows come from, such as `hr` or `workspace`."),
-    user: dict = Depends(require_admin_or_agent_planner),
+    user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
     channel_header: Annotated[str | None, Header(alias="X-Agnes-Channel")] = None,
 ) -> ImportPlanOut:
-    """Plan an import of `source` and write nothing. Send JSON: `mode` (`replace`, the default, makes the rows everyone the source holds; `upsert` adds or updates the people named and keeps the rest; `delete` removes the people named from this source only), `generated_at` (when the source produced the rows; now when left out), and either `rows` (row objects) or `csv` (the text of a CSV file with a header row, matched case-insensitively, a byte order mark ignored). `columns` maps file headers to `email`, `unit`, `unit_path`, `manager_email`, `title` and `name`; left out, the source's saved map and then the usual header names apply, and the map used is saved on the source when the plan is applied. `unit_path_separator` (default `/`) splits a `unit_path` cell into levels and is never applied to `unit`, so `Sales/Marketing` in `unit` stays one unit. A source speaks for the columns present in the file, and an empty cell in a present column clears that field. The answer is `201` with a plan: a `summary` (added, changed, removed, unchanged, how many have no account, duplicates, rows with no valid email), `changes` per person and per field (a page of 100, more with `changes_cursor` or `GET /sources/{source}/imports/{id}`), `guards` that refuse the import until accepted (`empty`, `mass_removal`, `older_snapshot`, `invalid_email`, each with the `accept` value to send), `notices` that do not block (`agent_owner_removed`, `manager_unknown`), and `plan_id`. A plan whose `no_change` is true changes nothing when applied. A plan expires after 24 hours. An agent run may create a plan; it shows as planned by the agent and only an admin can apply it. Apply with `POST /sources/{source}/imports/{id}/apply`. `422 directory_rows_inconsistent`, `422 import_columns_invalid`, `422 import_email_column_missing`, `422 import_body_invalid`; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `404 directory_source_not_found` for mode `delete` on a source that does not exist. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Plan an import of `source` and write nothing. Send JSON: `mode` (`replace`, the default, makes the rows everyone the source holds; `upsert` adds or updates the people named and keeps the rest; `delete` removes the people named from this source only), `generated_at` (when the source produced the rows; now when left out), and either `rows` (row objects) or `csv` (the text of a CSV file with a header row, matched case-insensitively, a byte order mark ignored). `columns` maps file headers to `email`, `unit`, `unit_path`, `manager_email`, `title` and `name`; left out, the source's saved map and then the usual header names apply, and the map used is saved on the source when the plan is applied. `unit_path_separator` (default `/`) splits a `unit_path` cell into levels and is never applied to `unit`, so `Sales/Marketing` in `unit` stays one unit. A source speaks for the columns present in the file, and an empty cell in a present column clears that field. The answer is `201` with a plan: a `summary` (added, changed, removed, unchanged, how many have no account, duplicates, rows with no valid email), `changes` per person and per field (a page of 100, more with `changes_cursor` or `GET /sources/{source}/imports/{id}`), `guards` that refuse the import until accepted (`empty`, `mass_removal`, `older_snapshot`, `invalid_email`, each with the `accept` value to send), `notices` that do not block (`agent_owner_removed`, `manager_unknown`), and `plan_id`. A plan whose `no_change` is true changes nothing when applied. A plan expires after 24 hours. Only an admin plans; an agent run gets `403`. Apply with `POST /sources/{source}/imports/{id}/apply`. `422 directory_rows_inconsistent`, `422 import_columns_invalid`, `422 import_email_column_missing`, `422 import_body_invalid`; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `404 directory_source_not_found` for mode `delete` on a source that does not exist. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     _reserved(source)
     parsed, save = _parse(source, body)
-    planned_by = user.get("planned_by_agent")
     try:
         record = plan_import(
             source=source,
@@ -372,7 +328,6 @@ def create_import_plan(
             generated_at=body.generated_at or datetime.now(UTC),
             created_by=user.get("id"),
             channel=_channel(user, channel_header),
-            planned_by=planned_by,
             save_columns=save,
             unit_path_separator=body.unit_path_separator,
         )
@@ -407,7 +362,6 @@ def list_imports(
             channel=r["channel"],
             created_at=r["created_at"],
             created_by=r["created_by"],
-            planned_by=r["summary"].get("planned_by"),
             applied_at=r["applied_at"],
             applied_by=r["applied_by"],
             reverts=r["reverts"],
@@ -468,11 +422,11 @@ def apply_import(
     body: ImportApplyRequest | None = Body(default=None),
     source: SourceName = Path(description="Name of the imported source."),
     import_id: str = Path(description="The import plan's id."),
-    user: dict = Depends(require_admin_to_apply),
+    user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=200)] = None,
 ) -> ImportPlanOut:
-    """Apply an import plan: write the rows, derive the directory and bump the source's version. `accept` lists the guard codes to accept; a guard the plan lists and `accept` does not is `409 import_guard_not_accepted` with the guards still unaccepted, and nothing changes. `409 import_plan_stale` when the source changed since the plan was made, `409 import_plan_expired` after 24 hours; plan again. Applying a plan that is already applied answers it unchanged, and a repeated `Idempotency-Key` returns the first result, so a retry never applies twice. Only a person who is an admin can apply: an agent run gets `403` asking for an admin. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Apply an import plan: write the rows, derive the directory and bump the source's version. `accept` lists the guard codes to accept; a guard the plan lists and `accept` does not is `409 import_guard_not_accepted` with the guards still unaccepted, and nothing changes. `409 import_plan_stale` when the source changed since the plan was made, `409 import_plan_expired` after 24 hours; plan again. Applying a plan that is already applied answers it unchanged, and a repeated `Idempotency-Key` returns the first result, so a retry never applies twice. Only a person who is an admin can apply; an agent run gets `403`. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     _existing(source, import_id)
     record = _apply(import_id, user, accept=(body.accept if body else []), idempotency_key=idempotency_key)
     return plan_out(record)
@@ -482,7 +436,7 @@ def apply_import(
 def revert_import(
     source: SourceName = Path(description="Name of the imported source."),
     import_id: str = Path(description="The applied import to undo."),
-    user: dict = Depends(require_admin_or_agent_planner),
+    user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
     channel_header: Annotated[str | None, Header(alias="X-Agnes-Channel")] = None,
 ) -> ImportPlanOut:
@@ -493,7 +447,6 @@ def revert_import(
             import_id=import_id,
             created_by=user.get("id"),
             channel=_channel(user, channel_header),
-            planned_by=user.get("planned_by_agent"),
         )
     except DirectoryImportError as exc:
         raise _error(exc) from exc
@@ -536,7 +489,6 @@ def run_shorthand(
             generated_at=body.generated_at or datetime.now(UTC),
             created_by=user.get("id"),
             channel=channel,
-            planned_by=user.get("planned_by_agent"),
             save_columns=save,
             unit_path_separator=body.unit_path_separator,
         )
@@ -607,19 +559,11 @@ def run_shorthand(
 def replace_directory_source(
     body: DirectoryImport,
     source: SourceName = Path(description="Name of the directory the rows come from, such as `hr` or `workspace`."),
-    user: dict = Depends(require_admin_or_agent_planner),
+    user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
     channel_header: Annotated[str | None, Header(alias="X-Agnes-Channel")] = None,
 ) -> DirectoryImportResult | DirectoryImportDryRun:
     """Plan and apply an import of `source` in one call, the shorthand for `POST /sources/{source}/imports` followed by `POST /sources/{source}/imports/{id}/apply`. `rows` give each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name; every row is stored, keyed by email, whether or not that person has an account yet, and `unmatched_emails` lists the ones without an account today. `mode` is `replace` (default: the rows are everyone the source holds), `upsert` or `delete` (see the plan route). The answer says how many people were added (`added_count`), kept (`kept_count`) and who left (`removed_count`, `removed_emails` sorted and at most 200, `removed_truncated` when cut), and carries `plan_id`, `no_change` and `notices`. Guards are always on: an import that names nobody with an email, removes more than 20 percent of the source's people (more than 10; the source's `mass_removal_threshold` replaces the 20), carries an older `generated_at` than the stored one, or has rows with no valid email is refused with `409 import_guard_not_accepted`, which lists the guards and the `plan_id`; nothing changes. Send the guard codes in `accept` to import anyway, or apply the kept plan with `POST /sources/{source}/imports/{id}/apply`. With `dry_run: true` the import is planned and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count`, the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`), the `guards` that would refuse it and the `plan_id`. Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`."""
-    if user.get("planned_by_agent") and not body.dry_run:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": "import_apply_needs_admin",
-                "message": "Ask an admin to apply the import. Plan it with dry_run or POST /sources/{source}/imports.",
-            },
-        )
     return run_shorthand(body, source, user, channel=_channel(user, channel_header), counts_only=False)
 
 

@@ -23,9 +23,8 @@ const STATUS: Record<ImportHistoryItem['status'], string> = {
 
 function describe(item: ImportHistoryItem): string {
   const { added, changed, removed } = item.summary
-  const by = item.planned_by ? `, planned by ${item.planned_by}` : ''
   const undo = item.reverts ? ', undoes an earlier import' : ''
-  return `${STATUS[item.status]} · ${item.mode} via ${item.channel}${by}${undo} · +${added} ~${changed} −${removed}`
+  return `${STATUS[item.status]} · ${item.mode} via ${item.channel}${undo} · +${added} ~${changed} −${removed}`
 }
 
 function Item({

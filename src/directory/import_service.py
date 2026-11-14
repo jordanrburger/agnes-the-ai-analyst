@@ -33,7 +33,6 @@ def plan_import(
     generated_at: datetime | None,
     created_by: str | None,
     channel: str,
-    planned_by: str | None = None,
     save_columns: dict[str, str] | None = None,
     unit_path_separator: str | None = None,
     status: str = "planned",
@@ -65,8 +64,6 @@ def plan_import(
         "unit_path_separator": unit_path_separator,
         "blank_rows": parsed.blank_rows,
     }
-    if planned_by:
-        extra["planned_by"] = planned_by
     return repo.create(
         source=source,
         plan=plan,
@@ -80,9 +77,7 @@ def plan_import(
     )
 
 
-def plan_removal(
-    *, source: str, created_by: str | None, channel: str, reverts: str | None = None, planned_by: str | None = None
-) -> dict[str, Any]:
+def plan_removal(*, source: str, created_by: str | None, channel: str, reverts: str | None = None) -> dict[str, Any]:
     repo = directory_imports_repo()
     state = repo.source_state(source)
     if not state.exists:
@@ -100,8 +95,6 @@ def plan_removal(
         skip_guards=(EMPTY, MASS_REMOVAL, OLDER_SNAPSHOT, INVALID_EMAIL),
     )
     extra: dict[str, Any] = {"remove_source": True}
-    if planned_by:
-        extra["planned_by"] = planned_by
     return repo.create(
         source=source,
         plan=plan,
@@ -115,9 +108,7 @@ def plan_removal(
     )
 
 
-def plan_revert(
-    *, import_id: str, created_by: str | None, channel: str, planned_by: str | None = None
-) -> dict[str, Any]:
+def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict[str, Any]:
     repo = directory_imports_repo()
     original = repo.get(import_id)
     if original is None:
@@ -131,9 +122,7 @@ def plan_revert(
     source = original["source"]
     meta = before.get("meta")
     if meta is None:
-        return plan_removal(
-            source=source, created_by=created_by, channel=channel, reverts=import_id, planned_by=planned_by
-        )
+        return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id)
     state = repo.source_state(source)
     incoming = list(before["rows"])
     everyone = set(state.rows) | {r["email"] for r in incoming}
@@ -150,8 +139,6 @@ def plan_revert(
         skip_guards=(EMPTY, OLDER_SNAPSHOT, INVALID_EMAIL),
     )
     extra: dict[str, Any] = {"reverts": import_id}
-    if planned_by:
-        extra["planned_by"] = planned_by
     return repo.create(
         source=source,
         plan=plan,

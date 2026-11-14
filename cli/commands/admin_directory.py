@@ -708,10 +708,9 @@ def history(
         return
     for item in body["data"]:
         s = item["summary"]
-        by = f", planned by {item['planned_by']}" if item.get("planned_by") else ""
         undo = ", reverts another import" if item.get("reverts") else ""
         typer.echo(
-            f"{item['plan_id']} {item['created_at']} [{item['status']}] {item['mode']} via {item['channel']}{by}{undo}: "
+            f"{item['plan_id']} {item['created_at']} [{item['status']}] {item['mode']} via {item['channel']}{undo}: "
             f"+{s['added']} ~{s['changed']} -{s['removed']}"
         )
     if body["has_more"]:
