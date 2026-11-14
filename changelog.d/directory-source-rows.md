@@ -11,3 +11,9 @@
   and `admin_directory_person_set`, released with `person release`, and
   `agnes admin directory differences` lists the edits that differ from the sources. Source row counts
   no longer include admin edits.
+
+### Fixed
+- **A rollback and a new upgrade leave the directory as the sources say.** The upgrade re-derives the visible
+  row of every person it restores from the stash, so a change made while the database was rolled back no
+  longer outlives the next upgrade, and it recounts every source's rows and matched accounts. `agnes admin
+  directory person set` and `release` name the source of each field, so an admin edit reads as `admin`.

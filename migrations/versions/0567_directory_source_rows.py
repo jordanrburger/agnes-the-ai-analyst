@@ -2,12 +2,19 @@
 
 Revision ID: 0567_directory_source_rows
 Revises: 0566_directory_names
+
+The downgrade stashes the source rows, the admin edits, the stable person ids and the source settings into
+``directory_downgrade_stash``, and the upgrade restores them. An edit that was changed while the database was
+rolled back is replaced by the stashed edit, and source rows that the old code imported while the database was
+rolled back are replaced by the stashed rows. The visible rows in ``user_org_attributes`` are re-derived from the
+restored rows on upgrade, and the counts of every source are recounted from them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0567_directory_source_rows"
@@ -160,7 +167,24 @@ FROM (
     SELECT source, ROW_NUMBER() OVER (ORDER BY imported_at DESC, source) AS n
     FROM org_sources WHERE kind = 'import'
 ) r
-WHERE o.source = r.source;
+WHERE o.source = r.source
+"""
+
+RECOUNT_SOURCES = """
+UPDATE org_sources SET
+    row_count = counts.total,
+    matched_count = counts.matched,
+    unmatched_count = counts.total - counts.matched
+FROM (
+    SELECT p.source, count(r.person_id) AS total,
+           count(r.person_id) FILTER (
+               WHERE EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = r.email)
+           ) AS matched
+    FROM org_sources p LEFT JOIN directory_source_rows r ON r.source = p.source
+    WHERE p.kind = 'import'
+    GROUP BY p.source
+) AS counts
+WHERE org_sources.source = counts.source;
 UPDATE org_sources SET
     row_count = counts.total,
     matched_count = counts.matched,
@@ -305,6 +329,14 @@ BEGIN
 END $$
 """
 
+STASHED_EMAILS = rf"""
+SELECT DISTINCT lower({_EDIT_EMAIL}) FROM directory_downgrade_stash s WHERE s.field = 'admin_edit'
+UNION
+SELECT DISTINCT lower({_ROW_EMAIL}) FROM directory_downgrade_stash s WHERE s.field = 'source_row'
+UNION
+SELECT DISTINCT s.key FROM directory_downgrade_stash s WHERE s.field = 'person_id'
+"""
+
 PIN_ADMIN_EDITS = """
 UPDATE user_org_attributes a
 SET filled_from = COALESCE(a.filled_from, '{}'::jsonb) || pins.pinned
@@ -331,12 +363,32 @@ CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
 """
 
 
+def _rederive(bind: sa.Connection, emails: list[str]) -> None:
+    if not emails:
+        return
+    from src.directory.derive import derive
+
+    ids = [
+        r[0]
+        for r in bind.execute(
+            sa.text("SELECT id FROM directory_people WHERE lower(primary_email) = ANY(:emails) ORDER BY id"),
+            {"emails": emails},
+        ).all()
+    ]
+    for start in range(0, len(ids), 500):
+        derive(bind, ids[start : start + 500], locked=True)
+
+
 def upgrade() -> None:
+    bind = op.get_bind()
     op.execute(ENSURE_STASH)
+    restored = [r[0] for r in bind.execute(sa.text(STASHED_EMAILS)).all() if r[0]]
     _run(CREATE_TABLES)
     for script in (BACKFILL_PEOPLE, BACKFILL_SOURCE_ROWS, BACKFILL_ADMIN_EDITS, BACKFILL_LINKS):
         _run(script)
     op.execute(RESTORE_FROM_STASH)
+    _rederive(bind, restored)
+    _run(RECOUNT_SOURCES)
     op.execute(DROP_STASH_IF_EMPTY)
 
 
