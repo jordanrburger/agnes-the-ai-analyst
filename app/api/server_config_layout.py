@@ -3621,6 +3621,15 @@ FIELDS: dict[str, _Field] = {
         "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
         "control": "toggle",
     },
+    "features.issue_connectors": {
+        "label": "Issue Connectors",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
+        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",

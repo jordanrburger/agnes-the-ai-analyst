@@ -2061,6 +2061,117 @@ class TestServiceAccountsSmoke:
         assert client.put("/api/service-problems", json={"problems": []}, headers=headers).status_code == 403
 
 
+def _issue_connectors_on(tmp_path, monkeypatch, on: bool = True) -> None:
+    import yaml
+
+    from app import instance_config
+
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"features": {"issue_connectors": on}}))
+    monkeypatch.setattr(instance_config, "_instance_config", None)
+
+
+def _bearer(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+class TestIssueConnectorsSmoke:
+    def test_admin_routes(self, seeded_app_both, tmp_path, monkeypatch):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch)
+        if s["backend"] != "pg":
+            r = client.get("/api/admin/issue-connectors", headers=headers)
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            return
+        created = client.post("/api/admin/issue-connectors", json={"name": "Smoke bot"}, headers=headers)
+        assert created.status_code == 201, created.text
+        connector_id = created.json()["connector"]["id"]
+        base = f"/api/admin/issue-connectors/{connector_id}"
+        assert client.get("/api/admin/issue-connectors", headers=headers).status_code == 200
+        assert client.get(base, headers=headers).status_code == 200
+        patched = client.patch(base, json={"opens_threads": True, "resume_filing": True}, headers=headers)
+        assert patched.status_code == 200 and patched.json()["opens_threads"] is True, patched.text
+        assert client.post(f"{base}/token", json={}, headers=headers).status_code == 200
+        resynced = client.post(f"{base}/resync", headers=headers)
+        assert resynced.status_code == 200 and resynced.json()["cursor_epoch"] == 2, resynced.text
+        assert client.get("/api/admin/issue-connectors/icn_missing", headers=headers).status_code == 404
+
+    def test_a_connector_token_reaches_only_the_connector_api(self, seeded_app_both, tmp_path, monkeypatch):
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            pytest.skip("Issue Connectors need Postgres app-state; test_admin_routes covers the DuckDB 501")
+        client, admin = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch)
+        body = {"name": "Help desk", "match_email_domains": ["Example.com", "firma.xn--p1ai"]}
+        created = client.post("/api/admin/issue-connectors", json=body, headers=admin)
+        assert created.status_code == 201, created.text
+        assert created.json()["connector"]["match_email_domains"] == ["example.com", "firma.xn--p1ai"]
+        dup = client.post("/api/admin/issue-connectors", json={"name": "HELP DESK"}, headers=admin)
+        assert dup.status_code == 409 and dup.json()["detail"]["error"] == "name_taken", dup.text
+        connector_id = created.json()["connector"]["id"]
+        token = _bearer(created.json()["token"]["token"])
+
+        me = client.get("/api/issue-connector/v1/me", headers=token)
+        assert me.status_code == 200 and me.json()["name"] == "Help desk", me.text
+        for path in ("/api/admin/issue-connectors", "/api/admin/issues", "/api/health/detailed"):
+            refused = client.get(path, headers=token)
+            assert refused.status_code == 401, (path, refused.text)
+            assert refused.json()["detail"] == "Token scope does not allow this request", (path, refused.text)
+
+        rotated = client.post(f"/api/admin/issue-connectors/{connector_id}/token", json={}, headers=admin)
+        assert rotated.status_code == 200 and rotated.json()["revoked_tokens"] == 1, rotated.text
+        fresh = _bearer(rotated.json()["token"]["token"])
+        assert client.get("/api/issue-connector/v1/me", headers=token).status_code == 401
+        assert client.get("/api/issue-connector/v1/me", headers=fresh).status_code == 200
+
+        patched = client.patch(f"/api/admin/issue-connectors/{connector_id}", json={"enabled": False}, headers=admin)
+        assert patched.status_code == 200, patched.text
+        disabled = client.get("/api/issue-connector/v1/me", headers=fresh)
+        assert disabled.status_code == 403 and disabled.json()["detail"]["error"] == "connector_disabled"
+
+    def test_only_a_registered_connector_token_is_a_connector(self, seeded_app_both, tmp_path, monkeypatch):
+        from app.api.tokens import CreateTokenRequest, mint_pat
+
+        s = seeded_app_both
+        if s["backend"] != "pg":
+            pytest.skip("Issue Connectors need Postgres app-state; test_admin_routes covers the DuckDB 501")
+        client, admin = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch)
+        account = client.post("/api/admin/service-accounts", json={"name": "Bot", "slug": "plain-bot"}, headers=admin)
+        assert account.status_code == 201, account.text
+        scoped = mint_pat(
+            account.json()["id"],
+            account.json()["email"],
+            CreateTokenRequest(name="not a connector", expires_in_days=1),
+            scopes=["write:issue-connector"],
+        )
+        for headers in (_bearer(scoped.token), admin):
+            r = client.get("/api/issue-connector/v1/me", headers=headers)
+            assert r.status_code == 403 and r.json()["detail"]["error"] == "not_a_connector", r.text
+        by_hand = client.post(
+            f"/api/admin/service-accounts/{account.json()['id']}/tokens",
+            json={"name": "x", "scopes": ["write:issue-connector"]},
+            headers=admin,
+        )
+        assert by_hand.status_code in (409, 422), by_hand.text
+
+    def test_switch_off_hides_every_route(self, seeded_app_both, tmp_path, monkeypatch):
+        s = seeded_app_both
+        client, admin = s["client"], _admin_headers(s)
+        _issue_connectors_on(tmp_path, monkeypatch, on=False)
+        for method, path in (
+            ("GET", "/api/admin/issue-connectors"),
+            ("POST", "/api/admin/issue-connectors"),
+            ("PATCH", "/api/admin/issue-connectors/icn_x"),
+            ("POST", "/api/admin/issue-connectors/icn_x/token"),
+            ("POST", "/api/admin/issue-connectors/icn_x/resync"),
+            ("GET", "/api/issue-connector/v1/me"),
+        ):
+            r = client.request(method, path, json={"name": "x"} if method != "GET" else None, headers=admin)
+            assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", (method, path, r.text)
+
+
 # ---------------------------------------------------------------------------
 # RBAC (groups + grants + access-overview)
 # ---------------------------------------------------------------------------
