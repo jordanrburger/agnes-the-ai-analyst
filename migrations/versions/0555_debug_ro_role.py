@@ -196,12 +196,15 @@ _CREATE_ROLE_AND_GRANT = f"""
 DO $do$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ROLE}') THEN
-        CREATE ROLE {ROLE} NOLOGIN;
+        BEGIN
+            CREATE ROLE {ROLE} NOLOGIN;
+        EXCEPTION
+            WHEN duplicate_object OR unique_violation THEN NULL;
+        END;
     END IF;
     GRANT USAGE ON SCHEMA {SCHEMA} TO {ROLE};
     GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA} TO {ROLE};
 EXCEPTION
-    WHEN duplicate_object THEN NULL;
     WHEN insufficient_privilege THEN
         RAISE NOTICE 'role {ROLE} not created: the database user cannot create roles';
 END
