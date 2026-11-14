@@ -23,10 +23,7 @@ import {
   sourcesKey,
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
-import {
-  DirectorySettings,
-  useSettingValues,
-} from '../../features/admin-directory/DirectorySettings'
+import { DirectorySettings } from '../../features/admin-directory/DirectorySettings'
 import { ImportDialog } from '../../features/admin-directory/ImportDialog'
 import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceDialog'
 import {
@@ -41,7 +38,7 @@ import { TransferDialog } from '../../features/admin-directory/TransferDialog'
 import { personName, type CorrectionOut, type OrphanAgent } from '../../features/people/model'
 
 const SUBTITLE =
-  'Where Agnes learns who sits where. Admin edits always win, an import supplies a person, and directory sync fills only what imports and admin edits leave empty. Nothing here grants access.'
+  'Where Agnes learns who sits where. Admin edits always win, an import supplies a person, and sync from your identity provider arrives in a later release. Nothing here grants access.'
 
 const DOCS_HREF = '/documentation/admin-directory'
 
@@ -99,12 +96,7 @@ function AdminDirectoryRoute() {
     enabled: peopleOn,
   })
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
-  const settingValues = useSettingValues(api)
-  const directorySync = useDirectorySync(
-    settingValues.isError ||
-      (settingValues.data?.get('features.people') === true &&
-        settingValues.data?.get('directory.sync.enabled') === true),
-  )
+  const directorySync = useDirectorySync(false)
   const { available: canSync, sync } = useSyncNow(directorySync.data)
   const rows = useMemo(
     () =>

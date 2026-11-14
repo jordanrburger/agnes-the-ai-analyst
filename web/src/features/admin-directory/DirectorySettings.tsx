@@ -1,14 +1,12 @@
-import { Button, Switch } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, IndexSection, ResourceName, TagChip, type QueryLike } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
-import { toast } from '../../patterns/toast'
 import { peopleApi, unitsKey } from '../people/api'
 import { flattenUnits, isAgentLed, type UnitNode } from '../people/model'
-import { DIRECTORY_SYNC_KEY } from './syncApi'
 
 const PRIVACY_HREF = '/admin/server-config/privacy'
 
@@ -70,44 +68,7 @@ function settingRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
   return rows
 }
 
-const SYNC_KEY = 'directory.sync.enabled'
-
-const SYNC_ABOUT =
-  'Reads managers, titles and units from the identity provider next to its groups. Needs User.Read.All (Entra), okta.users.read (Okta) or admin.directory.user.readonly (Google).'
-
-function SyncToggle({ api, checked }: { api: ApiClient; checked: boolean }) {
-  const queryClient = useQueryClient()
-  const save = useMutation({
-    mutationFn: (on: boolean) =>
-      unwrap(
-        api.POST('/api/admin/server-config', {
-          body: {
-            sections: { directory: { sync: { enabled: on } } },
-            confirm_danger: false,
-            confirm_connection_change: false,
-            confirm_widen: false,
-            acknowledge_subprocessor: false,
-          },
-        }),
-      ),
-    onSuccess: (_result, on) =>
-      toast.success(on ? 'Directory sync is on.' : 'Directory sync is off.'),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: DIRECTORY_SETTINGS_KEY })
-      void queryClient.invalidateQueries({ queryKey: DIRECTORY_SYNC_KEY })
-    },
-  })
-  return (
-    <Switch
-      aria-label="Directory sync"
-      checked={checked}
-      disabled={save.isPending}
-      onCheckedChange={(on) => save.mutate(on)}
-    />
-  )
-}
-
-function switchRows(values: ReadonlyMap<string, unknown>, api: ApiClient): SettingRow[] {
+function switchRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
   const rows: SettingRow[] = []
   if (values.has('features.people'))
     rows.push({
@@ -116,13 +77,6 @@ function switchRows(values: ReadonlyMap<string, unknown>, api: ApiClient): Setti
       about:
         'The whole org structure: People, Units and Reporting lines, Job Descriptions, agents in units, corrections, Capabilities and Help Records. It opens the directory too.',
       value: onOff(values.get('features.people'), false),
-    })
-  if (values.get('features.people') === true && values.has(SYNC_KEY))
-    rows.push({
-      key: SYNC_KEY,
-      title: 'Directory sync',
-      about: SYNC_ABOUT,
-      value: <SyncToggle api={api} checked={values.get(SYNC_KEY) === true} />,
     })
   return rows
 }
@@ -263,10 +217,9 @@ export function DirectorySettings({ api }: { api: ApiClient }) {
       <SettingsSection
         id="directory-switches"
         title="Switch"
-        meta="The org structure this instance shows."
-        query={derived((data) => switchRows(data, api))}
+        meta="The org structure this instance shows. Sync from your identity provider arrives in a later release."
+        query={derived(switchRows)}
         change
-        changeFor={(row) => row.key !== SYNC_KEY}
       />
     </>
   )

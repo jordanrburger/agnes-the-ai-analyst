@@ -67,6 +67,7 @@ def setup(tmp_path, monkeypatch, pg_engine, fake_cls):
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     monkeypatch.delenv("GOOGLE_ADMIN_SDK_SUBJECT", raising=False)
     monkeypatch.delenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", raising=False)
+    monkeypatch.setattr("src.directory.sync.SYNC_RELEASED", True)
     from app.auth import group_resync
     from app.auth.group_sources import entra, entra_config
     from app.auth.group_sources.entra_client import GraphClient

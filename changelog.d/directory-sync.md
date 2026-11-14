@@ -7,7 +7,7 @@
   when the provider refuses, with **Sync now**; `GET /api/admin/directory/sync`,
   `POST /api/admin/directory/sync/run`, `agnes admin directory sync status|run`,
   MCP `admin_directory_sync_status` and `admin_directory_sync_run`. Behind the
-  `people` rollout switch plus the new instance setting `directory.sync.enabled`
-  (off by default, turned on in Admin → Directory); off, the routes answer
-  `409 directory_sync_off`. Postgres only.
+  `people` rollout switch plus the instance setting `directory.sync.enabled`,
+  which has no effect until a later release locks it open; until then the routes
+  answer `409 directory_sync_off`. Postgres only.
   Guide: [Admin guide: the directory](/documentation/admin-directory).

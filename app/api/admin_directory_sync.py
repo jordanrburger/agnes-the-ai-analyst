@@ -8,7 +8,14 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
-from src.directory.sync import LABELS, MISSING_SCOPE, PROVIDERS, directory_sync_enabled, source_for
+from src.directory.sync import (
+    LABELS,
+    MISSING_SCOPE,
+    PROVIDERS,
+    SYNC_LATER_MESSAGE,
+    directory_sync_enabled,
+    source_for,
+)
 from src.people.switch import people_enabled
 from src.repositories import RequiresPostgresBackend, directory_repo, use_pg
 
@@ -45,7 +52,7 @@ def require_directory_sync() -> None:
             status_code=409,
             detail={
                 "error": "directory_sync_off",
-                "message": "directory sync is off on this instance; turn it on in Admin > Directory",
+                "message": SYNC_LATER_MESSAGE,
             },
         )
 

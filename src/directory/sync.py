@@ -52,7 +52,13 @@ def clock_source(provider: str) -> str:
     return CLOCK_PREFIX + provider
 
 
+SYNC_RELEASED = False
+SYNC_LATER_MESSAGE = "Sync from your identity provider arrives in a later release."
+
+
 def directory_sync_enabled() -> bool:
+    if not SYNC_RELEASED:
+        return False
     from app.instance_config import get_value
     from src.people.switch import people_enabled
 

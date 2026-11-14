@@ -4178,7 +4178,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "One switch for the whole org structure: lets everyone find a colleague, open their card, browse "
         "the units and write their own Job Description, lets admins apply correction reports, lets agents record "
-        "whom they helped, and opens the Directory too. Directory sync is turned on in Admin > Directory.",
+        "whom they helped, and opens the Directory too.",
         "control": "toggle",
     },
     "directory.sync.enabled": {
@@ -4186,8 +4186,8 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Reads each signed-in person's manager, title and unit from Entra, Okta or Google next to their "
-        "groups. Needs the People section on and the read permission granted at the provider.",
+        "help": "Has no effect yet: sync from your identity provider arrives in a later release. Once released it "
+        "reads each signed-in person's manager, title and unit from Entra, Okta or Google next to their groups.",
         "control": "toggle",
     },
     "capabilities.help_counts": {
