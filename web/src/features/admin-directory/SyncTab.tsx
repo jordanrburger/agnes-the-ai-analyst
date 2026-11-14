@@ -139,19 +139,14 @@ export function SyncTab({
         </SectionCard>
       )}
       {status.providers.map((row) => (
-        <SectionCard
-          key={row.provider}
-          id={`sync-${row.provider}`}
-          title={row.label}
-          description={
-            row.configured ? undefined : (
-              <>
-                Not connected · <AppLink href={settingsHref(row.provider)}>Connect</AppLink>
-              </>
-            )
-          }
-        >
-          {row.configured && <FactList layout="properties" facts={providerFacts(row)} />}
+        <SectionCard key={row.provider} id={`sync-${row.provider}`} title={row.label}>
+          {row.configured ? (
+            <FactList layout="properties" facts={providerFacts(row)} />
+          ) : (
+            <p className="tw:m-0 tw:text-sm">
+              Not connected · <AppLink href={settingsHref(row.provider)}>Connect</AppLink>
+            </p>
+          )}
         </SectionCard>
       ))}
     </div>

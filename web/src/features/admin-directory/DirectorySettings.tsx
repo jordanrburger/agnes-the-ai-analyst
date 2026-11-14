@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, IndexSection, ResourceName, TagChip, type QueryLike } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { StackedName } from './StackedName'
 import { peopleApi, unitsKey } from '../people/api'
 import { flattenUnits, isAgentLed, type UnitNode } from '../people/model'
 
@@ -152,9 +153,22 @@ function SettingsSection({
           {
             id: 'setting',
             header: 'Setting',
-            cell: (row) => <ResourceName title={row.title} meta={row.about} />,
+            cell: (row, shown) =>
+              shown.has('value') ? (
+                <ResourceName title={row.title} meta={row.about} />
+              ) : (
+                <StackedName title={row.title}>
+                  {row.value} · {row.about}
+                </StackedName>
+              ),
           },
-          { id: 'value', header: 'Now', cell: (row) => row.value, col: { width: '260px' } },
+          {
+            id: 'value',
+            header: 'Now',
+            cell: (row) => row.value,
+            col: { width: '260px' },
+            compact: 'hide',
+          },
         ],
         rowKey: (row) => row.key,
         ...(change

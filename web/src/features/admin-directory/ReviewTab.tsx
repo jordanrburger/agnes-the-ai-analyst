@@ -15,6 +15,7 @@ import {
   identitySettled,
   sourcesKey,
 } from './api'
+import { StackedName } from './StackedName'
 import { LinkRecordDialog, PersonDialog } from './IdentityDialogs'
 import {
   departed,
@@ -76,14 +77,32 @@ const DIFFERENCE_COLUMNS: Column<DirectoryDifference>[] = [
   {
     id: 'person',
     header: 'Person',
-    cell: (row) => <AppLink href={personHref(row.email)}>{row.email}</AppLink>,
+    cell: (row, shown) => (
+      <span className="tw:flex tw:min-w-0 tw:flex-col">
+        <AppLink href={personHref(row.email)}>{row.email}</AppLink>
+        {!shown.has('admin') && (
+          <span className="tw:text-xs tw:text-muted-foreground">
+            {`${fieldLabel(row.field)}: ${valueText(row.admin_value)}. ${
+              row.source ? `${row.source} says` : 'The sources say'
+            } ${valueText(row.source_value)}.`}
+          </span>
+        )}
+      </span>
+    ),
   },
-  { id: 'field', header: 'Field', cell: (row) => fieldLabel(row.field), col: { width: '140px' } },
+  {
+    id: 'field',
+    header: 'Field',
+    cell: (row) => fieldLabel(row.field),
+    col: { width: '140px' },
+    compact: 'hide',
+  },
   {
     id: 'admin',
     header: 'Admin edit',
     cell: (row) => valueText(row.admin_value),
     col: { width: '240px' },
+    compact: 'hide',
   },
   {
     id: 'source',
@@ -221,12 +240,20 @@ const UNMATCHED_COLUMNS: Column<UnmatchedRecord>[] = [
   {
     id: 'person',
     header: 'Record',
-    cell: (row) => (
-      <ResourceName
-        title={row.name || row.email || row.external_id}
-        meta={[row.email, `from ${row.source}`, row.title].filter(Boolean).join(' · ')}
-      />
-    ),
+    cell: (row, shown) => {
+      const title = row.name || row.email || row.external_id
+      const facts = [row.email, `from ${row.source}`, row.title]
+      if (shown.has('reason'))
+        return <ResourceName title={title} meta={facts.filter(Boolean).join(' · ')} />
+      return (
+        <>
+          <StackedName title={title}>
+            {[...facts, REASON_WORDS[row.reason]].filter(Boolean).join(' · ')}
+          </StackedName>
+          {!shown.has('link') && <LinkActions row={row} />}
+        </>
+      )
+    },
   },
   {
     id: 'reason',
@@ -235,7 +262,13 @@ const UNMATCHED_COLUMNS: Column<UnmatchedRecord>[] = [
     col: { width: '280px' },
     compact: 'hide',
   },
-  { id: 'link', header: 'Link', cell: (row) => <LinkActions row={row} />, col: { width: '360px' } },
+  {
+    id: 'link',
+    header: 'Link',
+    cell: (row) => <LinkActions row={row} />,
+    col: { width: '360px' },
+    compact: 'hide',
+  },
 ]
 
 export function UnmatchedSection() {
@@ -278,14 +311,19 @@ function departedColumns(): Column<DepartedPerson>[] {
     {
       id: 'person',
       header: 'Person',
-      cell: (row) => (
-        <ResourceName
-          title={row.name || row.email}
-          meta={[row.email, ...row.providers.map((p) => `${p.source}: ${p.account_status}`)].join(
-            ' · ',
-          )}
-        />
-      ),
+      cell: (row, shown) => {
+        const facts = [row.email, ...row.providers.map((p) => `${p.source}: ${p.account_status}`)]
+        if (shown.has('grace'))
+          return <ResourceName title={row.name || row.email} meta={facts.join(' · ')} />
+        return (
+          <StackedName title={row.name || row.email}>
+            {facts.join(' · ')}
+            {' · '}
+            {row.past_grace ? 'Already out of the chart' : 'Leaves the chart '}
+            {!row.past_grace && <Timestamp value={row.grace_ends_at} />}
+          </StackedName>
+        )
+      },
     },
     {
       id: 'left',
@@ -299,6 +337,7 @@ function departedColumns(): Column<DepartedPerson>[] {
       header: 'Leaves the chart',
       cell: (row) => (row.past_grace ? 'Already out' : <Timestamp value={row.grace_ends_at} />),
       col: { width: '200px' },
+      compact: 'hide',
     },
   ]
 }

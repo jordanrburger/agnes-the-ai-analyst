@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { AppLink, ResourceName, StatusMark, Timestamp, type Column } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
+import { StackedName } from './StackedName'
 import { settingsHref, type DirectorySyncProvider, type DirectorySyncStatus } from './syncModel'
 
 export interface SourceRow {
@@ -233,26 +234,32 @@ export function sourceColumns(
       id: 'precedence',
       header: 'Order',
       cell: (row) => <Order row={row} onMove={onMove} busy={busy} />,
-      col: { width: '160px' },
+      col: { width: '120px' },
     },
     {
       id: 'source',
       header: 'Source',
-      cell: (row) => (
-        <ResourceName
-          title={row.name}
-          meta={
-            row.renamedFrom ? (
+      cell: (row, shown) => {
+        const what = row.renamedFrom ? (
+          <>
+            {row.what}. Renamed from <code>{row.renamedFrom}</code> when{' '}
+            <code>{row.renamedFrom}</code> became reserved.
+          </>
+        ) : (
+          row.what
+        )
+        if (shown.has('updated')) return <ResourceName title={row.name} meta={what} />
+        return (
+          <StackedName title={row.name}>
+            {!shown.has('knows') && (
               <>
-                {row.what}. Renamed from <code>{row.renamedFrom}</code> when{' '}
-                <code>{row.renamedFrom}</code> became reserved.
+                <Knows row={row} unmatchedHref={unmatchedHref} /> ·{' '}
               </>
-            ) : (
-              row.what
-            )
-          }
-        />
-      ),
+            )}
+            <Updated row={row} />
+          </StackedName>
+        )
+      },
     },
     {
       id: 'knows',
@@ -266,6 +273,7 @@ export function sourceColumns(
       header: 'Last update',
       cell: (row) => <Updated row={row} />,
       col: { width: '260px' },
+      compact: 'hide',
     },
   ]
 }
