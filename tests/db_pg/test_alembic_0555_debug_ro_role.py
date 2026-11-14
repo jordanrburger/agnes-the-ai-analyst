@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import importlib
 import re
+import threading
+import time
+import types
+import uuid
 from pathlib import Path
 
 import pytest
@@ -132,3 +137,61 @@ def test_login_reads_reduced_views_only(migrated, run_script):
 
     run_script("revoke", login)
     assert _scalars(migrated, "SELECT rolname FROM pg_roles WHERE rolname = :n", n=login) == []
+
+
+def _lose_role_race(engine: sa.Engine, loser: sa.Connection, role: str, migrate) -> None:
+    outcome: list[BaseException | None] = []
+    loser_pid = loser.execute(sa.text("SELECT pg_backend_pid()")).scalar()
+
+    def run() -> None:
+        try:
+            migrate()
+            outcome.append(None)
+        except BaseException as exc:
+            outcome.append(exc)
+
+    with engine.connect() as winner:
+        winner.begin()
+        winner.execute(sa.text(f"CREATE ROLE {role} NOLOGIN"))
+        thread = threading.Thread(target=run)
+        thread.start()
+        deadline = time.monotonic() + 30
+        with engine.connect() as monitor:
+            while not monitor.execute(
+                sa.text("SELECT 1 FROM pg_stat_activity WHERE pid = :p AND wait_event_type = 'Lock'"),
+                {"p": loser_pid},
+            ).scalar():
+                assert time.monotonic() < deadline and thread.is_alive()
+                time.sleep(0.05)
+        winner.commit()
+    thread.join(30)
+    assert outcome == [None]
+
+
+def test_a_migration_that_loses_the_role_race_still_grants(pg_engine_at_head, monkeypatch):
+    migration = importlib.import_module("migrations.versions.0555_debug_ro_role")
+    suffix = uuid.uuid4().hex[:8]
+    first, second = f"agnes_debug_ro_{suffix}_a", f"agnes_debug_ro_{suffix}_b"
+    try:
+        with pg_engine_at_head.connect() as loser:
+            loser.begin()
+            monkeypatch.setattr(migration, "op", types.SimpleNamespace(execute=lambda sql: loser.execute(sa.text(sql))))
+            first_statement = migration._CREATE_ROLE_AND_GRANT.replace(ROLE, first)
+            _lose_role_race(pg_engine_at_head, loser, first, lambda: migration.op.execute(first_statement))
+            loser.execute(sa.text("DROP SCHEMA agnes_debug CASCADE"))
+            monkeypatch.setattr(
+                migration, "_CREATE_ROLE_AND_GRANT", migration._CREATE_ROLE_AND_GRANT.replace(ROLE, second)
+            )
+            _lose_role_race(pg_engine_at_head, loser, second, migration.upgrade)
+            loser.commit()
+        assert _scalars(
+            pg_engine_at_head,
+            "SELECT has_schema_privilege(:r, 'agnes_debug', 'USAGE') AND has_table_privilege(:r, 'agnes_debug.jobs', 'SELECT')",
+            r=second,
+        ) == [True]
+    finally:
+        with pg_engine_at_head.begin() as conn:
+            for role in (first, second):
+                if conn.execute(sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role}).scalar():
+                    conn.execute(sa.text(f"DROP OWNED BY {role}"))
+                    conn.execute(sa.text(f"DROP ROLE {role}"))
