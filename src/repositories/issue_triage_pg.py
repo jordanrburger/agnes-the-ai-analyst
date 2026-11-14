@@ -237,8 +237,11 @@ def _start_hold(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
         conn.execute(
             sa.text(
                 """INSERT INTO issue_answer_holds (issue_id, connector_id, state, answer_by)
-                   SELECT :id, c.id, 'answering', clock_timestamp() + make_interval(mins => c.answer_timeout_minutes)
-                     FROM issue_connectors c WHERE c.answers_first AND c.enabled
+                   SELECT CAST(:id AS varchar), c.id, 'answering', clock_timestamp() + make_interval(mins => c.answer_timeout_minutes)
+                     FROM issue_connectors c
+                    WHERE c.answers_first AND c.enabled AND EXISTS (
+                          SELECT 1 FROM issue_reports r
+                           WHERE r.id = CAST(:id AS varchar) AND r.status <> 'resolved' AND r.external_key IS NULL)
                    ON CONFLICT (issue_id) DO NOTHING
                    RETURNING connector_id, answer_by"""
             ),
