@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -10,50 +11,32 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.directory.derive import (
+    ADMIN_SOURCE,
+    EDIT_FIELDS,
+    HIDDEN_FIELD,
+    derive,
+    edit_value_of,
+    ensure_admin_source,
+    source_values,
+)
+from src.directory.derive import field_value as _field_value
+from src.directory.derive import lock_all as _lock_all
+from src.directory.derive import lock_emails as _lock_emails
+from src.directory.derive import row_of as _row
+from src.directory.derive import sync_precedence as _precedence
 from src.directory.sync import SYNC_FIELDS, SYNC_PREFIX, SYNC_SOURCES, OrgProfile
 from src.directory.units import unit_path_of
 from src.user_identity import normalize_email
 
 _SOURCE_COLUMNS = (
     "source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count, "
-    "kind, last_error, last_error_at, missing_scope, renamed_from"
+    "kind, last_error, last_error_at, missing_scope, renamed_from, rank, version"
 )
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
-ADMIN_SOURCE = "admin"
-
-
-_SYNC_ROW_COLUMNS = (
-    "source, email, user_id, external_id, unit, unit_path, manager_email, title, name, reported_at, stale_since"
-)
-
-
-def _row(mapping: Any) -> dict[str, Any]:
-    row = dict(mapping)
-    path = row.get("unit_path")
-    if isinstance(path, str):
-        row["unit_path"] = json.loads(path)
-    filled = row.get("filled_from")
-    if isinstance(filled, str):
-        row["filled_from"] = json.loads(filled)
-    return row
-
-
-def _unit_value(row: dict[str, Any]) -> tuple[str, ...] | None:
-    path = unit_path_of(row.get("unit"), row.get("unit_path"))
-    return tuple(path) if path else None
-
-
-def _field_value(row: dict[str, Any], field: str) -> Any:
-    if field == "unit":
-        return _unit_value(row)
-    value = row.get(field)
-    return value if value else None
-
-
-def _precedence(row: dict[str, Any]) -> tuple[bool, int]:
-    source = row["source"]
-    rank = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
-    return (row.get("stale_since") is not None, rank)
+_PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
+_EDIT_BATCH = 500
+_ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
 
 
 def _ensure_sync_source(conn: sa.Connection, source: str) -> None:
@@ -103,6 +86,47 @@ def _write_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> 
     )
 
 
+def _write_import_counts(conn: sa.Connection, source: str) -> None:
+    conn.execute(
+        sa.text(
+            f"""UPDATE org_sources SET
+                 row_count = counts.total,
+                 matched_count = counts.matched,
+                 unmatched_count = counts.total - counts.matched
+               FROM (
+                 SELECT count(*) AS total,
+                        count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="r.email")}) AS matched
+                 FROM directory_source_rows r WHERE r.source = :source
+               ) AS counts
+               WHERE org_sources.source = :source"""
+        ),
+        {"source": source},
+    )
+
+
+def _write_admin_header(conn: sa.Connection, imported_by: str | None) -> None:
+    conn.execute(
+        sa.text(
+            f"""UPDATE org_sources SET
+                 imported_at = now(),
+                 imported_by = COALESCE(:imported_by, org_sources.imported_by),
+                 row_count = counts.total,
+                 matched_count = counts.matched,
+                 unmatched_count = counts.total - counts.matched
+               FROM (
+                 SELECT count(*) AS total,
+                        count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="p.primary_email")}) AS matched
+                 FROM directory_people p
+                 WHERE EXISTS (
+                   SELECT 1 FROM directory_admin_edits e WHERE e.person_id = p.id AND e.field <> 'hidden'
+                 )
+               ) AS counts
+               WHERE org_sources.source = :source"""
+        ),
+        {"source": ADMIN_SOURCE, "imported_by": imported_by},
+    )
+
+
 _SYNC_PEOPLE = """FROM users u
     LEFT JOIN group_sync_state s ON s.user_id = u.id AND s.source = :clock
     WHERE u.active AND u.deactivated_at IS NULL AND u.kind = 'human' AND u.email IS NOT NULL"""
@@ -115,9 +139,6 @@ _DUE_FOR_SYNC = (
 )
 
 
-_MERGE_LOCK = "directory_merge"
-
-
 def reserved_source_error(source: str) -> str | None:
     if source == ADMIN_SOURCE:
         return f"the source {ADMIN_SOURCE!r} is reserved for corrections an admin applies"
@@ -126,17 +147,148 @@ def reserved_source_error(source: str) -> str | None:
     return None
 
 
-def _lock_all(conn: sa.Connection) -> None:
-    conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _MERGE_LOCK})
-
-
-def _lock_emails(conn: sa.Connection, emails: Iterable[str]) -> None:
+def _people_for_emails(
+    conn: sa.Connection, emails: Iterable[str], user_ids: dict[str, str] | None = None
+) -> dict[str, str]:
     wanted = sorted({e for e in emails if e})
     if not wanted:
-        return
-    conn.execute(sa.text("SELECT pg_advisory_xact_lock_shared(hashtext(:k))"), {"k": _MERGE_LOCK})
-    for email in wanted:
-        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"{_MERGE_LOCK}:{email}"})
+        return {}
+
+    def lookup(names: list[str]) -> dict[str, str]:
+        found: dict[str, str] = {}
+        for value, person_id in conn.execute(
+            sa.text(
+                "SELECT lower(value), person_id FROM directory_identities "
+                "WHERE kind IN ('email', 'alias') AND lower(value) = ANY(:emails) ORDER BY (kind = 'email')"
+            ),
+            {"emails": names},
+        ).all():
+            found[value] = person_id
+        return found
+
+    found = lookup(wanted)
+    missing = [e for e in wanted if e not in found]
+    if missing:
+        given = user_ids or {}
+        created = [{"id": uuid.uuid4().hex, "email": e, "user_id": given.get(e)} for e in missing]
+        conn.execute(
+            sa.text(
+                """INSERT INTO directory_people (id, primary_email, user_id)
+                   VALUES (CAST(:id AS varchar), CAST(:email AS varchar), COALESCE(CAST(:user_id AS varchar), (
+                     SELECT u.id FROM users u WHERE lower(u.email) = CAST(:email AS text) ORDER BY u.id LIMIT 1)))
+                   ON CONFLICT DO NOTHING"""
+            ),
+            created,
+        )
+        conn.execute(
+            sa.text(
+                """INSERT INTO directory_identities (person_id, kind, value)
+                   SELECT p.id, 'email', p.primary_email FROM directory_people p
+                   WHERE lower(p.primary_email) = ANY(:emails)
+                     AND NOT EXISTS (SELECT 1 FROM directory_identities i WHERE i.person_id = p.id)
+                   ON CONFLICT DO NOTHING"""
+            ),
+            {"emails": missing},
+        )
+        found = lookup(wanted)
+    for email, user_id in (user_ids or {}).items():
+        if user_id and email in found:
+            conn.execute(
+                sa.text("UPDATE directory_people SET user_id = :user_id WHERE id = :id AND user_id IS NULL"),
+                {"user_id": user_id, "id": found[email]},
+            )
+    return found
+
+
+def _person_for_email(conn: sa.Connection, email: str, user_id: str | None = None) -> str:
+    return _people_for_emails(conn, [email], {email: user_id} if user_id else None)[email]
+
+
+def _derived_row(conn: sa.Connection, email: str) -> dict[str, Any] | None:
+    found = (
+        conn.execute(
+            sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
+            {"email": email},
+        )
+        .mappings()
+        .first()
+    )
+    return _row(found) if found is not None else None
+
+
+def _person_email(conn: sa.Connection, person_id: str) -> str:
+    return str(
+        conn.execute(
+            sa.text("SELECT lower(primary_email) FROM directory_people WHERE id = :id"), {"id": person_id}
+        ).scalar_one()
+    )
+
+
+def _write_edits(
+    conn: sa.Connection,
+    person_id: str,
+    edits: dict[str, Any],
+    *,
+    set_by: str | None,
+    reason: str | None,
+    report_id: str | None,
+) -> None:
+    for name, value in edits.items():
+        if name == HIDDEN_FIELD and not value:
+            conn.execute(
+                sa.text("DELETE FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                {"person": person_id, "field": name},
+            )
+            continue
+        conn.execute(
+            sa.text(
+                """INSERT INTO directory_admin_edits (person_id, field, value, set_by, set_at, reason, report_id)
+                   VALUES (:person, :field, CAST(:value AS jsonb), :set_by, now(), :reason, :report_id)
+                   ON CONFLICT (person_id, field) DO UPDATE SET
+                     value = EXCLUDED.value,
+                     set_by = EXCLUDED.set_by,
+                     set_at = EXCLUDED.set_at,
+                     reason = EXCLUDED.reason,
+                     report_id = EXCLUDED.report_id"""
+            ),
+            {
+                "person": person_id,
+                "field": name,
+                "value": json.dumps(True if name == HIDDEN_FIELD else value),
+                "set_by": set_by,
+                "reason": reason,
+                "report_id": report_id,
+            },
+        )
+
+
+def _display(name: str, value: Any) -> Any:
+    if name == "unit":
+        return unit_path_of((value or {}).get("unit"), (value or {}).get("unit_path")) if value else None
+    return value if value else None
+
+
+def _display_row(name: str, row: dict[str, Any]) -> Any:
+    if name == "unit":
+        return unit_path_of(row.get("unit"), row.get("unit_path"))
+    return row.get(name) or None
+
+
+def _renumber_imports(conn: sa.Connection, ordered: list[str]) -> None:
+    if ordered:
+        conn.execute(
+            sa.text("UPDATE org_sources SET rank = :rank WHERE source = :source AND kind = 'import'"),
+            [{"source": s, "rank": i} for i, s in enumerate(ordered, 1)],
+        )
+
+
+def _ranked_imports(conn: sa.Connection) -> list[str]:
+    return [
+        r[0]
+        for r in conn.execute(
+            sa.text("SELECT source FROM org_sources WHERE kind = 'import' ORDER BY rank NULLS LAST, source")
+        ).all()
+    ]
 
 
 class DirectoryPgRepository:
@@ -149,8 +301,6 @@ class DirectoryPgRepository:
         source: str,
         generated_at: datetime,
         rows: list[dict[str, Any]],
-        matched_count: int,
-        unmatched_count: int,
         imported_by: str | None,
     ) -> dict[str, Any]:
         reserved = reserved_source_error(source)
@@ -161,79 +311,72 @@ class DirectoryPgRepository:
             conn.execute(
                 sa.text(
                     """INSERT INTO org_sources
-                         (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count)
-                       VALUES (:source, :generated_at, now(), :imported_by, :row_count, :matched_count, :unmatched_count)
+                         (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
+                          kind, rank, version)
+                       VALUES (:source, :generated_at, now(), :imported_by, 0, 0, 0, 'import',
+                               COALESCE((SELECT max(rank) FROM org_sources WHERE kind = 'import'), 0) + 1, 1)
                        ON CONFLICT (source) DO UPDATE SET
                          generated_at = EXCLUDED.generated_at,
                          imported_at = EXCLUDED.imported_at,
                          imported_by = EXCLUDED.imported_by,
-                         row_count = EXCLUDED.row_count,
-                         matched_count = EXCLUDED.matched_count,
-                         unmatched_count = EXCLUDED.unmatched_count"""
+                         rank = COALESCE(org_sources.rank, EXCLUDED.rank),
+                         version = org_sources.version + 1"""
                 ),
-                {
-                    "source": source,
-                    "generated_at": generated_at,
-                    "imported_by": imported_by,
-                    "row_count": len(rows),
-                    "matched_count": matched_count,
-                    "unmatched_count": unmatched_count,
-                },
+                {"source": source, "generated_at": generated_at, "imported_by": imported_by},
             )
-            previous_emails = {
-                r[0]
+            held = {
+                r[0]: r[1]
                 for r in conn.execute(
-                    sa.text("SELECT email FROM user_org_attributes WHERE source = :source"), {"source": source}
+                    sa.text("SELECT email, person_id FROM directory_source_rows WHERE source = :source"),
+                    {"source": source},
                 ).all()
             }
+            incoming_emails = sorted({r["email"] for r in rows})
+            people = _people_for_emails(conn, incoming_emails)
+            kept_people = sorted({people[e] for e in incoming_emails})
             conn.execute(
                 sa.text(
-                    "DELETE FROM user_org_attributes WHERE source = :source AND NOT (email = ANY(CAST(:emails AS text[])))"
+                    "DELETE FROM directory_source_rows WHERE source = :source "
+                    "AND NOT (person_id = ANY(CAST(:people AS text[])))"
                 ),
-                {"source": source, "emails": sorted({r["email"] for r in rows})},
+                {"source": source, "people": kept_people},
             )
             if rows:
                 conn.execute(
                     sa.text(
-                        """INSERT INTO user_org_attributes
-                             (email, source, unit, unit_path, manager_email, title, name, updated_at)
-                           VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name,
-                                   now())
-                           ON CONFLICT (email) DO UPDATE SET
-                             source = EXCLUDED.source,
-                             unit = CASE WHEN user_org_attributes.filled_from ->> 'unit' = 'admin'
-                                         THEN user_org_attributes.unit ELSE EXCLUDED.unit END,
-                             unit_path = CASE WHEN user_org_attributes.filled_from ->> 'unit' = 'admin'
-                                              THEN user_org_attributes.unit_path ELSE EXCLUDED.unit_path END,
-                             manager_email = CASE WHEN user_org_attributes.filled_from ->> 'manager_email' = 'admin'
-                                                  THEN user_org_attributes.manager_email
-                                                  ELSE EXCLUDED.manager_email END,
-                             title = CASE WHEN user_org_attributes.filled_from ->> 'title' = 'admin'
-                                          THEN user_org_attributes.title ELSE EXCLUDED.title END,
-                             name = CASE WHEN user_org_attributes.filled_from ->> 'name' = 'admin'
-                                         THEN user_org_attributes.name ELSE EXCLUDED.name END,
-                             updated_at = EXCLUDED.updated_at,
-                             filled_from = (
-                               SELECT jsonb_object_agg(pinned.key, pinned.value)
-                               FROM jsonb_each(user_org_attributes.filled_from) AS pinned
-                               WHERE pinned.value = to_jsonb('admin'::text)
-                             )
-                           WHERE user_org_attributes.source <> 'admin'"""
+                        """INSERT INTO directory_source_rows
+                             (source, person_id, email, fields, present_fields, generated_at, imported_at)
+                           VALUES (:source, :person_id, :email, CAST(:fields AS jsonb),
+                                   CAST(:present AS text[]), :generated_at, now())
+                           ON CONFLICT (source, person_id) DO UPDATE SET
+                             email = EXCLUDED.email,
+                             fields = EXCLUDED.fields,
+                             present_fields = EXCLUDED.present_fields,
+                             generated_at = EXCLUDED.generated_at,
+                             imported_at = EXCLUDED.imported_at"""
                     ),
                     [
                         {
-                            "email": r["email"],
                             "source": source,
-                            "unit": r.get("unit"),
-                            "unit_path": json.dumps(r["unit_path"]) if r.get("unit_path") else None,
-                            "manager_email": r.get("manager_email"),
-                            "title": r.get("title"),
-                            "name": r.get("name"),
+                            "person_id": people[r["email"]],
+                            "email": r["email"],
+                            "fields": json.dumps(
+                                {
+                                    "unit": r.get("unit"),
+                                    "unit_path": r.get("unit_path") or None,
+                                    "manager_email": r.get("manager_email"),
+                                    "title": r.get("title"),
+                                    "name": r.get("name"),
+                                }
+                            ),
+                            "present": sorted(set(r.get("present_fields", SYNC_FIELDS)) & set(SYNC_FIELDS)),
+                            "generated_at": generated_at,
                         }
                         for r in sorted(rows, key=lambda r: r["email"])
                     ],
                 )
-            self._merge(conn, sorted(previous_emails | {r["email"] for r in rows}), locked=True)
+            derive(conn, set(held.values()) | set(kept_people), locked=True)
+            _write_import_counts(conn, source)
             header = (
                 conn.execute(
                     sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources WHERE source = :source"), {"source": source}
@@ -241,18 +384,19 @@ class DirectoryPgRepository:
                 .mappings()
                 .one()
             )
-        incoming = {r["email"] for r in rows}
+        incoming = set(incoming_emails)
+        previous = set(held)
         return {
             **dict(header),
-            "removed_emails": sorted(previous_emails - incoming),
-            "added_count": len(incoming - previous_emails),
-            "kept_count": len(incoming & previous_emails),
+            "removed_emails": sorted(previous - incoming),
+            "added_count": len(incoming - previous),
+            "kept_count": len(incoming & previous),
         }
 
     def source_emails(self, source: str) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT email FROM user_org_attributes WHERE source = :source ORDER BY email"),
+                sa.text("SELECT email FROM directory_source_rows WHERE source = :source ORDER BY email"),
                 {"source": source},
             ).all()
         return [r[0] for r in rows]
@@ -268,35 +412,57 @@ class DirectoryPgRepository:
             ).first()
             if exists is None:
                 return None
-            previous_emails = sorted(
-                r[0]
-                for r in conn.execute(
-                    sa.text("SELECT email FROM user_org_attributes WHERE source = :source"), {"source": source}
-                ).all()
-            )
-            conn.execute(sa.text("DELETE FROM user_org_attributes WHERE source = :source"), {"source": source})
+            removed = conn.execute(
+                sa.text("DELETE FROM directory_source_rows WHERE source = :source RETURNING email, person_id"),
+                {"source": source},
+            ).all()
+            derive(conn, {r[1] for r in removed}, locked=True)
             conn.execute(sa.text("DELETE FROM org_sources WHERE source = :source"), {"source": source})
-            self._merge(conn, previous_emails, locked=True)
-        return {"source": source, "removed_emails": previous_emails}
+            _renumber_imports(conn, _ranked_imports(conn))
+        return {"source": source, "removed_emails": sorted(r[0] for r in removed)}
 
     def list_sources(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY source")).mappings().all()
+            rows = (
+                conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY rank NULLS LAST, source"))
+                .mappings()
+                .all()
+            )
         return [dict(r) for r in rows]
 
-    def sources_with_attributes(self) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    def sources_with_counts(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             conn.execution_options(isolation_level="REPEATABLE READ")
             with conn.begin():
                 sources = (
-                    conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY source")).mappings().all()
-                )
-                attributes = (
-                    conn.execute(sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes"))
+                    conn.execute(sa.text(f"SELECT {_SOURCE_COLUMNS} FROM org_sources ORDER BY rank NULLS LAST, source"))
                     .mappings()
                     .all()
                 )
-        return [dict(r) for r in sources], {r["email"]: _row(r) for r in attributes}
+                counted = {
+                    r[0]: (r[1], r[2])
+                    for r in conn.execute(
+                        sa.text(
+                            f"""SELECT source, count(*), count(*) FILTER (WHERE {_ACCOUNT_MATCH.format(email="held.email")})
+                                FROM (
+                                  SELECT source, email FROM directory_source_rows
+                                  UNION ALL
+                                  SELECT 'admin', lower(p.primary_email) FROM directory_people p
+                                  WHERE EXISTS (SELECT 1 FROM directory_admin_edits e
+                                                WHERE e.person_id = p.id AND e.field <> 'hidden')
+                                  UNION ALL
+                                  SELECT a.source, a.email FROM user_org_attributes a WHERE a.source LIKE 'sync:%'
+                                ) held GROUP BY source"""
+                        )
+                    ).all()
+                }
+        current = []
+        for row in sources:
+            total, matched = counted.get(row["source"], (0, 0))
+            current.append(
+                {**dict(row), "row_count": total, "matched_count": matched, "unmatched_count": total - matched}
+            )
+        return current
 
     def has_any_source(self) -> bool:
         with self._engine.connect() as conn:
@@ -419,6 +585,40 @@ class DirectoryPgRepository:
             ).all()
         return {r[0] for r in rows}
 
+    def resolve_person(self, ref: str) -> dict[str, Any] | None:
+        value = (ref or "").strip()
+        with self._engine.connect() as conn:
+            if "@" in value:
+                found = (
+                    conn.execute(
+                        sa.text(
+                            f"SELECT {_PERSON_COLUMNS} FROM directory_identities i "
+                            "JOIN directory_people p ON p.id = i.person_id "
+                            "WHERE i.kind IN ('email', 'alias') AND lower(i.value) = :value "
+                            "ORDER BY (i.kind = 'email') DESC LIMIT 1"
+                        ),
+                        {"value": normalize_email(value)},
+                    )
+                    .mappings()
+                    .first()
+                )
+            else:
+                found = (
+                    conn.execute(
+                        sa.text(f"SELECT {_PERSON_COLUMNS} FROM directory_people p WHERE p.id = :value"),
+                        {"value": value},
+                    )
+                    .mappings()
+                    .first()
+                )
+        return dict(found) if found is not None else None
+
+    def ensure_person(self, email: str) -> str:
+        email = normalize_email(email)
+        with self._engine.begin() as conn:
+            _lock_emails(conn, [email])
+            return _person_for_email(conn, email)
+
     def upsert_admin(
         self,
         email: str,
@@ -446,8 +646,11 @@ class DirectoryPgRepository:
         *,
         imported_by: str | None,
         corrected: str,
+        report_id: str | None = None,
     ) -> dict[str, Any]:
-        return self._upsert_admin(conn, email, values_from, imported_by=imported_by, corrected=corrected)
+        return self._upsert_admin(
+            conn, email, values_from, imported_by=imported_by, corrected=corrected, report_id=report_id
+        )
 
     def _upsert_admin(
         self,
@@ -457,238 +660,168 @@ class DirectoryPgRepository:
         *,
         imported_by: str | None,
         corrected: str | None,
+        report_id: str | None = None,
     ) -> dict[str, Any]:
         _lock_emails(conn, [email])
-        conn.execute(
-            sa.text(
-                """INSERT INTO org_sources
-                     (source, generated_at, imported_at, imported_by, row_count, matched_count, unmatched_count,
-                      kind)
-                   VALUES (:source, now(), now(), :imported_by, 0, 0, 0, 'admin')
-                   ON CONFLICT (source) DO NOTHING"""
-            ),
-            {"source": ADMIN_SOURCE, "imported_by": imported_by},
-        )
-        previous = (
-            conn.execute(
-                sa.text(
-                    f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email FOR UPDATE"
-                ),
-                {"email": email},
-            )
-            .mappings()
-            .first()
-        )
-        wanted_values = values_from(_row(previous) if previous is not None else None)
-        unit_path = wanted_values["unit_path"]
-        owner = ADMIN_SOURCE
-        kept: dict[str, str] = {}
-        if previous is not None:
-            old_row = _row(previous)
-            provenance = dict(old_row.get("filled_from") or {})
-            if old_row["source"] != ADMIN_SOURCE:
-                owner = str(old_row["source"])
-                kept = provenance
-                for field in SYNC_FIELDS:
-                    if field == corrected or _field_value(old_row, field) != _field_value(wanted_values, field):
-                        kept[field] = ADMIN_SOURCE
-            else:
-                for field, source in provenance.items():
-                    if field == corrected:
-                        continue
-                    value = _field_value(old_row, field)
-                    if value is not None and value == _field_value(wanted_values, field):
-                        kept[field] = source
-        row = (
-            conn.execute(
-                sa.text(
-                    f"""INSERT INTO user_org_attributes
-                         (email, source, unit, unit_path, manager_email, title, name, updated_at, filled_from)
-                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name,
-                               now(), CAST(:filled_from AS jsonb))
-                       ON CONFLICT (email) DO UPDATE SET
-                         source = :source,
-                         unit = EXCLUDED.unit,
-                         unit_path = EXCLUDED.unit_path,
-                         manager_email = EXCLUDED.manager_email,
-                         title = EXCLUDED.title,
-                         name = EXCLUDED.name,
-                         updated_at = now(),
-                         filled_from = EXCLUDED.filled_from
-                       RETURNING {_ATTRIBUTE_COLUMNS}"""
-                ),
-                {
-                    "email": email,
-                    "source": owner,
-                    "unit": wanted_values["unit"],
-                    "unit_path": json.dumps(unit_path) if unit_path else None,
-                    "manager_email": wanted_values["manager_email"],
-                    "title": wanted_values["title"],
-                    "name": wanted_values.get("name"),
-                    "filled_from": json.dumps(kept) if kept else None,
-                },
-            )
-            .mappings()
-            .one()
-        )
-        self._merge(conn, [email])
-        row = (
-            conn.execute(
-                sa.text(f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes WHERE email = :email"),
-                {"email": email},
-            )
-            .mappings()
-            .one()
-        )
-        conn.execute(
-            sa.text(
-                """UPDATE org_sources SET
-                     imported_at = now(),
-                     imported_by = :imported_by,
-                     row_count = counts.total,
-                     matched_count = counts.matched,
-                     unmatched_count = counts.total - counts.matched
-                   FROM (
-                     SELECT count(*) AS total,
-                            count(*) FILTER (
-                              WHERE EXISTS (
-                                SELECT 1 FROM users u WHERE lower(u.email) = a.email
-                              )
-                            ) AS matched
-                     FROM user_org_attributes a WHERE a.source = :source
-                   ) AS counts
-                   WHERE org_sources.source = :source"""
-            ),
-            {"source": ADMIN_SOURCE, "imported_by": imported_by},
-        )
-        return _row(row)
-
-    def _merge(self, conn: sa.Connection, emails: list[str], *, locked: bool = False) -> dict[str, list[str]]:
-        wanted = sorted({e for e in emails if e})
-        if not wanted:
-            return {}
-        if not locked:
-            _lock_emails(conn, wanted)
-        sync_rows = (
-            conn.execute(
-                sa.text(f"SELECT {_SYNC_ROW_COLUMNS} FROM directory_sync_rows WHERE email = ANY(:emails)"),
-                {"emails": wanted},
-            )
-            .mappings()
-            .all()
-        )
-        ranked: dict[str, list[dict[str, Any]]] = {}
-        for raw in sync_rows:
-            candidate = _row(raw)
-            ranked.setdefault(candidate["email"], []).append(candidate)
-        best: dict[str, dict[str, Any]] = {}
-        picked: dict[str, dict[str, dict[str, Any]]] = {}
-        for email, candidates in ranked.items():
-            candidates.sort(key=_precedence)
-            best[email] = candidates[0]
-            picked[email] = {
-                field: next((c for c in candidates if _field_value(c, field) is not None), candidates[0])
-                for field in SYNC_FIELDS
-            }
-        if not best:
-            return {}
-        visible = {
-            r["email"]: _row(r)
-            for r in conn.execute(
-                sa.text(
-                    f"SELECT {_ATTRIBUTE_COLUMNS}, filled_from FROM user_org_attributes "
-                    "WHERE email = ANY(:emails) ORDER BY email FOR UPDATE"
-                ),
-                {"emails": sorted(best)},
-            )
-            .mappings()
-            .all()
+        person_id = _person_for_email(conn, email)
+        held = _derived_row(conn, email)
+        wanted = values_from(held)
+        edits = {
+            name: edit_value_of(name, wanted)
+            for name in SYNC_FIELDS
+            if name == corrected or _field_value(held or {}, name) != _field_value(wanted, name)
         }
-        changed: dict[str, list[str]] = {}
-        for email in sorted(best):
-            chosen = best[email]
-            picks = picked[email]
-            old = visible.get(email)
-            pinned = [f for f, s in ((old or {}).get("filled_from") or {}).items() if s == ADMIN_SOURCE]
-            if old is None or str(old["source"]).startswith(SYNC_PREFIX):
-                new_values = {
-                    "unit": picks["unit"].get("unit"),
-                    "unit_path": picks["unit"].get("unit_path"),
-                    "manager_email": picks["manager_email"].get("manager_email"),
-                    "title": picks["title"].get("title"),
-                    "name": picks["name"].get("name"),
-                }
-                new_source = chosen["source"]
-                filled_picks = {
-                    field: pick["source"]
-                    for field, pick in picks.items()
-                    if pick["source"] != new_source and _field_value(pick, field) is not None
-                }
-                for field in pinned:
-                    for column in ("unit", "unit_path") if field == "unit" else (field,):
-                        new_values[column] = (old or {}).get(column)
-                    filled_picks[field] = ADMIN_SOURCE
-                filled: dict[str, str] | None = filled_picks or None
-            else:
-                previous_filled = old.get("filled_from") or {}
-                new_values = {f: old.get(f) for f in ("unit", "unit_path", "manager_email", "title", "name")}
-                new_source = old["source"]
-                filled_map: dict[str, str] = {field: ADMIN_SOURCE for field in pinned}
-                for field in SYNC_FIELDS:
-                    if field in pinned:
-                        continue
-                    if _field_value(old, field) is not None and field not in previous_filled:
-                        continue
-                    pick = picks[field]
-                    if field == "unit":
-                        new_values["unit"] = pick.get("unit")
-                        new_values["unit_path"] = pick.get("unit_path")
-                    else:
-                        new_values[field] = pick.get(field)
-                    if _field_value(pick, field) is not None:
-                        filled_map[field] = pick["source"]
-                filled = filled_map or None
-            before = old or {}
-            fields = [f for f in SYNC_FIELDS if _field_value(before, f) != _field_value(new_values, f)]
-            unchanged = (
-                old is not None
-                and not fields
-                and old["source"] == new_source
-                and (old.get("filled_from") or None) == filled
+        self._apply_edits(conn, person_id, edits, set_by=imported_by, reason=None, report_id=report_id)
+        row = _derived_row(conn, email)
+        if row is not None:
+            return row
+        return {**wanted, "email": email, "source": ADMIN_SOURCE, "filled_from": {n: ADMIN_SOURCE for n in edits}}
+
+    def _apply_edits(
+        self,
+        conn: sa.Connection,
+        person_id: str,
+        edits: dict[str, Any],
+        *,
+        set_by: str | None,
+        reason: str | None,
+        report_id: str | None,
+    ) -> None:
+        ensure_admin_source(conn, set_by)
+        _write_edits(conn, person_id, edits, set_by=set_by, reason=reason, report_id=report_id)
+        derive(conn, [person_id], locked=True)
+        _write_admin_header(conn, set_by)
+
+    def set_admin_edits(
+        self,
+        person_id: str,
+        values: dict[str, Any],
+        *,
+        set_by: str | None,
+        reason: str | None = None,
+        report_id: str | None = None,
+        conn: sa.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        unknown = sorted(set(values) - set(EDIT_FIELDS))
+        if unknown:
+            raise ValueError(f"not an editable directory field: {', '.join(unknown)}")
+
+        def run(c: sa.Connection) -> dict[str, Any] | None:
+            email = _person_email(c, person_id)
+            _lock_emails(c, [email])
+            self._apply_edits(c, person_id, values, set_by=set_by, reason=reason, report_id=report_id)
+            return _derived_row(c, email)
+
+        if conn is not None:
+            return run(conn)
+        with self._engine.begin() as own:
+            return run(own)
+
+    def release_admin_edit(self, person_id: str, field: str) -> bool:
+        with self._engine.begin() as conn:
+            email = _person_email(conn, person_id)
+            _lock_emails(conn, [email])
+            released = (
+                conn.execute(
+                    sa.text("DELETE FROM directory_admin_edits WHERE person_id = :person AND field = :field"),
+                    {"person": person_id, "field": field},
+                ).rowcount
+                > 0
             )
-            if unchanged:
-                continue
-            conn.execute(
-                sa.text(
-                    """INSERT INTO user_org_attributes
-                         (email, source, unit, unit_path, manager_email, title, name, updated_at, filled_from)
-                       VALUES (:email, :source, :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name,
-                               now(), CAST(:filled_from AS jsonb))
-                       ON CONFLICT (email) DO UPDATE SET
-                         source = EXCLUDED.source,
-                         unit = EXCLUDED.unit,
-                         unit_path = EXCLUDED.unit_path,
-                         manager_email = EXCLUDED.manager_email,
-                         title = EXCLUDED.title,
-                         name = EXCLUDED.name,
-                         filled_from = EXCLUDED.filled_from,
-                         updated_at = CASE WHEN :touched THEN now() ELSE user_org_attributes.updated_at END"""
-                ),
-                {
-                    "email": email,
-                    "source": new_source,
-                    "unit": new_values.get("unit"),
-                    "unit_path": json.dumps(new_values["unit_path"]) if new_values.get("unit_path") else None,
-                    "manager_email": new_values.get("manager_email"),
-                    "title": new_values.get("title"),
-                    "name": new_values.get("name"),
-                    "filled_from": json.dumps(filled) if filled else None,
-                    "touched": bool(fields) or old is None or old["source"] != new_source,
-                },
+            if released:
+                derive(conn, [person_id], locked=True)
+                _write_admin_header(conn, None)
+        return released
+
+    def derived_for_person(self, person_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            return _derived_row(conn, _person_email(conn, person_id))
+
+    def admin_edits(self, person_ids: Iterable[str] | None = None) -> list[dict[str, Any]]:
+        scoped = "WHERE e.person_id = ANY(:ids)" if person_ids is not None else ""
+        params = {"ids": sorted(set(person_ids))} if person_ids is not None else {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT e.person_id, lower(p.primary_email) AS email, e.field, e.value, e.set_by, e.set_at, "
+                        "e.reason, e.report_id FROM directory_admin_edits e "
+                        f"JOIN directory_people p ON p.id = e.person_id {scoped} ORDER BY lower(p.primary_email), e.field"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
             )
-            if fields:
-                changed[email] = fields
-        return changed
+        return [dict(r) for r in rows]
+
+    def differences(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
+        found: list[dict[str, Any]] = []
+        with self._engine.connect() as conn:
+            while len(found) <= limit:
+                batch = (
+                    conn.execute(
+                        sa.text(
+                            "SELECT e.person_id, lower(p.primary_email) AS email, e.field, e.value "
+                            "FROM directory_admin_edits e JOIN directory_people p ON p.id = e.person_id "
+                            "WHERE e.field <> 'hidden' "
+                            "AND (CAST(:email AS text) IS NULL OR (lower(p.primary_email), e.field) > (:email, :field)) "
+                            "ORDER BY lower(p.primary_email), e.field LIMIT :batch"
+                        ),
+                        {
+                            "email": after[0] if after else None,
+                            "field": after[1] if after else None,
+                            "batch": _EDIT_BATCH,
+                        },
+                    )
+                    .mappings()
+                    .all()
+                )
+                if not batch:
+                    break
+                views = source_values(conn, {b["person_id"] for b in batch})
+                for edit in batch:
+                    name = edit["field"]
+                    admin_value = _display(name, edit["value"])
+                    view = views.get(edit["person_id"])
+                    source_value = _display_row(name, view) if view else None
+                    if admin_value == source_value:
+                        continue
+                    origin = None
+                    if view is not None and source_value is not None:
+                        origin = (view["filled_from"] or {}).get(name) or view["source"]
+                    found.append(
+                        {
+                            "person_id": edit["person_id"],
+                            "email": edit["email"],
+                            "field": name,
+                            "admin_value": admin_value,
+                            "source_value": source_value,
+                            "source": origin,
+                        }
+                    )
+                after = (batch[-1]["email"], batch[-1]["field"])
+                if len(batch) < _EDIT_BATCH:
+                    break
+        return found[:limit], len(found) > limit
+
+    def set_source_rank(self, source: str, rank: int) -> bool:
+        with self._engine.begin() as conn:
+            _lock_all(conn)
+            ordered = _ranked_imports(conn)
+            if source not in ordered:
+                return False
+            ordered.remove(source)
+            ordered.insert(min(max(rank, 1), len(ordered) + 1) - 1, source)
+            _renumber_imports(conn, ordered)
+            shared = [
+                r[0]
+                for r in conn.execute(
+                    sa.text("SELECT person_id FROM directory_source_rows GROUP BY person_id HAVING count(*) > 1")
+                ).all()
+            ]
+            derive(conn, shared, locked=True)
+        return True
 
     @contextmanager
     def batched_sync_headers(self) -> Iterator[None]:
@@ -711,13 +844,14 @@ class DirectoryPgRepository:
         with self._engine.begin() as conn:
             _lock_emails(conn, [email])
             _ensure_sync_source(conn, source)
+            person_id = _person_for_email(conn, email, user_id)
             conn.execute(
                 sa.text(
                     """INSERT INTO directory_sync_rows
                          (source, email, user_id, external_id, unit, unit_path, manager_email, title, name,
-                          reported_at, stale_since)
+                          reported_at, stale_since, person_id)
                        VALUES (:source, :email, :user_id, :external_id, :unit, CAST(:unit_path AS jsonb),
-                               :manager_email, :title, :name, now(), NULL)
+                               :manager_email, :title, :name, now(), NULL, :person_id)
                        ON CONFLICT (source, email) DO UPDATE SET
                          user_id = EXCLUDED.user_id,
                          external_id = EXCLUDED.external_id,
@@ -727,7 +861,8 @@ class DirectoryPgRepository:
                          title = EXCLUDED.title,
                          name = EXCLUDED.name,
                          reported_at = now(),
-                         stale_since = NULL"""
+                         stale_since = NULL,
+                         person_id = EXCLUDED.person_id"""
                 ),
                 {
                     "source": source,
@@ -739,9 +874,10 @@ class DirectoryPgRepository:
                     "manager_email": profile.manager_email,
                     "title": profile.title,
                     "name": profile.name,
+                    "person_id": person_id,
                 },
             )
-            changed = self._merge(conn, [email])
+            changed = derive(conn, [person_id], locked=True)
             _update_sync_header(conn, source, succeeded=True)
         return changed.get(email, [])
 
@@ -749,20 +885,17 @@ class DirectoryPgRepository:
         email = normalize_email(email)
         with self._engine.begin() as conn:
             _lock_emails(conn, [email])
-            marked = (
-                conn.execute(
-                    sa.text(
-                        "UPDATE directory_sync_rows SET stale_since = now() "
-                        "WHERE source = :source AND email = :email AND stale_since IS NULL"
-                    ),
-                    {"source": source, "email": email},
-                ).rowcount
-                > 0
-            )
+            marked = conn.execute(
+                sa.text(
+                    "UPDATE directory_sync_rows SET stale_since = now() "
+                    "WHERE source = :source AND email = :email AND stale_since IS NULL RETURNING person_id"
+                ),
+                {"source": source, "email": email},
+            ).all()
             if marked:
-                self._merge(conn, [email])
+                derive(conn, [r[0] for r in marked if r[0]], locked=True)
             _update_sync_header(conn, source, succeeded=False)
-        return marked
+        return bool(marked)
 
     def not_reported(self, emails: list[str] | None = None) -> dict[str, dict[str, Any]]:
         if emails is not None and not emails:
