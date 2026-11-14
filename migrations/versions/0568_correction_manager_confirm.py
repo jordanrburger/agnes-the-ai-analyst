@@ -1,7 +1,7 @@
 """A manager confirms a correction report about someone on their team.
 
-Revision ID: 0567_correction_manager_confirm
-Revises: 0566_directory_imports
+Revision ID: 0568_correction_manager_confirm
+Revises: 0567_directory_identity_sync
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0567_correction_manager_confirm"
-down_revision: str | None = "0566_directory_imports"
+revision: str = "0568_correction_manager_confirm"
+down_revision: str | None = "0567_directory_identity_sync"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
