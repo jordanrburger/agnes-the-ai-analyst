@@ -5,6 +5,7 @@ import {
   navigateRequest,
   openHref,
   openRequest,
+  samePageLink,
   postToFrame,
   spaceTrailFor,
   userActivation,
@@ -95,6 +96,23 @@ describe('openRequest', () => {
     expect(open(42)).toBeNull()
     expect(openRequest({ type: 'pub-navigate', path: '/artifacts' }, APP)).toBeNull()
     expect(openRequest({ type: 'pub-open', tid: 't1' }, APP)).toBeNull()
+  })
+})
+
+describe('samePageLink', () => {
+  const shell = (key: string) => key === 'pd-comments-section'
+
+  it('reveals a document section, hands a shell hash to the shell, and clears a stale section', () => {
+    expect(samePageLink('#intro', '#totals', shell)).toEqual({ kind: 'section', anchor: 'totals' })
+    expect(samePageLink('#totals', '#totals', shell)).toEqual({ kind: 'section', anchor: 'totals' })
+    expect(samePageLink('#intro', '#pd-comments-section', shell)).toEqual({
+      kind: 'shell',
+      hash: '#pd-comments-section',
+    })
+    expect(samePageLink('#intro', '', shell)).toEqual({ kind: 'clear' })
+    expect(samePageLink('#pd-comments-section', '', shell)).toEqual({ kind: 'none' })
+    expect(samePageLink('', '', shell)).toEqual({ kind: 'none' })
+    expect(samePageLink('#intro', '#9"]', shell)).toEqual({ kind: 'none' })
   })
 })
 

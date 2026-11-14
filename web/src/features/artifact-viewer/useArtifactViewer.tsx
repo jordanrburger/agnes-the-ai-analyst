@@ -70,6 +70,7 @@ import {
   navigateRequest,
   openHref,
   openRequest,
+  samePageLink,
   postToFrame as sendToFrame,
   requestId,
   slideOf,
@@ -152,6 +153,16 @@ function hashKey(hash: string): string {
 
 function panelFor(hash: string): string | null {
   return PANEL_HASHES[hashKey(hash)] ?? null
+}
+
+function shellHash(key: string): boolean {
+  return (
+    key in PANEL_HASHES ||
+    key === 'pd-watch' ||
+    key.startsWith('rv-thread-') ||
+    /^present(?:=|$)/.test(key) ||
+    (SHEET_TARGETS as readonly string[]).includes(key)
+  )
 }
 
 function sheetTarget(hash: string): string | null {
@@ -968,7 +979,19 @@ export function useArtifactViewer(
     const target = new URL(url)
     const here = window.location
     if (target.pathname === here.pathname && target.search === here.search) {
-      if (target.hash && target.hash !== here.hash) here.hash = target.hash
+      const link = samePageLink(here.hash, target.hash, shellHash)
+      if (link.kind === 'shell') {
+        if (link.hash !== here.hash) here.hash = link.hash
+      } else if (link.kind === 'section') {
+        window.history.replaceState(
+          window.history.state,
+          '',
+          `${here.pathname}${here.search}#${link.anchor}`,
+        )
+        postToFrame({ type: 'pub-anchor', anchor: link.anchor })
+      } else if (link.kind === 'clear') {
+        window.history.replaceState(window.history.state, '', `${here.pathname}${here.search}`)
+      }
       return
     }
     setNavigating(true)

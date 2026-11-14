@@ -93,6 +93,35 @@ export function openRequest(msg: FrameMessage, origin: string): string | null {
   return url.origin === origin ? url.href : null
 }
 
+export type SamePageLink =
+  | { kind: 'section'; anchor: string }
+  | { kind: 'shell'; hash: string }
+  | { kind: 'clear' }
+  | { kind: 'none' }
+
+function hashText(hash: string): string {
+  const raw = hash.replace(/^#/, '')
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+export function samePageLink(
+  currentHash: string,
+  targetHash: string,
+  shellOwned: (key: string) => boolean,
+): SamePageLink {
+  const target = hashText(targetHash)
+  if (target) {
+    if (shellOwned(target)) return { kind: 'shell', hash: targetHash }
+    return SECTION_RE.test(target) ? { kind: 'section', anchor: target } : { kind: 'none' }
+  }
+  const current = hashText(currentHash)
+  return current && !shellOwned(current) ? { kind: 'clear' } : { kind: 'none' }
+}
+
 export function spaceTrailFor(
   trail: readonly string[],
   current: { shareId: string | null | undefined; isSpace: boolean },
