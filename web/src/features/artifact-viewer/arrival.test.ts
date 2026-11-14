@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   arrivalVersion,
+  documentHash,
   hasArrival,
   readArrival,
+  reviewHref,
   stayOnReader,
   withVersion,
   withoutArrival,
@@ -54,11 +56,12 @@ describe('withVersion', () => {
 })
 
 describe('arrivalVersion', () => {
-  it('opens an older version only when it exists below the head', () => {
-    expect(arrivalVersion(2, 4)).toBe(2)
-    expect(arrivalVersion(4, 4)).toBeNull()
-    expect(arrivalVersion(7, 4)).toBeNull()
-    expect(arrivalVersion(2, null)).toBeNull()
+  it('opens an asked version that exists, including one after the default', () => {
+    expect(arrivalVersion(2, 4, [4, 3, 2, 1])).toBe(2)
+    expect(arrivalVersion(2, 1, [2, 1])).toBe(2)
+    expect(arrivalVersion(4, 4, [4, 3])).toBeNull()
+    expect(arrivalVersion(7, 4, [4, 3])).toBeNull()
+    expect(arrivalVersion(2, null, [2])).toBeNull()
   })
 })
 
@@ -68,5 +71,26 @@ describe('stayOnReader', () => {
     expect(stayOnReader('https://r.example.com/p/s1/review?v=2#x')).toBe(
       'https://r.example.com/p/s1/review?v=2&reader=1#x',
     )
+  })
+})
+
+describe('reviewHref', () => {
+  it('opens the review page on the reader instead of bouncing back to the viewer', () => {
+    expect(reviewHref('https://r.example.com/p/s1/review', 2)).toBe(
+      'https://r.example.com/p/s1/review?v=2&reader=1',
+    )
+    expect(reviewHref('https://r.example.com/p/s1/review')).toBe(
+      'https://r.example.com/p/s1/review?reader=1',
+    )
+  })
+})
+
+describe('documentHash', () => {
+  it('passes a section link to the document and keeps the viewer’s own anchors', () => {
+    expect(documentHash('#q3-totals')).toBe('#q3-totals')
+    expect(documentHash('')).toBe('')
+    for (const own of ['#rv-thread-t1', '#present', '#present=1', '#pd-watch', '#lifecycle'])
+      expect(documentHash(own)).toBe('')
+    expect(documentHash('#a"><script>')).toBe('')
   })
 })

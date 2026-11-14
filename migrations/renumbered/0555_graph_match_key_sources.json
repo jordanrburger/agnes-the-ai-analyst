@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0554_artifact_guest_invites"
+  ],
+  "stamp": "0556_graph_match_key_sources"
+}

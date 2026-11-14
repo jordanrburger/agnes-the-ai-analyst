@@ -753,7 +753,7 @@ A person or a group an App's owner lets change the App too: deploy it, edit its 
 _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
 
 **Trash (Apps)**:
-Where an App goes when its owner or an admin moves it there instead of deleting it. A trashed App is stopped, its drafts are deleted, and its source code, settings, collaborators and sharing are kept but confer nothing: only its owner and admins can see it, in the Trash view of the Apps list, and the only things they can do are Restore and Delete permanently. Its slug stays reserved, so no other App can take it, and its App tables stay in the catalog and readable. An App left in trash is deleted permanently after `data_apps.trash_retention_days` (default 30, 0 keeps it); that cleanup never deletes the App's tables. Moving to trash is offered only while its rollout switch is on.
+Where an App goes when its owner or an admin moves it there instead of deleting it. A trashed hosted App is stopped (a linked App is only hidden, and the app it points to is not touched), its drafts are deleted, and its source code, settings, collaborators and sharing are kept but confer nothing: only its owner and admins can see it, in the Trash view of the Apps list, and the only things they can do are Restore and Delete permanently. Its slug stays reserved, so no other App can take it, and its App tables stay in the catalog and readable. An App left in trash is deleted permanently after `data_apps.trash_retention_days` (default 30, 0 keeps it); that cleanup never deletes the App's tables. Moving to trash is offered only while its rollout switch is on.
 _Avoid_: Bin, recycle bin, archive, soft delete
 
 **App table**:

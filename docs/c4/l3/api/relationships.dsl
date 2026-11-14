@@ -352,9 +352,9 @@ apiArtifactsService -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsSharing -> apiNotify "Grantee, access-request and mention notifications" "in-process"
 apiArtifactsSharing -> wkDeliveries "Watch digests and relays" "job queue"
-apiArtifactsSharing -> smtpRelay "Grant notification emails" "SMTP"
+apiArtifactsSharing -> smtpRelay "Grant notification and guest invitation emails" "SMTP"
 apiArtifactsSharing -> webhookReceivers "Signed test POST to a watch channel" "HTTPS"
-apiArtifactsSharing -> appState "Grants, access requests, watch channels and watches" "SQL"
+apiArtifactsSharing -> appState "Grants, access requests, watch channels, watches and guest invitations" "SQL"
 apiArtifactsSharing -> wkDeliveries "Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test" "in-process"
 
 apiArtifactsLiveData -> apiQuery "run_catalog_query with RBAC, policies and engine caps" "in-process"

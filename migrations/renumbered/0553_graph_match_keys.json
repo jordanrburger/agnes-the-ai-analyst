@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0553_artifact_guest_reads"
+    "0553_artifact_guest_reads",
+    "0554_artifact_guest_invites"
   ],
-  "stamp": "0554_graph_match_keys"
+  "stamp": "0555_graph_match_keys"
 }
