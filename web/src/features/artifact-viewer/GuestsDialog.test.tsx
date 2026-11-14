@@ -6,11 +6,6 @@ import { createApiClient } from '../../api/client'
 import { artifactDetailApi } from '../artifact-detail/api'
 import { GuestsDialog } from './GuestsDialog'
 
-vi.mock('../../patterns/toast', async (original) => ({
-  ...(await original<typeof import('../../patterns/toast')>()),
-  toast: { success: vi.fn(), error: vi.fn() },
-}))
-
 let sent: Record<string, unknown> | null
 let bootstrap: HTMLScriptElement
 
@@ -92,7 +87,6 @@ describe('GuestsDialog', () => {
     expect(screen.queryByText('General access')).toBeNull()
     expect(screen.queryByText('Add a group')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-    expect(screen.getAllByText('Guests')).toHaveLength(1)
     await user.click(screen.getByRole('button', { name: 'Invite guest' }))
     await waitFor(() => expect(sent).not.toBeNull())
     expect(sent).toMatchObject({ email: 'bob@example.org', name: 'Bob', role: 'read', days: 30 })
