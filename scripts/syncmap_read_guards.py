@@ -77,6 +77,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/repositories/graph_merge_pg.py",
             "src/facts/merge_plan.py",
             "scripts/facts_merge_plan.py",
+            "src/repositories/graph_resolution_pg.py",
+            "scripts/facts_resolution_plan.py",
             "src/repositories/source_anchors_pg.py",
             "src/source_anchors.py",
             "src/models/",

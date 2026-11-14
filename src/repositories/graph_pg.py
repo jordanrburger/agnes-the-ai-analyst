@@ -52,7 +52,7 @@ import threading
 import time
 from collections import defaultdict
 from datetime import date, datetime
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -61,6 +61,7 @@ from src import graph_document_status, source_anchors as source_records, url_saf
 from src.db_pg import exceeded_statement_bound
 from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
+from src.repositories import graph_resolution_pg as graph_resolution
 from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search
 from src.sharepoint_access.scope import (
     ReadScope,
@@ -4955,6 +4956,7 @@ class GraphPgRepository:
                 .scalars()
                 .all()
             )
+            graph_resolution.purge_keep_apart(conn)
         return {"deleted": len(edge_ids) + len(fact_ids), "skipped": False}
 
     # ------------------------------------------------------------------
@@ -5125,7 +5127,9 @@ class GraphPgRepository:
                     )
         return proposed
 
-    def _resolve_alias(self, conn, node_id: str, declared_type: Optional[str]) -> Dict[str, Any]:
+    def _resolve_alias(
+        self, conn, node_id: str, declared_type: Optional[str], *, resolution=None, attrs=None, incoming_corpora=()
+    ) -> Dict[str, Any]:
         """Resolve a producer node id ``<type>:<slug>`` to a fact_id via
         ``node_aliases`` (spec §7.2): unknown -> new subject + alias (with
         correction re-attachment, above); a TYPE disagreement against an
@@ -5161,6 +5165,8 @@ class GraphPgRepository:
                     "error": "alias_type_conflict",
                     "reattached": None,
                 }
+            if resolution is not None:
+                resolution.record_keys(conn, resolved_type, node_id, attrs, incoming_corpora)
             return {
                 "fact_id": existing["fact_id"],
                 "type": resolved_type,
@@ -5175,8 +5181,13 @@ class GraphPgRepository:
         # a zero-claims, zero-alias state — see `ingest_batch`'s per-node/
         # per-edge transaction and `EdgeEndpointMissing`'s docstring for the
         # race this closes.
+        found = resolution.resolve(conn, resolved_type, node_id, attrs, incoming_corpora) if resolution else None
+        if found is not None and found.fact_id is not None:
+            return graph_resolution.attach_alias(conn, found, resolved_type, node_id)
         fact_id = self.create_node(type=resolved_type, natural_key=node_id, conn=conn)
         reattached = self._reattach_correction(conn, subject_kind="fact", subject_id=fact_id, natural_key_probe=node_id)
+        if found is not None:
+            resolution.note_candidates(fact_id, node_id, found)
         return {"fact_id": fact_id, "type": resolved_type, "created": True, "error": None, "reattached": reattached}
 
     # ------------------------------------------------------------------
@@ -5851,6 +5862,7 @@ class GraphPgRepository:
                         corpus_file_id=file_id,
                         conn=conn,
                     )
+                    graph_resolution.accept(resolution_batch, alias_type, alias_natural_key, file_id)
                 if written_id is not None:
                     claims_written += 1
                     claims_written_by_doc[doc_id] = claims_written_by_doc.get(doc_id, 0) + 1
@@ -5863,28 +5875,29 @@ class GraphPgRepository:
 
         # ---- nodes: alias resolution + evidence.
         node_fact_ids: Dict[str, str] = {}
-        # Parallel to `node_fact_ids` — the alias's own `type` (spec §3:
-        # denormalized onto `node_aliases`, not always the node id's own
-        # `<type>:` prefix, since a producer-declared `type` can override
-        # it in `_resolve_alias`). `_endpoint()`'s already-resolved-this-
-        # batch fast path below needs it for `alias_targets`, same as the
-        # freshly-resolved path already gets from `_resolve_alias`.
         node_types: Dict[str, str] = {}
+        resolution_batch = graph_resolution.batch_for_ingest()
+
+        def _corpora(evidence: Optional[List[Dict[str, Any]]], conn) -> Iterable[str]:
+            if resolution_batch is None:
+                return ()
+            return graph_resolution.evidence_corpora_of(evidence or [], _resolve_doc, _file_row, conn)
+
         for idx, node in enumerate(nodes):
             node_id = node.get("id")
             row_ref = f"nodes[{idx}]"
             if not node_id:
                 claims_rejected.append({"row": row_ref, "reason": "missing_node_id"})
                 continue
-            # ATOMICITY: alias resolution (which may mint a new fact + its
-            # alias), correction re-attachment, and this node's OWN evidence
-            # all share ONE transaction — a partial write (e.g. a claim
-            # insert failing mid-loop) rolls the fact back too, rather than
-            # leaving a fact with none of its own evidence for a concurrent
-            # `sweep_orphans()` to race against. See `EdgeEndpointMissing`'s
-            # docstring for the race this closes.
             with self._engine.begin() as conn:
-                resolution = self._resolve_alias(conn, node_id, node.get("type"))
+                resolution = self._resolve_alias(
+                    conn,
+                    node_id,
+                    node.get("type"),
+                    resolution=resolution_batch,
+                    attrs=node.get("attrs") or {},
+                    incoming_corpora=_corpora(node.get("evidence"), conn),
+                )
                 if resolution["error"] is not None:
                     claims_rejected.append({"row": row_ref, "reason": resolution["error"], "node_id": node_id})
                     continue
@@ -5904,13 +5917,14 @@ class GraphPgRepository:
                     row_attrs=node.get("attrs") or {},
                     alias_targets=[(resolution["type"], node_id)],
                 )
+                graph_resolution.flush(resolution_batch, conn)
 
         # ---- edges: endpoints resolve via the SAME alias mechanism (an
         # edge's src/dst are themselves node ids, spec §7.0) + evidence.
         # `possible_duplicate_of` is the one edge type exempt from
         # requiring evidence (§7.0) -- accepted and surfaced as a review
         # item (§7.2) regardless of whether it carries any.
-        def _endpoint(node_id: str, conn) -> Dict[str, Any]:
+        def _endpoint(node_id: str, conn, evidence: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
             if node_id in node_fact_ids:
                 return {
                     "fact_id": node_fact_ids[node_id],
@@ -5919,7 +5933,9 @@ class GraphPgRepository:
                     "error": None,
                     "reattached": None,
                 }
-            return self._resolve_alias(conn, node_id, None)
+            return self._resolve_alias(
+                conn, node_id, None, resolution=resolution_batch, incoming_corpora=_corpora(evidence, conn)
+            )
 
         for idx, edge in enumerate(edges):
             row_ref = f"edges[{idx}]"
@@ -5927,20 +5943,8 @@ class GraphPgRepository:
             if not src_id or not edge_type or not dst_id:
                 claims_rejected.append({"row": row_ref, "reason": "malformed_edge"})
                 continue
-            # `.begin()`, not `.connect()`: `_endpoint()` may mint a brand
-            # new fact via `_resolve_alias` -> `create_node(conn=conn)` — a
-            # real write that must commit regardless of whether THIS edge
-            # itself later succeeds, exactly like the pre-atomicity code's
-            # own `create_node()` always did on its own internal
-            # transaction. A plain `.connect()` here would silently roll
-            # that INSERT back on `with` exit (SQLAlchemy 2.0's implicit-
-            # transaction-rolls-back-if-uncommitted default), leaving
-            # `create_edge` below referencing a `dst`/`src` that was never
-            # actually persisted — a self-inflicted, always-reproducible
-            # version of the same FK violation `EdgeEndpointMissing` exists
-            # to catch for the genuine cross-process race.
             with self._engine.begin() as conn:
-                endpoints = [_endpoint(node_id, conn) for node_id in sorted((src_id, dst_id))]
+                endpoints = [_endpoint(node_id, conn, edge.get("evidence")) for node_id in sorted((src_id, dst_id))]
                 src_res, dst_res = endpoints if src_id <= dst_id else endpoints[::-1]
             if src_res.get("error") or dst_res.get("error"):
                 claims_rejected.append({"row": row_ref, "reason": "edge_endpoint_unresolved"})
@@ -5948,15 +5952,6 @@ class GraphPgRepository:
             for endpoint_id, res in ((src_id, src_res), (dst_id, dst_res)):
                 if res.get("created"):
                     subjects_created += 1
-                    # Keep `node_fact_ids`/`node_types` parallel (see the
-                    # comment where they're declared, above) — omitting
-                    # `node_types` here left `_endpoint()`'s "already
-                    # resolved this batch" fast path indexing a key that
-                    # was never written, raising `KeyError` the moment a
-                    # SECOND edge in the same batch referenced this same
-                    # resolved-not-emitted endpoint (issue: an edge
-                    # endpoint minted here, rather than via the nodes[]
-                    # loop above, never got a `node_types` entry at all).
                     node_fact_ids[endpoint_id] = res["fact_id"]
                     node_types[endpoint_id] = res["type"]
                     if res.get("reattached"):
@@ -6006,6 +6001,7 @@ class GraphPgRepository:
                         alias_targets=[(src_res["type"], src_id), (dst_res["type"], dst_id)],
                         edge_key=(src_id, edge_type, dst_id),
                     )
+                    graph_resolution.flush(resolution_batch, conn)
             except EdgeEndpointMissing:
                 edges_skipped_missing_endpoint += 1
                 logger.warning(
@@ -6033,6 +6029,9 @@ class GraphPgRepository:
                         conn, new_facts=newly_created_facts, already_proposed=duplicate_pairs_proposed
                     )
                 )
+        resolution_report = resolution_batch and graph_resolution.finish_batch(
+            self, resolution_batch, already_proposed=duplicate_pairs_proposed, review_items=review_items
+        )
 
         # ---- functionally single-valued edges (spec §7.3): a (src, type)
         # pair TOUCHED by this batch (an edge of a configured type was just
@@ -6195,6 +6194,7 @@ class GraphPgRepository:
             "sweep_skipped": sweep_result["skipped"],
             "corrections_active": corrections_active,
             "review_items": review_items,
+            "resolution": resolution_report,
             # Edges NOT written because their src/dst fact was gone by the
             # time the INSERT ran — see `EdgeEndpointMissing`. Never itemized
             # per-edge (unlike `claims_rejected`): the endpoint node ids are
