@@ -17,10 +17,12 @@
 - **Groups are picked by name where an admin used to type their keys:** the groups a
   table policy mask reveals to, the groups a policy preview runs as, and the
   "Groups that must send session telemetry" and "Groups that keep their own knowledge"
-  settings. Each still stores the group's key, and typing a group's name picks that
-  group instead of storing the typed text. The pickers also find a group by its full
-  directory name or its key, and show that name or key under groups that share a
-  shown name.
+  settings. Each still stores the group's key. In the table policy pickers, typing a
+  group's name picks that group instead of storing the typed text, a group is also
+  found by its full directory name or its key, groups that share a shown name show
+  that name or key underneath, and a key for a group that does not exist yet can
+  still be typed. The two settings list the groups that exist, so a group is ticked
+  there once it has been created or synced.
 - **A group name that two groups share is refused instead of picking one.** Sharing
   through `agnes app share --group`, the MCP sharing tools, an agent's sharing
   setting and the `agnes admin group` and `grant` commands accept a group's ID, its
