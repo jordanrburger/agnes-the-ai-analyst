@@ -26,7 +26,6 @@ def _set_switches(
     tmp_path,
     directory: bool = True,
     people: bool = True,
-    capabilities: bool = True,
     sections: dict | None = None,
 ) -> None:
     from app import instance_config
@@ -34,7 +33,7 @@ def _set_switches(
     (tmp_path / "state" / "instance.yaml").write_text(
         yaml.dump(
             {
-                "features": {"directory": directory, "people": people, "capabilities": capabilities},
+                "features": {"directory": directory, "people": people},
                 **(sections or {}),
             }
         )
@@ -1084,12 +1083,11 @@ class TestCapabilitiesSwitchAndHiddenGroups:
         assert "record_help" not in feature_hidden_tool_names()
         assert helped() == 0
 
-        _set_switches(tmp_path, capabilities=False)
+        _set_switches(tmp_path, people=False)
         off = client.get(HELP, headers=_auth(analyst))
-        assert (off.status_code, off.json()["detail"]["error"]) == (409, "capabilities_disabled")
+        assert (off.status_code, off.json()["detail"]["error"]) == (409, "people_disabled")
         assert {"record_help", "help_records_list", "help_record_decide"} <= feature_hidden_tool_names()
-        assert "directory_search" not in feature_hidden_tool_names()
-        assert helped() is None
+        assert "directory_person" not in feature_hidden_tool_names()
 
         _set_switches(tmp_path, sections={"capabilities": {"help_counts": False}})
         assert client.get(HELP, headers=_auth(analyst)).status_code == 200

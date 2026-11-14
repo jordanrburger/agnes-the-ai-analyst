@@ -53,10 +53,10 @@ def clock_source(provider: str) -> str:
 
 
 def directory_sync_enabled() -> bool:
-    from app.switches import switch_value
-    from src.directory.resolve import directory_enabled
+    from app.instance_config import get_value
+    from src.people.switch import people_enabled
 
-    return bool(switch_value("directory_sync")) and directory_enabled()
+    return people_enabled() and get_value("directory", "sync", "enabled", default=False) is True
 
 
 @dataclass(frozen=True)

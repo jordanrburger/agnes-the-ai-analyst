@@ -306,9 +306,9 @@ def _gate_people() -> bool:
 
 
 def _gate_directory() -> bool:
-    from app.switches import switch_value
+    from src.directory.resolve import directory_enabled
 
-    return bool(switch_value("directory"))
+    return directory_enabled()
 
 
 def _gate_ops_export() -> bool:

@@ -7,7 +7,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.api.people_gate import acting_user_id, refuse_shared_run, require_capabilities
+from app.api.people_gate import acting_user_id, refuse_shared_run, require_people
 from app.api.people_models import AgentRefOut, CapabilityOut, PersonRefOut
 from app.auth.access import request_agent_id
 from app.auth.agent_management import PERSON_CREDENTIAL_REQUIRED, require_person_credential
@@ -270,10 +270,10 @@ def record_help(
     body: HelpRecordIn,
     request: Request,
     user: Any = Depends(get_current_user),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
     repo: Any = Depends(_help_repo),
 ) -> dict[str, Any]:
-    """Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. `capability` names one of the agent's or its owner's Capabilities by name; an unknown name is ignored and none is ever created. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. `capability` names one of the agent's or its owner's Capabilities by name; an unknown name is ignored and none is ever created. While the People section is switched off on the instance it answers `409 people_disabled`."""
     from src.repositories import agents_repo
 
     agent_id = request_agent_id(request, user)
@@ -323,10 +323,10 @@ def list_help_records(
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = Query(None, description="`next_cursor` of the previous page."),
     user: Any = Depends(get_current_user),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
     repo: Any = Depends(_help_repo),
 ) -> dict[str, Any]:
-    """Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`) or ask for one record by `id` (it answers an empty list when it is not yours). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`) or ask for one record by `id` (it answers an empty list when it is not yours). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While the People section is switched off on the instance it answers `409 people_disabled`."""
     refuse_shared_run(user, "Help Records")
     caller = acting_user_id(user)
     if not caller:
@@ -344,10 +344,10 @@ def decide_help_record(
     record_id: str,
     body: HelpRecordDecision,
     user: dict = Depends(require_person_credential),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
     repo: Any = Depends(_help_repo),
 ) -> dict[str, Any]:
-    """Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. With `confirm`, `capability_id` says which of the agent's or its owner's Capabilities it was about (else `400 capability_evidence_choice_invalid`), or `new_capability` names something else, which becomes a proposed Capability of the owner that they accept or dismiss (`400 capability_name_invalid`, `409 capability_name_taken`, `409 capability_limit`); without either, the Capability the agent named when recording stays. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. With `confirm`, `capability_id` says which of the agent's or its owner's Capabilities it was about (else `400 capability_evidence_choice_invalid`), or `new_capability` names something else, which becomes a proposed Capability of the owner that they accept or dismiss (`400 capability_name_invalid`, `409 capability_name_taken`, `409 capability_limit`); without either, the Capability the agent named when recording stays. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While the People section is switched off on the instance it answers `409 people_disabled`."""
     caller = str(user["id"])
     found = repo.get(record_id)
     if not found or caller not in (found["helper_user_id"], found["helped_user_id"]):

@@ -734,7 +734,7 @@ class TestPeopleAndCapabilitiesSmoke:
             _admin_headers(seeded_app_both),
             _analyst_headers(seeded_app_both),
         )
-        switches = {"sections": {"features": {"directory": True, "people": True, "capabilities": True}}}
+        switches = {"sections": {"features": {"people": True}}}
         assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
         reads = {
             "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
@@ -807,7 +807,7 @@ class TestDirectorySyncSmoke:
     def test_status_and_run_without_a_provider(self, seeded_app_both):
         c, admin = seeded_app_both["client"], _admin_headers(seeded_app_both)
         off = c.get("/api/admin/directory/sync", headers=admin)
-        switches = {"sections": {"features": {"directory": True, "directory_sync": True}}}
+        switches = {"sections": {"features": {"people": True}, "directory": {"sync": {"enabled": True}}}}
         assert c.post("/api/admin/server-config", json=switches, headers=admin).status_code == 200
         status = c.get("/api/admin/directory/sync", headers=admin)
         run = c.post("/api/admin/directory/sync/run", json={"provider": "entra"}, headers=admin)
@@ -815,7 +815,7 @@ class TestDirectorySyncSmoke:
             for r in (off, status, run):
                 assert r.status_code == 501, r.text
             return
-        assert off.status_code == 409 and off.json()["detail"]["error"] == "directory_sync_disabled"
+        assert off.status_code == 409 and off.json()["detail"]["error"] == "people_disabled"
         assert status.status_code == 200, status.text
         assert [p["provider"] for p in status.json()["providers"]] == ["entra", "okta", "google"]
         assert all(p["configured"] is False for p in status.json()["providers"])

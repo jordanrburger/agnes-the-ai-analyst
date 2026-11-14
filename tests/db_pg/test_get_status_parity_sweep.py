@@ -167,7 +167,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/admin/directory/sync": (
         "directory_repo() is PG-only (0557_directory_sync, A3 ratchet); the gate dependency answers the typed "
-        "501 on DuckDB, and 409 directory_sync_disabled on Postgres while the `directory_sync` switch is at its "
+        "501 on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its "
         "default (off); see app/api/admin_directory_sync.py"
     ),
     "GET /api/admin/telemetry/web-journeys": (
@@ -495,23 +495,23 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
     "GET /api/v1/help-records": (
-        "help_records_repo() is PG-only (0555_people_section, A3 ratchet); the require_capabilities gate answers "
-        "the typed 501 on DuckDB and 409 capabilities_disabled on Postgres while the `capabilities` switch is off; see "
+        "help_records_repo() is PG-only (0555_people_section, A3 ratchet); the require_people gate answers "
+        "the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is off; see "
         "app/api/help_records.py"
     ),
     "GET /api/directory/capabilities": (
-        "capabilities_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_capabilities gate "
-        "answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres while the `capabilities` switch is "
+        "capabilities_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_people gate "
+        "answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is "
         "off; see app/api/capabilities.py"
     ),
     "GET /api/directory/me/capabilities": (
-        "capabilities_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_capabilities gate "
-        "answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres while the `capabilities` switch is "
+        "capabilities_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_people gate "
+        "answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is "
         "off; see app/api/capabilities.py"
     ),
     "GET /api/v1/capability-evidence/{evidence_key}": (
-        "capability_evidence_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_capabilities "
-        "gate answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres while the `capabilities` "
+        "capability_evidence_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_people "
+        "gate answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` "
         "switch is off; see app/api/capability_evidence.py"
     ),
 }

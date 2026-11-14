@@ -19,7 +19,6 @@ local imports inside `switch_value` are deliberate and have precedent in
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -106,7 +105,6 @@ class Switch:
     #: instead (`app/api/admin.py::_chat_flag_runtime_view` for the two
     #: chat flags today).
     runtime_view: str | None = None
-    requires: tuple[str, ...] = ()
 
 
 SWITCHES: tuple[Switch, ...] = (
@@ -3573,7 +3571,7 @@ SWITCHES: tuple[Switch, ...] = (
             "and `directory_unit`). Off: every directory route answers `409 directory_disabled`, the two "
             "MCP tools are hidden, and the Activity center leaderboard takes its teams from groups even "
             "when `instance.activity_leaderboard_teams` is `directory`; rows already imported stay "
-            "stored. Postgres only. Read on every request."
+            "stored. These routes are also available while the `people` switch is on. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -3587,67 +3585,21 @@ SWITCHES: tuple[Switch, ...] = (
         default=False,
         effect="live",
         category="product",
-        requires=("directory",),
         editable=True,
         description=(
-            "The People section: `/people` opening on the reporting lines, `/people/list` to find a colleague by "
-            "name, title, unit or responsibility, a person's card, the units as a list or a tree of people and agents, and `/admin/directory`. "
-            "Adds `GET /api/directory/people|units`, Job Descriptions (`/api/directory/me/job-description`, "
-            "`agnes directory job-description`, the MCP tool `directory_job_description_set`), an agent's "
-            "place (parent agent, unit, backup) through Settings Changes, and correction reports and "
-            "orphaned agents for admins; Help Records need `capabilities` on as well. Needs `directory` on. Off: those routes answer "
-            "`409 people_disabled`, the MCP tools are hidden, and rows already stored stay stored. "
-            "Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="capabilities",
-        purpose="rollout",
-        issue=6825,
-        introduced="2026-11-07",
-        config_keys=("features", "capabilities"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        requires=("people",),
-        editable=True,
-        description=(
-            "Capabilities, starting with Help Records: an agent records in one line that it helped the person "
-            "it works for (`/api/v1/help-records`, `agnes help-records`, the MCP tools `record_help`, "
-            "`help_records_list` and `help_record_decide`), the person confirms it from their Inbox, and a "
-            "person's card shows how many people confirmed their help in the last 90 days unless "
-            "`capabilities.help_counts` is false. Needs `people` on. Off: those routes answer "
-            "`409 capabilities_disabled`, the MCP tools are hidden, helped counts are null, and records already "
+            "The whole org structure in one switch. The People section: `/people` opening on the reporting lines, "
+            "`/people/list` to find a colleague by name, title, unit or responsibility, a person's card, the units "
+            "as a list or a tree of people and agents, and `/admin/directory`. Adds `GET /api/directory/people|units`, "
+            "Job Descriptions (`/api/directory/me/job-description`, `agnes directory job-description`, the MCP tool "
+            "`directory_job_description_set`), an agent's place (parent agent, unit, backup) through Settings Changes, "
+            "correction reports and orphaned agents for admins, Capabilities and Help Records (`/api/v1/help-records`, "
+            "`agnes help-records`, the MCP tools `record_help`, `help_records_list` and `help_record_decide`; helped "
+            "counts on cards unless `capabilities.help_counts` is false), and the controls for IdP Directory sync "
+            "(`directory.sync.enabled`, off by default: each signed-in person's manager, title and department are read "
+            "from the identity provider whose Group Source the instance already uses). While it is on, every route the "
+            "`directory` switch gates is available too, so one switch is enough. Off: those routes answer "
+            "`409 people_disabled`, the MCP tools are hidden, nothing is read from any provider, and rows already "
             "stored stay stored. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="directory_sync",
-        purpose="rollout",
-        issue=6826,
-        introduced="2026-11-07",
-        config_keys=("features", "directory_sync"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        requires=("directory",),
-        editable=True,
-        description=(
-            "Directory sync: each signed-in person's manager, title and department are read from the identity "
-            "provider whose Group Source the instance already uses (Microsoft Entra ID through Microsoft Graph "
-            "with `User.Read.All`, Okta with `okta.users.read`, Google Workspace through the Admin SDK with "
-            "`admin.directory.user.readonly` added to the domain-wide delegation), on the same staleness check "
-            "that keeps groups fresh, into the directory as the sources `sync:entra`, `sync:okta` and "
-            "`sync:google`. An admin edit and an import win per field; the sync fills only what they leave empty. "
-            "Adds `GET /api/admin/directory/sync`, `POST /api/admin/directory/sync/run`, "
-            "`agnes admin directory sync status|run` and the MCP tools `admin_directory_sync_status` and "
-            "`admin_directory_sync_run`. Needs `directory` on. Off: nothing is read from any provider, those "
-            "routes answer `409 directory_sync_disabled`, the MCP tools are hidden, and rows already stored stay "
-            "stored. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -6674,15 +6626,3 @@ def switch_value(name: str) -> Any:
             )
         return switch.default
     return value
-
-
-def unmet_requirement(name: str, value: Callable[[str], bool] = lambda n: bool(switch_value(n))) -> str | None:
-    by_name = {s.name: s for s in SWITCHES}
-    switch = by_name.get(name)
-    for needed in switch.requires if switch else ():
-        if not value(needed):
-            return needed
-        deeper = unmet_requirement(needed, value)
-        if deeper:
-            return deeper
-    return None

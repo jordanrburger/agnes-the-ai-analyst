@@ -4973,6 +4973,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "service_accounts",
     "capabilities",
     "people",
+    "directory",
     "computers",
 )
 
@@ -5356,6 +5357,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "knowledge_repository": "live",
     "capabilities": "live",
     "people": "live",
+    "directory": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -6943,6 +6945,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Days without new confirmed evidence before a Capability shows as stale; twice that and it "
                 "retires. From 7 to 3650. Read on every call."
             ),
+        },
+    },
+    "directory": {
+        "sync": {
+            "kind": "object",
+            "hint": "IdP Directory sync, available while the People section is on.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Read each signed-in person's manager, title and department from the identity provider "
+                        "whose Group Source the instance already uses (Microsoft Entra ID, Okta or Google Workspace) "
+                        "and fill what an import or admin edit leaves empty. Takes effect only while the People "
+                        "section is on. OFF reads nothing from any provider; rows already stored stay stored. "
+                        "Read on every call."
+                    ),
+                },
+            },
         },
     },
     "people": {
@@ -10406,31 +10427,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "people", False),
             "hint": (
-                "The People section: everyone signed in finds a colleague and opens their card, browses the "
-                "units and writes their own Job Description; agents sit under a person "
-                "with a backup; admins apply correction reports and transfer orphaned agents. Needs the "
-                "directory switch on. OFF closes every People route and tool; rows already stored stay stored. "
-                "Needs a Postgres-backed instance."
-            ),
-        },
-        "capabilities": {
-            "kind": "bool",
-            "default": _flag_default("features", "capabilities", False),
-            "hint": (
-                "Capabilities, starting with Help Records: an agent records in one line that it helped the "
-                "person it works for, the person confirms it from their Inbox, and their card shows how many "
-                "people they helped. Needs the People section on. OFF closes the Help Records routes and tools "
-                "and hides helped counts; records already stored stay stored. Needs a Postgres-backed instance."
-            ),
-        },
-        "directory_sync": {
-            "kind": "bool",
-            "default": _flag_default("features", "directory_sync", False),
-            "hint": (
-                "Directory sync: each signed-in person's name, manager, title and unit are read from the identity "
-                "provider the Group Source already uses and fill what an import leaves empty. Needs the directory "
-                "switch on. OFF reads nothing from any provider; rows already stored stay stored. Needs a "
-                "Postgres-backed instance."
+                "The whole org structure in one switch: everyone signed in finds a colleague and opens their card, "
+                "browses the units and writes their own Job Description; agents sit under a person with a backup; "
+                "admins apply correction reports and transfer orphaned agents; agents record Help Records and "
+                "cards show helped counts; and the IdP Directory sync can be turned on in Admin > Directory. It also "
+                "opens every route the directory switch gates. OFF closes every People route and tool and reads "
+                "nothing from any provider; rows already stored stay stored. Needs a Postgres-backed instance."
             ),
         },
         "library_upload_scan_ocr": {
@@ -14594,29 +14596,6 @@ def _source_anchor_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
     return warnings
 
 
-def _prerequisite_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
-    from app.api.people_gate import prerequisite_message
-    from app.switches import SWITCHES, switch_value
-
-    patch = sections.get("features")
-    if not isinstance(patch, dict):
-        return []
-    by_key = {s.config_keys[-1]: s.name for s in SWITCHES if s.config_keys[:1] == ("features",) and s.requires}
-    names = {s.config_keys[-1]: s.name for s in SWITCHES if s.config_keys[:1] == ("features",)}
-
-    def effective(name: str) -> bool:
-        for key, switch_name in names.items():
-            if switch_name == name and key in patch:
-                return bool(patch[key])
-        return bool(switch_value(name))
-
-    warnings = []
-    for key, name in by_key.items():
-        if patch.get(key) is True and (message := prerequisite_message(name, effective)):
-            warnings.append(f"features.{key}: {message}")
-    return warnings
-
-
 @router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
@@ -14968,7 +14947,6 @@ def update_server_config(
             *_model_id_warnings(request.sections),
             *_facts_model_change_warnings(facts_model_before),
             *_source_anchor_warnings(request.sections),
-            *_prerequisite_warnings(request.sections),
         ],
     }
 

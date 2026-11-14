@@ -14,7 +14,7 @@ from src.people.place import (
     without_system_agents,
 )
 from src.people.status import DEACTIVATED, not_reported_by_email, status_fields
-from src.people.switch import capabilities_enabled
+from src.people.switch import people_enabled
 from src.people.text import fold, terms
 from src.repositories import agent_place_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
 from src.service_accounts import is_person
@@ -255,7 +255,7 @@ def search(
                 }
             )
 
-    if capabilities_enabled():
+    if people_enabled():
         _with_capabilities(rows, caller_id, wanted)
     found = [r for r in rows if all(term in r["_haystack"] for term in wanted)]
     if unit:

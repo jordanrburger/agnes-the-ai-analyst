@@ -2232,6 +2232,7 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_orphans",
     }
 )
+DIRECTORY_TOOL_NAMES = frozenset({"directory_person", "directory_unit"})
 DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
 CAPABILITIES_TOOL_NAMES = frozenset(
     {
@@ -2254,11 +2255,6 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         False,
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
-    (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
-    (PEOPLE_TOOL_NAMES, "features", "people", "", False),
-    (DIRECTORY_SYNC_TOOL_NAMES, "features", "directory", "", False),
-    (DIRECTORY_SYNC_TOOL_NAMES, "features", "directory_sync", "", False),
-    (CAPABILITIES_TOOL_NAMES, "features", "capabilities", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
         | {
@@ -2497,16 +2493,21 @@ def feature_hidden_tool_names() -> frozenset[str]:
         if not feature_enabled_with_legacy(section, key, env_var=env_var, default=default):
             hidden |= names
     try:
-        from src.people.switch import capabilities_enabled, people_enabled
+        from src.directory.resolve import directory_enabled
+        from src.directory.sync import directory_sync_enabled
+        from src.people.switch import people_enabled
 
         people_on = people_enabled()
-        capabilities_on = capabilities_enabled()
+        directory_on = directory_enabled()
+        sync_on = directory_sync_enabled()
     except Exception:  # noqa: BLE001
-        people_on = capabilities_on = False
+        people_on = directory_on = sync_on = False
+    if not directory_on:
+        hidden |= DIRECTORY_TOOL_NAMES
     if not people_on:
-        hidden |= PEOPLE_TOOL_NAMES
-    if not capabilities_on:
-        hidden |= CAPABILITIES_TOOL_NAMES
+        hidden |= PEOPLE_TOOL_NAMES | CAPABILITIES_TOOL_NAMES
+    if not sync_on:
+        hidden |= DIRECTORY_SYNC_TOOL_NAMES
     try:
         from app.chat.user_memory import chat_user_memory_available
 
@@ -8986,7 +8987,7 @@ def register_foundation_tools(
 
         Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_error`` and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``).
 
-        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``directory_sync_disabled`` while directory sync is off.
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while directory sync is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)
@@ -9222,7 +9223,7 @@ def register_foundation_tools(
             limit: Rows, 1 to 200.
             cursor: ``next_cursor`` of the previous page.
 
-        ``capabilities_disabled`` while Capabilities are off.
+        ``people_disabled`` while the People section is off.
         """
         params: dict[str, str | int] = {"limit": limit}
         if cursor.strip():
@@ -9247,7 +9248,7 @@ def register_foundation_tools(
             state: Only ``proposed``, ``declared``, ``confirmed``, ``stale``, ``retired`` or ``dismissed``.
             cursor: ``next_cursor`` of the previous page.
 
-        Mirrors ``GET /api/directory/me/capabilities`` and ``agnes capabilities list``. ``capabilities_disabled`` while Capabilities are off.
+        Mirrors ``GET /api/directory/me/capabilities`` and ``agnes capabilities list``. ``people_disabled`` while the People section is off.
         """
         params: dict[str, str] = {}
         if agent_id.strip():
@@ -9275,7 +9276,7 @@ def register_foundation_tools(
             topic_id: Optional Conversation Topic id.
             agent_id: Declare it for this agent of theirs instead.
 
-        Mirrors ``POST /api/directory/me/capabilities`` and ``agnes capabilities declare``. ``capabilities_disabled`` while Capabilities are off.
+        Mirrors ``POST /api/directory/me/capabilities`` and ``agnes capabilities declare``. ``people_disabled`` while the People section is off.
         """
         payload: dict[str, Any] = {"name": name}
         if description.strip():

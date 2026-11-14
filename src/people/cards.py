@@ -10,7 +10,7 @@ from src.people.also_owns import also_owns
 from src.people.hidden import hidden_people
 from src.people.search import agent_status
 from src.people.status import DEACTIVATED
-from src.people.switch import capabilities_enabled, help_counts_shown
+from src.people.switch import help_counts_shown, people_enabled
 from src.repositories import agent_questions_repo, agents_repo, help_records_repo, job_descriptions_repo
 from src.user_identity import normalize_email
 
@@ -137,7 +137,7 @@ def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[s
     with_directory_names([backup, *(step["person"] for step in card["escalation"])])
     card["also_owns"] = also_owns(owner_id, user)
     card["ask_agent"] = _ask_agent(owner_id, caller_id)
-    if capabilities_enabled():
+    if people_enabled():
         from src.people.capabilities import for_person_card
 
         card["capabilities"] = for_person_card(owner_id, caller_id)

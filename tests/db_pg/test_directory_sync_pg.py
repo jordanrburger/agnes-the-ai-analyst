@@ -42,13 +42,14 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _set_switches(tmp_path, *, directory: bool = True, directory_sync: bool = True) -> None:
+def _set_switches(tmp_path, *, people: bool = True, sync: bool = True) -> None:
     from app import instance_config
 
     (tmp_path / "state" / "instance.yaml").write_text(
         yaml.dump(
             {
-                "features": {"directory": directory, "directory_sync": directory_sync},
+                "features": {"people": people},
+                "directory": {"sync": {"enabled": sync}},
                 "group_sources": {"entra": {"enabled": True, "tenant_id": TENANT_ID, "client_id": CLIENT_ID}},
             }
         )
@@ -252,12 +253,12 @@ def test_switch_off_reads_nothing_answers_409_and_hides_the_tools(setup, tmp_pat
     tools = {"admin_directory_sync_status", "admin_directory_sync_run"}
     assert tools.isdisjoint(feature_hidden_tool_names())
 
-    for switches in ({"directory_sync": False}, {"directory": False}):
+    for switches, error in (({"sync": False}, "directory_sync_off"), ({"people": False}, "people_disabled")):
         _set_switches(tmp_path, **switches)
         assert client.get(SYNC, headers=_auth(analyst_token)).status_code == 403
         assert client.post(f"{SYNC}/run", json={}, headers=_auth(analyst_token)).status_code == 403
         refused = [client.get(SYNC, headers=_auth(admin_token)), client.post(f"{SYNC}/run", headers=_auth(admin_token))]
-        assert [(r.status_code, r.json()["detail"]["error"]) for r in refused] == [(409, "directory_sync_disabled")] * 2
+        assert [(r.status_code, r.json()["detail"]["error"]) for r in refused] == [(409, error)] * 2
         assert group_resync._sources()[CLOCK].configured() is False
         assert tools <= feature_hidden_tool_names()
 

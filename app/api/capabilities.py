@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.people_gate import acting_user_id, refuse_shared_run, require_capabilities, shared_run
+from app.api.people_gate import acting_user_id, refuse_shared_run, require_people, shared_run
 from app.api.people_models import CapabilityIn, CapabilityList, CapabilityOut, CapabilityUpdate
 from app.auth.agent_management import require_person_credential
 from app.auth.dependencies import get_current_user
@@ -135,9 +135,9 @@ def find_capabilities(
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
     user: Any = Depends(get_current_user),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict:
-    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While the People section is switched off it answers `409 people_disabled`."""
     caller, visible = _reach(user)
     offset = decode_offset(cursor)
     found = caps.find(
@@ -161,9 +161,9 @@ def list_my_capabilities(
     limit: int = Query(default=200, ge=1, le=200),
     cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
     user: Any = Depends(get_current_user),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict:
-    """Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While the People section is switched off it answers `409 people_disabled`."""
     refuse_shared_run(user, "Capabilities in every state")
     offset = decode_offset(cursor)
     caller, visible = _reach(user)
@@ -201,9 +201,9 @@ def list_my_capabilities(
 def declare_capability(
     body: CapabilityIn,
     user: dict = Depends(require_person_credential),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict:
-    """Declare a Capability: one kind of work you, or one of your agents (`agent_id`), can be asked for. A name of 1 to 80 characters, an optional description up to 500 and an optional Conversation Topic. It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: `400 capability_name_invalid`, `400 capability_topic_unknown`, `403 capability_holder_forbidden` (not your agent), `409 capability_name_taken` (you already hold one by that name), `409 capability_limit` (50 active per holder). Only a person declares, in the web UI, with their own token or through their own connector; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Declare a Capability: one kind of work you, or one of your agents (`agent_id`), can be asked for. A name of 1 to 80 characters, an optional description up to 500 and an optional Conversation Topic. It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: `400 capability_name_invalid`, `400 capability_topic_unknown`, `403 capability_holder_forbidden` (not your agent), `409 capability_name_taken` (you already hold one by that name), `409 capability_limit` (50 active per holder). Only a person declares, in the web UI, with their own token or through their own connector; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`."""
     user_id = str(user.get("id") or "")
     holder_kind, holder_id = "person", user_id
     if body.agent_id and body.agent_id.strip():
@@ -243,9 +243,9 @@ def update_capability(
     capability_id: str,
     body: CapabilityUpdate,
     user: dict = Depends(require_person_credential),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict:
-    """Edit one of your Capabilities (or your agent's): its name, description or Conversation Topic, and with `accept: true` take a proposed Capability as your own, which links the confirmed work behind its topic to it. A field left out keeps its value; an empty `topic_id` clears it. Refusals: `404 capability_not_found` (not yours), `400 capability_name_invalid`, `400 capability_topic_unknown`, `409 capability_name_taken`, `409 capability_state_invalid` with `reason` `not_proposed` (accept of a Capability that is not a proposal), `retired` or `dismissed`. Only a person edits; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Edit one of your Capabilities (or your agent's): its name, description or Conversation Topic, and with `accept: true` take a proposed Capability as your own, which links the confirmed work behind its topic to it. A field left out keeps its value; an empty `topic_id` clears it. Refusals: `404 capability_not_found` (not yours), `400 capability_name_invalid`, `400 capability_topic_unknown`, `409 capability_name_taken`, `409 capability_state_invalid` with `reason` `not_proposed` (accept of a Capability that is not a proposal), `retired` or `dismissed`. Only a person edits; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`."""
     user_id = str(user.get("id") or "")
     row = _held(capability_id, user_id)
     closed = _closed(row)
@@ -294,9 +294,9 @@ def update_capability(
 def retire_capability(
     capability_id: str,
     user: dict = Depends(require_person_credential),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict:
-    """Retire one of your Capabilities (or your agent's), or dismiss a proposed one. A retired Capability keeps its evidence and leaves every list but your own; a dismissed proposal is proposed again only when the work behind it doubles. Refusals: `404 capability_not_found` (not yours), `409 capability_state_invalid` with `reason` `retired` or `dismissed`. Only a person retires; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`."""
+    """Retire one of your Capabilities (or your agent's), or dismiss a proposed one. A retired Capability keeps its evidence and leaves every list but your own; a dismissed proposal is proposed again only when the work behind it doubles. Refusals: `404 capability_not_found` (not yours), `409 capability_state_invalid` with `reason` `retired` or `dismissed`. Only a person retires; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`."""
     user_id = str(user.get("id") or "")
     row = _held(capability_id, user_id)
     closed = _closed(row)

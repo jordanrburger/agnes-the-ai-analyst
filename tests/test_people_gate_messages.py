@@ -6,82 +6,60 @@ from fastapi import HTTPException
 from app.api import people_gate
 
 
-def _switches(monkeypatch: pytest.MonkeyPatch, *, people: bool, capabilities: bool, directory: bool) -> None:
-    monkeypatch.setattr(people_gate, "use_pg", lambda: True)
-    monkeypatch.setattr(people_gate, "people_enabled", lambda: people and directory)
-    monkeypatch.setattr(people_gate, "capabilities_enabled", lambda: capabilities and people and directory)
-    monkeypatch.setattr(
-        people_gate,
-        "switch_value",
-        lambda name: {"people": people, "capabilities": capabilities, "directory": directory}[name],
-    )
-
-
 def _refusal(check) -> dict:
     with pytest.raises(HTTPException) as caught:
         check()
     return caught.value.detail
 
 
-@pytest.mark.parametrize(
-    ("people", "capabilities", "directory", "named"),
-    [
-        (True, True, False, "the Directory"),
-        (False, True, True, "the People section"),
-        (False, True, False, "the People section"),
-    ],
-)
-def test_capabilities_on_names_the_prerequisite_that_is_off(
-    monkeypatch: pytest.MonkeyPatch, people: bool, capabilities: bool, directory: bool, named: str
-) -> None:
-    _switches(monkeypatch, people=people, capabilities=capabilities, directory=directory)
-    detail = _refusal(people_gate.require_capabilities)
-    assert detail["error"] == "capabilities_disabled"
-    assert f"need {named}" in detail["message"]
-
-
-def test_capabilities_off_keeps_its_plain_message(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switches(monkeypatch, people=True, capabilities=False, directory=True)
-    assert _refusal(people_gate.require_capabilities)["message"] == "Capabilities are switched off on this instance"
-
-
-def test_people_on_without_the_directory_names_the_directory(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switches(monkeypatch, people=True, capabilities=False, directory=False)
-    detail = _refusal(people_gate.require_people)
-    assert detail["error"] == "people_disabled"
-    assert "needs the Directory" in detail["message"]
-
-
-def test_save_warns_when_a_switch_is_switched_on_without_its_prerequisite(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api import admin
-
-    state = {"directory": True, "people": False, "capabilities": False, "directory_sync": False}
-    monkeypatch.setattr(people_gate, "switch_value", lambda name: state[name])
+@pytest.fixture
+def flags(monkeypatch: pytest.MonkeyPatch) -> dict:
+    state = {"directory": False, "people": False}
     monkeypatch.setattr("app.switches.switch_value", lambda name: state[name])
-
-    assert admin._prerequisite_warnings({"features": {"capabilities": True}}) == [
-        "features.capabilities: Capabilities are switched on but need the People section, which is switched off"
-    ]
-    assert admin._prerequisite_warnings({"features": {"people": True, "capabilities": True}}) == []
-    state["directory"] = False
-    assert admin._prerequisite_warnings({"features": {"people": True}}) == [
-        "features.people: the People section is switched on but needs the Directory, which is switched off"
-    ]
-    assert admin._prerequisite_warnings({"features": {"directory_sync": True}}) == [
-        "features.directory_sync: Directory sync is switched on but needs the Directory, which is switched off"
-    ]
-    assert admin._prerequisite_warnings({"features": {"capabilities": False}}) == []
+    monkeypatch.setattr(people_gate, "use_pg", lambda: True)
+    return state
 
 
-def test_settings_rows_say_what_each_switch_needs(seeded_app) -> None:
-    response = seeded_app["client"].get(
-        "/api/admin/server-config/settings", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
+def test_people_alone_opens_the_directory_and_directory_alone_opens_no_people(flags: dict) -> None:
+    from src.directory.resolve import directory_enabled
+    from src.people.switch import people_enabled
+
+    flags["directory"] = True
+    assert (directory_enabled(), people_enabled()) == (True, False)
+    flags.update(directory=False, people=True)
+    assert (directory_enabled(), people_enabled()) == (True, True)
+    flags["people"] = False
+    assert (directory_enabled(), people_enabled()) == (False, False)
+
+
+def test_sync_runs_only_while_people_is_on_and_the_setting_is_on(flags: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.directory.sync import directory_sync_enabled
+
+    setting = {"on": True}
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: setting["on"] if keys == ("directory", "sync", "enabled") else default,
     )
-    rows = {row["key"]: row for row in response.json()["settings"]}
-    assert rows["features.capabilities"]["needs"] == [{"key": "features.people", "label": "People section"}]
-    assert rows["features.people"]["needs"] == [{"key": "features.directory", "label": "Directory"}]
-    assert rows["features.directory_sync"]["needs"] == [{"key": "features.directory", "label": "Directory"}]
-    assert rows["features.directory"]["needs"] == []
+    assert directory_sync_enabled() is False
+    flags["people"] = True
+    assert directory_sync_enabled() is True
+    setting["on"] = False
+    assert directory_sync_enabled() is False
+
+
+def test_people_off_refuses_with_people_disabled_and_sync_off_names_where_to_turn_it_on(
+    flags: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api.admin_directory_sync import require_directory_sync
+
+    monkeypatch.setattr("app.api.admin_directory_sync.use_pg", lambda: True)
+    assert _refusal(people_gate.require_people)["error"] == "people_disabled"
+    assert _refusal(require_directory_sync)["error"] == "people_disabled"
+    flags["people"] = True
+    monkeypatch.setattr("app.api.admin_directory_sync.directory_sync_enabled", lambda: False)
+    detail = _refusal(require_directory_sync)
+    assert detail["error"] == "directory_sync_off"
+    assert "Admin > Directory" in detail["message"]
 
 
 def test_a_placement_refusal_carries_error_message_and_the_agent_routes_code() -> None:
@@ -96,8 +74,7 @@ def test_a_placement_refusal_carries_error_message_and_the_agent_routes_code() -
     assert _place_error("agent_parent_invalid", "parent_self", "x").detail["reason"] == "parent_self"
 
 
-def test_people_disabled_on_agent_routes_keeps_code_next_to_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    _switches(monkeypatch, people=False, capabilities=False, directory=True)
+def test_people_disabled_on_agent_routes_keeps_code_next_to_error(flags: dict) -> None:
     plain = _refusal(people_gate.require_people)
     assert "code" not in plain
 

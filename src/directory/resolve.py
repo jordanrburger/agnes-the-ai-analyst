@@ -16,7 +16,7 @@ _PERSON_FIELDS = ("unit", "unit_path", "manager_email", "title", "source", "upda
 def directory_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("directory"))
+    return bool(switch_value("directory")) or bool(switch_value("people"))
 
 
 def directory_available() -> bool:

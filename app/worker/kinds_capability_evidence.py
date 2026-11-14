@@ -204,7 +204,7 @@ def _propose_for(holder_kind: str, holder_id: str, since: datetime, propose_afte
 
 def run_capability_evidence(payload: dict) -> dict:
     from src.people.capabilities import LOOKBACK_DAYS, recompute, settings
-    from src.people.switch import capabilities_enabled
+    from src.people.switch import people_enabled
     from src.repositories import (
         capabilities_repo,
         capability_evidence_repo,
@@ -212,8 +212,8 @@ def run_capability_evidence(payload: dict) -> dict:
         use_pg,
     )
 
-    if not use_pg() or not capabilities_enabled():
-        return {"skipped": "capabilities_disabled"}
+    if not use_pg() or not people_enabled():
+        return {"skipped": "people_disabled"}
     now = datetime.now(UTC)
     since = now - timedelta(days=LOOKBACK_DAYS)
     config = settings()

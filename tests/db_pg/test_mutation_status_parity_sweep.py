@@ -136,7 +136,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "POST /api/admin/directory/sync/run": (
         "directory_repo() is PG-only (0557_directory_sync, A3 ratchet); the gate dependency answers the typed "
-        "501 on DuckDB, and 409 directory_sync_disabled on Postgres while the `directory_sync` switch is at its "
+        "501 on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its "
         "default (off); see app/api/admin_directory_sync.py; the gate resolves before body validation"
     ),
     "POST /api/telemetry/web-journeys": (
@@ -325,20 +325,20 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
     ),
     "POST /api/v1/help-records": (
-        "help_records_repo() is PG-only (0555_people_section, A3 ratchet); the require_capabilities gate answers "
-        "the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
+        "help_records_repo() is PG-only (0555_people_section, A3 ratchet); the require_people gate answers "
+        "the typed 501 on DuckDB and 409 people_disabled on Postgres before body validation"
     ),
     "POST /api/directory/me/capabilities": (
-        "capabilities_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_capabilities gate "
-        "answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
+        "capabilities_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_people gate "
+        "answers the typed 501 on DuckDB and 409 people_disabled on Postgres before body validation"
     ),
     "POST /api/v1/capability-evidence/{evidence_key}/confirm": (
-        "capability_evidence_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_capabilities "
-        "gate answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres before body validation"
+        "capability_evidence_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_people "
+        "gate answers the typed 501 on DuckDB and 409 people_disabled on Postgres before body validation"
     ),
     "POST /api/v1/capability-evidence/{evidence_key}/decline": (
-        "capability_evidence_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_capabilities "
-        "gate answers the typed 501 on DuckDB and 409 capabilities_disabled on Postgres"
+        "capability_evidence_repo() is PG-only (0556_agent_units_capabilities, A3 ratchet); the require_people "
+        "gate answers the typed 501 on DuckDB and 409 people_disabled on Postgres"
     ),
 }
 

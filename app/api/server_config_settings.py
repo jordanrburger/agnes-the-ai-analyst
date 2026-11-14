@@ -60,11 +60,6 @@ class OnlyWhen(BaseModel):
     values: list[str | bool]
 
 
-class Needs(BaseModel):
-    key: str
-    label: str
-
-
 class SettingEntry(BaseModel):
     key: str
     section: str
@@ -91,7 +86,6 @@ class SettingEntry(BaseModel):
     needs_confirmation: bool = False
     secret_set: bool | None = None
     only_when: OnlyWhen | None = None
-    needs: list[Needs] = []
     overridden: bool = False
     reset_value: Any = None
     reset_source: Literal["default", "config_file"] = "default"
@@ -217,21 +211,6 @@ def _load_static_config() -> dict:
             return {}
         return normalize_renamed_feature_keys(loaded) if isinstance(loaded, dict) else {}
     return {}
-
-
-def _needs(switch: Any) -> list[Needs]:
-    from app.switches import SWITCHES
-
-    if switch is None or not switch.requires:
-        return []
-    by_name = {s.name: s for s in SWITCHES}
-    out: list[Needs] = []
-    for name in switch.requires:
-        needed = by_name[name]
-        key = ".".join(needed.config_keys)
-        if key in FIELDS:
-            out.append(Needs(key=key, label=FIELDS[key]["label"]))
-    return out
 
 
 def build_settings_response() -> ServerConfigSettingsResponse:
@@ -397,7 +376,6 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 needs_confirmation=needs_confirmation,
                 secret_set=secret_set,
                 only_when=OnlyWhen(**rule) if (rule := only_when(key)) else None,
-                needs=_needs(switch),
                 overridden=overridden,
                 reset_value=None
                 if kind == "secret" or reset_raw is None

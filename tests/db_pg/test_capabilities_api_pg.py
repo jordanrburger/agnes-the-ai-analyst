@@ -11,7 +11,6 @@ def _set_switches(
     *,
     directory: bool = True,
     people: bool = True,
-    capabilities: bool = True,
     sections: dict | None = None,
 ) -> None:
     from app import instance_config
@@ -19,7 +18,7 @@ def _set_switches(
     (tmp_path / "state" / "instance.yaml").write_text(
         yaml.dump(
             {
-                "features": {"directory": directory, "people": people, "capabilities": capabilities},
+                "features": {"directory": directory, "people": people},
                 **(sections or {}),
             }
         )
@@ -258,7 +257,7 @@ class TestCapabilities:
         assert [(i["id"], i["state"]) for i in mine["data"]] == [(cap_id, "retired")]
         assert client.delete(f"{self.MINE}/{cap_id}", headers=auth["b"]).status_code == 404
 
-        _set_switches(world["tmp_path"], capabilities=False)
+        _set_switches(world["tmp_path"], people=False)
         for method, path in (
             ("get", self.FIND),
             ("get", self.MINE),
@@ -268,9 +267,7 @@ class TestCapabilities:
         ):
             kwargs = {"json": {"name": "x"}} if method in ("post", "put") else {}
             r = getattr(client, method)(path, headers=auth["a"], **kwargs)
-            assert (r.status_code, r.json()["detail"]["error"]) == (409, "capabilities_disabled"), path
-        rows = client.get("/api/directory/people", params={"q": "analyst"}, headers=auth["a"]).json()["data"]
-        assert rows[0]["capabilities"] == []
+            assert (r.status_code, r.json()["detail"]["error"]) == (409, "people_disabled"), path
         assert "capabilities" not in client.get("/api/v1/agents/ag_x", headers=auth["a"]).json()
 
 
@@ -536,13 +533,13 @@ class TestCapabilityEvidence:
         helped_view = client.get(HELP, params={"as": "helped"}, headers=p1)
         assert {i["id"]: i["capability"] for i in helped_view.json()["data"]}[unknown.json()["id"]] is None
 
-        _set_switches(tmp_path, capabilities=False)
+        _set_switches(tmp_path, people=False)
         owner = _auth("owner1", "owner1@test.com")
         assert client.get(f"{EVIDENCE}/ev_x", headers=owner).status_code == 409
         for action in ("confirm", "decline"):
             off = client.post(f"{EVIDENCE}/ev_x/{action}", json={}, headers=owner)
-            assert off.status_code == 409 and off.json()["detail"]["error"] == "capabilities_disabled"
-        assert run_capability_evidence({}) == {"skipped": "capabilities_disabled"}
+            assert off.status_code == 409 and off.json()["detail"]["error"] == "people_disabled"
+        assert run_capability_evidence({}) == {"skipped": "people_disabled"}
 
     def test_hiding_the_only_confirmed_help_record_returns_the_capability_to_declared(self, world):
         from src.repositories import capabilities_repo

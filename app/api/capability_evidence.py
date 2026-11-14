@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.people_gate import acting_user_id, refuse_shared_run, require_capabilities
+from app.api.people_gate import acting_user_id, refuse_shared_run, require_people
 from app.api.people_models import CapabilityEvidenceAsk, CapabilityEvidenceDecision
 from app.auth.agent_management import PERSON_CREDENTIAL_REQUIRED, require_person_credential
 from app.auth.dependencies import get_current_user
@@ -116,9 +116,9 @@ def _ask(item: dict[str, Any], stored: dict[str, Any] | None, caller: str) -> di
 def get_capability_evidence(
     evidence_key: str,
     user: Any = Depends(get_current_user),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict[str, Any]:
-    """Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`, and an agent shared with them `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`, and an agent shared with them `403 person_credential_required`. While the People section is switched off on the instance it answers `409 people_disabled`."""
     caller = _caller(user)
     item, stored = _find(evidence_key, caller)
     return _ask(item, stored, caller)
@@ -183,9 +183,9 @@ def confirm_capability_evidence(
     evidence_key: str,
     body: CapabilityEvidenceDecision,
     user: dict = Depends(require_person_credential),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict[str, Any]:
-    """Say that a piece of work someone did for you helped. It counts on the holder's card as one confirmation from you; nobody else sees which piece of work it was. `capability_id` picks which of the holder's Capabilities it belongs to (one of `choices`, else `400 capability_evidence_choice_invalid`); without it the suggested one is used, or none; an explicit `null` links none. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Say that a piece of work someone did for you helped. It counts on the holder's card as one confirmation from you; nobody else sees which piece of work it was. `capability_id` picks which of the holder's Capabilities it belongs to (one of `choices`, else `400 capability_evidence_choice_invalid`); without it the suggested one is used, or none; an explicit `null` links none. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While the People section is switched off on the instance it answers `409 people_disabled`."""
     return _answer(
         evidence_key,
         str(user["id"]),
@@ -199,7 +199,7 @@ def confirm_capability_evidence(
 def decline_capability_evidence(
     evidence_key: str,
     user: dict = Depends(require_person_credential),
-    _gate: None = Depends(require_capabilities),
+    _gate: None = Depends(require_people),
 ) -> dict[str, Any]:
-    """Say that a piece of work someone did for you did not really help. It counts nothing, and Agnes never asks about it again. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`."""
+    """Say that a piece of work someone did for you did not really help. It counts nothing, and Agnes never asks about it again. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While the People section is switched off on the instance it answers `409 people_disabled`."""
     return _answer(evidence_key, str(user["id"]), confirm=False, capability_id=None)

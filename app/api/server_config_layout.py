@@ -4176,26 +4176,18 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Lets everyone find a colleague, open their card and browse the units and write their own Job "
-        "Description, and lets admins apply correction reports. Needs the Directory on.",
+        "help": "One switch for the whole org structure: lets everyone find a colleague, open their card, browse "
+        "the units and write their own Job Description, lets admins apply correction reports, lets agents record "
+        "whom they helped, and opens the Directory too. Directory sync is turned on in Admin > Directory.",
         "control": "toggle",
     },
-    "features.capabilities": {
-        "label": "Capabilities",
-        "area": "privacy",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Lets agents record whom they helped, lets the person confirm it from their Inbox, and shows on "
-        "each card how many people someone helped. Needs the People section on.",
-        "control": "toggle",
-    },
-    "features.directory_sync": {
+    "directory.sync.enabled": {
         "label": "Directory sync",
         "area": "privacy",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Reads each signed-in person's name, manager, title and unit from Entra, Okta or Google next to their "
-        "groups. Needs the Directory on.",
+        "help": "Reads each signed-in person's manager, title and unit from Entra, Okta or Google next to their "
+        "groups. Needs the People section on and the read permission granted at the provider.",
         "control": "toggle",
     },
     "capabilities.help_counts": {
@@ -7914,9 +7906,9 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
-    (("capabilities.",), {"key": "features.capabilities", "values": [True]}),
+    (("capabilities.",), {"key": "features.people", "values": [True]}),
     (("people.hidden_groups",), {"key": "features.people", "values": [True]}),
-    (("features.directory_sync",), {"key": "features.directory", "values": [True]}),
+    (("directory.sync.enabled",), {"key": "features.people", "values": [True]}),
 ]
 
 
