@@ -16261,10 +16261,11 @@ export interface paths {
          *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
          *     be the current share id (``_embed_read_ctx``).
          *
-         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page):
-         *     each number must be a live version of that live Page, the code is bound
-         *     to the Page as well, and only ``purpose="embed"`` is allowed
-         *     (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page,
+         *     or its canvas reading a Page): each number must be a live version of
+         *     that live Page, the code is bound to the Page as well, and ``purpose``
+         *     is ``embed`` or ``view`` (a ``view`` code needs the same switch as a
+         *     home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
          *     it is minted without ``page_id``; an unknown, moved or trashed Page, or
          *     Pages switched off, is ``404 page_not_found``.
          */
@@ -16273,6 +16274,60 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/guests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Guests
+         * @description List the guests invited to this artifact, with their role, status and expiry. Editor or above.
+         */
+        get: operations["list_guests_api_artifacts__artifact_id__guests_get"];
+        put?: never;
+        /**
+         * Invite Guest
+         * @description Invite a person outside the organization to this artifact by email. Editor or above; a person, not an agent.
+         *
+         *     The guest gets an email naming who invited them, the artifact and until when, with a link to the guest
+         *     sign-in page. Inviting an address again renews its invitation and ends its open sessions.
+         */
+        post: operations["invite_guest_api_artifacts__artifact_id__guests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/guests/{guest_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Guest
+         * @description Remove a guest: their sessions and unused sign-in codes end at once. Their comments stay, labelled as theirs.
+         *     Editor or above.
+         */
+        delete: operations["remove_guest_api_artifacts__artifact_id__guests__guest_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Guest
+         * @description Change a guest's role or extend their invitation. Editor or above; a person, not an agent.
+         *
+         *     A role change, or an end date that shortens or revives the invitation, ends the guest's open sessions.
+         */
+        patch: operations["update_guest_api_artifacts__artifact_id__guests__guest_id__patch"];
         trace?: never;
     };
     "/api/artifacts/{artifact_id}/head": {
@@ -45786,6 +45841,11 @@ export interface components {
             counts: components["schemas"]["ArtifactCommentCounts"];
             /** Data */
             data: components["schemas"]["ArtifactCommentThread"][];
+            /**
+             * Guest Visibility
+             * @description Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when they see every thread, `own` when they see only the threads they start. Null without live guests.
+             */
+            guest_visibility?: ("all" | "own") | null;
             /** May Comment */
             may_comment: boolean;
             /** May Moderate */
@@ -46770,6 +46830,116 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ArtifactGuest */
+        ArtifactGuest: {
+            /** Created At */
+            created_at?: string | null;
+            /** Email */
+            email: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            invited_by: components["schemas"]["ArtifactGuestInviter"];
+            /** Last Sign In At */
+            last_sign_in_at?: string | null;
+            /** Name */
+            name: string;
+            /** Removed At */
+            removed_at?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "read" | "contribute";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "live" | "expired" | "removed";
+        };
+        /** ArtifactGuestInvite */
+        ArtifactGuestInvite: {
+            /**
+             * Days
+             * @description How many days from now the invitation lasts, counted on the server's clock.
+             * @default 30
+             */
+            days: number;
+            /** Email */
+            email: string;
+            /** Name */
+            name: string;
+            /**
+             * Role
+             * @default read
+             * @enum {string}
+             */
+            role: "read" | "contribute";
+        };
+        /** ArtifactGuestInviter */
+        ArtifactGuestInviter: {
+            /** Id */
+            id?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** ArtifactGuestRefusal */
+        ArtifactGuestRefusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /** ArtifactGuestUpdate */
+        ArtifactGuestUpdate: {
+            /**
+             * Days
+             * @description A new end: this many days from now, counted on the server's clock.
+             */
+            days?: number | null;
+            /**
+             * Extend Days
+             * @description Add this many days to the current end (to now when it has passed), at most 365 days from now. Not together with days.
+             */
+            extend_days?: number | null;
+            /** Role */
+            role?: ("read" | "contribute") | null;
+        };
+        /** ArtifactGuestsResponse */
+        ArtifactGuestsResponse: {
+            /**
+             * Comments Visible
+             * @description Whether guests see every comment thread (true) or only their own (false), per the artifact's comment visibility setting.
+             */
+            comments_visible: boolean;
+            /** Data */
+            data: components["schemas"]["ArtifactGuest"][];
+            /**
+             * Default Days
+             * @default 30
+             */
+            default_days: number;
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** @description Why no guest can be invited right now; null when inviting is possible. */
+            invite_unavailable?: components["schemas"]["ArtifactGuestRefusal"] | null;
+            /**
+             * Max Days
+             * @default 365
+             */
+            max_days: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** @description Why no guest's role or end date can be changed right now; null when it can. Removing a guest is always possible. */
+            update_unavailable?: components["schemas"]["ArtifactGuestRefusal"] | null;
+        };
         /** ArtifactHeadSystem */
         ArtifactHeadSystem: {
             /**
@@ -47709,6 +47879,12 @@ export interface components {
              * @description Chat that folds a comment into a new version; Editors on a live artifact only.
              */
             fold_url?: string | null;
+            /**
+             * Guests Enabled
+             * @description Artifact guests are rolled out on this instance (switch `artifact_guests`, Postgres only), so Editors see the Guests section.
+             * @default false
+             */
+            guests_enabled: boolean;
             /**
              * Has Pages
              * @default false
@@ -126786,6 +126962,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactEmbedCodesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_guests_api_artifacts__artifact_id__guests_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactGuestsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_guest_api_artifacts__artifact_id__guests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactGuestInvite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactGuest"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_guest_api_artifacts__artifact_id__guests__guest_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                guest_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_guest_api_artifacts__artifact_id__guests__guest_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                guest_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactGuestUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactGuest"];
                 };
             };
             /** @description Not authenticated */

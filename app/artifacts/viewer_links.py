@@ -11,8 +11,7 @@ STAY = "reader"
 ANCHOR_COOKIE = "pub_anchor"
 MEMBER_COOKIE = "pub_member"
 MEMBER_COOKIE_MAX_AGE = 180 * 24 * 3600
-STAY_COOKIE = "pub_stay"
-STAY_COOKIE_MAX_AGE = 30
+STAY_COOKIE_PREFIX = "pub_stay_"
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _ANCHOR_RE = re.compile(r"^(?:rv-thread-[A-Za-z0-9_-]{1,128}|present(?:=1)?)$")
@@ -73,6 +72,10 @@ def valid_id(value: str) -> bool:
 def anchor_for(cookie: str, share_id: str) -> str | None:
     share, _, anchor = (cookie or "").partition(":")
     return anchor if share == share_id and _ANCHOR_RE.match(anchor) else None
+
+
+def stay_cookie(share_id: str) -> str:
+    return STAY_COOKIE_PREFIX + share_id
 
 
 def moving_inside_reader(request: Request) -> bool:

@@ -4405,6 +4405,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A guest was removed from an artifact; their sessions and codes end at once and the record stays for "
         "attribution.",
     ),
+    "artifact.guest.list": AuditEvent(
+        "artifact.guest.list",
+        "read",
+        "A manager read the guests invited to an artifact: their names, emails, roles and expiry.",
+    ),
     "artifact.guest.challenge_key_rotate": AuditEvent(
         "artifact.guest.challenge_key_rotate",
         "mutation",

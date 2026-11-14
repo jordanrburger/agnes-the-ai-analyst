@@ -277,6 +277,8 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     *_not_refs("artifact_sheet_draft_changes", "actor_agent_id"),
     *_moves("artifact_guests", "invited_by"),
     *_not_refs("artifact_guests", "email_canonical"),
+    *_moves("artifact_guest_invites", "invited_by"),
+    *_not_refs("artifact_guest_invites", "email_canonical"),
     *_moves("artifact_grants", "assigned_by"),
     *_moves("artifact_reads", "user_id"),
     *_moves("artifact_user_grants", "assigned_by"),

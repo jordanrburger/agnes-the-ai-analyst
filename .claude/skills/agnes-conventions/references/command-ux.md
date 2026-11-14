@@ -39,6 +39,7 @@ work — that is worse than not having the flag.
 | command | why no `--scope` |
 |---|---|
 | `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
+| `agnes artifact guests list` | Guest invitations are per-artifact server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact transfer list` | Ownership offers are per-person server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact sheet show\|read\|changes\|export` | A Sheet draft and its change log live only on the server and are never pulled locally; text output ends with `source: server`. |
 | `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
