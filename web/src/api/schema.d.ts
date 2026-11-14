@@ -32706,7 +32706,7 @@ export interface paths {
         put?: never;
         /**
          * Change Agent Settings
-         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
+         * @description Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.
          */
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
         delete?: never;
@@ -43829,6 +43829,13 @@ export interface components {
             /** Suggestions */
             suggestions: string[];
         };
+        /** AgentCapabilityItem */
+        AgentCapabilityItem: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+        };
         /** AgentComputerOut */
         AgentComputerOut: {
             computer: components["schemas"]["ComputerOut"] | null;
@@ -44443,6 +44450,19 @@ export interface components {
              */
             timeout_s: number;
         };
+        /** AgentResponsibility */
+        AgentResponsibility: {
+            /** Approved At */
+            approved_at?: string | null;
+            approved_by?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
+            /**
+             * Proposed By Agent
+             * @description The agent proposed it; the card reads `proposed by the agent, approved by ‹owner›`.
+             */
+            proposed_by_agent: boolean;
+            /** Text */
+            text: string;
+        };
         /** AgentRow */
         AgentRow: {
             /** Agent Id */
@@ -44990,6 +45010,8 @@ export interface components {
             /** Agent Id */
             agent_id?: string | null;
             patch: components["schemas"]["AgentSettingsPatch"];
+            /** Reason */
+            reason?: string | null;
         };
         /** AgentSettingsPatch */
         AgentSettingsPatch: {
@@ -45001,6 +45023,8 @@ export interface components {
             } | null;
             /** Backup User Id */
             backup_user_id?: string | null;
+            /** Capabilities */
+            capabilities?: components["schemas"]["AgentCapabilityItem"][] | null;
             /** Channels Allowed */
             channels_allowed?: boolean | null;
             /** Check Before */
@@ -45032,6 +45056,8 @@ export interface components {
             paused?: boolean | null;
             /** Plugins */
             plugins?: string[] | null;
+            /** Responsibilities */
+            responsibilities?: string[] | null;
             /** Role */
             role?: string | null;
             /** Run Review */
@@ -76072,8 +76098,11 @@ export interface components {
              * @description With `status: not_reported`, when the provider stopped reporting them.
              */
             not_reported_since?: string | null;
-            /** Responsibilities */
-            responsibilities?: components["schemas"]["Responsibility"][];
+            /**
+             * Responsibilities
+             * @description A person's Job Description Responsibilities, or an agent's Responsibilities with who proposed and who approved each.
+             */
+            responsibilities?: (components["schemas"]["AgentResponsibility"] | components["schemas"]["Responsibility"])[];
             /**
              * Status
              * @description `active`; `deactivated` (the person has an account and it is deactivated: shown as No longer active, with no Responsibilities or Capabilities); `not_reported` (their directory sync provider stopped reporting them and no import or admin edit supplies them: Not reported by ‹provider› since ‹date›). Nobody is hidden or deleted for either. Null on an agent row.
@@ -90839,6 +90868,8 @@ export interface components {
             plugins?: string[] | null;
             /** Plugins Mode */
             plugins_mode?: string | null;
+            /** Responsibilities */
+            responsibilities?: string[] | null;
             /** Role */
             role?: string | null;
             /** Run Review */

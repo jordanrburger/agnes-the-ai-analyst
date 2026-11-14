@@ -39,6 +39,9 @@ def apply_responsibilities(agent_id: str, texts: list[str], owner_id: str, propo
 
 
 def responsibilities_view(agent_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    from src.people.hidden import hidden_people, is_hidden
+
+    hidden = hidden_people()
     out: dict[str, list[dict[str, Any]]] = {}
     for agent_id, rows in agent_responsibilities_repo().for_agents(agent_ids).items():
         out[agent_id] = [
@@ -51,6 +54,7 @@ def responsibilities_view(agent_ids: list[str]) -> dict[str, list[dict[str, Any]
                     "name": r["approved_by_name"],
                 }
                 if r["approved_by"]
+                and not is_hidden({"email": r["approved_by_email"], "user_id": r["approved_by"]}, hidden)
                 else None,
                 "approved_at": r["approved_at"],
             }
