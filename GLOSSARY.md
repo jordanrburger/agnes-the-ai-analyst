@@ -2288,6 +2288,10 @@ _Avoid_: Pull alone (`agnes pull` syncs data), poll (the mechanism, not the mode
 A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
 _Avoid_: Stale change (a stale change is merely older than what the report holds), skipped change, rejected change (a rejected change failed validation)
 
+**Issue Connector**:
+A program an admin registers to carry issue reports between this instance and a chat or ticketing tool, such as a help channel. Each one is its own service account with one token that reaches only the connector API.
+_Avoid_: Connector alone (that is a data source), bot, integration, bridge
+
 ## Issue Triage
 
 Who answers each issue report, decided when it is filed.

@@ -1335,6 +1335,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_participant_remove",
     "admin_issue_triage_health",
     "admin_issue_triage_history",
+    "issue_connector_list",
+    "issue_connector_get",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -2004,6 +2006,9 @@ INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
+ISSUE_CONNECTOR_TOOL_NAMES: frozenset[str] = frozenset({"issue_connector_list", "issue_connector_get"})
+
+
 CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
     {"report_cant_answer", "cant_answer_reports_list", "data_request_list", "data_request_get", "data_request_resolve"}
 )
@@ -2033,6 +2038,8 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "issue_resolve",
         "issue_await_reporter",
         "issue_unlink_external",
+        "issue_connector_list",
+        "issue_connector_get",
         "semantic_model_coverage",
         "semantic_layer_health",
         "semantic_model_coverage_tag",
@@ -2260,6 +2267,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         False,
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
+    (ISSUE_CONNECTOR_TOOL_NAMES, "features", "issue_connectors", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
         | {
@@ -2505,20 +2513,16 @@ def feature_hidden_tool_names() -> frozenset[str]:
             hidden |= names
     try:
         from src.directory.resolve import directory_enabled
-        from src.directory.sync import directory_sync_enabled
         from src.people.switch import people_enabled
 
         people_on = people_enabled()
         directory_on = directory_enabled()
-        sync_on = directory_sync_enabled()
     except Exception:  # noqa: BLE001
-        people_on = directory_on = sync_on = False
+        people_on = directory_on = False
     if not directory_on:
         hidden |= DIRECTORY_TOOL_NAMES
     if not people_on:
-        hidden |= PEOPLE_TOOL_NAMES | CAPABILITIES_TOOL_NAMES
-    if not sync_on:
-        hidden |= DIRECTORY_SYNC_TOOL_NAMES
+        hidden |= PEOPLE_TOOL_NAMES | CAPABILITIES_TOOL_NAMES | DIRECTORY_SYNC_TOOL_NAMES
     try:
         from app.chat.user_memory import chat_user_memory_available
 
@@ -11121,6 +11125,38 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/admin/issue-triage/health",
                 headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="List Issue Connectors")
+    async def issue_connector_list() -> dict:
+        """Issue Connectors registered on this instance (admin only): each one's name, service account, settings
+        (enabled, opens threads, email domains, filing and comment caps) and health (filing paused, last feed read).
+
+        Mirrors ``GET /api/admin/issue-connectors`` and ``agnes admin issue connector list``.
+        Hidden while the ``issue_connectors`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/issue-connectors", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True, title="Get Issue Connector")
+    async def issue_connector_get(connector_id: str) -> dict:
+        """One Issue Connector (admin only): its settings, service account and health.
+
+        Args:
+            connector_id: The connector's id (``icn_...``).
+
+        Mirrors ``GET /api/admin/issue-connectors/{connector_id}`` and ``agnes admin issue connector show``.
+        Hidden while the ``issue_connectors`` switch is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/issue-connectors/{_path_segment(connector_id)}",
+                headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

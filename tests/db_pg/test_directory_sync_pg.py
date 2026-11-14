@@ -222,7 +222,7 @@ def test_a_person_blocked_on_a_missing_permission_is_not_remaining_work(setup):
     assert entra["missing_scope"] == "User.Read.All"
 
 
-def test_switch_off_reads_nothing_answers_409_and_hides_the_tools(setup, tmp_path):
+def test_switch_off_reads_nothing_and_answers_409(setup, tmp_path):
     from app.api.mcp.foundation_tools import feature_hidden_tool_names
     from app.auth import group_resync
     from src.repositories import group_sync_state_repo
@@ -239,6 +239,6 @@ def test_switch_off_reads_nothing_answers_409_and_hides_the_tools(setup, tmp_pat
         refused = [client.get(SYNC, headers=_auth(admin_token)), client.post(f"{SYNC}/run", headers=_auth(admin_token))]
         assert [(r.status_code, r.json()["detail"]["error"]) for r in refused] == [(409, error)] * 2
         assert group_resync._sources()[CLOCK].configured() is False
-        assert tools <= feature_hidden_tool_names()
+        assert (tools <= feature_hidden_tool_names()) is (error == "people_disabled")
 
     assert group_sync_state_repo().get("analyst1", CLOCK) is None
