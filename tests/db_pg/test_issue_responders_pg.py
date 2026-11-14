@@ -1566,6 +1566,89 @@ def test_a_reply_item_is_written_while_the_report_row_is_locked(env, monkeypatch
     assert _reply_items("member1") == [(row["id"], None)]
 
 
+def _wait_for_a_lock_waiter(engine) -> None:
+    import time
+
+    deadline = time.monotonic() + 30
+    with engine.connect() as probe:
+        while time.monotonic() < deadline:
+            waiting = probe.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND wait_event_type = 'Lock' AND query ILIKE '%FROM issue_reports%FOR UPDATE%'"
+                )
+            ).scalar()
+            probe.rollback()
+            if waiting:
+                return
+            time.sleep(0.01)
+    raise AssertionError("the closer never waited on the report lock")
+
+
+def test_a_closer_that_waited_on_the_report_lock_keeps_the_reply_committed_meanwhile(env):
+    import threading
+
+    from app.services.issue_responders import REPLY_KIND, _payload, close_reply_items
+    from src.repositories import notifications_inbox_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    add_comment(env["client"], row["id"], env["member"], "fixed now")
+    assert _reply_items("member1") == [(row["id"], "Answered")]
+    inbox = notifications_inbox_repo()
+    payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{row['id']}", "Report has a new reply")
+    closer = threading.Thread(target=close_reply_items, args=(row["id"], "member1"))
+    with inbox.engine.connect() as holder:
+        with holder.begin():
+            holder.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": row["id"]})
+            closer.start()
+            _wait_for_a_lock_waiter(inbox.engine)
+            holder.execute(
+                sa.text(
+                    "INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_kind, body) "
+                    "SELECT 'isc_meanwhile', r.id, r.created_by, r.created_by, 'reporter', 'no, still broken' "
+                    "FROM issue_reports r WHERE r.id = :id"
+                ),
+                {"id": row["id"]},
+            )
+            assert inbox.upsert_rolling_many_on(holder, user_ids=["member1"], **payload) == ["member1"]
+        closer.join(timeout=30)
+    assert not closer.is_alive()
+    assert _reply_items("member1") == [(row["id"], None)]
+
+
+def _move_to(env, issue_id: str, to: str) -> None:
+    coordinator = env["coordinator"]
+    version = _version(env, issue_id, coordinator)
+    moved = _reassign(env, issue_id, coordinator, to=to, reason="theirs", version=version)
+    assert moved.status_code == 200, moved.text
+
+
+def test_an_announcement_delayed_past_a_reassignment_writes_no_item_for_the_old_group(env, monkeypatch):
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    held = _Held(monkeypatch, "announce_reply")
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    held.stop()
+    _move_to(env, row["id"], "default")
+    held.release()
+    assert _reply_items("member1") == []
+
+
+def test_a_delayed_reassignment_cleanup_keeps_the_reply_item_of_the_group_now_assigned(env, monkeypatch):
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    held = _Held(monkeypatch, "announce_assignment")
+    _move_to(env, row["id"], "default")
+    held.stop()
+    _move_to(env, row["id"], "data")
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    assert _reply_items("member1") == [(row["id"], None)]
+    held.release()
+    assert _reply_items("member1") == [(row["id"], None)]
+
+
 def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):
     from app.services.issue_responders import reconcile_items
 

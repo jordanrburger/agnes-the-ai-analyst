@@ -1299,6 +1299,12 @@ class IssueReportsPgRepository:
     @contextmanager
     def locked_reply_state(self, issue_id: str) -> Iterator[tuple[Connection, dict[str, Any] | None]]:
         with self._engine.begin() as conn:
+            locked = conn.execute(
+                sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            if locked is None:
+                yield conn, None
+                return
             row = (
                 conn.execute(
                     sa.text(
@@ -1309,7 +1315,7 @@ class IssueReportsPgRepository:
                         "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
                         "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
                         "AND m.move = :awaited) AS awaited_at "
-                        "FROM issue_reports r WHERE r.id = :id FOR UPDATE OF r"
+                        "FROM issue_reports r WHERE r.id = :id"
                     ),
                     {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},
                 )

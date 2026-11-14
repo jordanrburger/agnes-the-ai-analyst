@@ -324,10 +324,7 @@ def close_items(issue_id: str, resolution: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
-    if resolution == MOVED_ON:
-        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, resolution)
-    else:
-        _settle_reply_items(issue_id, resolution, None)
+    _settle_reply_items(issue_id, resolution, None)
 
 
 def _needs_reply(state: Mapping[str, Any] | None) -> bool:
@@ -356,6 +353,29 @@ def close_reply_items(issue_id: str, by_user_id: str | None) -> None:
     _settle_reply_items(issue_id, ANSWERED, by_user_id)
 
 
+def _assigned_holders(rubric: Rubric | None, row: Mapping[str, Any]) -> list[str]:
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo().get(str(row["id"]))
+    if rubric is None or triage is None or triage.get("responder_kind") != "group":
+        return []
+    return _members_who_see(resolve_responder(rubric, triage["responder_id"]).group_id, row)
+
+
+def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
+    from src.repositories import issue_reports_repo, notifications_inbox_repo
+
+    issue_id = str(row["id"])
+    try:
+        with issue_reports_repo().locked_reply_state(issue_id) as (conn, _state):
+            keep = _assigned_holders(active_rubric(), row) if reply_items_on() else []
+            notifications_inbox_repo().resolve_target_on(
+                conn, REPLY_KIND, TARGET_TYPE, issue_id, MOVED_ON, keep_user_ids=keep
+            )
+    except Exception:
+        logger.warning("issue %s: could not hand its reply items over", issue_id, exc_info=True)
+
+
 def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
     try:
         if not reply_items_on():
@@ -364,16 +384,9 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         if rubric is None:
             return
         from app.notifications import inbox_envelope, publish_notification
-        from src.repositories import issue_reports_repo, issue_triage_repo, notifications_inbox_repo
+        from src.repositories import issue_reports_repo, notifications_inbox_repo
 
         issue_id = str(row["id"])
-        triage = issue_triage_repo().get(issue_id)
-        if triage is None or triage.get("responder_kind") != "group":
-            return
-        group_id = resolve_responder(rubric, triage["responder_id"]).group_id
-        members = [m for m in _members_who_see(group_id, row) if m != author_id]
-        if not members:
-            return
         payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{issue_id}", f"Report #{row['number']} has a new reply")
         envelope = inbox_envelope(payload)
         if envelope is None:
@@ -382,6 +395,7 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
             if not _needs_reply(state):
                 return
+            members = [m for m in _assigned_holders(rubric, row) if m != author_id]
             waiting = {
                 user for user, _ in inbox.open_target_pairs_on(conn, REPLY_KIND, TARGET_TYPE, target_id=issue_id)
             }
@@ -409,7 +423,10 @@ def reconcile_items() -> None:
 
 def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:
     try:
-        close_items(str(row["id"]), MOVED_ON)
+        from app.notifications import resolve_target_notifications
+
+        resolve_target_notifications(KIND, TARGET_TYPE, str(row["id"]), MOVED_ON)
+        _hand_over_reply_items(row)
         if responder.kind != "group" or active_rubric() is None:
             return
         from app.notifications import publish_notification

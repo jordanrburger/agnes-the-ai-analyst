@@ -552,6 +552,8 @@ class NotificationsInboxPgRepository:
         user_id: str | None = None,
         except_event_key: str | None = None,
         by_user_id: str | None = None,
+        *,
+        keep_user_ids: Sequence[str] = (),
     ) -> int:
         where = "kind = :kind AND target_type = :tt AND resolved_at IS NULL"
         if target_id is not None:
@@ -560,6 +562,8 @@ class NotificationsInboxPgRepository:
             where += " AND user_id = :uid"
         if except_event_key is not None:
             where += " AND event_key <> :xek"
+        if keep_user_ids:
+            where += " AND NOT (user_id = ANY(CAST(:keep AS text[])))"
         result = conn.execute(
             sa.text(
                 "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text), "
@@ -573,6 +577,7 @@ class NotificationsInboxPgRepository:
                 "res": resolution,
                 "xek": except_event_key,
                 "by": by_user_id,
+                "keep": list(keep_user_ids),
             },
         )
         return int(result.rowcount or 0)
