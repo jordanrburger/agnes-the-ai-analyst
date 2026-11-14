@@ -154,19 +154,20 @@ def record_status_move(
 
 def record_decline(
     conn: Connection, issue_id: str, key: str, decline: Decline, *, from_responder_id: str | None
-) -> None:
+) -> int:
     responder = decline.responder
-    conn.execute(
+    version = conn.execute(
         sa.text(
             """INSERT INTO issue_triage (issue_id, state, responder_id, responder_kind, set_at)
                VALUES (:id, 'decided', :responder_id, :responder_kind, current_timestamp)
                ON CONFLICT (issue_id) DO UPDATE SET
                  state = 'decided', responder_id = EXCLUDED.responder_id,
                  responder_kind = EXCLUDED.responder_kind, confidence = NULL,
-                 set_at = current_timestamp, set_by = NULL, version = issue_triage.version + 1"""
+                 set_at = current_timestamp, set_by = NULL, version = issue_triage.version + 1
+               RETURNING version"""
         ),
         {"id": issue_id, "responder_id": responder.id, "responder_kind": responder.kind},
-    )
+    ).scalar_one()
     move_id = insert_move(
         conn,
         issue_id,
@@ -187,6 +188,7 @@ def record_decline(
         ),
         {"id": issue_id, "key": key, "move_id": move_id, "at": decline.at},
     )
+    return int(version)
 
 
 def _max_attempts() -> int:

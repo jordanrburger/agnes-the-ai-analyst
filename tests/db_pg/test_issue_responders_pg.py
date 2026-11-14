@@ -1689,6 +1689,21 @@ def test_a_delayed_reassignment_cleanup_keeps_the_items_of_the_group_now_assigne
     assert _open_items("coord1") == []
 
 
+def test_a_decline_announced_after_a_reassignment_writes_no_item_for_the_group_it_declined_to(env, monkeypatch):
+    reports = type(repo())
+    real = reports._announce_decline
+    held: list[tuple] = []
+    monkeypatch.setattr(reports, "_announce_decline", lambda *args: held.append(args))
+    row = _declined(env)
+    monkeypatch.setattr(reports, "_announce_decline", real)
+    _move_to(env, row["id"], "data")
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
+    assert len(held) == 1
+    real(*held[0])
+    assert _open_items("coord1") == []
+    assert [i["target_id"] for i in _open_items("member1")] == [row["id"]]
+
+
 def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):
     from app.services.issue_responders import reconcile_items
 
