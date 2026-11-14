@@ -747,13 +747,22 @@ class TestPeopleAndCapabilitiesSmoke:
             "evidence": c.get("/api/v1/capability-evidence/unknown", headers=analyst),
             "corrections": c.get("/api/admin/directory/corrections", headers=admin),
             "orphans": c.get("/api/admin/directory/orphans", headers=admin),
+            "differences": c.get("/api/admin/directory/differences", headers=admin),
+            "edit": c.patch("/api/admin/directory/people/analyst@test.com", json={"title": "Lead"}, headers=admin),
+            "release": c.delete("/api/admin/directory/people/analyst@test.com/edits/title", headers=admin),
+            "rank": c.patch("/api/admin/directory/sources/hr", json={"rank": 1}, headers=admin),
         }
         if seeded_app_both["backend"] == "duckdb":
             for r in reads.values():
                 assert r.status_code == 501, r.text
             return
-        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans"):
+        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans", "differences"):
             assert reads[name].status_code == 200, (name, reads[name].text)
+        assert reads["edit"].status_code == 200, reads["edit"].text
+        assert reads["edit"].json()["record"]["title"] == "Lead"
+        assert reads["release"].status_code == 200, reads["release"].text
+        assert reads["release"].json()["edits"] == []
+        assert (reads["rank"].status_code, reads["rank"].json()["detail"]["error"]) == (404, "directory_source_not_found")
         assert isinstance(reads["people"].json()["data"], list)
         assert isinstance(reads["units"].json()["units"], list)
         assert isinstance(reads["lines"].json()["nodes"], list)

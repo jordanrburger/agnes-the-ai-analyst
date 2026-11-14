@@ -5105,6 +5105,18 @@ CATALOG: dict[str, AuditEvent] = {
         "directory.source_remove", "mutation", "An admin removed an imported source and the people it held."
     ),
     "directory.sources_read": AuditEvent("directory.sources_read", "read", "An admin read the directory's sources."),
+    "directory.person_set": AuditEvent(
+        "directory.person_set", "mutation", "An admin set fields of one person in the directory as admin edits."
+    ),
+    "directory.edit_release": AuditEvent(
+        "directory.edit_release", "mutation", "An admin released one admin edit of a person in the directory."
+    ),
+    "directory.source_rank": AuditEvent(
+        "directory.source_rank", "mutation", "An admin moved an imported source in the source order."
+    ),
+    "directory.differences_read": AuditEvent(
+        "directory.differences_read", "read", "An admin read the admin edits that differ from the sources."
+    ),
     "directory.person_read": AuditEvent(
         "directory.person_read", "read", "Someone read a person's place in the directory."
     ),

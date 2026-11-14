@@ -5099,18 +5099,36 @@ same way, writes nothing and answers `DirectoryImportDryRun`: `would_add`, `woul
 `removed_emails`; `404 directory_source_not_found`, `422 directory_source_reserved`), audited as
 `directory.source_remove`. Every row is kept, keyed by the normalized email,
 whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
-today so the admin can tell how much of the import is visible. A person appears once across all
-sources: the latest import that names them wins. `GET /sources` lists the sources (generated and
-imported times, and how many people each holds and how many of them have an account, counted at
-read time). Both are audited (`directory.import`,
-`directory.sources_read`), counts only. Admin only; Postgres app-state only
+today so the admin can tell how much of the import is visible. A person appears once, with each field
+decided on its own: an admin edit wins, then the first source in source order that speaks for the field,
+then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry (a
+key sent as `null` is a column with an empty cell and clears the field; a key left out says nothing). A
+new import goes last in the source order, and an import never overwrites another source's data or an
+admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, and
+how many people each holds and how many of them have an account, counted at read time), imports first
+in source order. `PATCH /sources/{source}` with `{"rank": N}` moves an imported source to position N
+(1 first, the others close up; `404 directory_source_not_found`, `422 directory_source_reserved`),
+audited as `directory.source_rank`. `PATCH /people/{person}` sets admin edits for one person (`unit` with
+`unit_path`, `manager_email`, `title`, `name`, `hidden`, `reason` up to 500 characters; only the fields
+present are set and a present `null` says the field is empty); `{person}` is an email or a person id
+(`404 directory_person_not_found`, `422 directory_manager_invalid`), audited as `directory.person_set`.
+`DELETE /people/{person}/edits/{field}` releases one edit so the field follows the sources again
+(`404 directory_edit_not_found`), audited as `directory.edit_release`. Both answer the person's derived
+`record` and their `edits`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
+from what the sources alone would give, with `admin_value`, `source_value` and `source` (`data`,
+`has_more`, `next_cursor`), audited as `directory.differences_read`. The imports, the removal and the
+listing are audited (`directory.import`, `directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
 `directory_unit` are hidden, and rows already imported stay stored. CLI: `agnes admin directory import <file.json|file.csv>
---source <name> [--dry-run]` (CSV `unit_path` is `/`-separated), `agnes admin directory sources` (every
-source in its precedence, with the sync state of each identity provider) and `agnes admin directory
-remove-source <name> [--yes]`. No MCP tool for the import and the removal.
+--source <name> [--dry-run]` (CSV `unit_path` is `/`-separated), `agnes admin directory sources [--order hr,lms]` (every
+source in its precedence, with the sync state of each identity provider; `--order` sets the source order),
+`agnes admin directory person set EMAIL [--title T] [--unit U] [--unit-path A/B/C] [--manager EMAIL] [--name N]
+[--hidden|--visible] [--reason R]`, `agnes admin directory person release EMAIL FIELD`, `agnes admin directory
+differences` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
+`admin_directory_person_release`, `admin_directory_differences` and `admin_directory_source_rank`, hidden while the
+directory is off and refused for anyone who is not an admin. No MCP tool for the import and the removal.
 
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
@@ -5124,6 +5142,9 @@ mapping from a customer's own export to these fields is done before the import, 
 
 - /api/admin/directory/sources
 - /api/admin/directory/sources/{source}
+- /api/admin/directory/people/{person}
+- /api/admin/directory/people/{person}/edits/{field}
+- /api/admin/directory/differences
 
 Correction reports and orphaned agents (rollout switch `people`; while it is
 off these answer `409 people_disabled`). `GET /corrections?state=open|all&limit=&cursor=` lists the
@@ -5132,12 +5153,11 @@ reports people made (`POST /api/directory/corrections`), open first then newest,
 now and which source that field came from) beside `proposed`, and for a `manager` report
 `current_manager` and `proposed_manager` as person references with their names, plus `open_count`, `total` (every report
 matching `state`, across pages), `limit` and `offset`. `POST /corrections/{correction_id}/decide` with
-`{"decision": "apply"|"decline"}`: `apply` writes the proposal into that one person's row and pins only
-the corrected field to source `admin` (recorded per field; a manager must be an email, a unit may be a
-path with ` / `). The row keeps the source that supplied the person: later imports and sync keep the
-pinned field and update the others, and a full import that no longer lists the person removes the row.
-A row an admin created for someone no source knew stays source `admin` and survives imports. The report
-and the directory change are written together. A report about `other` answers
+`{"decision": "apply"|"decline"}`: `apply` stores the proposal as an admin edit of that one field
+that names the report (a manager must be an email, a unit may be a path with ` / `). The person keeps the
+source that supplied them: later imports and sync keep the edited field and update the others, and the edit
+survives an import that no longer lists the person until it is released. A person no source knew becomes
+a row of source `admin`. The report and the directory change are written together. A report about `other` answers
 `409 correction_not_applicable`; a manager who is the person themselves answers
 `422 correction_manager_is_self` and one nobody knows `422 correction_manager_unknown`, the report staying open;
 `404 directory_correction_not_found`, `409 directory_correction_decided`. The reporter gets an Inbox

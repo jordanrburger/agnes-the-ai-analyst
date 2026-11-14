@@ -956,7 +956,7 @@ class TestCorrectionsAndOrphans:
 
         assert _import(client, admin_token, hr_rows[1:]).status_code == 200
         card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(ann)).json()
-        assert (card["in_directory"], card["manager_email"]) == (False, None)
+        assert (card["in_directory"], card["manager_email"]) == (True, "carol@test.com")
 
         kinds = [n["kind"] for n in notifications_inbox_repo().list_for_user("analyst1")]
         assert "directory_correction_decided" in kinds
