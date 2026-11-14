@@ -91,6 +91,20 @@ def _seed_directory(client, admin_token):
 
 
 class TestPeopleSearchAndJobDescription:
+    def test_search_sees_writes_made_after_an_earlier_search(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import users_repo
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        analyst = create_access_token("analyst1", "analyst@test.com")
+
+        def names(q):
+            body = client.get("/api/directory/people", params={"q": q}, headers=_auth(analyst)).json()
+            return [i["name"] for i in body["data"]]
+
+        assert names("Zebulon") == []
+        users_repo().create(id="zeb1", email="zeb@test.com", name="Zebulon")
+        assert names("Zebulon") == ["Zebulon"]
     def test_responsibilities_rank_first_accents_fold_and_views_narrow(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         _seed_directory(client, admin_token)
