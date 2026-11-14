@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.commands.admin_directory_sync import admin_directory_sync_app
 from cli.lib.user_input import read_user_text
 
@@ -63,11 +63,15 @@ def _normalize_rows(records: list[dict]) -> tuple[list[dict], int]:
     rows: list[dict] = []
     skipped = 0
     for record in records:
-        row = {field: _text(record.get(field)) for field in _ROW_FIELDS if field != "unit_path"}
-        row["unit_path"] = _path(record.get("unit_path"))
-        if not row["email"]:
+        email = _text(record.get("email"))
+        if not email:
             skipped += 1
             continue
+        row: dict = {"email": email}
+        for field in _ROW_FIELDS:
+            if field == "email" or field not in record:
+                continue
+            row[field] = _path(record[field]) if field == "unit_path" else _text(record[field])
         rows.append(row)
     return rows, skipped
 
@@ -109,6 +113,8 @@ def import_rows(
     Each row needs an `email`; `name`, `unit`, `unit_path` (units from the top down, `/`-separated in CSV),
     `manager_email` and `title` are optional. Rows without an email are skipped. Every other row is stored,
     and the ones whose person has no account yet are listed so you know what is visible today.
+    The file speaks only for the columns it has: a column in the header (or a key on a row) decides that
+    field for these people even when a cell is empty, and a column left out changes nothing.
     A file with no row that has an email is refused. The answer says how many people were added, removed and
     kept; --dry-run shows the same without writing anything.
     """
@@ -171,8 +177,26 @@ def _sync_providers() -> list[dict]:
 
 
 @admin_directory_app.command("sources")
-def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
-    """Show every directory source, in the order it wins, with its people today."""
+def sources(
+    order: str | None = typer.Option(
+        None, "--order", help="Set the source order: imported source names, comma-separated, first wins a field first"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Show every directory source in source order, or set that order.
+
+    Per field, an admin edit wins, then the first imported source that speaks for the field, then directory sync.
+    --order hr,lms puts hr first and lms second; imported sources you leave out follow in their old order.
+    """
+    if order is not None:
+        names = [n.strip() for n in order.split(",") if n.strip()]
+        if not names or len(set(names)) != len(names):
+            typer.echo("Error: --order needs distinct source names, e.g. --order hr,lms.", err=True)
+            raise typer.Exit(1)
+        for position, name in enumerate(names, 1):
+            resp = api_patch(f"{BASE}/sources/{quote(name, safe='')}", json={"rank": position})
+            if resp.status_code != 200:
+                _fail(resp)
     resp = api_get(f"{BASE}/sources")
     if resp.status_code != 200:
         _fail(resp)
@@ -183,11 +207,7 @@ def sources(as_json: bool = typer.Option(False, "--json", help="Machine-readable
         return
     rows = body["sources"]
     admin = [r for r in rows if r.get("kind") == "admin"]
-    imports = sorted(
-        (r for r in rows if r.get("kind", "import") not in ("admin", "sync")),
-        key=lambda r: r["imported_at"],
-        reverse=True,
-    )
+    imports = [r for r in rows if r.get("kind", "import") not in ("admin", "sync")]
     connected = [p for p in providers if p["configured"]]
     offered = [p for p in providers if not p["configured"]]
     if not (admin or imports or connected):
@@ -224,7 +244,7 @@ def remove_source(
     """Remove an imported source and the people it holds.
 
     It has the same effect as an import that no longer lists any of them: the people leave the directory
-    unless directory sync still reports them, and fields an admin corrected leave with them. It cannot be undone.
+    unless another source, directory sync or an admin edit still holds them. Admin edits stay. It cannot be undone.
     """
     if not yes and not typer.confirm(f"Remove the source {source!r} and every person it holds?"):
         typer.echo("Nothing removed.")
@@ -339,6 +359,159 @@ def orphans(as_json: bool = typer.Option(False, "--json", help="Machine-readable
                 f"  {candidate['role']}: {_who(person)}; transfer with: "
                 f"agnes admin agents transfer {agent['id']} --to {person['email']}"
             )
+
+
+def _edit_text(edit: dict) -> str:
+    value = edit["value"]
+    if edit["field"] == "unit" and isinstance(value, dict):
+        value = " / ".join(
+            value.get("unit_path") or [value.get("unit")] if (value.get("unit_path") or value.get("unit")) else []
+        )
+    shown = "empty" if value in (None, "", []) else value
+    reason = f" ({edit['reason']})" if edit.get("reason") else ""
+    return f"{edit['field']} = {shown}{reason}"
+
+
+def _print_person(body: dict) -> None:
+    record = body.get("record")
+    state = "hidden" if body["hidden"] else "visible"
+    typer.echo(f"{body['email']} ({state}, person {body['person_id']})")
+    if record:
+        path = " / ".join(
+            record.get("unit_path") or [record["unit"]] if (record.get("unit_path") or record.get("unit")) else []
+        )
+        typer.echo(
+            f"  source {record['source']}: unit {path or '-'}, manager {record.get('manager_email') or '-'}, "
+            f"title {record.get('title') or '-'}, name {record.get('name') or '-'}"
+        )
+    for edit in body["edits"]:
+        typer.echo(f"  admin edit: {_edit_text(edit)}")
+
+
+person_app = typer.Typer(help="Set or release admin edits of one person.")
+
+
+@person_app.command("set")
+def person_set(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    title: str | None = typer.Option(None, "--title", help="Job title; an empty value says there is none"),
+    unit: str | None = typer.Option(None, "--unit", help="The person's unit; an empty value says there is none"),
+    unit_path: str | None = typer.Option(
+        None, "--unit-path", help="Units from the top down, /-separated, e.g. Sales/EMEA/Retail"
+    ),
+    manager: str | None = typer.Option(None, "--manager", help="Manager's email; an empty value says there is none"),
+    name: str | None = typer.Option(None, "--name", help="The person's name"),
+    hidden: bool | None = typer.Option(
+        None, "--hidden/--visible", help="Remove the person from the directory, or show them again"
+    ),
+    reason: str | None = typer.Option(None, "--reason", help="Why, up to 500 characters; stored with each edit"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Set fields of one person as admin edits.
+
+    An admin edit wins over every source and every sync, and survives each import until it is released with
+    `agnes admin directory person release`. Only the options you pass are set; an empty value such as
+    `--title ""` is an edit that says the field is empty.
+    """
+    body: dict = {}
+    if title is not None:
+        body["title"] = _text(title)
+    if name is not None:
+        body["name"] = _text(name)
+    if manager is not None:
+        body["manager_email"] = _text(manager)
+    if unit is not None:
+        body["unit"] = _text(unit)
+    if unit_path is not None:
+        body["unit_path"] = _path(unit_path)
+    if hidden is not None:
+        body["hidden"] = hidden
+    if reason is not None:
+        body["reason"] = _text(reason)
+    if not {k for k in body if k != "reason"}:
+        typer.echo(
+            "Error: nothing to set; pass at least one of --title, --unit, --unit-path, --manager, --name, --hidden.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    resp = api_patch(f"{BASE}/people/{quote(email, safe='')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    _print_person(result)
+
+
+_RELEASE_FIELDS = {
+    "unit": "unit",
+    "manager": "manager_email",
+    "manager_email": "manager_email",
+    "title": "title",
+    "name": "name",
+    "hidden": "hidden",
+}
+
+
+@person_app.command("release")
+def person_release(
+    email: str = typer.Argument(..., help="The person's email (or directory person id)"),
+    field: str = typer.Argument(..., help="unit, manager, title, name or hidden"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Release one admin edit so the field follows the sources again."""
+    wanted = _RELEASE_FIELDS.get(field.strip().lower())
+    if wanted is None:
+        typer.echo("Error: FIELD must be one of unit, manager, title, name, hidden.", err=True)
+        raise typer.Exit(1)
+    resp = api_delete(f"{BASE}/people/{quote(email, safe='')}/edits/{wanted}")
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    typer.echo(f"Released the {field} edit of {result['email']}.")
+    _print_person(result)
+
+
+admin_directory_app.add_typer(person_app, name="person")
+
+
+@admin_directory_app.command("differences")
+def differences(
+    limit: int = typer.Option(100, "--limit", min=1, max=200, help="How many to show, at most 200"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List admin edits whose value differs from what the sources give."""
+    params: dict = {"limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get(f"{BASE}/differences", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    if not body["data"]:
+        typer.echo("No admin edit differs from the sources.")
+        return
+    for item in body["data"]:
+        admin_value = " / ".join(item["admin_value"]) if isinstance(item["admin_value"], list) else item["admin_value"]
+        source_value = item["source_value"]
+        if isinstance(source_value, list):
+            source_value = " / ".join(source_value)
+        source = f" ({item['source']})" if item.get("source") else ""
+        typer.echo(
+            f"{item['email']}: {item['field']} is {admin_value or 'empty'} by admin edit, "
+            f"the sources give {source_value or 'nothing'}{source}"
+        )
+    if body["has_more"]:
+        typer.echo(f"More: add --cursor {body['next_cursor']}")
+    typer.echo("Release one with: agnes admin directory person release EMAIL FIELD")
 
 
 admin_directory_app.add_typer(admin_directory_sync_app, name="sync")

@@ -1210,6 +1210,10 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_corrections",
     "admin_directory_correction_decide",
     "admin_directory_orphans",
+    "admin_directory_person_set",
+    "admin_directory_person_release",
+    "admin_directory_differences",
+    "admin_directory_source_rank",
     "find_capability",
     "capabilities_list",
     "capability_declare",
@@ -2230,6 +2234,10 @@ PEOPLE_TOOL_NAMES = frozenset(
         "admin_directory_corrections",
         "admin_directory_correction_decide",
         "admin_directory_orphans",
+        "admin_directory_person_set",
+        "admin_directory_person_release",
+        "admin_directory_differences",
+        "admin_directory_source_rank",
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset({"directory_person", "directory_unit"})
@@ -9080,6 +9088,111 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/orphans", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_person_set(
+        email: str,
+        unit: str | None = None,
+        unit_path: list[str] | None = None,
+        manager_email: str | None = None,
+        title: str | None = None,
+        name: str | None = None,
+        hidden: bool | None = None,
+        reason: str | None = None,
+    ) -> dict:
+        """Set fields of one person in the directory as admin edits (admin only). An admin edit wins over every source and every sync, survives each import and stays until released with ``admin_directory_person_release``. This is a write to the directory, gated and audited like ``PATCH /api/admin/directory/people/{person}``, so set it only when the admin you work for says so.
+
+        Args:
+            email: The person's email, or their directory person id.
+            unit: The person's unit; an empty string says the person has none.
+            unit_path: The units from the top of the company down, whose last entry is the unit.
+            manager_email: The manager's email address; an empty string says there is none.
+            title: The job title; an empty string says there is none.
+            name: The person's name; an empty string says there is none.
+            hidden: ``true`` removes the person from the directory, ``false`` releases that edit.
+            reason: Why, up to 500 characters; stored with each edit.
+
+        Only the arguments you pass are set. Answers the person's ``record`` as the directory shows it now plus their ``edits``. Mirrors ``PATCH /api/admin/directory/people/{person}`` and ``agnes admin directory person set``. 404 ``directory_person_not_found``; 422 ``directory_manager_invalid``, ``directory_rows_inconsistent``, ``directory_person_nothing_to_set``.
+        """
+        body: dict[str, Any] = {}
+        for key, value in (("unit", unit), ("manager_email", manager_email), ("title", title), ("name", name)):
+            if value is not None:
+                body[key] = value.strip() or None
+        if unit_path is not None:
+            body["unit_path"] = [part.strip() for part in unit_path if part.strip()] or None
+        if hidden is not None:
+            body["hidden"] = hidden
+        if reason is not None:
+            body["reason"] = reason.strip() or None
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_person_release(email: str, field: str) -> dict:
+        """Release one admin edit of a person, so the field follows the sources again (admin only). The edit is gone for good; set it again with ``admin_directory_person_set``. Gated and audited like ``DELETE /api/admin/directory/people/{person}/edits/{field}``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            field: ``unit``, ``manager``, ``title``, ``name`` or ``hidden``.
+
+        Answers the person's ``record`` as the directory shows it now plus the ``edits`` that remain. Mirrors ``DELETE /api/admin/directory/people/{person}/edits/{field}`` and ``agnes admin directory person release``. 404 ``directory_person_not_found`` and ``directory_edit_not_found``.
+        """
+        wanted = {"manager": "manager_email"}.get(field.strip().lower(), field.strip().lower())
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/edits/{_path_segment(wanted)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_differences(limit: int = 100, cursor: str = "") -> dict:
+        """The admin edits whose value differs from what the sources alone would give (admin only), by email and field. Each item has the person, the ``field``, the ``admin_value``, the ``source_value`` (``null`` when no source speaks for the field) and the ``source`` that gives it. Release an edit with ``admin_directory_person_release`` to take the source value.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Mirrors ``GET /api/admin/directory/differences`` and ``agnes admin directory differences``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/differences", headers=headers_fn(), params=params, timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_rank(source: str, rank: int) -> dict:
+        """Move an imported directory source to a position in the source order (admin only): per field the source in front wins before the ones behind it, after an admin edit. This changes what the directory shows for people several sources name, gated and audited like ``PATCH /api/admin/directory/sources/{source}``, so do it only when the admin you work for says so.
+
+        Args:
+            source: The imported source's name, as ``GET /api/admin/directory/sources`` lists it.
+            rank: The new position, 1 for first; the other sources close up around it.
+
+        Answers every source in its new order. Mirrors ``PATCH /api/admin/directory/sources/{source}`` and ``agnes admin directory sources --order``. 404 ``directory_source_not_found``; 422 ``directory_source_reserved``.
+        """
+        async with _self_call_client() as c:
+            r = await c.patch(
+                f"{base_url}/api/admin/directory/sources/{_path_segment(source)}",
+                headers=headers_fn(),
+                json={"rank": rank},
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

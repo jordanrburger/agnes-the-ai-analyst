@@ -71,14 +71,13 @@ function path(value: unknown): string[] | null {
 function row(raw: Record<string, unknown>): ImportRow | null {
   const email = clean(raw.email)
   if (!email) return null
-  return {
-    email,
-    name: clean(raw.name),
-    unit: clean(raw.unit),
-    unit_path: path(raw.unit_path),
-    manager_email: clean(raw.manager_email),
-    title: clean(raw.title),
-  }
+  const found: ImportRow = { email }
+  if ('name' in raw) found.name = clean(raw.name)
+  if ('unit' in raw) found.unit = clean(raw.unit)
+  if ('unit_path' in raw) found.unit_path = path(raw.unit_path)
+  if ('manager_email' in raw) found.manager_email = clean(raw.manager_email)
+  if ('title' in raw) found.title = clean(raw.title)
+  return found
 }
 
 function fromCsv(text: string): ImportRow[] {
@@ -101,7 +100,10 @@ function fromCsv(text: string): ImportRow[] {
     .map((cells) =>
       row(
         Object.fromEntries(
-          COLUMNS.map((column) => [column, cells[names.indexOf(column)] ?? undefined]),
+          COLUMNS.filter((column) => names.includes(column)).map((column) => [
+            column,
+            cells[names.indexOf(column)] ?? undefined,
+          ]),
         ),
       ),
     )

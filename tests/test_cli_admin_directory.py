@@ -208,3 +208,75 @@ def test_sync_run_still_says_to_run_again_when_people_are_due(monkeypatch):
     result = CliRunner().invoke(admin_directory_sync_app, ["run", "--email", "a@x.com"])
     assert sent["email"] == "a@x.com"
     assert "Run it again to continue." in result.output
+
+
+def test_a_file_sends_only_the_columns_it_has(tmp_path, monkeypatch):
+    sent = {}
+
+    def put(path, **kwargs):
+        sent.update(kwargs["json"])
+        return Reply(
+            200,
+            {
+                **_source("lms"),
+                "unmatched_emails": [],
+                "added_count": 0,
+                "kept_count": 2,
+                "removed_count": 0,
+                "removed_emails": [],
+            },
+        )
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_put", put)
+    file = tmp_path / "lms.csv"
+    file.write_text("email,title\nalice@x.com,\nbob@x.com,Lead\n")
+
+    result = CliRunner().invoke(admin_directory_app, ["import", str(file), "--source", "lms"])
+
+    assert result.exit_code == 0, result.output
+    assert sent["rows"] == [{"email": "alice@x.com", "title": None}, {"email": "bob@x.com", "title": "Lead"}]
+
+
+def test_person_set_sends_only_the_options_given_and_release_maps_manager(monkeypatch):
+    person = {"person_id": "p1", "email": "a@x.com", "status": "active", "hidden": False, "record": None, "edits": []}
+    sent = {}
+    deleted = []
+
+    def patch(path, **kwargs):
+        sent.update(kwargs["json"])
+        return Reply(200, person)
+
+    def delete(path, **kwargs):
+        deleted.append(path)
+        return Reply(200, person)
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_patch", patch)
+    monkeypatch.setattr("cli.commands.admin_directory.api_delete", delete)
+
+    result = CliRunner().invoke(admin_directory_app, ["person", "set", "a@x.com", "--title", "Lead", "--manager", ""])
+    assert result.exit_code == 0, result.output
+    assert sent == {"title": "Lead", "manager_email": None}
+
+    assert CliRunner().invoke(admin_directory_app, ["person", "set", "a@x.com"]).exit_code == 1
+    released = CliRunner().invoke(admin_directory_app, ["person", "release", "a@x.com", "manager"])
+    assert released.exit_code == 0, released.output
+    assert deleted == ["/api/admin/directory/people/a%40x.com/edits/manager_email"]
+
+
+def test_sources_order_moves_each_named_source_to_its_position(monkeypatch):
+    moved = []
+
+    def patch(path, **kwargs):
+        moved.append((path, kwargs["json"]["rank"]))
+        return Reply(200, {"sources": []})
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_patch", patch)
+    monkeypatch.setattr(
+        "cli.commands.admin_directory.api_get",
+        lambda path, **kw: Reply(200, {"sources": [_source("lms"), _source("hr")], "providers": []}),
+    )
+
+    result = CliRunner().invoke(admin_directory_app, ["sources", "--order", "lms,hr"])
+
+    assert result.exit_code == 0, result.output
+    assert moved == [("/api/admin/directory/sources/lms", 1), ("/api/admin/directory/sources/hr", 2)]

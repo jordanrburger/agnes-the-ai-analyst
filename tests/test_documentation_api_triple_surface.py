@@ -48,6 +48,12 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin_directory_correction_decide",
     ),
     "/api/admin/directory/orphans": ("admin directory orphans", "admin_directory_orphans"),
+    "/api/admin/directory/people/{person}": ("admin directory person set", "admin_directory_person_set"),
+    "/api/admin/directory/people/{person}/edits/{field}": (
+        "admin directory person release",
+        "admin_directory_person_release",
+    ),
+    "/api/admin/directory/differences": ("admin directory differences", "admin_directory_differences"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
@@ -2743,8 +2749,9 @@ _EXEMPT: dict[str, str] = {
         "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import` (with `--dry-run`) "
         "and `agnes admin directory remove-source`, deliberately never MCP-exposed: it replaces or removes the "
         "unit, manager and title of every person a source knows in one call from a bulk personnel file, a "
-        "human admin action rather than an agent tool; the admin directory's MCP tools are the sync status "
-        "and run and the correction queue"
+        "human admin action rather than an agent tool; moving a source in the source order (PATCH) is "
+        "`admin_directory_source_rank`, and the admin directory's other MCP tools are the person edits, the "
+        "differences, the sync status and run and the correction queue"
     ),
     "/api/admin/directory/sources": (
         "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
