@@ -135,7 +135,6 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       note: SHOWS_IN[s.key],
       example: EXAMPLES[s.key],
       overridden: s.overridden,
-      needs: s.needs?.length ? s.needs : undefined,
       resetValue: (s.reset_value ?? null) as SettingValue,
       resetFrom: s.reset_source,
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,

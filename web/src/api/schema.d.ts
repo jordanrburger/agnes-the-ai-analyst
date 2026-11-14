@@ -3057,7 +3057,7 @@ export interface paths {
         };
         /**
          * Directory Sync Status
-         * @description The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and last read successfully (`last_success_at`), the last error code, and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), and people whose provider value differs from what an admin edit or an import holds (shadowed). Sync fills only what an admin edit or an import leaves empty. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
+         * @description The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and last read successfully (`last_success_at`), the last error code, and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), and people whose provider value differs from what an admin edit or an import holds (shadowed). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and while directory sync is off `409 directory_sync_off`.
          */
         get: operations["directory_sync_status_api_admin_directory_sync_get"];
         put?: never;
@@ -3079,7 +3079,7 @@ export interface paths {
         put?: never;
         /**
          * Run Directory Sync
-         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due (not counting the blocked); run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A person whose read failed on a missing permission is `blocked`, not `remaining`; `missing_scope` names the permission to grant. `recently_read` counts people skipped because they were read in the last fifteen minutes. `email` re-reads that one person now whatever their last read (`404 directory_sync_person_unknown` for an email no active account has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While directory sync is switched off on the instance it answers `409 directory_sync_disabled`.
+         * @description Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due (not counting the blocked); run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A person whose read failed on a missing permission is `blocked`, not `remaining`; `missing_scope` names the permission to grant. `recently_read` counts people skipped because they were read in the last fifteen minutes. `email` re-reads that one person now whatever their last read (`404 directory_sync_person_unknown` for an email no active account has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While the People section is off it answers `409 people_disabled`, and while directory sync is off `409 directory_sync_off`.
          */
         post: operations["run_directory_sync_api_admin_directory_sync_run_post"];
         delete?: never;
@@ -22358,7 +22358,7 @@ export interface paths {
         };
         /**
          * Find Capabilities
-         * @description Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         * @description Who can help with something: the declared, confirmed and stale Capabilities of people and of the agents you may run or own, confirmed ones first (by how many people who received the work confirmed it), then declared, then stale, and within that the holders nearest to you in the directory first. Every word of `q` must appear in the name or description (case and accents do not matter). `person` (an email) or `agent_id` keeps one holder. Everyone signed in sees a person's Capabilities, except members of the groups named in `people.hidden_groups`; an agent's only those who may run it; an agent session sees what its person sees, and an agent shared with you only what both you and its owner see, without anyone's topics or evidence kinds. Only the holder sees a Capability's topic and evidence kinds; nobody sees the evidence itself. It grants nothing. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["find_capabilities_api_directory_capabilities_get"];
         put?: never;
@@ -22398,13 +22398,13 @@ export interface paths {
         };
         /**
          * List My Capabilities
-         * @description Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         * @description Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While the People section is switched off it answers `409 people_disabled`.
          */
         get: operations["list_my_capabilities_api_directory_me_capabilities_get"];
         put?: never;
         /**
          * Declare Capability
-         * @description Declare a Capability: one kind of work you, or one of your agents (`agent_id`), can be asked for. A name of 1 to 80 characters, an optional description up to 500 and an optional Conversation Topic. It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: `400 capability_name_invalid`, `400 capability_topic_unknown`, `403 capability_holder_forbidden` (not your agent), `409 capability_name_taken` (you already hold one by that name), `409 capability_limit` (50 active per holder). Only a person declares, in the web UI, with their own token or through their own connector; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         * @description Declare a Capability: one kind of work you, or one of your agents (`agent_id`), can be asked for. A name of 1 to 80 characters, an optional description up to 500 and an optional Conversation Topic. It shows as declared, not yet confirmed by anyone, until people who received the work confirm it. Refusals: `400 capability_name_invalid`, `400 capability_topic_unknown`, `403 capability_holder_forbidden` (not your agent), `409 capability_name_taken` (you already hold one by that name), `409 capability_limit` (50 active per holder). Only a person declares, in the web UI, with their own token or through their own connector; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`.
          */
         post: operations["declare_capability_api_directory_me_capabilities_post"];
         delete?: never;
@@ -22423,13 +22423,13 @@ export interface paths {
         get?: never;
         /**
          * Update Capability
-         * @description Edit one of your Capabilities (or your agent's): its name, description or Conversation Topic, and with `accept: true` take a proposed Capability as your own, which links the confirmed work behind its topic to it. A field left out keeps its value; an empty `topic_id` clears it. Refusals: `404 capability_not_found` (not yours), `400 capability_name_invalid`, `400 capability_topic_unknown`, `409 capability_name_taken`, `409 capability_state_invalid` with `reason` `not_proposed` (accept of a Capability that is not a proposal), `retired` or `dismissed`. Only a person edits; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         * @description Edit one of your Capabilities (or your agent's): its name, description or Conversation Topic, and with `accept: true` take a proposed Capability as your own, which links the confirmed work behind its topic to it. A field left out keeps its value; an empty `topic_id` clears it. Refusals: `404 capability_not_found` (not yours), `400 capability_name_invalid`, `400 capability_topic_unknown`, `409 capability_name_taken`, `409 capability_state_invalid` with `reason` `not_proposed` (accept of a Capability that is not a proposal), `retired` or `dismissed`. Only a person edits; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`.
          */
         put: operations["update_capability_api_directory_me_capabilities__capability_id__put"];
         post?: never;
         /**
          * Retire Capability
-         * @description Retire one of your Capabilities (or your agent's), or dismiss a proposed one. A retired Capability keeps its evidence and leaves every list but your own; a dismissed proposal is proposed again only when the work behind it doubles. Refusals: `404 capability_not_found` (not yours), `409 capability_state_invalid` with `reason` `retired` or `dismissed`. Only a person retires; an agent run answers 403. While Capabilities are switched off it answers `409 capabilities_disabled`.
+         * @description Retire one of your Capabilities (or your agent's), or dismiss a proposed one. A retired Capability keeps its evidence and leaves every list but your own; a dismissed proposal is proposed again only when the work behind it doubles. Refusals: `404 capability_not_found` (not yours), `409 capability_state_invalid` with `reason` `retired` or `dismissed`. Only a person retires; an agent run answers 403. While the People section is switched off it answers `409 people_disabled`.
          */
         delete: operations["retire_capability_api_directory_me_capabilities__capability_id__delete"];
         options?: never;
@@ -34644,7 +34644,7 @@ export interface paths {
         };
         /**
          * Get Capability Evidence
-         * @description Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`, and an agent shared with them `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Read one piece of work someone did for you that Agnes asks you about: its kind, who did it, when, a summary built from the kind and the holder (never from the conversation), whether you answered (`open`, `confirmed`, `declined`), and the holder's declared, confirmed and stale Capabilities you may pick from (`choices`, with `suggested_capability_id`). Only the person the work was done for can read it; anyone else gets `404 capability_evidence_not_found`, and an agent shared with them `403 person_credential_required`. While the People section is switched off on the instance it answers `409 people_disabled`.
          */
         get: operations["get_capability_evidence_api_v1_capability_evidence__evidence_key__get"];
         put?: never;
@@ -34666,7 +34666,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm Capability Evidence
-         * @description Say that a piece of work someone did for you helped. It counts on the holder's card as one confirmation from you; nobody else sees which piece of work it was. `capability_id` picks which of the holder's Capabilities it belongs to (one of `choices`, else `400 capability_evidence_choice_invalid`); without it the suggested one is used, or none; an explicit `null` links none. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Say that a piece of work someone did for you helped. It counts on the holder's card as one confirmation from you; nobody else sees which piece of work it was. `capability_id` picks which of the holder's Capabilities it belongs to (one of `choices`, else `400 capability_evidence_choice_invalid`); without it the suggested one is used, or none; an explicit `null` links none. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While the People section is switched off on the instance it answers `409 people_disabled`.
          */
         post: operations["confirm_capability_evidence_api_v1_capability_evidence__evidence_key__confirm_post"];
         delete?: never;
@@ -34686,7 +34686,7 @@ export interface paths {
         put?: never;
         /**
          * Decline Capability Evidence
-         * @description Say that a piece of work someone did for you did not really help. It counts nothing, and Agnes never asks about it again. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Say that a piece of work someone did for you did not really help. It counts nothing, and Agnes never asks about it again. A second answer gets `409 capability_evidence_decided`; someone the work was not done for gets `404 capability_evidence_not_found`. An agent run cannot answer (`403 person_credential_required`). While the People section is switched off on the instance it answers `409 people_disabled`.
          */
         post: operations["decline_capability_evidence_api_v1_capability_evidence__evidence_key__decline_post"];
         delete?: never;
@@ -36572,13 +36572,13 @@ export interface paths {
         };
         /**
          * List Help Records
-         * @description Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`) or ask for one record by `id` (it answers an empty list when it is not yours). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Your Help Records, newest first: the ones your agents recorded for other people (`as=helper`), the ones agents recorded for you (`as=helped`), or both (`as=all`, the default). Filter by `state` (`recorded`, `confirmed`, `declined`, `hidden`) or ask for one record by `id` (it answers an empty list when it is not yours). Nobody else's records are listed; an admin sees only the counts on a person's card. An agent run lists them only when its owner drives it: an agent shared with you answers `403 person_credential_required`. While the People section is switched off on the instance it answers `409 people_disabled`.
          */
         get: operations["list_help_records_api_v1_help_records_get"];
         put?: never;
         /**
          * Record Help
-         * @description Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. `capability` names one of the agent's or its owner's Capabilities by name; an unknown name is ignored and none is ever created. While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Record that an agent helped the person it runs for, in one line. Only an agent session can record (`403 help_agent_required` from a person's own credential); the helper is the agent's owner and the helped person is whoever drives the session, never the owner themself (`409 help_self`). At most 20 records reach one person an hour and 3 come from one session (`429 help_rate_limited` with `scope` `hour` or `session`; the record is NOT kept). The helped person gets a Needs-you item in their Inbox to confirm, decline or hide it; once confirmed it counts on the owner's card. Only the two of them ever see `what` and `ref`. `capability` names one of the agent's or its owner's Capabilities by name; an unknown name is ignored and none is ever created. While the People section is switched off on the instance it answers `409 people_disabled`.
          */
         post: operations["record_help_api_v1_help_records_post"];
         delete?: never;
@@ -36598,7 +36598,7 @@ export interface paths {
         put?: never;
         /**
          * Decide Help Record
-         * @description Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. With `confirm`, `capability_id` says which of the agent's or its owner's Capabilities it was about (else `400 capability_evidence_choice_invalid`), or `new_capability` names something else, which becomes a proposed Capability of the owner that they accept or dismiss (`400 capability_name_invalid`, `409 capability_name_taken`, `409 capability_limit`); without either, the Capability the agent named when recording stays. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While Capabilities are switched off on the instance it answers `409 capabilities_disabled`.
+         * @description Confirm, decline or hide a Help Record. Only the helped person confirms (`confirm`) or declines (`decline`), and only a record still `recorded` (`403 help_decide_forbidden`, `409 help_record_decided`); either of the two hides it (`hide`) from any state but `hidden`. A confirmed record counts on the owner's card for 90 days. With `confirm`, `capability_id` says which of the agent's or its owner's Capabilities it was about (else `400 capability_evidence_choice_invalid`), or `new_capability` names something else, which becomes a proposed Capability of the owner that they accept or dismiss (`400 capability_name_invalid`, `409 capability_name_taken`, `409 capability_limit`); without either, the Capability the agent named when recording stays. Someone who is not one of the two gets `404 help_record_not_found`. An agent run cannot decide (`403 person_credential_required`). While the People section is switched off on the instance it answers `409 people_disabled`.
          */
         post: operations["decide_help_record_api_v1_help_records__record_id__decide_post"];
         delete?: never;
@@ -73463,13 +73463,6 @@ export interface components {
             /** Section */
             section: string;
         };
-        /** Needs */
-        Needs: {
-            /** Key */
-            key: string;
-            /** Label */
-            label: string;
-        };
         /** NeedsLoginOut */
         NeedsLoginOut: {
             /** Origin */
@@ -84720,11 +84713,6 @@ export interface components {
              * @default false
              */
             locked: boolean;
-            /**
-             * Needs
-             * @default []
-             */
-            needs: components["schemas"]["Needs"][];
             /**
              * Needs Confirmation
              * @default false

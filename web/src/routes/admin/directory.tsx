@@ -101,7 +101,9 @@ function AdminDirectoryRoute() {
   const orphans = useQuery({ queryKey: orphansKey, queryFn: client.orphans, enabled: peopleOn })
   const settingValues = useSettingValues(api)
   const directorySync = useDirectorySync(
-    settingValues.isError || settingValues.data?.get('features.directory_sync') === true,
+    settingValues.isError ||
+      (settingValues.data?.get('features.people') === true &&
+        settingValues.data?.get('directory.sync.enabled') === true),
   )
   const { available: canSync, sync } = useSyncNow(directorySync.data)
   const rows = useMemo(

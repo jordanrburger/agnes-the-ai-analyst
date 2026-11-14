@@ -35,7 +35,11 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
 
 function switchedOff(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false
-  return error.status === 501 || (error.status === 409 && error.code === 'directory_sync_disabled')
+  return (
+    error.status === 501 ||
+    (error.status === 409 &&
+      (error.code === 'directory_sync_off' || error.code === 'people_disabled'))
+  )
 }
 
 export async function directorySyncStatus(): Promise<DirectorySyncStatus | null> {

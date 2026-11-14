@@ -29,8 +29,6 @@ import {
   SettingsFrame,
   SettingsPending,
   settingAnchor,
-  needWarning,
-  unmetNeed,
   SettingsConfirmationRequired,
   slug,
   type AreaNavProps,
@@ -424,12 +422,6 @@ function SettingsAreaBody<T>({
         open={reviewing && dirty && asked === null}
         changes={changes}
         consequence={consequence}
-        warning={(c) =>
-          needWarning(
-            c,
-            unmetNeed(c.item, (key) => (byKey.has(key) ? view(key) : true), byKey),
-          )
-        }
         emptyMeaning={(c, side) =>
           inUse?.(c.item, side === 'after' ? view : (key) => byKey.get(key)?.value ?? null)
         }

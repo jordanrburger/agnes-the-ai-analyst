@@ -1,12 +1,14 @@
-import { Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { Button, Switch } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, IndexSection, ResourceName, TagChip, type QueryLike } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { toast } from '../../patterns/toast'
 import { peopleApi, unitsKey } from '../people/api'
 import { flattenUnits, isAgentLed, type UnitNode } from '../people/model'
+import { DIRECTORY_SYNC_KEY } from './syncApi'
 
 const PRIVACY_HREF = '/admin/server-config/privacy'
 
@@ -57,7 +59,7 @@ function settingRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
         ),
     })
   }
-  if (values.get('features.capabilities') === true && values.has('capabilities.help_counts'))
+  if (values.get('features.people') === true && values.has('capabilities.help_counts'))
     rows.push({
       key: 'capabilities.help_counts',
       title: 'Help Records',
@@ -68,53 +70,61 @@ function settingRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
   return rows
 }
 
-const SWITCHES: readonly { key: string; title: string; about: string }[] = [
-  {
-    key: 'features.directory',
-    title: 'Directory',
-    about: 'Where people sit in the company: imports, admin edits and the directory sync.',
-  },
-  {
-    key: 'features.people',
-    title: 'People',
-    about: 'The People, Units and Reporting lines pages, Job Descriptions and agents in units.',
-  },
-  {
-    key: 'features.directory_sync',
-    title: 'Directory sync',
-    about: 'Reads managers, titles and units from the identity provider next to its groups.',
-  },
-  {
-    key: 'features.capabilities',
-    title: 'Capabilities',
-    about: 'What people and agents can be asked for, confirmed by the people they helped.',
-  },
-]
+const SYNC_KEY = 'directory.sync.enabled'
 
-export function missingPrerequisite(
-  key: string,
-  values: ReadonlyMap<string, unknown>,
-): string | null {
-  const directory = values.get('features.directory') === true
-  const people = values.get('features.people') === true
-  if (key === 'features.people' || key === 'features.directory_sync')
-    return directory ? null : 'Directory'
-  if (key === 'features.capabilities') {
-    if (!people) return 'People'
-    return directory ? null : 'Directory'
-  }
-  return null
+const SYNC_ABOUT =
+  'Reads managers, titles and units from the identity provider next to its groups. Needs User.Read.All (Entra), okta.users.read (Okta) or admin.directory.user.readonly (Google).'
+
+function SyncToggle({ api, checked }: { api: ApiClient; checked: boolean }) {
+  const queryClient = useQueryClient()
+  const save = useMutation({
+    mutationFn: (on: boolean) =>
+      unwrap(
+        api.POST('/api/admin/server-config', {
+          body: {
+            sections: { directory: { sync: { enabled: on } } },
+            confirm_danger: false,
+            confirm_connection_change: false,
+            confirm_widen: false,
+            acknowledge_subprocessor: false,
+          },
+        }),
+      ),
+    onSuccess: (_result, on) =>
+      toast.success(on ? 'Directory sync is on.' : 'Directory sync is off.'),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: DIRECTORY_SETTINGS_KEY })
+      void queryClient.invalidateQueries({ queryKey: DIRECTORY_SYNC_KEY })
+    },
+  })
+  return (
+    <Switch
+      aria-label="Directory sync"
+      checked={checked}
+      disabled={save.isPending}
+      onCheckedChange={(on) => save.mutate(on)}
+    />
+  )
 }
 
-function switchRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
-  return SWITCHES.filter((item) => values.has(item.key)).map((item) => {
-    const missing = missingPrerequisite(item.key, values)
-    const state = onOff(values.get(item.key), false)
-    return {
-      ...item,
-      value: missing ? `${state} · needs ${missing}, which is off` : state,
-    }
-  })
+function switchRows(values: ReadonlyMap<string, unknown>, api: ApiClient): SettingRow[] {
+  const rows: SettingRow[] = []
+  if (values.has('features.people'))
+    rows.push({
+      key: 'features.people',
+      title: 'People',
+      about:
+        'The whole org structure: People, Units and Reporting lines, Job Descriptions, agents in units, corrections, Capabilities and Help Records. It opens the directory too.',
+      value: onOff(values.get('features.people'), false),
+    })
+  if (values.get('features.people') === true && values.has(SYNC_KEY))
+    rows.push({
+      key: SYNC_KEY,
+      title: 'Directory sync',
+      about: SYNC_ABOUT,
+      value: <SyncToggle api={api} checked={values.get(SYNC_KEY) === true} />,
+    })
+  return rows
 }
 
 function agentRows(units: readonly UnitNode[]): SettingRow[] {
@@ -160,12 +170,14 @@ function SettingsSection({
   meta,
   query,
   change,
+  changeFor,
 }: {
   id: string
   title: string
   meta: ReactNode
   query: QueryLike<SettingRow[]>
   change: boolean
+  changeFor?: (row: SettingRow) => boolean
 }) {
   return (
     <IndexSection
@@ -186,11 +198,12 @@ function SettingsSection({
         ...(change
           ? {
               rowActions: {
-                quick: (row: SettingRow) => (
-                  <Button asChild variant="secondary" size="small">
-                    <AppLink href={settingHref(row.key)}>Change</AppLink>
-                  </Button>
-                ),
+                quick: (row: SettingRow) =>
+                  changeFor && !changeFor(row) ? null : (
+                    <Button asChild variant="secondary" size="small">
+                      <AppLink href={settingHref(row.key)}>Change</AppLink>
+                    </Button>
+                  ),
                 label: (row: SettingRow) => `Change ${row.title}`,
               },
             }
@@ -249,10 +262,11 @@ export function DirectorySettings({ api }: { api: ApiClient }) {
       )}
       <SettingsSection
         id="directory-switches"
-        title="Switches"
-        meta="The parts of the directory this instance shows."
-        query={derived(switchRows)}
+        title="Switch"
+        meta="The org structure this instance shows."
+        query={derived((data) => switchRows(data, api))}
         change
+        changeFor={(row) => row.key !== SYNC_KEY}
       />
     </>
   )

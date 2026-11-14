@@ -103,7 +103,6 @@ export interface SettingItem {
   lockedReason?: string | null
   effect: SettingEffect
   needsConfirmation?: boolean
-  needs?: { key: string; label: string }[]
   onlyWhen?: { key: string; values: SettingValue[]; text: string; current?: SettingValue }
   secretSet?: boolean | null
   note?: string
@@ -126,25 +125,6 @@ export interface SettingsChange {
 }
 
 export type SettingsView = (key: string) => SettingValue
-
-export function unmetNeed(
-  item: Pick<SettingItem, 'needs'>,
-  view: SettingsView,
-  byKey: ReadonlyMap<string, Pick<SettingItem, 'needs'>>,
-): string | null {
-  for (const need of item.needs ?? []) {
-    if (view(need.key) !== true) return need.label
-    const deeper = byKey.get(need.key)
-    const label = deeper ? unmetNeed(deeper, view, byKey) : null
-    if (label) return label
-  }
-  return null
-}
-
-export function needWarning(change: SettingsChange, missing: string | null): string | undefined {
-  if (!missing || change.after !== true) return undefined
-  return `${change.item.label} is switched on but needs ${missing}, which is switched off.`
-}
 
 export class SettingsConfirmationRequired extends Error {
   readonly confirmation: string
@@ -1026,7 +1006,6 @@ interface ReviewProps {
   open: boolean
   changes: SettingsChange[]
   consequence?: (change: SettingsChange) => string | undefined
-  warning?: (change: SettingsChange) => string | undefined
   emptyMeaning?: (change: SettingsChange, side: 'before' | 'after') => string | undefined
   saving: boolean
   error: string | null
@@ -1039,7 +1018,6 @@ export function Review({
   open,
   changes,
   consequence,
-  warning,
   emptyMeaning,
   saving,
   error,
@@ -1090,11 +1068,6 @@ export function Review({
                 </p>
                 {c.item.effect !== 'live' && restart.length !== changes.length && (
                   <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
-                )}
-                {warning?.(c) && (
-                  <p className="settings__hint" role="status">
-                    <strong>Heads up:</strong> {warning(c)}
-                  </p>
                 )}
                 {what && (
                   <p className="settings__consequence">
