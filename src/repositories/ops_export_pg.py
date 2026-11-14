@@ -50,6 +50,30 @@ _CHANGES_RECENT = (
 
 _CHANGE_SQL = {"change_events_daily": _CHANGES_DAILY, "change_events_recent": _CHANGES_RECENT}
 
+_GRAPH_SEARCH_DAILY = (
+    "SELECT CAST((a.timestamp AT TIME ZONE 'UTC') AS date) AS day, a.action AS action, count(*) AS calls, "
+    "count(*) FILTER (WHERE (a.params->>'result_count')::int = 0) AS empty_calls, "
+    "percentile_disc(0.5) WITHIN GROUP (ORDER BY (a.params->>'result_count')::int) AS results_p50, "
+    "percentile_disc(0.95) WITHIN GROUP (ORDER BY (a.params->>'result_count')::int) AS results_p95, "
+    f"count(DISTINCT a.user_id) FILTER (WHERE u.kind = '{HUMAN_KIND}') AS distinct_users "
+    "FROM audit_log a LEFT JOIN users u ON u.id = a.user_id "
+    "WHERE a.timestamp >= :since AND a.action = 'graph.search' AND a.result = 'success' "
+    "AND a.params->>'result_count' ~ '^[0-9]{1,9}$' GROUP BY 1, 2 ORDER BY 1, 2"
+)
+
+_GRAPH_SIZE_TOTALS = (
+    "WITH stats AS (SELECT nodes_count, edges_count, claims_count, documents_with_claims FROM graph_collection_stats), "
+    "live AS (SELECT count(DISTINCT fact_id) AS nodes_count, count(DISTINCT edge_id) AS edges_count, "
+    "count(*) AS claims_count, count(DISTINCT corpus_file_id) AS documents_with_claims "
+    "FROM claims WHERE NOT EXISTS (SELECT 1 FROM stats) GROUP BY corpus_id), "
+    "per_collection AS (SELECT * FROM stats UNION ALL SELECT * FROM live) "
+    "SELECT COALESCE(SUM(nodes_count), 0) AS nodes, COALESCE(SUM(edges_count), 0) AS edges, "
+    "COALESCE(SUM(claims_count), 0) AS claims, COALESCE(SUM(documents_with_claims), 0) AS documents_with_claims "
+    "FROM per_collection"
+)
+
+_GRAPH_SIZE_STATEMENT_TIMEOUT_MS = 30_000
+
 _STATE_COLUMNS = (
     "provisioned_at",
     "provisioned_slug",
@@ -219,3 +243,13 @@ class OpsExportPgRepository:
         params = {"actions": list(kinds), "kinds": list(kinds.values()), "domains": list(own_domains), "since": since}
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(query, params).mappings().all()]
+
+    def graph_size_totals(self) -> dict[str, int]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
+            row = conn.execute(sa.text(_GRAPH_SIZE_TOTALS)).mappings().one()
+        return {name: int(value) for name, value in row.items()}
+
+    def graph_search_daily(self, *, since: datetime) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(sa.text(_GRAPH_SEARCH_DAILY), {"since": since}).mappings().all()]
