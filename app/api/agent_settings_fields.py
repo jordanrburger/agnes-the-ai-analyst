@@ -342,7 +342,7 @@ def _share_read(agent: dict[str, Any]) -> list[str]:
     return sorted(current_share_group_ids("agent", str(agent["id"])))
 
 
-def _share_refs(owner_id: str) -> list[dict[str, str]]:
+def _share_targets(owner_id: str) -> list[dict[str, str]]:
     from app.auth.elevation import admin_reach
     from app.services.library_sharing import share_targets
 
@@ -352,12 +352,8 @@ def _share_refs(owner_id: str) -> list[dict[str, str]]:
     ]
 
 
-def _share_targets(owner_id: str) -> dict[str, str]:
-    return {ref["id"]: ref["name"] for ref in _share_refs(owner_id)}
-
-
 def _share_plan(requested: Any, current: Any, agent: dict[str, Any]) -> list[str]:
-    refs = _share_refs(str(agent["owner_user_id"]))
+    refs = _share_targets(str(agent["owner_user_id"]))
     out: set[str] = set()
     for item in requested or []:
         text = str(item).strip()
@@ -392,7 +388,8 @@ def _share_apply(agent: dict[str, Any], value: list[str], ctx: Ctx) -> None:
     asyncio.run(background())
     pending = state.get("pending_group_ids") if isinstance(state, dict) else getattr(state, "pending_group_ids", None)
     for group_id in pending or []:
-        name = _share_targets(str(ctx.owner["id"])).get(group_id, group_id)
+        names = {t["id"]: t["name"] for t in _share_targets(str(ctx.owner["id"]))}
+        name = names.get(group_id, group_id)
         ctx.reveals.append({"label": f"Sharing with {name} waits for an admin's approval."})
 
 

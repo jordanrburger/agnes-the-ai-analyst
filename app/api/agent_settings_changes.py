@@ -945,7 +945,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
             for item in _available(agent, _instance_uses_engine(request, agent))
         ],
         "action_policy": action_tool_choices(agent),
-        "sharing": [{"id": t, "name": name} for t, name in (_share_targets(owner_id).items() if human else [])],
+        "sharing": [{"id": t["id"], "name": t["name"]} for t in (_share_targets(owner_id) if human else [])],
         "knowledge": [
             {"id": str(item["id"]), "name": item["name"], "kind": item["kind"]}
             for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])
