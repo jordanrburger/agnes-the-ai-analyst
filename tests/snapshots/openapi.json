@@ -166831,6 +166831,71 @@
       }
     },
     "/api/admin/directory/people/{person}": {
+      "get": {
+        "description": "One person's directory record as an admin sees it: the `record` the directory shows now, all their admin `edits`, their `aliases` and the provider records linked to them (`linked`: `id`, `source`, `external_id`, `email`), in the same shape `PATCH /api/admin/directory/people/{person}` and the link and alias routes answer. `{person}` is an email or a person id; `404 directory_person_not_found` when nobody in the directory has it. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "get_directory_person_record_api_admin_directory_people__person__get",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Directory Person Record",
+        "tags": [
+          "admin-directory"
+        ]
+      },
       "patch": {
         "description": "Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. Answers the person's `record` as the directory shows it now plus all their `edits`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "set_directory_person_api_admin_directory_people__person__patch",

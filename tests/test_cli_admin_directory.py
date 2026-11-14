@@ -256,6 +256,31 @@ def test_unmatched_link_unlink_alias_and_departed_call_the_routes(monkeypatch):
     assert ("DELETE", "/api/admin/directory/people/a%40x.com/aliases/old%40x.com", None) in calls
 
 
+def test_person_show_reads_the_person_and_prints_aliases(monkeypatch):
+    person = {
+        "person_id": "p1",
+        "email": "a@x.com",
+        "status": "active",
+        "hidden": False,
+        "record": None,
+        "edits": [],
+        "aliases": ["old@x.com"],
+        "linked": [{"id": "l1", "source": "sync:entra", "external_id": "e1", "email": "a@x.com"}],
+    }
+    seen = []
+
+    def get(path, **kwargs):
+        seen.append(path)
+        return Reply(200, person)
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_get", get)
+    shown = CliRunner().invoke(admin_directory_app, ["person", "show", "a@x.com"])
+    assert shown.exit_code == 0 and "Aliases: old@x.com" in shown.output and "sync:entra e1" in shown.output
+    assert seen == ["/api/admin/directory/people/a%40x.com"]
+    as_json = CliRunner().invoke(admin_directory_app, ["person", "show", "a@x.com", "--json"])
+    assert json.loads(as_json.output)["aliases"] == ["old@x.com"]
+
+
 def test_person_set_sends_only_the_options_given_and_release_maps_manager(monkeypatch):
     person = {"person_id": "p1", "email": "a@x.com", "status": "active", "hidden": False, "record": None, "edits": []}
     sent = {}

@@ -392,6 +392,25 @@ def _edit_values(body: DirectoryPersonPatch) -> dict[str, Any]:
     return values
 
 
+@router.get("/people/{person}", response_model=DirectoryPersonOut)
+def get_directory_person_record(
+    person: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)] = Path(
+        description="The person's email or directory person id."
+    ),
+    user: dict = Depends(require_admin),
+    _gate: None = Depends(require_directory),
+) -> DirectoryPersonOut:
+    """One person's directory record as an admin sees it: the `record` the directory shows now, all their admin `edits`, their `aliases` and the provider records linked to them (`linked`: `id`, `source`, `external_id`, `email`), in the same shape `PATCH /api/admin/directory/people/{person}` and the link and alias routes answer. `{person}` is an email or a person id; `404 directory_person_not_found` when nobody in the directory has it. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    found = _find_person(person, create=False)
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.person_record_read",
+        resource=RESOURCE,
+        params={"person_id": found["id"]},
+    )
+    return _person_out(found)
+
+
 @router.patch("/people/{person}", response_model=DirectoryPersonOut)
 def set_directory_person(
     body: DirectoryPersonPatch,
