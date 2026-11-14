@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0567_directory_source_rows",
+    "0568_directory_imports"
+  ],
+  "stamp": "0569_agent_responsibilities"
+}

@@ -29,82 +29,76 @@ def _source(name, kind="import", rows=1, at="2026-11-01T00:00:00Z"):
     }
 
 
-def test_an_empty_file_prints_the_servers_message_and_fails(tmp_path, monkeypatch):
-    sent = {}
-    message = "No row names a person with an email. To remove the source on purpose, use: agnes admin directory remove-source hr"
+def _plan(guards=None, **summary):
+    counts = {"added": 1, "changed": 0, "removed": 1, "unchanged": 2, "without_account": 0, **summary}
+    return {
+        "plan_id": "p1",
+        "source": "hr",
+        "mode": "replace",
+        "status": "planned",
+        "no_change": False,
+        "summary": counts,
+        "guards": guards or [],
+        "notices": [],
+        "changes": [
+            {"email": "dan@x.com", "kind": "removed", "has_account": True},
+            {"email": "new@x.com", "kind": "added", "has_account": True},
+        ],
+        "has_more_changes": False,
+    }
 
-    def put(path, **kwargs):
-        sent.update(kwargs["json"])
-        return Reply(409, {"detail": {"error": "directory_import_empty", "message": message}})
 
-    monkeypatch.setattr("cli.commands.admin_directory.api_put", put)
-    empty = tmp_path / "empty.csv"
-    empty.write_text("email,unit\n")
+def _wire(monkeypatch, plan):
+    sent = {"posts": []}
 
-    result = CliRunner().invoke(admin_directory_app, ["import", str(empty), "--source", "hr"])
+    def post(path, **kwargs):
+        sent["posts"].append((path, kwargs.get("json")))
+        if path.endswith("/imports"):
+            return Reply(201, plan)
+        return Reply(200, {**plan, "status": "applied", "summary": {**plan["summary"], "result": {"version": 3}}})
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_post", post)
+    return sent
+
+
+def test_a_guard_refuses_the_import_and_names_the_accept_code(tmp_path, monkeypatch):
+    guard = {"code": "mass_removal", "message": "Would remove 53 of 65.", "accept": "mass_removal"}
+    sent = _wire(monkeypatch, _plan([guard]))
+    file = tmp_path / "rows.csv"
+    file.write_text("email,unit\n")
+
+    result = CliRunner().invoke(admin_directory_app, ["import", str(file), "--source", "hr"])
 
     assert result.exit_code == 1
-    assert sent["rows"] == []
-    assert message in result.output
-    assert "directory_import_empty'" not in result.output
+    assert "--accept mass_removal" in result.output
+    assert [p for p, _ in sent["posts"]] == ["/api/admin/directory/sources/hr/imports"]
+    assert sent["posts"][0][1]["csv"] == "email,unit\n"
 
 
-def test_dry_run_sends_the_flag_and_prints_who_would_leave(tmp_path, monkeypatch):
-    sent = {}
-
-    def put(path, **kwargs):
-        sent.update(kwargs["json"])
-        return Reply(
-            200,
-            {
-                "source": "hr",
-                "dry_run": True,
-                "would_add": 1,
-                "would_remove": 1,
-                "would_keep": 2,
-                "unmatched_count": 0,
-                "would_add_emails": ["new@x.com"],
-                "would_add_truncated": False,
-                "would_remove_emails": ["dan@x.com"],
-                "would_remove_truncated": False,
-            },
-        )
-
-    monkeypatch.setattr("cli.commands.admin_directory.api_put", put)
+def test_dry_run_plans_and_prints_who_would_leave_without_applying(tmp_path, monkeypatch):
+    sent = _wire(monkeypatch, _plan())
     file = tmp_path / "rows.json"
     file.write_text(json.dumps([{"email": "a@x.com"}]))
 
     result = CliRunner().invoke(admin_directory_app, ["import", str(file), "--source", "hr", "--dry-run"])
 
     assert result.exit_code == 0, result.output
-    assert sent["dry_run"] is True
-    assert "remove 1 person" in result.output
-    assert "dan@x.com" in result.output
+    assert "1 person removed" in result.output
+    assert "removed: dan@x.com" in result.output
+    assert len(sent["posts"]) == 1
 
 
-def test_a_real_import_prints_added_removed_and_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        "cli.commands.admin_directory.api_put",
-        lambda path, **kw: Reply(
-            200,
-            {
-                **_source("hr", rows=3),
-                "unmatched_emails": [],
-                "added_count": 1,
-                "kept_count": 2,
-                "removed_count": 1,
-                "removed_emails": ["dan@x.com"],
-            },
-        ),
-    )
+def test_force_accepts_the_guards_and_applies(tmp_path, monkeypatch):
+    guard = {"code": "older_snapshot", "message": "Older.", "accept": "older_snapshot"}
+    sent = _wire(monkeypatch, _plan([guard]))
     file = tmp_path / "rows.json"
     file.write_text(json.dumps([{"email": "a@x.com"}]))
 
-    result = CliRunner().invoke(admin_directory_app, ["import", str(file), "--source", "hr"])
+    result = CliRunner().invoke(admin_directory_app, ["import", str(file), "--source", "hr", "--force"])
 
     assert result.exit_code == 0, result.output
-    assert "1 person added, 1 person removed, 2 people kept" in result.output
-    assert "removed: dan@x.com" in result.output
+    assert sent["posts"][1][1] == {"accept": ["older_snapshot"]}
+    assert "version 3" in result.output
 
 
 def test_sources_lists_every_row_in_precedence_with_the_webs_wording(monkeypatch):
@@ -151,7 +145,14 @@ def test_remove_source_asks_unless_yes(monkeypatch):
     def delete(path, **kw):
         calls.append(path)
         return Reply(
-            200, {"source": "lms", "removed_count": 1, "removed_emails": ["a@x.com"], "removed_truncated": False}
+            200,
+            {
+                "source": "lms",
+                "plan_id": "p9",
+                "removed_count": 1,
+                "removed_emails": ["a@x.com"],
+                "removed_truncated": False,
+            },
         )
 
     monkeypatch.setattr("cli.commands.admin_directory.api_delete", delete)
@@ -208,3 +209,126 @@ def test_sync_run_still_says_to_run_again_when_people_are_due(monkeypatch):
     result = CliRunner().invoke(admin_directory_sync_app, ["run", "--email", "a@x.com"])
     assert sent["email"] == "a@x.com"
     assert "Run it again to continue." in result.output
+
+
+def test_person_set_sends_only_the_options_given_and_release_maps_manager(monkeypatch):
+    person = {"person_id": "p1", "email": "a@x.com", "status": "active", "hidden": False, "record": None, "edits": []}
+    sent = {}
+    deleted = []
+
+    def patch(path, **kwargs):
+        sent.update(kwargs["json"])
+        return Reply(200, person)
+
+    def delete(path, **kwargs):
+        deleted.append(path)
+        return Reply(200, person)
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_patch", patch)
+    monkeypatch.setattr("cli.commands.admin_directory.api_delete", delete)
+
+    result = CliRunner().invoke(admin_directory_app, ["person", "set", "a@x.com", "--title", "Lead", "--manager", ""])
+    assert result.exit_code == 0, result.output
+    assert sent == {"title": "Lead", "manager_email": None}
+
+    assert CliRunner().invoke(admin_directory_app, ["person", "set", "a@x.com"]).exit_code == 1
+    released = CliRunner().invoke(admin_directory_app, ["person", "release", "a@x.com", "manager"])
+    assert released.exit_code == 0, released.output
+    assert deleted == ["/api/admin/directory/people/a%40x.com/edits/manager_email"]
+
+
+def test_person_set_and_release_label_each_field_with_the_source_it_came_from(monkeypatch):
+    record = {
+        "source": "hr",
+        "unit": "Finance",
+        "unit_path": ["Finance", "Controlling"],
+        "manager_email": "boss@x.com",
+        "title": "VP",
+        "name": "Ana",
+        "filled_from": {"title": "admin", "name": "account"},
+    }
+    person = {"person_id": "p1", "email": "a@x.com", "status": "active", "hidden": False, "record": record, "edits": []}
+    monkeypatch.setattr("cli.commands.admin_directory.api_patch", lambda path, **kwargs: Reply(200, person))
+    monkeypatch.setattr("cli.commands.admin_directory.api_delete", lambda path, **kwargs: Reply(200, person))
+
+    for args in (["person", "set", "a@x.com", "--title", "VP"], ["person", "release", "a@x.com", "title"]):
+        result = CliRunner().invoke(admin_directory_app, args)
+        assert result.exit_code == 0, result.output
+        assert (
+            "unit Finance / Controlling (hr), manager boss@x.com (hr), title VP (admin), name Ana (account)"
+            in result.output
+        )
+
+
+def test_sources_order_moves_each_named_source_to_its_position(monkeypatch):
+    moved = []
+
+    def patch(path, **kwargs):
+        moved.append((path, kwargs["json"]["rank"]))
+        return Reply(200, {"sources": []})
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_patch", patch)
+    monkeypatch.setattr(
+        "cli.commands.admin_directory.api_get",
+        lambda path, **kw: Reply(200, {"sources": [_source("lms"), _source("hr")], "providers": []}),
+    )
+
+    result = CliRunner().invoke(admin_directory_app, ["sources", "--order", "lms,hr"])
+
+    assert result.exit_code == 0, result.output
+    assert moved == [("/api/admin/directory/sources/lms", 1), ("/api/admin/directory/sources/hr", 2)]
+
+
+def test_set_source_sends_columns_with_not_imported_and_the_limits(monkeypatch, tmp_path):
+    sent = []
+
+    def patch(path, **kwargs):
+        sent.append((path, kwargs["json"]))
+        return Reply(200, {"sources": []})
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_patch", patch)
+    mapping = tmp_path / "map.yaml"
+    mapping.write_text("Work Email: email\nNotes: null\n")
+
+    result = CliRunner().invoke(
+        admin_directory_app,
+        [
+            "set-source",
+            "hr",
+            "--columns",
+            str(mapping),
+            "--stale-after-hours",
+            "48",
+            "--mass-removal-threshold",
+            "30",
+            "--clear",
+            "mass-removal-threshold",
+        ],
+    )
+    assert result.exit_code == 1
+
+    result = CliRunner().invoke(
+        admin_directory_app,
+        [
+            "set-source",
+            "hr",
+            "--columns",
+            str(mapping),
+            "--stale-after-hours",
+            "48",
+            "--clear",
+            "mass-removal-threshold",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert sent == [
+        (
+            "/api/admin/directory/sources/hr",
+            {
+                "columns": {"Work Email": "email", "Notes": None},
+                "stale_after_hours": 48,
+                "mass_removal_threshold": None,
+            },
+        )
+    ]
