@@ -1033,6 +1033,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_connectors",
+        purpose="rollout",
+        issue=7448,
+        introduced="2026-11-14",
+        config_keys=("features", "issue_connectors"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
+            "chat or ticketing tool, and hands its token to whoever runs it. Each connector is its own service "
+            "account, and its token works only on the connector API. Off: the admin routes and the connector API "
+            "answer 404 and the admin MCP tools are hidden; connectors already registered are kept and work again "
+            "when it is on. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,

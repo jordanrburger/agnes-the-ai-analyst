@@ -89,7 +89,7 @@ function AdminDirectoryRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminDirectoryApi(api), [api])
   const { term, setTerm } = useUrlSearchTerm()
-  const [removedTerm, setRemovedTerm] = useState('')
+  const { term: removedTerm, setTerm: setRemovedTerm } = useUrlSearchTerm('removed')
   const [reviewing, setReviewing] = useState(false)
   const [transferring, setTransferring] = useState(false)
   const [importing, setImporting] = useState(false)

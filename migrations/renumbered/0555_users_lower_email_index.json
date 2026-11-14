@@ -6,7 +6,8 @@
     "0554_artifact_guest_invites",
     "0555_debug_ro_role",
     "0556_graph_match_keys",
-    "0557_graph_match_key_sources"
+    "0557_graph_match_key_sources",
+    "0558_issue_connectors"
   ],
-  "stamp": "0562_users_lower_email_index"
+  "stamp": "0563_users_lower_email_index"
 }
