@@ -41156,6 +41156,19 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "thread_requests": {
+            "description": "First page only: thread requests not acked yet, each to ack as its feed event would be.",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorThreadRequest"
+            },
+            "title": "Thread Requests",
+            "type": "array"
+          },
+          "thread_requests_more": {
+            "default": false,
+            "title": "Thread Requests More",
+            "type": "boolean"
           }
         },
         "required": [
@@ -41460,6 +41473,35 @@
           "actor"
         ],
         "title": "ConnectorResolve",
+        "type": "object"
+      },
+      "ConnectorThreadRequest": {
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConnectorLinkReport"
+          }
+        },
+        "required": [
+          "event_id",
+          "occurred_at",
+          "report",
+          "data"
+        ],
+        "title": "ConnectorThreadRequest",
         "type": "object"
       },
       "ConnectorsManifestResponse": {
@@ -227015,7 +227057,7 @@
     },
     "/api/issue-connector/v1/links": {
       "get": {
-        "description": "The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a\nresync. Each carries the report, its responder and up to 50 comments not yet delivered to that link.",
+        "description": "The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a\nresync. Each carries the report, its responder and up to 50 comments not yet delivered to that link. The first\npage also lists the thread requests the connector has not acked yet.",
         "operationId": "list_connector_links_api_issue_connector_v1_links_get",
         "parameters": [
           {

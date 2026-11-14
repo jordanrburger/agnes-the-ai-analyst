@@ -353,14 +353,17 @@ class IssueConnectorsPgRepository:
                 ),
                 {"ids": list(ids), "positions": positions},
             )
+            conn.execute(
+                sa.text("UPDATE issue_connector_feed_state SET head_position = GREATEST(head_position, :p)"),
+                {"p": positions[-1]},
+            )
         return len(ids)
 
     def feed_bounds(self) -> tuple[int, int]:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    "SELECT purged_through, GREATEST(purged_through, "
-                    "COALESCE((SELECT max(position) FROM issue_connector_events), 0)) FROM issue_connector_feed_state"
+                    "SELECT purged_through, GREATEST(purged_through, head_position) FROM issue_connector_feed_state"
                 )
             ).first()
         return (int(row[0]), int(row[1])) if row else (0, 0)
@@ -481,8 +484,8 @@ class IssueConnectorsPgRepository:
             acked = conn.execute(
                 sa.text(
                     "SELECT external_message_id FROM issue_connector_messages WHERE connector_id = :c AND "
-                    + ("event_id = :e" if event_id is not None else "comment_id = :k AND event_id IS NULL")
-                    + " ORDER BY created_at LIMIT 1"
+                    "(event_id = CAST(:e AS text) OR (comment_id = CAST(:k AS text) AND direction = 'out')) "
+                    "ORDER BY created_at LIMIT 1"
                 ),
                 {"c": connector_id, "e": event_id, "k": comment_id},
             ).scalar()
@@ -542,6 +545,23 @@ class IssueConnectorsPgRepository:
             ).mappings()
             return [dict(row) for row in rows]
 
+    def pending_thread_requests(
+        self, connector_id: str, *, limit: int, resolved_within_days: int
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT e.event_id, e.issue_id, e.occurred_at, r.number, r.title, r.body, r.status, r.page_url, "
+                    "r.source_surface, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name "
+                    "FROM issue_connector_events e JOIN issue_reports r ON r.id = e.issue_id "
+                    "LEFT JOIN users u ON u.id = r.created_by "
+                    f"WHERE e.connector_id = :c AND e.position IS NOT NULL AND {_LIVE_REQUEST} "
+                    "ORDER BY e.position LIMIT :n"
+                ),
+                {"c": connector_id, "n": limit, "days": resolved_within_days},
+            ).mappings()
+            return [dict(row) for row in rows]
+
     def unacked_events(self, connector_ids: list[str]) -> dict[str, int]:
         if not connector_ids:
             return {}
@@ -571,7 +591,8 @@ class IssueConnectorsPgRepository:
             if through is None:
                 return 0
             purged = conn.execute(
-                sa.text("DELETE FROM issue_connector_events WHERE position <= :p"), {"p": through}
+                sa.text(f"DELETE FROM issue_connector_events e WHERE e.position <= :p AND NOT ({_LIVE_REQUEST})"),
+                {"p": through, "days": older_than_days},
             ).rowcount
             conn.execute(
                 sa.text("UPDATE issue_connector_feed_state SET purged_through = GREATEST(purged_through, :p)"),
@@ -617,6 +638,16 @@ def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any
 
 
 _SEQUENCER_LOCK = "issue_connector_events:sequencer"
+
+_LIVE_REQUEST = (
+    "e.kind = 'thread.requested' AND e.connector_id IS NOT NULL "
+    "AND NOT EXISTS (SELECT 1 FROM issue_connector_messages m WHERE m.connector_id = e.connector_id "
+    "AND m.event_id = e.event_id) "
+    "AND NOT EXISTS (SELECT 1 FROM issue_connector_links k WHERE k.issue_id = e.issue_id "
+    "AND k.connector_id = e.connector_id) "
+    "AND EXISTS (SELECT 1 FROM issue_reports q WHERE q.id = e.issue_id AND (q.status <> 'resolved' "
+    "OR q.resolved_at > now() - make_interval(days => :days)))"
+)
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
 
 

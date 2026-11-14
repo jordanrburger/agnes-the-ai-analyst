@@ -1178,7 +1178,8 @@ the waiting events in insert order, under a lock, so a row that commits late
 gets a later position and a reader that has already passed its place still
 sees it. A connector acks the events it posted, with the id of the message it
 posted, which makes that id an echo. The hourly `issue-connector-maintenance`
-job numbers what is waiting and deletes events older than seven days; a cursor
+job numbers what is waiting and deletes events older than seven days, except a
+thread request not acked yet while its report is open; a cursor
 behind the deleted ones, or one taken before an admin's resync, is refused,
 and the connector catches up from its links.
 

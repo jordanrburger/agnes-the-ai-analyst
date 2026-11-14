@@ -34,6 +34,7 @@ from src.issue_connector_feed import (
     read_page,
     record_feed_read,
     report_url,
+    thread_requests,
     thread_state,
 )
 from src.issue_connectors import (
@@ -1035,10 +1036,22 @@ class ConnectorLinkEntry(BaseModel):
     pending_more: bool
 
 
+class ConnectorThreadRequest(BaseModel):
+    event_id: str
+    occurred_at: datetime
+    report: ConnectorLinkReport
+    data: dict[str, Any]
+
+
 class ConnectorLinksPage(BaseModel):
     data: list[ConnectorLinkEntry]
     has_more: bool
     next_cursor: str | None = None
+    thread_requests: list[ConnectorThreadRequest] = Field(
+        default_factory=list,
+        description="First page only: thread requests not acked yet, each to ack as its feed event would be.",
+    )
+    thread_requests_more: bool = False
 
 
 def _cursor_expired() -> HTTPException:
@@ -1201,10 +1214,17 @@ def list_connector_links(
     connector: dict = Depends(require_issue_connector),
 ) -> ConnectorLinksPage:
     """The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a
-    resync. Each carries the report, its responder and up to 50 comments not yet delivered to that link."""
+    resync. Each carries the report, its responder and up to 50 comments not yet delivered to that link. The first
+    page also lists the thread requests the connector has not acked yet."""
     from app.api.issues import _public_base_url
 
-    entries, next_after = links_page(connector["id"], after=after, limit=limit, base_url=_public_base_url(request))
+    base_url = _public_base_url(request)
+    entries, next_after = links_page(connector["id"], after=after, limit=limit, base_url=base_url)
+    requests, requests_more = thread_requests(connector["id"], base_url=base_url) if after is None else ([], False)
     return ConnectorLinksPage(
-        data=[ConnectorLinkEntry(**entry) for entry in entries], has_more=next_after is not None, next_cursor=next_after
+        data=[ConnectorLinkEntry(**entry) for entry in entries],
+        has_more=next_after is not None,
+        next_cursor=next_after,
+        thread_requests=[ConnectorThreadRequest(**r) for r in requests],
+        thread_requests_more=requests_more,
     )

@@ -14,6 +14,7 @@ from src.issue_connectors import (
 
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
 MAINTENANCE_SEQUENCE_ROUNDS = 20
+THREAD_REQUESTS_MAX = 100
 
 
 def _repo() -> Any:
@@ -92,8 +93,18 @@ class CursorExpired(Exception):
     pass
 
 
+def sequence_backlog() -> int:
+    sequenced = 0
+    for _ in range(MAINTENANCE_SEQUENCE_ROUNDS):
+        batch = sequence()
+        sequenced += batch
+        if batch < SEQUENCE_BATCH:
+            break
+    return sequenced
+
+
 def head_position() -> int:
-    sequence()
+    sequence_backlog()
     return _repo().feed_bounds()[1]
 
 
@@ -107,7 +118,7 @@ def feed_bounds() -> tuple[int, int]:
 
 def read_page(connector_id: str, *, after: int, limit: int, base_url: str) -> tuple[list[dict[str, Any]], int, bool]:
     repo = _repo()
-    sequence()
+    backlog = sequence() == SEQUENCE_BATCH
     candidates = repo.feed_candidates(connector_id, after=after, scan=FEED_SCAN_LIMIT)
     reports = repo.feed_reports(sorted({str(c["issue_id"]) for c in candidates}))
     comment_ids = [str((c["data"] or {}).get("comment_id")) for c in candidates if c["kind"] == "comment.created"]
@@ -137,8 +148,34 @@ def read_page(connector_id: str, *, after: int, limit: int, base_url: str) -> tu
         )
     if after < repo.feed_bounds()[0]:
         raise CursorExpired
-    more = len(candidates) == FEED_SCAN_LIMIT or (bool(candidates) and cursor < int(candidates[-1]["position"]))
+    more = (
+        backlog or len(candidates) == FEED_SCAN_LIMIT or (bool(candidates) and cursor < int(candidates[-1]["position"]))
+    )
     return events, cursor, more
+
+
+def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str, Any]], bool]:
+    sequence_backlog()
+    rows = _repo().pending_thread_requests(
+        connector_id, limit=THREAD_REQUESTS_MAX + 1, resolved_within_days=RETENTION_DAYS
+    )
+    requests = [
+        {
+            "event_id": row["event_id"],
+            "occurred_at": row["occurred_at"],
+            "report": {
+                "id": row["issue_id"],
+                "number": row["number"],
+                "title": row["title"],
+                "status": row["status"],
+                "url": report_url(base_url, row["issue_id"]),
+            },
+            "data": {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}},
+        }
+        for row in rows[:THREAD_REQUESTS_MAX]
+        if not withheld_from_connectors(row)
+    ]
+    return requests, len(rows) > THREAD_REQUESTS_MAX
 
 
 def links_page(
@@ -182,10 +219,5 @@ def thread_state(issue_id: str) -> dict[str, Any]:
 
 
 def run_maintenance_job(payload: dict) -> dict:
-    sequenced = 0
-    for _ in range(MAINTENANCE_SEQUENCE_ROUNDS):
-        batch = sequence()
-        sequenced += batch
-        if batch < SEQUENCE_BATCH:
-            break
+    sequenced = sequence_backlog()
     return {"sequenced": sequenced, "purged": _repo().purge_events(older_than_days=RETENTION_DAYS)}

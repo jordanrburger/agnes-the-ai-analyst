@@ -105,6 +105,7 @@ def upgrade() -> None:
         "issue_connector_feed_state",
         sa.Column("id", sa.SmallInteger(), primary_key=True),
         sa.Column("purged_through", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
+        sa.Column("head_position", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
         sa.CheckConstraint("id = 1", name="ck_issue_connector_feed_state_single"),
     )
     op.execute("INSERT INTO issue_connector_feed_state (id, purged_through) VALUES (1, 0)")

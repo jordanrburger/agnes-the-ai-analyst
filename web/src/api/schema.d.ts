@@ -23214,7 +23214,8 @@ export interface paths {
         /**
          * List Connector Links
          * @description The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a
-         *     resync. Each carries the report, its responder and up to 50 comments not yet delivered to that link.
+         *     resync. Each carries the report, its responder and up to 50 comments not yet delivered to that link. The first
+         *     page also lists the thread requests the connector has not acked yet.
          */
         get: operations["list_connector_links_api_issue_connector_v1_links_get"];
         put?: never;
@@ -54897,6 +54898,16 @@ export interface components {
             has_more: boolean;
             /** Next Cursor */
             next_cursor?: string | null;
+            /**
+             * Thread Requests
+             * @description First page only: thread requests not acked yet, each to ack as its feed event would be.
+             */
+            thread_requests?: components["schemas"]["ConnectorThreadRequest"][];
+            /**
+             * Thread Requests More
+             * @default false
+             */
+            thread_requests_more: boolean;
         };
         /**
          * ConnectorMeta
@@ -55030,6 +55041,21 @@ export interface components {
             note?: string | null;
             /** Thread Ref */
             thread_ref: string;
+        };
+        /** ConnectorThreadRequest */
+        ConnectorThreadRequest: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Event Id */
+            event_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            report: components["schemas"]["ConnectorLinkReport"];
         };
         /** ConnectorsManifestResponse */
         ConnectorsManifestResponse: {

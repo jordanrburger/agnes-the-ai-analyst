@@ -136,6 +136,8 @@ def test_a_tracker_push_reaches_the_feed_and_a_connectors_own_comment_does_not(e
     ]
     assert env["client"].get(show, headers=env["admin"]).json()["unacked_events"] == 1
     assert _say(env, "M9") == {"comment_id": None, "replayed": False, "echo": True}
+    same = _ack(env, {"comment_id": comment["data"]["comment_id"], "message_id": "M9"})
+    assert same["acked"] == 1 and same["rejected"] == []
     assert _read(env, cursor)[0] == []
     from src.repositories import audit_repo
 
@@ -185,15 +187,22 @@ def test_a_cursor_expires_after_a_resync_and_after_a_purge(env):
 
     issue_reports_repo().add_comment(issue_id, author_id="admin1", author_email=None, author_kind="admin", body="b")
     assert len(_read(env, cursor)[0]) == 1
+    filed = client.post("/api/issues", json={"title": "Charts blank"}, headers=env["analyst"])
+    assert filed.status_code == 201, filed.text
     with _engine().begin() as conn:
         conn.execute(sa.text("UPDATE issue_connector_events SET positioned_at = now() - interval '8 days'"))
-    assert run_maintenance_job({})["purged"] == 2
+    assert run_maintenance_job({}) == {"sequenced": 1, "purged": 2}
     assert client.get(f"{API}/feed", params={"cursor": cursor}, headers=token).status_code == 410
 
     links = client.get(f"{API}/links", headers=token).json()
     (link,) = links["data"]
     assert links["has_more"] is False and link["thread_ref"] == "T1" and link["role"] == "origin"
     assert [c["body"] for c in link["pending_comments"]] == ["b"]
+    (request,) = links["thread_requests"]
+    assert request["report"]["id"] == filed.json()["id"] and request["data"]["title"] == "Charts blank"
+    acked = _ack(env, {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T7"})
+    assert acked["acked"] == 1 and acked["links"][0]["status"] == "open"
+    assert client.get(f"{API}/links", headers=token).json()["thread_requests"] == []
 
 
 def test_a_mirror_ack_returns_the_comments_written_before_it(env):

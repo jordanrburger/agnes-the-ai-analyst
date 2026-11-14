@@ -6385,7 +6385,10 @@ connector posted carries `via: {name}`.
   in the last 7 days, by link id, `limit` up to 100 (`after` is the previous
   `next_cursor`). Each entry: `link_id`, `report: {id, number, title, status,
   url}`, `thread_ref`, `role` (`origin` or `mirror`), `responder: {id, name,
-  kind}` or null, `pending_comments` (up to 50) and `pending_more`. Audited as
+  kind}` or null, `pending_comments` (up to 50) and `pending_more`. The first
+  page also carries `thread_requests` (up to 100, with `thread_requests_more`):
+  the thread requests not acked yet, each `{event_id, occurred_at, report,
+  data}`, acked as its feed event would be. Audited as
   `issue.connector_links_read`.
 
 An event is `{event_id, type, occurred_at, report: {id, number, url},

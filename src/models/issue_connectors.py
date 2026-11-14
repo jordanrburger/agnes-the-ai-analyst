@@ -174,5 +174,6 @@ class IssueConnectorFeedState(Base):
 
     id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
     purged_through: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    head_position: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_issue_connector_feed_state_single"),)
