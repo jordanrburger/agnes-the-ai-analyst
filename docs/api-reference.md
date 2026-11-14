@@ -5248,6 +5248,36 @@ sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `adm
 - /api/admin/directory/sync
 - /api/admin/directory/sync/run
 
+### `/api/admin/directory/sources` — HR and SCIM sources
+
+`POST /api/admin/directory/sources` adds Workday (`hris:workday`), Personio (`hris:personio`) or a SCIM endpoint
+(`scim`) as a directory source; its settings live under `directory.sources.<name>` in the instance configuration
+and its secrets in the vault, never returned. `PUT /sources/{source}/secret` sets or replaces a secret,
+`POST /sources/{source}/test` reads five people without storing anything and `POST /sources/{source}/sweep` reads
+the whole source now. `POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
+For Personio, `POST /sources/{source}/webhook` registers Agnes's receiver
+(`POST /api/directory/sources/{name}/webhook`, HMAC-signed; a repeated delivery is absorbed as a duplicate),
+`DELETE` removes it, `/rotate` replaces the signing secret, `/ping` asks Personio to ping the receiver and
+`/redeliver` asks it to resend the events since `since`; a daily check reads the source either way. While the directory is switched off on the
+instance every admin route answers `409 directory_disabled`. Admin only, except the receiver, which is admitted
+by the signature alone and answers `401` alike for a bad signature and an unknown source. Audited as `directory.source_add`, `directory.source_secret`, `directory.source_test`,
+`directory.sweep`, `directory.scim_token_issue`, `directory.webhook_register`, `directory.webhook_remove`,
+`directory.webhook_rotate`, `directory.webhook_ping`, `directory.webhook_redeliver` and
+`directory.source_event`. CLI: `agnes admin directory source add|show|update|secret|test|sweep|token` and
+`agnes admin directory source webhook register|remove|rotate|ping|redeliver`; MCP
+`admin_directory_source_test`, `admin_directory_source_sweep`, `admin_directory_source_webhook_ping` and
+`admin_directory_source_webhook_redeliver`.
+
+- /api/admin/directory/sources/{source}/secret
+- /api/admin/directory/sources/{source}/test
+- /api/admin/directory/sources/{source}/sweep
+- /api/admin/directory/sources/{source}/scim-token
+- /api/admin/directory/sources/{source}/webhook
+- /api/admin/directory/sources/{source}/webhook/rotate
+- /api/admin/directory/sources/{source}/webhook/ping
+- /api/admin/directory/sources/{source}/webhook/redeliver
+- /api/directory/sources/{name}/webhook
+
 ### `/api/directory` — Where people sit
 
 **Refusal envelope (People, Directory, Capabilities and Help Records routes).** A refusal is
