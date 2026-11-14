@@ -27,6 +27,9 @@ function fieldsFor(person: DirectoryPerson): { value: CorrectionField; label: st
 const PROPOSED_MAX = 200
 const NOTE_MAX = 500
 
+export const CORRECTION_SENT_MESSAGE =
+  'Reported. An admin will review it, and you get an Inbox update when it is decided.'
+
 export const CORRECTION_LIMIT_MESSAGE = 'You sent 10 reports today; try again tomorrow.'
 
 const PLACEHOLDERS: Record<CorrectionField, string> = {
@@ -68,8 +71,7 @@ export function CorrectionDialog({
         proposed: proposed.trim(),
         note: note.trim() === '' ? null : note.trim(),
       }),
-    meta: { success: 'Sent to the admins.', errorShownInline: true },
-    onSuccess: () => close(),
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const reset = () => {
     setField('manager')
@@ -94,6 +96,21 @@ export function CorrectionDialog({
       : trimmed === now
         ? 'That is what the directory already says.'
         : undefined
+  if (send.isSuccess) {
+    return (
+      <DialogShell
+        open={open}
+        title="Report a correction"
+        body={CORRECTION_SENT_MESSAGE}
+        onDismiss={close}
+        actions={
+          <Button variant="primary" onClick={close}>
+            Close
+          </Button>
+        }
+      />
+    )
+  }
   return (
     <DialogShell
       open={open}
