@@ -23213,7 +23213,8 @@ export interface paths {
          * @description Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who
          *     responds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.
          *     `404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`
-         *     for a report resolved before, which a retry treats as done.
+         *     for a report resolved before, which a retry treats as done, `409 changed_meanwhile` for a report that moved to
+         *     another responder while it was being resolved.
          */
         post: operations["resolve_connector_report_api_issue_connector_v1_resolve_post"];
         delete?: never;

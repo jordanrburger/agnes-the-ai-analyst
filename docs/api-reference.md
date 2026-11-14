@@ -6336,7 +6336,8 @@ still answers the original.
   user here who responds to the report and did not file it, or `403
   actor_cannot_resolve`. `404 unknown_thread`, `409 externally_managed` while
   the support tracker holds the report, `409 already_resolved` (a retry treats
-  it as done). Audited as `issue.connector_resolved` under the connector's
+  it as done), `409 changed_meanwhile` when the report moved to another
+  responder during the call. Audited as `issue.connector_resolved` under the connector's
   service account, with the actor in `actor_user_id`.
 
 Caps count the last 60 seconds per connector: `filing_cap_per_min` new

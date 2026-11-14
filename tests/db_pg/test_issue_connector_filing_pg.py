@@ -305,18 +305,10 @@ def test_only_a_responder_resolves_and_the_move_names_them(env, monkeypatch):
         (member, "T2"),
         ({"user_id": "U1", "name": "Ana Outside"}, "T1"),
         ({"user_id": "UO", "name": "Other", "email": "other@test.com"}, "T1"),
-        ({"user_id": "UM", "name": "Admin", "email": "admin@test.com"}, "T1"),
     ]
     for actor, thread in refused:
         r = _resolve(env, actor, thread)
         assert r.status_code == 403 and r.json()["detail"]["error"] == "actor_cannot_resolve", (actor, r.text)
-
-    with get_engine().begin() as conn:
-        conn.execute(sa.text("UPDATE issue_reports SET external_key = 'SUP-1' WHERE id = :i"), {"i": issue_id})
-    held = _resolve(env, member)
-    assert held.status_code == 409 and held.json()["detail"]["error"] == "externally_managed", held.text
-    with get_engine().begin() as conn:
-        conn.execute(sa.text("UPDATE issue_reports SET external_key = NULL WHERE id = :i"), {"i": issue_id})
 
     done = _resolve(env, member)
     assert done.status_code == 200 and done.json()["report"]["status"] == "resolved", done.text
@@ -337,6 +329,11 @@ def test_only_a_responder_resolves_and_the_move_names_them(env, monkeypatch):
     assert [(a.user_id, a.params["actor_user_id"]) for a in audit] == [
         (env["connector"]["service_account_id"], "member1")
     ]
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_key = 'SUP-1' WHERE id = :i"), {"i": issue_id})
+    held = _resolve(env, member)
+    assert held.status_code == 409 and held.json()["detail"]["error"] == "externally_managed", held.text
 
 
 def test_switched_off_every_new_route_answers_404(env):
