@@ -267,3 +267,19 @@ def test_history_folds_no_change_imports_and_only_a_removal_is_revertable_once_t
     assert [h["plan_id"] for h in history if h["revertable"]] == [removed["plan_id"]]
     refused = client.post(f"{BASE}/hr/imports/{second.json()['plan_id']}/revert", headers=admin)
     assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "import_not_revertable")
+
+
+def test_an_open_revert_plan_is_reused_only_while_the_source_is_unchanged(tmp_path, monkeypatch, pg_engine):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    assert _apply(client, admin, _plan(client, admin, rows=_rows(3)).json()["plan_id"]).status_code == 200
+    second = _plan(client, admin, rows=_rows(3, unit="Ops")).json()["plan_id"]
+    assert _apply(client, admin, second).status_code == 200
+    first_try = client.post(f"{BASE}/hr/imports/{second}/revert", headers=admin).json()["plan_id"]
+    assert client.post(f"{BASE}/hr/imports/{second}/revert", headers=admin).json()["plan_id"] == first_try
+    assert client.delete(f"{BASE}/hr", headers=admin).status_code == 200
+    for unit in ("Legal", "Finance"):
+        assert (
+            _apply(client, admin, _plan(client, admin, rows=_rows(3, unit=unit)).json()["plan_id"]).status_code == 200
+        )
+    again = client.post(f"{BASE}/hr/imports/{second}/revert", headers=admin).json()["plan_id"]
+    assert again != first_try

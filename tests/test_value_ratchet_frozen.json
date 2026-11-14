@@ -466,7 +466,6 @@
     "tests/content_systems/test_starters_build.py": 2,
     "tests/db_pg/test_data_app_size_api_pg.py": 1,
     "tests/db_pg/test_db_state_migrator.py": 1,
-    "tests/db_pg/test_people_snapshot_redis_pg.py": 1,
     "tests/db_pg/test_pg_fixture.py": 1,
     "tests/test_admin_attribute_escaping.py": 1,
     "tests/test_api_library.py": 1,
