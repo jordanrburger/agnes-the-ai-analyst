@@ -3567,6 +3567,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_directory_person_release": "directory.edit_release",
     "admin_directory_differences": "directory.differences_read",
     "admin_directory_source_rank": "directory.source_rank",
+    "admin_directory_sources": "directory.sources_read",
+    "admin_directory_import_plan": "directory.import_plan",
+    "admin_directory_import_apply": "directory.import_apply",
+    "admin_directory_import_revert": "directory.import_revert",
+    "admin_directory_source_remove": "directory.source_remove",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
