@@ -2163,6 +2163,12 @@ class TestIssueConnectorsSmoke:
 
         me = client.get("/api/issue-connector/v1/me", headers=token)
         assert me.status_code == 200 and me.json()["name"] == "Help desk", me.text
+        poster = {"user_id": "U1", "name": "Ana"}
+        report = {"thread_ref": "T1", "message_id": "M1", "poster": poster, "body": "Broken"}
+        filed = client.post("/api/issue-connector/v1/reports", json=report, headers=token)
+        assert filed.status_code == 201, filed.text
+        comment = {"thread_ref": "T1", "message_id": "M2", "poster": poster, "body": "Still broken"}
+        assert client.post("/api/issue-connector/v1/comments", json=comment, headers=token).status_code == 201
         for path in ("/api/admin/issue-connectors", "/api/admin/issues", "/api/health/detailed"):
             refused = client.get(path, headers=token)
             assert refused.status_code == 401, (path, refused.text)
@@ -2216,6 +2222,8 @@ class TestIssueConnectorsSmoke:
             ("POST", "/api/admin/issue-connectors/icn_x/token"),
             ("POST", "/api/admin/issue-connectors/icn_x/resync"),
             ("GET", "/api/issue-connector/v1/me"),
+            ("POST", "/api/issue-connector/v1/reports"),
+            ("POST", "/api/issue-connector/v1/comments"),
         ):
             r = client.request(method, path, json={"name": "x"} if method != "GET" else None, headers=admin)
             assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", (method, path, r.text)

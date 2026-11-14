@@ -2695,6 +2695,14 @@ _EXEMPT: dict[str, str] = {
         "machine, so there is no analyst CLI or MCP analogue; an admin reads the same settings through "
         "`agnes admin issue connector show` and the issue_connector_get tool"
     ),
+    "/api/issue-connector/v1/reports": (
+        "the Issue Connector API (#7448): a connector files a report from a thread on a poster's behalf with its "
+        "own scoped token. The caller is a machine; people file through `agnes issue report` and report_issue"
+    ),
+    "/api/issue-connector/v1/comments": (
+        "the Issue Connector API (#7448): a connector adds a thread message to a linked report with its own scoped "
+        "token. The caller is a machine; people comment through `agnes issue comment` and issue_comment"
+    ),
     "/api/admin/service-accounts/{service_account_id}/bound-apps": (
         "UI support for the service account's Deactivate and Delete dialogs "
         "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "

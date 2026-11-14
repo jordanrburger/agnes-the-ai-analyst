@@ -300,14 +300,19 @@ class DirectoryImportsPgRepository:
             self._expire(conn)
             found = conn.execute(
                 sa.text(
-                    """SELECT id FROM directory_imports
+                    """SELECT id, source, incoming_rows FROM directory_imports
                        WHERE reverts = :reverts AND status = 'planned' AND base_version = :version
                          AND created_by IS NOT DISTINCT FROM :by
                        ORDER BY created_at DESC, id DESC LIMIT 1"""
                 ),
                 {"reverts": reverts, "version": base_version, "by": created_by},
-            ).scalar()
-            return self._load(conn, found) if found else None
+            ).first()
+            if found is None:
+                return None
+            planned_on = (_unpack(found.incoming_rows) or {}).get("base_fingerprint")
+            if planned_on != state_fingerprint(_state(conn, found.source)):
+                return None
+            return self._load(conn, found.id)
 
     def latest_removal(self, source: str) -> str | None:
         with self._engine.connect() as conn:
