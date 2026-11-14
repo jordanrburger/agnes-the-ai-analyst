@@ -214,6 +214,8 @@ def test_a_leaver_is_marked_at_once_and_dropped_after_the_grace_period(world):
     world.mock.scenario("terminate", params={"person": leaver.key, "mode": "disable"})
     done = world.sweep("entra")
     assert done["departed"] == 1
+    actions = [r["action"] for r in world.rows("SELECT action FROM audit_log")]
+    assert actions.count("directory.sweep") == 2 and actions.count("directory.departure") == 1
     person = world.rows(
         "SELECT status, departed_at FROM directory_people WHERE lower(primary_email) = :e", e=leaver.email
     )[0]
@@ -415,3 +417,229 @@ def test_a_base_url_with_a_path_prefix_works_and_a_bad_one_is_refused_at_save_ti
     admin_api._validate_directory_sources(
         {}, {"directory": {"sources": {"okta": {"kind": "idp:okta", "base_url": "https://mocks.example/okta"}}}}
     )
+
+
+def _lead(world, unit: str):
+    return next(p for p in world.mock.world.members(unit) if p.title.endswith("Lead"))
+
+
+def _person_id(world, email: str) -> str:
+    return world.scalar("SELECT id FROM directory_people WHERE lower(primary_email) = :e", e=email)
+
+
+def test_a_changed_email_keeps_the_person_their_edits_and_reports_and_the_old_address_becomes_an_alias(world):
+    from src.repositories import directory_repo
+
+    world.sweep("entra")
+    lead = _lead(world, "platform")
+    before = _person_id(world, lead.email)
+    repo = directory_repo()
+    repo.set_admin_edits(before, {"title": "Platform Chief"}, set_by="admin1")
+    reports = [p for p in world.mock.world.members("platform") if p.manager == lead.key]
+    old = lead.email
+
+    world.mock.scenario("email_change", params={"person": lead.key})
+    done = world.sweep("entra")
+    new = lead.email
+    assert new != old and done["renamed"] == 1 and done["created"] == 0
+
+    assert _person_id(world, new) == before
+    assert world.scalar("SELECT count(*) FROM directory_people") == 65
+    assert (
+        world.scalar(
+            "SELECT count(*) FROM directory_identities WHERE person_id = :p AND kind = 'alias' AND lower(value) = :o",
+            p=before,
+            o=old,
+        )
+        == 1
+    )
+    assert world.visible(old) is None
+    kept = world.visible(new)
+    assert (kept["title"], kept["unit"]) == ("Platform Chief", "Platform")
+    assert {world.visible(r.email)["manager_email"] for r in reports} == {new}
+    card = world.client.get("/api/directory/person", params={"email": old}, headers=_auth(world.token))
+    assert card.status_code == 200 and card.json()["email"] == new
+    assert old in repo.aliases(before)
+
+
+def test_a_manager_given_by_an_alias_address_still_links(world):
+    lead = _lead(world, "platform")
+    world.mock.scenario("alias_manager", params={"person": world.member("platform").key})
+    world.sweep("google")
+    reports = [p for p in world.mock.world.members("platform") if p.manager == lead.key]
+    assert reports
+    assert {world.visible(r.email)["manager_email"] for r in reports} == {lead.email}
+    assert world.scalar("SELECT count(*) FROM directory_sync_rows WHERE manager_email LIKE '%lumenlabs.example'") == 0
+
+
+def test_two_records_with_one_email_wait_for_an_admin_until_linked_and_unlinked(world):
+    world.mock.scenario(
+        "duplicate_email", params={"person": world.member("platform", 2).key, "other": world.member("platform", 0).key}
+    )
+    done = world.sweep("entra")
+    assert (done["read"], done["unmatched"]) == (65, 1)
+    assert world.scalar("SELECT count(*) FROM directory_people") == 64
+
+    listed = world.client.get("/api/admin/directory/unmatched", headers=_auth(world.token))
+    assert listed.status_code == 200, listed.text
+    item = listed.json()["data"][0]
+    assert (item["reason"], item["provider"]) == ("duplicate_email", "entra")
+    assert len(item["candidates"]) == 1
+    assert world.status("entra")["counts"]["unmatched"] == 1
+    holder = item["candidates"][0]["person_id"]
+
+    linked = world.client.post(
+        f"/api/admin/directory/people/{holder}/link", json={"unmatched_id": item["id"]}, headers=_auth(world.token)
+    )
+    assert linked.status_code == 200, linked.text
+    assert [r["external_id"] for r in linked.json()["linked"]] == [item["external_id"]]
+    assert world.client.get("/api/admin/directory/unmatched", headers=_auth(world.token)).json()["data"] == []
+    assert (
+        world.scalar("SELECT count(*) FROM directory_identities WHERE kind = 'entra' AND person_id = :p", p=holder) == 2
+    )
+
+    gone = world.client.delete(
+        f"/api/admin/directory/people/{holder}/link", params={"unmatched_id": item["id"]}, headers=_auth(world.token)
+    )
+    assert gone.status_code == 200 and gone.json()["linked"] == []
+    back = world.client.get("/api/admin/directory/unmatched", headers=_auth(world.token)).json()["data"]
+    assert [r["id"] for r in back] == [item["id"]]
+    again = world.client.delete(
+        f"/api/admin/directory/people/{holder}/link", params={"unmatched_id": item["id"]}, headers=_auth(world.token)
+    )
+    assert again.status_code == 404 and again.json()["detail"]["error"] == "directory_link_not_found"
+
+
+def test_accounts_link_aliases_change_and_departed_people_are_listed(world):
+    world.sweep("entra")
+    person = world.member("platform")
+    base = f"/api/admin/directory/people/{person.email}"
+    auth = _auth(world.token)
+
+    linked = world.client.post(f"{base}/link", json={"user_id": "analyst@test.com"}, headers=auth)
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["user_id"] == "analyst1" and "analyst@test.com" in linked.json()["aliases"]
+    other = world.member("platform", 1)
+    clash = world.client.post(
+        f"/api/admin/directory/people/{other.email}/link", json={"user_id": "analyst1"}, headers=auth
+    )
+    assert (clash.status_code, clash.json()["detail"]["error"]) == (409, "directory_user_already_linked")
+    missing = world.client.post(f"{base}/link", json={"user_id": "nobody"}, headers=auth)
+    assert (missing.status_code, missing.json()["detail"]["error"]) == (404, "directory_user_not_found")
+    assert world.client.post(f"{base}/link", json={}, headers=auth).status_code == 422
+    assert world.client.delete(f"{base}/link", headers=auth).json()["user_id"] is None
+    assert world.client.delete(f"{base}/link", headers=auth).status_code == 404
+
+    added = world.client.post(f"{base}/aliases", json={"email": "Old.Name@lumen-labs.example"}, headers=auth)
+    assert added.status_code == 200 and "old.name@lumen-labs.example" in added.json()["aliases"]
+    taken = world.client.post(f"{base}/aliases", json={"email": other.email}, headers=auth)
+    assert (taken.status_code, taken.json()["detail"]["error"]) == (409, "directory_alias_taken")
+    assert world.client.post(f"{base}/aliases", json={"email": "not-an-address"}, headers=auth).status_code == 422
+    removed = world.client.delete(f"{base}/aliases/old.name@lumen-labs.example", headers=auth)
+    assert removed.status_code == 200 and "old.name@lumen-labs.example" not in removed.json()["aliases"]
+    assert world.client.delete(f"{base}/aliases/old.name@lumen-labs.example", headers=auth).status_code == 404
+
+    world.mock.scenario("terminate", params={"person": other.key, "mode": "disable"})
+    for provider in ("entra", "okta", "google"):
+        world.sweep(provider)
+    departed = world.client.get("/api/admin/directory/departed", headers=auth).json()
+    assert [(d["email"], d["past_grace"]) for d in departed["data"]] == [(other.email, False)]
+    assert {p["source"] for p in departed["data"][0]["providers"]} == {"sync:entra", "sync:okta", "sync:google"}
+    assert (
+        world.client.get(
+            "/api/admin/directory/unmatched", headers=_auth(create_access_token("analyst1", "analyst@test.com"))
+        ).status_code
+        == 403
+    )
+
+
+def test_a_photo_is_served_through_the_proxy_with_an_etag_and_okta_has_none(world, monkeypatch):
+    from app.auth.directory_sync import photos
+
+    photos.forget_all()
+    world.sweep("entra")
+    world.sweep("okta")
+    person = world.member("platform")
+    image = b"\x89PNG\r\n\x1a\n" + b"x" * 40
+    calls: list[str] = []
+
+    def fake(provider, external_id, email):
+        calls.append(provider)
+        return photos._checked(image, "image/png") if provider == "entra" else None
+
+    monkeypatch.setattr(photos, "fetch", fake)
+    url = f"/api/directory/people/{person.email}/photo"
+    got = world.client.get(url, headers=_auth(world.token))
+    assert (got.status_code, got.content, got.headers["content-type"]) == (200, image, "image/png")
+    etag = got.headers["etag"]
+    assert world.scalar(
+        "SELECT photo_etag FROM directory_sync_rows WHERE source = 'sync:entra' AND email = :e", e=person.email
+    )
+    assert world.client.get(url, headers={**_auth(world.token), "If-None-Match": etag}).status_code == 304
+    assert calls == ["entra"]
+    assert (
+        world.client.get("/api/directory/people/nobody@nowhere.example/photo", headers=_auth(world.token)).status_code
+        == 404
+    )
+
+    photos.forget_all()
+    only_okta = world.mock.world.members("people")[0]
+    monkeypatch.setattr(photos, "fetch", lambda *a: None)
+    world.scalar(
+        "DELETE FROM directory_sync_rows WHERE source = 'sync:entra' AND email = :e RETURNING 1", e=only_okta.email
+    )
+    missing = world.client.get(f"/api/directory/people/{only_okta.email}/photo", headers=_auth(world.token))
+    assert (missing.status_code, missing.json()["detail"]["error"]) == (404, "directory_photo_not_found")
+
+
+def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_host_is_refused(world):
+    import httpx
+
+    from app.auth.directory_sync import google as directory_google
+    from app.auth.directory_sync import okta as directory_okta
+    from app.auth.group_sources import entra, okta
+    from app.auth.group_sources.entra_client import GraphClient
+    from app.auth.group_sources.okta_client import OktaClient
+
+    mock = world.mock
+
+    def route(request: httpx.Request) -> httpx.Response:
+        segment, _, rest = request.url.path.lstrip("/").partition("/")
+        headers = dict(request.headers)
+        headers["x-mock-base"] = f"https://mocks.lumen-labs.example/{segment}"
+        query = dict(request.url.params)
+        status, out, body = mock.handle(segment, request.method, "/" + rest, query, headers, request.content)
+        return httpx.Response(status, headers=out, content=body)
+
+    http = httpx.Client(transport=httpx.MockTransport(route))
+    entra.set_client_factory(lambda t, c, s: GraphClient(t, c, s, http=http))
+    okta.set_client_factory(lambda d, c, k: OktaClient(d, c, k, http=http))
+    directory_google.set_http_factory(lambda: http)
+    directory_okta.reset_clients()
+    base = "https://mocks.lumen-labs.example"
+    _write_settings(
+        world.tmp_path,
+        sources={name: {"kind": f"idp:{name}", "base_url": f"{base}/{name}"} for name in ("entra", "okta", "google")},
+    )
+    world.mock.scenario("paging")
+    results = {name: world.sweep(name) for name in ("entra", "okta", "google")}
+    assert {name: (r["read"], r["failed"]) for name, r in results.items()} == {
+        "entra": (65, 0),
+        "okta": (65, 0),
+        "google": (65, 0),
+    }
+    assert world.scalar("SELECT count(*) FROM directory_people") == 65
+
+    from urllib.parse import urlparse
+
+    from app.auth.group_sources import okta_keys
+
+    client = OktaClient("lumen.okta.example", "0oaLumen", okta_keys.generate_signing_key(), http=http)
+    client.set_base_url(f"{base}/okta")
+    assert client._same_endpoint(urlparse(f"{base}/okta/api/v1/users?after=x"), "/api/v1/users")
+    for foreign in (
+        f"{base}/other/api/v1/users",
+        "https://evil.example/okta/api/v1/users",
+        "http://mocks.lumen-labs.example/okta/api/v1/users",
+    ):
+        assert not client._same_endpoint(urlparse(foreign), "/api/v1/users")

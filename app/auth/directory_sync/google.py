@@ -253,3 +253,21 @@ def read_person(email: str) -> ListedUser | ProfileGone:
     finally:
         client.close()
     return listed_from(raw)
+
+
+def read_photo(external_id: str, email: str):
+    from app.auth.directory_sync.photos import _checked
+
+    client = _client()
+    try:
+        raw = client.get_user(email)
+        url = _text(raw.get("thumbnailPhotoUrl"))
+        if not url or not url.startswith("https://"):
+            return None
+        return _checked(*client.download(url))
+    except GoogleNotFound:
+        return None
+    except GoogleUnavailable as exc:
+        raise _listing_error(exc) from exc
+    finally:
+        client.close()

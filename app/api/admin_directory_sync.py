@@ -97,7 +97,7 @@ class DirectorySyncProvider(BaseModel):
         default=None,
         description="Age of the stored change cursor (Entra delta link, Okta last-updated mark); null before the first sweep.",
     )
-    interval_minutes: int = Field(description="Minutes between sweeps of this provider.")
+    interval_minutes: int = Field(default=60, description="Minutes between sweeps of this provider.")
     counts: DirectorySyncCounts
 
 

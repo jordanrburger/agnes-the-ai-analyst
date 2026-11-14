@@ -92,12 +92,11 @@ def sweep_provider(
         )
         if listing.full and not listing.users and (header.get("counts") or {}).get("people", 0) > 0:
             raise ListingError("empty_listing", None, "The provider listed nobody; the stored people were kept.")
-        applied = repo.apply_listed(source, listing.users, rank=settings.rank)
+        applied = repo.apply_listed(source, listing.users)
         finished = repo.finish_sweep(
             source,
             cursor=listing.cursor,
             seen=applied["seen"] if listing.full and listing.complete else None,
-            rank=settings.rank,
         )
     except retry.OutOfTime as exc:
         tally.update(failed=1, message="Ran out of time waiting for the provider; the next run continues.")
@@ -187,8 +186,8 @@ def read_one(provider: str, email: str) -> dict[str, Any]:
             )
             return tally
         listed: ListedUser = found
-        applied = repo.apply_listed(source, [listed], rank=source_settings(provider).rank)
-        finished = repo.finish_sweep(source, cursor=None, seen=None, rank=source_settings(provider).rank, header=False)
+        applied = repo.apply_listed(source, [listed])
+        finished = repo.finish_sweep(source, cursor=None, seen=None, header=False)
     except ListingError as error:
         _record_error(source, error)
         tally.update(failed=1, blocked=1 if error.missing_scope else 0, missing_scope=error.missing_scope)

@@ -61,6 +61,17 @@ def sync_precedence(row: dict[str, Any]) -> tuple[bool, int, int, int]:
     return (row.get("stale_since") is not None, 0 if ranked is not None else 1, ranked or 0, index)
 
 
+def sync_rank(source: str) -> int | None:
+    from src.directory.sync import SYNC_PREFIX, source_settings
+
+    if not source.startswith(SYNC_PREFIX):
+        return None
+    try:
+        return source_settings(source[len(SYNC_PREFIX) :]).rank
+    except ValueError:
+        return None
+
+
 def edit_columns(name: str, value: Any) -> dict[str, Any]:
     if name == "unit":
         held = value if isinstance(value, dict) else {}
@@ -167,13 +178,12 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
     ).all():
         fields = json.loads(r[2]) if isinstance(r[2], str) else r[2] or {}
         found[r[0]].imports.append({"source": r[1], "fields": fields, "present_fields": set(r[3] or ())})
+    ranks: dict[str, int | None] = {}
     for r in (
         conn.execute(
             sa.text(
-                "SELECT r.person_id, r.source, r.unit, r.unit_path, r.manager_email, r.title, r.name, "
-                "r.stale_since, o.rank AS source_rank "
-                "FROM directory_sync_rows r LEFT JOIN org_sources o ON o.source = r.source "
-                "WHERE r.person_id = ANY(:ids)"
+                "SELECT person_id, source, unit, unit_path, manager_email, title, name, stale_since "
+                "FROM directory_sync_rows WHERE person_id = ANY(:ids)"
             ),
             {"ids": list(found)},
         )
@@ -181,6 +191,9 @@ def load_contributions(conn: sa.Connection, person_ids: Iterable[str]) -> dict[s
         .all()
     ):
         held = row_of(r)
+        if held["source"] not in ranks:
+            ranks[held["source"]] = sync_rank(held["source"])
+        held["source_rank"] = ranks[held["source"]]
         found[held["person_id"]].syncs.append(held)
     for contribution in found.values():
         contribution.syncs.sort(key=sync_precedence)

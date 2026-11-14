@@ -179,3 +179,9 @@ class GoogleDirectoryClient:
         if not isinstance(body, dict):
             raise GoogleUnavailable("bad_response")
         return body
+
+    def download(self, url: str) -> tuple[bytes, str]:
+        response = self._send("GET", url)
+        if response.status_code != 200:
+            raise GoogleNotFound(url)
+        return response.content, response.headers.get("Content-Type", "")

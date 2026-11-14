@@ -225,3 +225,14 @@ def read_person(email: str) -> ListedUser | ProfileGone:
     except GraphUnavailable as exc:
         raise _listing_error(exc) from exc
     return listed_from(item)
+
+
+def read_photo(external_id: str, email: str):
+    from app.auth.directory_sync.photos import _checked
+
+    client = _client()
+    try:
+        found = client.get_photo(external_id)
+    except GraphUnavailable as exc:
+        raise _listing_error(exc) from exc
+    return _checked(*found) if found else None

@@ -294,6 +294,14 @@ class GraphClient:
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
 
+    def get_photo(self, object_id: str) -> tuple[bytes, str] | None:
+        try:
+            response = self._get(f"{self._graph}/users/{quote(object_id, safe='')}/photo/$value")
+        except GraphNotFound:
+            return None
+        content_type = response.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
+        return response.content, content_type
+
     def get_listing_record(self, object_id: str) -> dict:
         response = self._get(
             f"{self._graph}/users/{quote(object_id, safe='')}",

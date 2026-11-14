@@ -283,7 +283,7 @@ def _array_literal(values: list[str]) -> str:
     return "{" + ",".join('"' + v.replace("\\", "").replace('"', "") + '"' for v in values if v) + "}"
 
 
-def apply_user(conn: sa.Connection, source: str, user: ListedUser) -> Applied:
+def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bool = False) -> Applied:
     provider = provider_of(source)
     external_id = user.external_id
     row = _existing_row(conn, source, external_id)
@@ -320,6 +320,9 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser) -> Applied:
         add_identity(conn, person_id, provider, external_id, source)
     else:
         current = primary_email(conn, person_id)
+        if merged["email"] != current and linked:
+            add_identity(conn, person_id, "alias", merged["email"], source)
+            merged["email"] = current
         if merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
             if others:

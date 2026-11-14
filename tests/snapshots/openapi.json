@@ -54576,6 +54576,97 @@
         "title": "DeliveryView",
         "type": "object"
       },
+      "DepartedPerson": {
+        "properties": {
+          "departed_at": {
+            "format": "date-time",
+            "title": "Departed At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "grace_ends_at": {
+            "description": "When the person drops out of the chart, counts and search.",
+            "format": "date-time",
+            "title": "Grace Ends At",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "past_grace": {
+            "description": "True once the grace period is over and the person is out of the chart.",
+            "title": "Past Grace",
+            "type": "boolean"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/DepartedProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "person_id",
+          "email",
+          "departed_at",
+          "grace_ends_at",
+          "past_grace",
+          "providers"
+        ],
+        "title": "DepartedPerson",
+        "type": "object"
+      },
+      "DepartedProvider": {
+        "properties": {
+          "account_status": {
+            "enum": [
+              "active",
+              "suspended",
+              "disabled",
+              "deleted"
+            ],
+            "title": "Account Status",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "account_status"
+        ],
+        "title": "DepartedProvider",
+        "type": "object"
+      },
       "DeployRequest": {
         "properties": {
           "mode": {
@@ -55843,6 +55934,54 @@
         "title": "DigestOut",
         "type": "object"
       },
+      "DirectoryAliasIn": {
+        "properties": {
+          "email": {
+            "description": "An address that should reach this person.",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "DirectoryAliasIn",
+        "type": "object"
+      },
+      "DirectoryDeparted": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DepartedPerson"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "DirectoryDeparted",
+        "type": "object"
+      },
       "DirectoryDifference": {
         "properties": {
           "admin_value": {
@@ -56562,6 +56701,68 @@
         "title": "DirectoryJobImportResult",
         "type": "object"
       },
+      "DirectoryLinkIn": {
+        "description": "What to link to the person. Send `user_id`, `unmatched_id` or both.",
+        "properties": {
+          "unmatched_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An unmatched provider record (`id` in `GET /unmatched`) that is this person.",
+            "title": "Unmatched Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Agnes account that is this person, by account id or email.",
+            "title": "User Id"
+          }
+        },
+        "title": "DirectoryLinkIn",
+        "type": "object"
+      },
+      "DirectoryLinkedRecord": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "external_id": {
+            "title": "External Id",
+            "type": "string"
+          },
+          "id": {
+            "description": "The `id` the unmatched list gave this record; pass it as `unmatched_id` to unlink.",
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "external_id",
+          "email"
+        ],
+        "title": "DirectoryLinkedRecord",
+        "type": "object"
+      },
       "DirectoryPerson": {
         "properties": {
           "agents": {
@@ -57026,6 +57227,14 @@
       },
       "DirectoryPersonOut": {
         "properties": {
+          "aliases": {
+            "description": "Other addresses that reach this person: a former email, a provider's alias.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "edits": {
             "items": {
               "$ref": "#/components/schemas/DirectoryEdit"
@@ -57040,6 +57249,14 @@
           "hidden": {
             "title": "Hidden",
             "type": "boolean"
+          },
+          "linked": {
+            "description": "Provider records an admin linked to this person from the unmatched list.",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryLinkedRecord"
+            },
+            "title": "Linked",
+            "type": "array"
           },
           "person_id": {
             "title": "Person Id",
@@ -57713,6 +57930,7 @@
             "title": "Hint"
           },
           "interval_minutes": {
+            "default": 60,
             "description": "Minutes between sweeps of this provider.",
             "title": "Interval Minutes",
             "type": "integer"
@@ -57840,7 +58058,6 @@
           "label",
           "configured",
           "scope",
-          "interval_minutes",
           "counts"
         ],
         "title": "DirectorySyncProvider",
@@ -58065,6 +58282,38 @@
           "direct_members"
         ],
         "title": "DirectoryUnit",
+        "type": "object"
+      },
+      "DirectoryUnmatched": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/UnmatchedRecord"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "DirectoryUnmatched",
         "type": "object"
       },
       "DisablePluginRequest": {
@@ -145753,6 +146002,173 @@
         "title": "UnmappedDatasetsOut",
         "type": "object"
       },
+      "UnmatchedCandidate": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "person_id",
+          "email"
+        ],
+        "title": "UnmatchedCandidate",
+        "type": "object"
+      },
+      "UnmatchedRecord": {
+        "properties": {
+          "account_status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "suspended",
+              "disabled",
+              "deleted"
+            ],
+            "title": "Account Status",
+            "type": "string"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "candidates": {
+            "description": "The people it could be, empty when none.",
+            "items": {
+              "$ref": "#/components/schemas/UnmatchedCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "external_id": {
+            "description": "The provider's own id for this record.",
+            "title": "External Id",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Pass it as `unmatched_id` to link this record to a person.",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "provider": {
+            "enum": [
+              "entra",
+              "okta",
+              "google"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`) or the record has no email (`no_email`).",
+            "enum": [
+              "duplicate_email",
+              "ambiguous",
+              "email_taken",
+              "no_email"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "source",
+          "external_id",
+          "email",
+          "reason",
+          "candidates",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "UnmatchedRecord",
+        "type": "object"
+      },
       "UnreadCount": {
         "properties": {
           "admin_signals": {
@@ -166180,6 +166596,92 @@
         ]
       }
     },
+    "/api/admin/directory/departed": {
+      "get": {
+        "description": "The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "list_departed_people_api_admin_directory_departed_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryDeparted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Departed People",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/differences": {
       "get": {
         "description": "The admin edits whose value differs from what the sources alone would give, by email and field, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. Each item has the person, the `field`, the `admin_value`, the `source_value` the sources give without the edit (`null` when no source speaks for the field) and the `source` that gives it. Release an edit with `DELETE /api/admin/directory/people/{person}/edits/{field}` to take the source value. While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -166399,6 +166901,161 @@
         ]
       }
     },
+    "/api/admin/directory/people/{person}/aliases": {
+      "post": {
+        "description": "Add an address that reaches this person: a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases after the provider id and the primary email, a manager given by an alias resolves to the person, and `GET /api/directory/person` accepts the alias. `{person}` is an email or a person id. `422 directory_alias_invalid` when it is not an email, `409 directory_alias_taken` when the address already belongs to another person; adding an address the person already has is not an error. Answers the person with their `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "add_directory_alias_api_admin_directory_people__person__aliases_post",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryAliasIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Directory Alias",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/people/{person}/aliases/{email}": {
+      "delete": {
+        "description": "Remove one alias of a person. The primary email is not an alias and stays. `404 directory_person_not_found`, `404 directory_alias_not_found` when the person has no such alias. Answers the person with their remaining `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "remove_directory_alias_api_admin_directory_people__person__aliases__email__delete",
+        "parameters": [
+          {
+            "description": "The alias to remove.",
+            "in": "path",
+            "name": "email",
+            "required": true,
+            "schema": {
+              "description": "The alias to remove.",
+              "title": "Email",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Directory Alias",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/people/{person}/edits/{field}": {
       "delete": {
         "description": "Release one admin edit of a person, so the field follows the sources again: the first source in source order that speaks for it, then directory sync. `{person}` is an email or a person id (`404 directory_person_not_found`); `404 directory_edit_not_found` when the person has no admin edit of that field. Answers the person's `record` as the directory shows it now plus the `edits` that remain. While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -166477,6 +167134,167 @@
           }
         },
         "summary": "Release Directory Edit",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/people/{person}/link": {
+      "delete": {
+        "description": "Undo a link. Without `unmatched_id` the Agnes account is unlinked from the person (an alias that came from it stays; remove it with `DELETE /api/admin/directory/people/{person}/aliases/{email}`). With `unmatched_id` the provider record is unbound from the person, the values it supplied are dropped from them and the record goes back to `GET /unmatched`. `404 directory_person_not_found`, `404 directory_link_not_found` when there is nothing of that kind linked. Answers the person. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "unlink_directory_person_api_admin_directory_people__person__link_delete",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unlink this provider record instead of the account; it returns to the unmatched list.",
+            "in": "query",
+            "name": "unmatched_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unlink this provider record instead of the account; it returns to the unmatched list.",
+              "title": "Unmatched Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink Directory Person",
+        "tags": [
+          "admin-directory"
+        ]
+      },
+      "post": {
+        "description": "Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "link_directory_person_api_admin_directory_people__person__link_post",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Link Directory Person",
         "tags": [
           "admin-directory"
         ]
@@ -167445,6 +168263,92 @@
           }
         },
         "summary": "Run Directory Sync",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/unmatched": {
+      "get": {
+        "description": "The provider records directory sync could not pair with exactly one person, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "list_unmatched_people_api_admin_directory_unmatched_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryUnmatched"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unmatched People",
         "tags": [
           "admin-directory"
         ]
@@ -229945,6 +230849,74 @@
           }
         },
         "summary": "Search People",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/people/{person}/photo": {
+      "get": {
+        "description": "A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`.",
+        "operationId": "get_person_photo_api_directory_people__person__photo_get",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "maxLength": 320,
+              "minLength": 1,
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The photo has not changed."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Person Photo",
         "tags": [
           "directory"
         ]

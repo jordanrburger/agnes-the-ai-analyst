@@ -244,3 +244,7 @@ def read_person(email: str) -> ListedUser | ProfileGone:
     except OktaUnavailable as exc:
         raise _listing_error(exc) from exc
     return listed_from(raw)
+
+
+def read_photo(external_id: str, email: str):
+    return None

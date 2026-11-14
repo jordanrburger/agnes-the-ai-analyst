@@ -529,6 +529,62 @@ person drops out of the chart, the counts and search. Nothing is deleted: their
 records, admin edits and Job Description stay, and a person who comes back is
 the same person again.
 
+`agnes admin directory departed` lists them: those still inside the grace
+period and those past it.
+
+### People the sweep cannot pair
+
+The sweep pairs each person the provider lists with one person in the
+directory: first by the provider's own id (it never changes, even when the email
+does), then by the primary email, then by an alias. When it cannot decide, it
+merges nothing. The record waits in **Unmatched**:
+
+- `duplicate_email`: another person already holds this email under a different
+  id of the same provider, for example two accounts that share a mailbox.
+- `ambiguous`: two people could be meant.
+- `email_taken`: a known person's new email belongs to someone else.
+- `no_email`: the provider gave no email.
+
+```bash
+agnes admin directory unmatched
+agnes admin directory link ana@example.com --unmatched ID
+agnes admin directory unlink ana@example.com --unmatched ID
+```
+
+**Link** says the record is that person: the provider's id is bound to them from
+now on, what the record reports fills what imports and admin edits leave empty,
+and a different email on the record becomes an alias. **Unlink** takes it back
+and the record returns to the list. `link EMAIL --account USER` links an
+{{ brand }} account (its id or its email) to a person whose email differs
+from the account's. The admin MCP tools are `admin_directory_unmatched`,
+`admin_directory_link` and `admin_directory_unlink`.
+
+A person whose email changes in the provider stays the same person: their
+admin edits, Job Description and place in the chart stay, the old address
+becomes an alias, and the people who report to them follow the new address.
+
+### Aliases
+
+An alias is another address that reaches a person: a former email, or a second
+address an HR file or a provider uses. A manager named by an alias still links
+to the person, and `GET /api/directory/person` accepts the alias.
+
+```bash
+agnes admin directory alias add ana@example.com ana.old@example.com
+agnes admin directory alias remove ana@example.com ana.old@example.com
+```
+
+An address can belong to one person only (`directory_alias_taken`). The tools
+are `admin_directory_alias_add` and `admin_directory_alias_remove`.
+
+### Photos
+
+When the provider has a photo, People shows it: `GET
+/api/directory/people/{person}/photo` fetches it from Entra (`ProfilePhoto.Read.All`)
+or Google (`thumbnailPhotoUrl`) and serves it through {{ brand }} with an
+`ETag`, so a browser never contacts the provider. Okta has no photo. A person
+without one shows their initials.
+
 [Admin → Directory](/admin/directory) lists each provider among the sources,
 after the imports: how many people it reported, when its last sweep finished and
 what it said last. A missing permission shows on its row and at the top of the
@@ -563,7 +619,8 @@ The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_corrections`, `admin_directory_correction_decide` and
 `admin_directory_orphans`, and for admin edits and the source order
 `admin_directory_person_set`, `admin_directory_person_release`,
-`admin_directory_differences` and `admin_directory_source_rank`, and for imports the tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
+`admin_directory_differences` and `admin_directory_source_rank`, and for identity sync `admin_directory_unmatched`, `admin_directory_link`,
+`admin_directory_unlink`, `admin_directory_alias_add`, `admin_directory_alias_remove` and `admin_directory_departed`, and for imports the tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
 
@@ -587,6 +644,13 @@ The REST calls behind the commands, documented in the
 | `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
 | `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
 | `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |
+| `GET /api/admin/directory/unmatched` | admins | The provider records sync could not pair with one person |
+| `POST /api/admin/directory/people/{person}/link` | admins | Link an account (`user_id`) or an unmatched record (`unmatched_id`) to a person |
+| `DELETE /api/admin/directory/people/{person}/link` | admins | Undo a link; `?unmatched_id=` for a provider record |
+| `POST /api/admin/directory/people/{person}/aliases` | admins | Add an alias address |
+| `DELETE /api/admin/directory/people/{person}/aliases/{email}` | admins | Remove an alias |
+| `GET /api/admin/directory/departed` | admins | People the providers report as having left, with their grace period |
+| `GET /api/directory/people/{person}/photo` | anyone signed in | A person's photo through the instance |
 | `GET /api/directory/person?email=` | anyone signed in | One person's card; your own without `email` |
 | `GET /api/directory/unit?name=` | anyone signed in | One unit; `name` may be a path with ` / ` between the levels |
 
