@@ -4123,6 +4123,25 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A report's screenshot was viewed through the signed link its chat mirror carried",
     ),
+    "issue_connector.create": AuditEvent(
+        "issue_connector.create",
+        "mutation",
+        "An admin registered an Issue Connector with its own service account and token.",
+    ),
+    "issue_connector.read": AuditEvent(
+        "issue_connector.read", "read", "An admin read the Issue Connectors, with their service accounts."
+    ),
+    "issue_connector.update": AuditEvent(
+        "issue_connector.update", "mutation", "An admin changed an Issue Connector's settings."
+    ),
+    "issue_connector.token_rotate": AuditEvent(
+        "issue_connector.token_rotate",
+        "mutation",
+        "An admin minted a new token for an Issue Connector and revoked its earlier ones.",
+    ),
+    "issue_connector.resync": AuditEvent(
+        "issue_connector.resync", "mutation", "An admin expired every feed cursor an Issue Connector held."
+    ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.
     # Written by src/observability/content_policy.py with no actor: nobody

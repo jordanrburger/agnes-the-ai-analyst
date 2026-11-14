@@ -11393,6 +11393,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_connectors": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_connectors", False),
+            "hint": (
+                "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
+                "chat or ticketing tool. OFF by default. Takes effect on the next request."
+            ),
+        },
         "support_pull_inbound": {
             "kind": "bool",
             "default": _flag_default("features", "support_pull_inbound", False),

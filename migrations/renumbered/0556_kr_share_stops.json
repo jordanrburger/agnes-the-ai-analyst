@@ -1,7 +1,8 @@
 {
   "apply": [
     "0556_graph_match_keys",
-    "0557_graph_match_key_sources"
+    "0557_graph_match_key_sources",
+    "0558_issue_connectors"
   ],
-  "stamp": "0558_kr_share_stops"
+  "stamp": "0559_kr_share_stops"
 }

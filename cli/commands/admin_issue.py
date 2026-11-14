@@ -30,6 +30,7 @@ import typer
 
 from cli import issue_status_filter
 from cli.client import api_get, api_post, api_put, error_detail_object
+from cli.commands.admin_issue_connector import admin_issue_connector_app
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
@@ -273,6 +274,7 @@ admin_issue_rubric_app = typer.Typer(
     help="Who answers which issue reports: responders and coordinators.", no_args_is_help=True
 )
 admin_issue_app.add_typer(admin_issue_rubric_app, name="rubric")
+admin_issue_app.add_typer(admin_issue_connector_app, name="connector")
 
 
 def _print_rubric(body: dict) -> None:

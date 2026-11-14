@@ -44554,6 +44554,62 @@
         "title": "CreateGroupRequest",
         "type": "object"
       },
+      "CreateIssueConnectorRequest": {
+        "properties": {
+          "comment_cap_per_min": {
+            "default": 120,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Comment Cap Per Min",
+            "type": "integer"
+          },
+          "filing_cap_per_min": {
+            "default": 20,
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Filing Cap Per Min",
+            "type": "integer"
+          },
+          "match_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Match Email Domains",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opens_threads": {
+            "default": false,
+            "title": "Opens Threads",
+            "type": "boolean"
+          },
+          "token_expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days until the token expires; left out, the service account token default applies.",
+            "title": "Token Expires In Days"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CreateIssueConnectorRequest",
+        "type": "object"
+      },
       "CreateKnowledgeDigestRequest": {
         "properties": {
           "instructions": {
@@ -72316,6 +72372,288 @@
           "removed"
         ],
         "title": "IssueCommentUpload",
+        "type": "object"
+      },
+      "IssueConnectorList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IssueConnectorResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "default": false,
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "IssueConnectorList",
+        "type": "object"
+      },
+      "IssueConnectorMe": {
+        "properties": {
+          "comment_cap_per_min": {
+            "title": "Comment Cap Per Min",
+            "type": "integer"
+          },
+          "filing_cap_per_min": {
+            "title": "Filing Cap Per Min",
+            "type": "integer"
+          },
+          "filing_paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filing Paused At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "match_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Match Email Domains",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opens_threads": {
+            "title": "Opens Threads",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "opens_threads",
+          "match_email_domains",
+          "filing_cap_per_min",
+          "comment_cap_per_min"
+        ],
+        "title": "IssueConnectorMe",
+        "type": "object"
+      },
+      "IssueConnectorResponse": {
+        "properties": {
+          "comment_cap_per_min": {
+            "title": "Comment Cap Per Min",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "cursor_epoch": {
+            "title": "Cursor Epoch",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "filing_cap_per_min": {
+            "title": "Filing Cap Per Min",
+            "type": "integer"
+          },
+          "filing_paused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filing Paused At"
+          },
+          "filing_paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filing Paused Reason"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_feed_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Feed Position"
+          },
+          "last_feed_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Feed Read At"
+          },
+          "match_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Match Email Domains",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opens_threads": {
+            "title": "Opens Threads",
+            "type": "boolean"
+          },
+          "service_account_active": {
+            "title": "Service Account Active",
+            "type": "boolean"
+          },
+          "service_account_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Account Email"
+          },
+          "service_account_id": {
+            "title": "Service Account Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "service_account_id",
+          "service_account_active",
+          "enabled",
+          "opens_threads",
+          "match_email_domains",
+          "filing_cap_per_min",
+          "comment_cap_per_min",
+          "cursor_epoch",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "IssueConnectorResponse",
+        "type": "object"
+      },
+      "IssueConnectorToken": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "prefix": {
+            "title": "Prefix",
+            "type": "string"
+          },
+          "token": {
+            "description": "The connector's token. Shown once; hand it to whoever runs the connector.",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "token"
+        ],
+        "title": "IssueConnectorToken",
+        "type": "object"
+      },
+      "IssueConnectorWithToken": {
+        "properties": {
+          "connector": {
+            "$ref": "#/components/schemas/IssueConnectorResponse"
+          },
+          "revoked_tokens": {
+            "default": 0,
+            "title": "Revoked Tokens",
+            "type": "integer"
+          },
+          "token": {
+            "$ref": "#/components/schemas/IssueConnectorToken"
+          }
+        },
+        "required": [
+          "connector",
+          "token"
+        ],
+        "title": "IssueConnectorWithToken",
         "type": "object"
       },
       "IssueCreate": {
@@ -109907,6 +110245,26 @@
         "title": "RotateChallengeKeyResponse",
         "type": "object"
       },
+      "RotateIssueConnectorTokenRequest": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days until the token expires; left out, the service account token default applies.",
+            "title": "Expires In Days"
+          }
+        },
+        "title": "RotateIssueConnectorTokenRequest",
+        "type": "object"
+      },
       "RotateSecretRequest": {
         "properties": {
           "secret": {
@@ -142372,6 +142730,94 @@
         "title": "UpdateGroupRequest",
         "type": "object"
       },
+      "UpdateIssueConnectorRequest": {
+        "properties": {
+          "comment_cap_per_min": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment Cap Per Min"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "filing_cap_per_min": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filing Cap Per Min"
+          },
+          "match_email_domains": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Email Domains"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "opens_threads": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Threads"
+          },
+          "resume_filing": {
+            "default": false,
+            "description": "Clears a filing pause set by the filing breaker.",
+            "title": "Resume Filing",
+            "type": "boolean"
+          }
+        },
+        "title": "UpdateIssueConnectorRequest",
+        "type": "object"
+      },
       "UpdateKnowledgeDigestRequest": {
         "properties": {
           "instructions": {
@@ -165705,6 +166151,404 @@
         "summary": "Admin Sync If Configured",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/admin/issue-connectors": {
+      "get": {
+        "description": "Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds\nthem all, so `has_more` is false and `next_cursor` null.",
+        "operationId": "list_issue_connectors_api_admin_issue_connectors_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueConnectorList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Issue Connectors",
+        "tags": [
+          "issue-connectors"
+        ]
+      },
+      "post": {
+        "description": "Register an Issue Connector: its own service account, the connector row and a token scoped to the\nconnector API (`write:issue-connector`), returned once. Needs an interactive session, like every route\nthat mints a durable token.",
+        "operationId": "create_issue_connector_api_admin_issue_connectors_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateIssueConnectorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueConnectorWithToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Issue Connector",
+        "tags": [
+          "issue-connectors"
+        ]
+      }
+    },
+    "/api/admin/issue-connectors/{connector_id}": {
+      "get": {
+        "description": "One Issue Connector: its settings, its service account and its health.",
+        "operationId": "get_issue_connector_api_admin_issue_connectors__connector_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueConnectorResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Issue Connector",
+        "tags": [
+          "issue-connectors"
+        ]
+      },
+      "patch": {
+        "description": "Change a connector's name, enabled, opens_threads, email domains or caps; `resume_filing: true` clears a\nfiling pause. A field left out stays as it is.",
+        "operationId": "update_issue_connector_api_admin_issue_connectors__connector_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateIssueConnectorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueConnectorResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Issue Connector",
+        "tags": [
+          "issue-connectors"
+        ]
+      }
+    },
+    "/api/admin/issue-connectors/{connector_id}/resync": {
+      "post": {
+        "description": "Expire every feed cursor the connector holds, so its next feed read answers `410 cursor_expired` and the\nconnector catches up from its links.",
+        "operationId": "resync_issue_connector_api_admin_issue_connectors__connector_id__resync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueConnectorResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resync Issue Connector",
+        "tags": [
+          "issue-connectors"
+        ]
+      }
+    },
+    "/api/admin/issue-connectors/{connector_id}/token": {
+      "post": {
+        "description": "Revoke every token the connector holds, then mint a new one, returned once.",
+        "operationId": "rotate_issue_connector_token_api_admin_issue_connectors__connector_id__token_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateIssueConnectorTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueConnectorWithToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Issue Connector Token",
+        "tags": [
+          "issue-connectors"
         ]
       }
     },
@@ -225184,6 +226028,62 @@
         "summary": "Analyst Applied",
         "tags": [
           "initial_workspace"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/me": {
+      "get": {
+        "description": "The calling connector's own settings and caps.",
+        "operationId": "issue_connector_me_api_issue_connector_v1_me_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueConnectorMe"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Connector Me",
+        "tags": [
+          "issue-connector"
         ]
       }
     },

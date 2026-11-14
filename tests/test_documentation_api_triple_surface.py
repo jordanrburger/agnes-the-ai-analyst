@@ -59,6 +59,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/cant-answer-reports": ("report cant-answer", "report_cant_answer"),
     "/api/admin/data-requests": ("admin data-request list", "data_request_list"),
+    "/api/admin/issue-connectors": ("admin issue connector list", "issue_connector_list"),
+    "/api/admin/issue-connectors/{connector_id}": ("admin issue connector show", "issue_connector_get"),
     "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
     "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
@@ -2625,6 +2627,23 @@ _EXEMPT: dict[str, str] = {
         "class as the credential-provisioning writes above, since deactivating "
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
+    ),
+    "/api/admin/issue-connectors/{connector_id}/token": (
+        "mints a fresh token for an Issue Connector's service account and revokes its earlier ones (#7448), "
+        "CLI-reachable via `agnes admin issue connector rotate-token`, never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md, the same reason as "
+        "/api/admin/service-accounts/{service_account_id}/tokens"
+    ),
+    "/api/admin/issue-connectors/{connector_id}/resync": (
+        "expires every feed cursor an Issue Connector holds (#7448), CLI-reachable via `agnes admin issue "
+        "connector resync`; an operational lever on a machine's session, kept off MCP with the connector's "
+        "other writes, which mint or revoke its credentials"
+    ),
+    "/api/issue-connector/v1/me": (
+        "the Issue Connector API (#7448): called only by a connector's own token, which carries the "
+        "server-minted write:issue-connector scope and is refused on every other route. The caller is a "
+        "machine, so there is no analyst CLI or MCP analogue; an admin reads the same settings through "
+        "`agnes admin issue connector show` and the issue_connector_get tool"
     ),
     "/api/admin/service-accounts/{service_account_id}/bound-apps": (
         "UI support for the service account's Deactivate and Delete dialogs "

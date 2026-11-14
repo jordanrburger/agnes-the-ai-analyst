@@ -1184,6 +1184,10 @@ POSTURE: dict[str, str] = {
     "DELETE /api/own-groups/{group_id}": "user_group.deleted",
     "POST /api/users/lookup": "user.lookup",
     "PUT /api/service-problems": "service_problem.report",
+    "POST /api/admin/issue-connectors": "issue_connector.create",
+    "PATCH /api/admin/issue-connectors/{connector_id}": "issue_connector.update",
+    "POST /api/admin/issue-connectors/{connector_id}/token": "issue_connector.token_rotate",
+    "POST /api/admin/issue-connectors/{connector_id}/resync": "issue_connector.resync",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
     "PATCH /api/users/{user_id}": "user.update",
@@ -2559,6 +2563,9 @@ READ_POSTURE: dict[str, str] = {
     # PAT summary (count/last_used_at/soonest expiry), the same sensitivity
     # class as the admin all-tokens listing above.
     "GET /api/admin/service-accounts": "token.list",
+    "GET /api/admin/issue-connectors": "issue_connector.read",
+    "GET /api/admin/issue-connectors/{connector_id}": "issue_connector.read",
+    "GET /api/issue-connector/v1/me": "exempt:self",
     "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     "GET /api/admin/service-accounts/{service_account_id}/bound-apps": "exempt:ui_support",
@@ -3356,6 +3363,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "cant_answer_reports_list": "exempt:self",
     "data_request_list": "data_request.list",
     "data_request_get": "data_request.read",
+    "issue_connector_list": "issue_connector.read",
+    "issue_connector_get": "issue_connector.read",
     "data_request_resolve": "data_request.resolve",
     "certification_request_suggest": "exempt:ui_support",
     "certification_request_file": "certification_request.file",
