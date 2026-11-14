@@ -59,6 +59,7 @@ class GuestPrincipal:
     session_id: str
     generation: int
     epoch: int = 0
+    session_expires_s: int = 0
 
     @property
     def label(self) -> str:

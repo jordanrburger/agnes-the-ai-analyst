@@ -5394,6 +5394,23 @@ _EXEMPT: dict[str, str] = {
         "published, a browser image request an agent or script has no use for. Their reading path is "
         "artifact asset show / artifact_asset_get, which answers the metadata and the `agnes-asset:` marker"
     ),
+    "/api/artifacts/{artifact_id}/data-status": (
+        "artifact viewer chrome state: freshness, refusals and holds of the version the viewer shows, read by the "
+        "viewer's own bar for the person in their browser session. Scripts and agents read live data and its "
+        "freshness from GET /api/artifacts/{id}/data (artifact data / artifact_data)"
+    ),
+    "/api/artifacts/{artifact_id}/data-progress": (
+        "polling for the artifact viewer's progress line while the reader's own fetch run is under way; it answers "
+        "only a person in their own browser session, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/{artifact_id}/presence": (
+        "live cursors are for interactive readers only: the roster answers only a person in their own browser "
+        "session, and agents never take part in presence"
+    ),
+    "/api/me/artifact-live-cursors": (
+        "consent to being shown to other readers is given by the person in a browser, never by a tool (ART-6): "
+        "personal access tokens and agents are refused"
+    ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "
         "docked artifact frame (`purpose=ask`): mints single-use codes the reader host "

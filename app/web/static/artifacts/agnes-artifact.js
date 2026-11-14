@@ -871,6 +871,16 @@
   if (hasData) {
     scheduleRenewal(script.getAttribute("data-token-ttl"));
 
+    var syncing = null;
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("agnes:data-sync", function () {
+        if (disconnected || syncing) { return; }
+        cache = {};
+        syncing = loadManifest().then(announce, function () { return null; });
+        syncing.then(function () { syncing = null; });
+      });
+    }
+
     loadManifest().then(function () {
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));

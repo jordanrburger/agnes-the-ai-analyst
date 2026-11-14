@@ -11,6 +11,7 @@ import {
   type OverflowMenuItem,
   type SharingLevel,
 } from '../../patterns'
+import type { ReactNode } from 'react'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
 import { stayOnReader } from './arrival'
 import { sheetEditorPath } from '../artifact-sheet/api'
@@ -18,6 +19,14 @@ import { sheetEditorPath } from '../artifact-sheet/api'
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
   const order = ['read', 'contribute', 'manage', 'owner', 'admin']
   return order.indexOf(level ?? '') >= order.indexOf(required)
+}
+
+export function viewerGuestsEnabled(
+  page: { guests_enabled?: boolean | null } | null | undefined,
+  level: string | undefined,
+  trashed: boolean,
+): boolean {
+  return page?.guests_enabled === true && at(level, 'manage') && !trashed
 }
 
 export function readerHides(
@@ -93,6 +102,7 @@ export function Marks({
   instanceName,
   reader = false,
   status,
+  data,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -100,6 +110,7 @@ export function Marks({
   instanceName: string
   reader?: boolean
   status?: StatusActions
+  data?: ReactNode
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
@@ -128,6 +139,7 @@ export function Marks({
           </Tooltip>
         </TooltipProvider>
       )}
+      {live && data}
       {sharing && !(reader && sharingOf(artifact, publicLinks).level === 'everyone') && (
         <SharingMark artifact={artifact} publicLinks={publicLinks} instanceName={instanceName} />
       )}
@@ -219,6 +231,7 @@ export function VersionChip({
   if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
   const behind = readerVersion !== null && readerVersion !== head
+  const latest = head !== null && (sorted[0]?.number ?? head) <= head ? head : null
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
@@ -226,7 +239,7 @@ export function VersionChip({
           type="button"
           variant="invisible"
           size="small"
-          aria-label={`Version ${showing}${showing === head ? ', the latest' : head !== null && showing < head ? ', an older version' : ', a newer version'}${behind ? `. Readers see v${readerVersion}` : ''}. Pick another version`}
+          aria-label={`Version ${showing}${showing === latest ? ', the latest' : showing === head ? '' : head !== null && showing < head ? ', an older version' : ', a newer version'}${behind ? `. Readers see v${readerVersion}` : ''}. Pick another version`}
         >
           {fresh && showing === head && (
             <span className="tw:sr-only">New since you last looked.</span>
@@ -241,7 +254,7 @@ export function VersionChip({
         {sorted.map((v) => (
           <DropdownMenu.Item key={v.number} onSelect={() => onPick(v.number)}>
             {[
-              `Version ${v.number}${v.number === head ? ' (latest)' : ''}`,
+              `Version ${v.number}${v.number === latest ? ' (latest)' : ''}`,
               behind && v.number === readerVersion ? 'Readers see this version' : null,
               v.note?.trim(),
               v.author_name,
@@ -358,8 +371,13 @@ export function Lead() {
 
 export interface MenuHandlers {
   edit?: OverflowMenuItem
+  shownUrl?: string | null
+  printUrl?: string | null
+  chatHref?: string | null
+  presentUrl?: string | null
   narrow: boolean
   present?: () => void
+  cursor?: OverflowMenuItem
   brand: string
   copy: (text: string, what: string) => void
   watch: () => void
@@ -403,7 +421,11 @@ export function viewerMenu(
       href: `/artifacts/${encodeURIComponent(artifact.id)}?standalone=1`,
       external: true,
     })
-    links.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
+    if (!hides.has('copy_link'))
+      links.push({
+        label: 'Copy link',
+        onSelect: () => on.copy(on.shownUrl || artifact.url!, 'Link'),
+      })
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
       more.push({
@@ -419,7 +441,7 @@ export function viewerMenu(
     if (!hides.has('present') && artifact.presentation !== 'off')
       more.push({
         label: 'Copy presentation link',
-        onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
+        onSelect: () => on.copy(`${on.presentUrl || artifact.url}#present`, 'Presentation link'),
       })
     if (artifact.raw_url)
       more.push({ label: 'Copy raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
@@ -427,6 +449,7 @@ export function viewerMenu(
   }
   const take: OverflowMenuItem[] = []
   if (live && on.present) take.push({ label: 'Present', onSelect: on.present })
+  if (live && on.cursor) take.push(on.cursor)
   if (on.versions && !hides.has('versions'))
     take.push({ label: 'Version history', onSelect: on.versions })
   if (live && !hides.has('markdown'))
@@ -443,6 +466,9 @@ export function viewerMenu(
     })
   if (live && viewer?.numbers)
     take.push({ label: 'Check numbers', href: `${artifact.url}/numbers`, external: true })
+  if (live && on.printUrl) take.push({ label: 'Print…', href: on.printUrl, external: true })
+  if (live && on.chatHref && !hides.has('chat'))
+    take.push({ label: `Open in ${on.brand} chat`, href: on.chatHref })
   if (live && !hides.has('copy_for_ai'))
     take.push({
       label: 'Copy for an AI assistant',
@@ -479,7 +505,17 @@ export function viewerMenu(
   if (manage && !trashed) danger.push({ label: 'Move to trash', onSelect: on.trash, danger: true })
   if (owner && trashed)
     danger.push({ label: 'Purge permanently', onSelect: on.purge, danger: true })
-  return [edit, links, take, manageItems, danger]
+  const footer: OverflowMenuItem[] =
+    live && !hides.has('about')
+      ? [
+          {
+            label: 'About artifacts',
+            href: `${new URL(artifact.url!).origin}/llms.txt`,
+            external: true,
+          },
+        ]
+      : []
+  return [edit, links, take, manageItems, danger, footer]
     .filter((group) => group.length > 0)
     .flatMap((group, g) =>
       group.map((item, k) => (g > 0 && k === 0 ? { ...item, separator: true } : item)),
