@@ -157,11 +157,11 @@ export function AgentRows({ person }: { person: DirectoryPerson }) {
           />
         )
       })}
-      {person.private_agent_count > 0 && (
+      {(person.private_agent_count ?? 0) > 0 && (
         <ListRow
           interactive={false}
           muted
-          title={pluralize(person.private_agent_count, 'private agent')}
+          title={pluralize(person.private_agent_count ?? 0, 'private agent')}
         />
       )}
     </>
@@ -270,7 +270,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
         </>
       ),
     })
-  if (person.agents.length > 0 || person.private_agent_count > 0)
+  if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
     sections.push({
       id: 'agents',
       title: `Agents · ${first} answers for them`,

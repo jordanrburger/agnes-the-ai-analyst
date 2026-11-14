@@ -163,7 +163,7 @@ export interface DirectoryPerson extends DirectoryPersonCard {
   job_description_updated_at: string | null
   responsibilities: Responsibility[]
   agents: PersonAgent[]
-  private_agent_count: number
+  private_agent_count: number | null
   helped_count: number | null
   backup: PersonRef | null
   escalation: EscalationStep[]

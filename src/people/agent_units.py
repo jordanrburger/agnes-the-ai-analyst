@@ -13,6 +13,7 @@ from src.people.place import (
     _places_with_ancestors,
     accountability_for,
     effective_unit,
+    nameable_agent_ids,
     person_ref,
 )
 from src.people.text import fold
@@ -101,6 +102,22 @@ def unit_records() -> list[dict[str, Any]]:
 
 def _folded(path: list[str]) -> list[str]:
     return [fold(part) for part in path]
+
+
+def split_by_lead_visibility(
+    records: list[dict[str, Any]], caller_id: str, *, admin: bool
+) -> tuple[list[dict[str, Any]], list[list[str]]]:
+    named = nameable_agent_ids(caller_id, [r["lead"]["id"] for r in records], admin=admin)
+    shown = [r for r in records if r["lead"]["id"] in named]
+    hidden = [_folded(r["unit_path"]) for r in records if r["lead"]["id"] not in named]
+    return shown, hidden
+
+
+def inside_any(path: list[str] | None, folded_prefixes: list[list[str]]) -> bool:
+    if not path or not folded_prefixes:
+        return False
+    wanted = _folded(path)
+    return any(wanted[: len(prefix)] == prefix for prefix in folded_prefixes)
 
 
 def inside_agent_led_unit(path: list[str]) -> bool:

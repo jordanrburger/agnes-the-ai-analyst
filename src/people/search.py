@@ -150,7 +150,10 @@ def search(
             agent_count[a["owner_user_id"]] = agent_count.get(a["owner_user_id"], 0) + 1
 
     hidden = hidden_people()
-    agent_units, accountable_units = _agent_led_names()
+    from src.people.agent_units import inside_any, split_by_lead_visibility, unit_records
+
+    visible_records, hidden_units = split_by_lead_visibility(unit_records(), caller_id, admin=admin)
+    agent_units, accountable_units = _agent_led_names(visible_records)
     stale = not_reported_by_email(sorted(set(attributes) | set(accounts)))
     rows: list[dict[str, Any]] = []
     for email in sorted(set(attributes) | set(accounts)):
@@ -211,6 +214,8 @@ def search(
         places = accountability_for(listed, caller_id, admin=admin)
         for a in listed:
             place = places.get(a["id"]) or {}
+            if inside_any(place.get("unit_path"), hidden_units):
+                continue
             owner = place.get("owner") or {}
             rows.append(
                 {
@@ -286,12 +291,10 @@ def search(
     return response
 
 
-def _agent_led_names() -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    from src.people.agent_units import unit_records
-
+def _agent_led_names(records: list[dict[str, Any]]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
     by_agent: dict[str, list[str]] = {}
     by_person: dict[str, list[str]] = {}
-    for record in unit_records():
+    for record in records:
         for agent_id in [record["lead"]["id"], *record["members"]]:
             by_agent.setdefault(agent_id, []).append(record["name"])
         accountable = record["accountable"].get("user_id")
@@ -413,8 +416,12 @@ def unit_tree(caller_id: str, *, admin: bool) -> dict[str, Any]:
         if path:
             for node in ensure(path):
                 node["member_count"] += 1
-    _add_agent_led(roots, by_path, set(hidden.values()), caller_id, admin)
+    hidden_units = _add_agent_led(roots, by_path, set(hidden.values()), caller_id, admin)
+    from src.people.agent_units import inside_any
+
     for path in _all_effective_units(set(hidden.values()), caller_id, admin):
+        if inside_any(path, hidden_units):
+            continue
         for depth in range(1, len(path) + 1):
             found = by_path.get(tuple(path[:depth]))
             if found is not None:
@@ -428,11 +435,12 @@ def _add_agent_led(
     hidden_ids: set[str],
     caller_id: str,
     admin: bool,
-) -> None:
-    from src.people.agent_units import unit_records
+) -> list[list[str]]:
+    from src.people.agent_units import split_by_lead_visibility, unit_records
 
-    records = [r for r in unit_records() if r["accountable"].get("user_id") not in hidden_ids]
-    named = nameable_agent_ids(caller_id, [r["lead"]["id"] for r in records], admin=admin)
+    records, hidden_units = split_by_lead_visibility(
+        [r for r in unit_records() if r["accountable"].get("user_id") not in hidden_ids], caller_id, admin=admin
+    )
     for record in sorted(records, key=lambda r: len(r["parent_path"])):
         parent = by_path.get(tuple(record["parent_path"]))
         level = parent["_children"] if parent is not None else roots
@@ -440,10 +448,11 @@ def _add_agent_led(
             **_node(record["name"], list(record["unit_path"])),
             "kind": "agent_led",
             "unit_id": record["id"],
-            "lead": record["lead"] if record["lead"]["id"] in named else None,
+            "lead": record["lead"],
             "accountable": record["accountable"],
             "_children": {},
         }
         key = record["name"] if record["name"] not in level else f"{record['name']}\0{record['id']}"
         level[key] = node
         by_path.setdefault(tuple(record["unit_path"]), node)
+    return hidden_units

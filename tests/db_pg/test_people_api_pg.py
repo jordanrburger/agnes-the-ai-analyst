@@ -206,7 +206,7 @@ class TestPeopleSearchAndJobDescription:
         card = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=_auth(petra)).json()
         assert [a["id"] for a in card["agents"]] == ["ag_shared"]
         assert [i["id"] for i in card["also_owns"] if i["kind"] == "metric"] == ["m_open"]
-        assert (card["private_agent_count"], card["ask_agent"]["id"]) == (1, "ag_shared")
+        assert (card["private_agent_count"], card["ask_agent"]["id"]) == (None, "ag_shared")
         assert [s["role"] for s in card["escalation"]] == ["manager"]
 
         admin_card = client.get(
@@ -214,10 +214,12 @@ class TestPeopleSearchAndJobDescription:
         ).json()
         assert sorted(a["id"] for a in admin_card["agents"]) == ["ag_private", "ag_shared"]
         assert admin_card["private_agent_count"] == 0
+        assert "private_agent_count" in card
 
         analyst = create_access_token("analyst1", "analyst@test.com")
         own = client.get("/api/directory/person", headers=_auth(analyst)).json()
         assert sorted(a["id"] for a in own["agents"]) == ["ag_draft", "ag_private", "ag_shared"]
+        assert own["private_agent_count"] == 0
         assert own["is_self"] is True
         rows = client.get(
             "/api/directory/people", params={"q": "ag", "include_agents": "true"}, headers=_auth(petra)
@@ -707,11 +709,11 @@ class TestAgentPlace:
                 if node.get("kind") == "agent_led" and node["name"] == "Bots":
                     return node["lead"]
                 pending.extend(node["children"])
-            raise AssertionError("the agent-led unit is missing")
+            return "missing"
 
         assert lead_seen_by(world.owner) == {"id": ids["A"], "name": "Agent A"}
         assert lead_seen_by(world.admin) == {"id": ids["A"], "name": "Agent A"}
-        assert lead_seen_by(create_access_token("petra1", "petra@test.com")) is None
+        assert lead_seen_by(create_access_token("petra1", "petra@test.com")) == "missing"
 
         flat = world.client.put(
             "/api/admin/directory/sources/hr",
@@ -739,6 +741,23 @@ class TestAgentPlace:
         shared = world.client.get(f"/api/v1/agents/{ids['B']}", headers=_auth(petra)).json()
         own = world.client.get(f"/api/v1/agents/{ids['B']}", headers=_auth(world.owner)).json()
         assert (shared["parent_agent_id"], own["parent_agent_id"]) == (None, ids["A"])
+
+        def agent_keys(token, q):
+            params = {"q": q, "include_agents": "true"}
+            rows = world.client.get("/api/directory/people", params=params, headers=_auth(token)).json()["data"]
+            return [r["key"] for r in rows if r["kind"] == "agent"], [r["key"] for r in rows if r["kind"] == "person"]
+
+        def tree_ids(token):
+            params = {"depth": 5, "include_agents": "true"}
+            nodes = world.client.get("/api/directory/reporting-lines", params=params, headers=_auth(token)).json()
+            return {n["id"] for n in nodes["nodes"]}
+
+        assert agent_keys(petra, "Agent") == ([], [])
+        assert agent_keys(petra, "Bots") == ([], [])
+        assert f"agent:{ids['B']}" not in tree_ids(petra)
+        assert ids["B"] in agent_keys(world.owner, "Agent")[0]
+        assert agent_keys(world.owner, "Bots")[1] == ["analyst@test.com"]
+        assert f"agent:{ids['B']}" in tree_ids(world.owner)
 
         from src.repositories import agents_repo, user_group_members_repo, users_repo
 

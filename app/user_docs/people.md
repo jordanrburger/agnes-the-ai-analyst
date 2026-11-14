@@ -69,9 +69,10 @@ open, with **Find a unit** above them and **Not in the directory** at the end
 for the accounts the directory does not know yet. **My card** in the header
 opens your own card. A unit's agent count is the ready agents you may run; an
 agent you cannot run is not counted, the same as in the list, and an admin with
-admin rights active sees all of them. A person's card keeps a separate **private
-agents** number: how many of their ready agents you cannot see, counted, never
-named.
+admin rights active sees all of them. A **private
+agents** number shows only on your own card and to an admin with admin rights
+active; on anyone else's card there is none, so nobody learns that a colleague
+has private or draft agents.
 
 ## Finding someone
 
@@ -107,8 +108,8 @@ ninety days. Below it:
   person's page.
 - **Agents**: the agents they run that you may use or own, with the agent's
   one-line job, what it checks with its owner before acting, and, when it sits
-  under another agent, which one. Agents only they can use are counted, not
-  named.
+  under another agent, which one. Agents only they can use are neither named
+  nor counted.
 
 The list shows what each person answers for and how many agents they run in
 their own columns; resting on a face shows their title, unit, manager and
@@ -190,8 +191,9 @@ An agent can lead a unit of agents: a Refunds desk, say, with the agents that
 do refunds under it. The unit sits under the lead agent's own unit in Units and
 in the tree, marked **Agent-led**, and shows the lead agent and the person who
 answers for it. When the lead is an agent you cannot see (not shared with you,
-or still a draft), the unit says so instead of naming it; its owner, the people
-it is shared with and admins see the name. Its members are the agents under its lead, and only agents: a
+or still a draft), you do not see the unit at all, in Units, in the tree or in
+search, nor the agents under it; its owner, the people the lead is shared with
+and admins see it. Its members are the agents under its lead, and only agents: a
 person is never a member, so nobody reports to an agent. It counts toward its
 parent unit's agents, not its people.
 

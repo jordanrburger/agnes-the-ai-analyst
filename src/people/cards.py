@@ -116,7 +116,8 @@ def enrich(card: dict[str, Any], user: dict[str, Any], *, admin: bool) -> dict[s
     card["responsibilities"] = (
         [] if card.get("status") == DEACTIVATED else list(description.get("responsibilities") or [])
     )
-    card["agents"], card["private_agent_count"] = person_agents(owner_id, caller_id, admin=admin)
+    card["agents"], private = person_agents(owner_id, caller_id, admin=admin)
+    card["private_agent_count"] = private if owner_id == caller_id or admin else None
     card["helped_count"] = (
         None
         if description.get("help_counts_hidden") or not help_counts_shown()

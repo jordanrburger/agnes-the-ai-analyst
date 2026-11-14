@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.directory.names import display_name
+from src.people.agent_units import inside_any, split_by_lead_visibility, unit_records
 from src.people.hidden import hidden_people
 from src.people.place import accountability_for
 from src.people.search import _is_active, _visible_agents, accounts_by_email, agent_status
@@ -113,8 +114,11 @@ def _agent_nodes(
         if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids
     ]
     places = accountability_for(agents, caller_id, admin=admin)
+    _shown, hidden_units = split_by_lead_visibility(unit_records(), caller_id, admin=admin)
     for a in agents:
         place = places.get(a["id"]) or {}
+        if inside_any(place.get("unit_path"), hidden_units):
+            continue
         owner = place.get("owner") or {}
         nid = AGENT + a["id"]
         leads = place.get("leads_unit")

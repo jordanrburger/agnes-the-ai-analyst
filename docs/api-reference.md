@@ -5244,7 +5244,7 @@ owns (never another person's drafts) with their accountable person, parent agent
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
 The answer is the list envelope `{data, has_more, next_cursor, total, directory_empty, view_unavailable, view_counts}`: rows under `data`, `next_cursor` (opaque; pass it as `cursor`) while `has_more`; a malformed `cursor` answers `400 invalid_cursor`. `limit` 1–200 (default 50); `total` counts every match; `directory_empty` is true before any import. A query word with an `@` also matches the full email address.
 `GET /units` answers the units as a tree, each with `member_count` (people in it or below) and
-`agent_count` (ready agents you may run whose unit is it or below, counted, never named; an admin with admin rights active counts all, so the number matches what search lists for the caller; a person's card keeps `private_agent_count`). `lead` and `accountable` are
+`agent_count` (ready agents you may run whose unit is it or below, counted, never named; an admin with admin rights active counts all, so the number matches what search lists for the caller; a person's card has `private_agent_count` for the owner and an admin only). An agent-led unit whose lead agent the caller cannot see is left out of the tree, and so are the agents under it. `lead` and `accountable` are
 set only on an agent-led unit and are `null` on a unit of people.
 `GET /me/job-description` answers the caller's Job Description (empty when none);
 `PUT /me/job-description` replaces it (`text` Markdown up to 20,000 characters, up to 20
@@ -5253,7 +5253,7 @@ own credential (an agent run answers `403 sandbox_credential_not_allowed` or `pe
 
 With the switch on, `GET /api/directory/person` also returns `job_description`,
 `job_description_updated_at`, `responsibilities`, `agents` (the person's agents the caller may run,
-drafts only on one's own card), `private_agent_count`, `helped_count` (distinct people with a confirmed
+drafts only on one's own card), `private_agent_count` (only on one's own card and for an admin with admin rights active, `null` for everyone else), `helped_count` (distinct people with a confirmed
 Help Record in 90 days, `null` when they hid it, while the `people` switch is off or while
 `capabilities.help_counts` is false), `backup`, `escalation` (backup, then manager),
 `also_owns` (metrics, decision domains, curated domains, only those the caller can access: a metric
