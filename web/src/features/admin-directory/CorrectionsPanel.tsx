@@ -15,6 +15,9 @@ import {
   Timestamp,
   type Fact,
 } from '../../patterns'
+import { useRouter } from '@tanstack/react-router'
+import { noteHandled } from '../../handledNote'
+import type { RouterContext } from '../../router'
 import { toast } from '../../patterns/toast'
 import {
   personHref,
@@ -108,10 +111,6 @@ function outcome({ row, decision }: Decision): string {
   return `Applied: ${applied}. A later import does not overwrite it.`
 }
 
-function insideInbox(): boolean {
-  return typeof document !== 'undefined' && document.documentElement.dataset.embedded === 'pane'
-}
-
 export interface CorrectionsPanelProps {
   client: AdminDirectoryApi
   query: UseInfiniteQueryResult<InfiniteData<CorrectionList>>
@@ -119,6 +118,8 @@ export interface CorrectionsPanelProps {
 
 export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
   const queryClient = useQueryClient()
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined
+  const inInbox = (router?.options.context as Partial<RouterContext> | undefined)?.embedded === true
   const drop = (id: string) =>
     queryClient.setQueryData<InfiniteData<CorrectionList>>(correctionsKey, (current) =>
       current
@@ -138,7 +139,8 @@ export function CorrectionsPanel({ client, query }: CorrectionsPanelProps) {
     meta: { errorShownInline: true },
     onSuccess: (_result, variables) => {
       drop(variables.row.id)
-      if (!insideInbox()) toast.success(outcome(variables))
+      if (inInbox) noteHandled(outcome(variables))
+      else toast.success(outcome(variables))
       void queryClient.invalidateQueries({ queryKey: correctionsKey })
       if (variables.decision === 'apply') {
         void queryClient.invalidateQueries({ queryKey: sourcesKey })
