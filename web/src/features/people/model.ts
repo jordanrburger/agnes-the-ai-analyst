@@ -263,6 +263,8 @@ export interface CorrectionOut {
   state: CorrectionState
   decided_by: PersonRef | null
   decided_at: string | null
+  confirmed_by?: PersonRef | null
+  confirmed_at?: string | null
   created_at: string
 }
 

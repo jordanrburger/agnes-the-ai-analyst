@@ -1215,6 +1215,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "directory_job_description": "Read Your Job Description",
     "directory_job_description_set": "Set Your Job Description",
     "directory_correction_report": "Report A Wrong Place In The Directory",
+    "directory_correction_confirm": "Confirm A Correction Report About Your Team",
     "admin_directory_corrections": "List The Directory Correction Reports",
     "admin_directory_correction_decide": "Apply Or Decline A Directory Correction Report",
     "admin_directory_orphans": "List Agents Whose Owner Was Deactivated",

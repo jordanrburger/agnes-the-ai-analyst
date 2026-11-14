@@ -1207,6 +1207,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_job_description",
     "directory_job_description_set",
     "directory_correction_report",
+    "directory_correction_confirm",
     "admin_directory_corrections",
     "admin_directory_correction_decide",
     "admin_directory_orphans",
@@ -2236,6 +2237,7 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_job_description",
         "directory_job_description_set",
         "directory_correction_report",
+        "directory_correction_confirm",
         "admin_directory_corrections",
         "admin_directory_correction_decide",
         "admin_directory_orphans",
@@ -9042,6 +9044,24 @@ def register_foundation_tools(
             body["note"] = note.strip()
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}/api/directory/corrections", headers=headers_fn(), json=body, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def directory_correction_confirm(correction_id: str) -> dict:
+        """Confirm a correction report about someone on your team, when the person you work for says so. The report was offered to you first as their manager; your confirmation shows on it as "Confirmed by" when an admin decides. Nothing changes in the directory until then.
+
+        Args:
+            correction_id: The report's id.
+
+        Only the manager the directory has for the person the report is about can confirm (``correction_confirm_not_manager``); a report already decided answers ``directory_correction_decided``; confirming twice returns the same report. Only a person can confirm, not an agent run (``person_credential_required``). Mirrors ``POST /api/directory/corrections/{correction_id}/confirm`` and ``agnes directory correction-confirm``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/directory/corrections/{quote(correction_id.strip(), safe='')}/confirm",
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

@@ -111,9 +111,10 @@ _REASONS: dict[str, str] = {
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
     "issue_responder_reply": "Your group responds to this report",
-    "help_record": "An agent recorded that it helped you",
+    "help_record": "Agnes asks whether an agent helped you",
     "directory_correction_decided": "You reported a correction to the directory",
-    "capability_evidence": "Someone did work for you and Agnes asks whether it helped",
+    "directory_correction_confirm": "Someone reported a wrong place in the directory for a person on your team",
+    "capability_evidence": "Agnes asks whether someone who did work for you helped",
     "capability_proposal": "People confirmed work you did, so Agnes proposes a Capability",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
@@ -150,6 +151,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "help_record",
         "capability_evidence",
         "capability_proposal",
+        "directory_correction_confirm",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

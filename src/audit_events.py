@@ -5159,6 +5159,11 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.correction_report": AuditEvent(
         "directory.correction_report", "mutation", "A person reported that the directory has someone's place wrong."
     ),
+    "directory.correction_confirm": AuditEvent(
+        "directory.correction_confirm",
+        "mutation",
+        "A manager confirmed a correction report about someone on their team.",
+    ),
     "directory.correction_decide": AuditEvent(
         "directory.correction_decide", "mutation", "An admin applied or declined a directory correction report."
     ),

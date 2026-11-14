@@ -22537,6 +22537,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/corrections/{correction_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Directory Correction
+         * @description Confirm a correction report about someone on your team: the report was offered to you first as their manager, and your confirmation shows on it as "Confirmed by" when the admins decide. Only the manager the directory has for the person the report is about can confirm (`403 correction_confirm_not_manager`), and only a report still open (`409 directory_correction_decided`); confirming twice answers `200` with the same report. Confirming changes nothing in the directory: an admin still applies or declines the report. `404 directory_correction_not_found`. Only a person can confirm, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.
+         */
+        post: operations["confirm_directory_correction_api_directory_corrections__correction_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/me/capabilities": {
         parameters: {
             query?: never;
@@ -56204,6 +56224,10 @@ export interface components {
         /** CorrectionOut */
         CorrectionOut: {
             about: components["schemas"]["app__api__people_models__PersonRefOut"];
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** @description The manager of the person the report is about, once they confirmed it. */
+            confirmed_by?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             /**
              * Created At
              * Format: date-time
@@ -143845,6 +143869,53 @@ export interface operations {
             };
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_directory_correction_api_directory_corrections__correction_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                correction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

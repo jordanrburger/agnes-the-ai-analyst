@@ -5362,6 +5362,15 @@ person_credential_required`). Answers `201` with the report, including `current`
 `directory.correction_report`. CLI: `agnes directory correction EMAIL --field … --proposed …
 [--note …]`; MCP: `directory_correction_report`.
 
+`POST /api/directory/corrections/{correction_id}/confirm`: the manager the directory has for the person a report
+is about confirms it (`403 correction_confirm_not_manager` for anyone else, `409 directory_correction_decided`
+for a decided report, `404 directory_correction_not_found`); confirming twice answers `200` with the same report,
+which then carries `confirmed_by` and `confirmed_at`, and the admin queue item says "Confirmed by ‹manager›".
+The report is offered to the manager first as an Inbox item of kind `directory_correction_confirm`. Confirming
+changes nothing in the directory. Only a person's own credential (`403 person_credential_required`). Audited as
+`directory.correction_confirm`. CLI: `agnes directory correction-confirm REPORT_ID`; MCP:
+`directory_correction_confirm`.
+
 - /api/directory/corrections
 
 ### `/api/directory/capabilities` and `/me/capabilities` — Capabilities
