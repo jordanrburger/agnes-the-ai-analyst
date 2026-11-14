@@ -1,5 +1,8 @@
 """Per-source directory rows, admin edits and a stable identity row for every person.
 
+A downgrade stashes the rows and admin edits so the upgrade restores them; an admin edit changed while the database is
+downgraded is overwritten by the stashed value on upgrade.
+
 Revision ID: 0565_directory_source_rows
 Revises: 0564_directory_names
 """

@@ -234,3 +234,36 @@ def test_a_removed_source_is_listed_with_its_removal_until_it_is_reverted(tmp_pa
     undo = client.post(f"{BASE}/hr/imports/{removed['plan_id']}/revert", headers=admin).json()
     assert _apply(client, admin, undo["plan_id"]).status_code == 200
     assert client.get(BASE, headers=admin).json()["removed"] == []
+
+
+def test_history_folds_no_change_imports_and_only_a_removal_is_revertable_once_the_source_is_gone(
+    tmp_path, monkeypatch, pg_engine
+):
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    first = _plan(client, admin, rows=_rows(3))
+    assert first.json()["summary"]["changes_without_account"] == 3
+    assert _apply(client, admin, first.json()["plan_id"]).status_code == 200
+    second = _plan(client, admin, rows=_rows(3, unit="Ops")[:2])
+    assert second.json()["summary"]["changes_without_account"] == 2
+    listed = client.get(f"{BASE}/hr/imports/{second.json()['plan_id']}?kind=without_account", headers=admin).json()
+    assert sorted(c["kind"] for c in listed["changes"]) == ["changed", "changed"]
+    assert _apply(client, admin, second.json()["plan_id"], accept=["mass_removal"]).status_code == 200
+
+    for _ in range(3):
+        same = _plan(client, admin, rows=_rows(3, unit="Ops")[:2])
+        assert same.json()["no_change"] is True
+        assert _apply(client, admin, same.json()["plan_id"]).status_code == 200
+
+    history = client.get(f"{BASE}/hr/imports", headers=admin).json()["data"]
+    quiet = [h for h in history if h["summary"]["no_change"]]
+    assert len(quiet) == 1 and quiet[0]["revertable"] is False
+    assert len(history) == 3
+    undo = client.post(f"{BASE}/hr/imports/{second.json()['plan_id']}/revert", headers=admin)
+    again = client.post(f"{BASE}/hr/imports/{second.json()['plan_id']}/revert", headers=admin)
+    assert undo.json()["plan_id"] == again.json()["plan_id"]
+
+    removed = client.delete(f"{BASE}/hr", headers=admin).json()
+    history = client.get(f"{BASE}/hr/imports", headers=admin).json()["data"]
+    assert [h["plan_id"] for h in history if h["revertable"]] == [removed["plan_id"]]
+    refused = client.post(f"{BASE}/hr/imports/{second.json()['plan_id']}/revert", headers=admin)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "import_not_revertable")

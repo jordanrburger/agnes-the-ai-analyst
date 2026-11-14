@@ -66716,6 +66716,12 @@ export interface components {
              * @default 0
              */
             changed: number;
+            /**
+             * Changes Without Account
+             * @description Added or changed people without an account: what `kind=without_account` lists.
+             * @default 0
+             */
+            changes_without_account: number;
             /** Columns */
             columns?: {
                 [key: string]: string;
@@ -102197,7 +102203,7 @@ export interface operations {
     get_import_api_admin_directory_sources__source__imports__import_id__get: {
         parameters: {
             query?: {
-                /** @description Only the changes of this kind; `without_account` lists the changed people without an account. */
+                /** @description Only the changes of this kind; `without_account` lists the added and changed people without an account. */
                 kind?: ("added" | "changed" | "removed" | "without_account") | null;
                 limit?: number;
                 /** @description `changes_cursor` of the previous page. */

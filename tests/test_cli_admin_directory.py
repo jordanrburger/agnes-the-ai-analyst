@@ -254,3 +254,58 @@ def test_sources_order_moves_each_named_source_to_its_position(monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert moved == [("/api/admin/directory/sources/lms", 1), ("/api/admin/directory/sources/hr", 2)]
+
+
+def test_set_source_sends_columns_with_not_imported_and_the_limits(monkeypatch, tmp_path):
+    sent = []
+
+    def patch(path, **kwargs):
+        sent.append((path, kwargs["json"]))
+        return Reply(200, {"sources": []})
+
+    monkeypatch.setattr("cli.commands.admin_directory.api_patch", patch)
+    mapping = tmp_path / "map.yaml"
+    mapping.write_text("Work Email: email\nNotes: null\n")
+
+    result = CliRunner().invoke(
+        admin_directory_app,
+        [
+            "set-source",
+            "hr",
+            "--columns",
+            str(mapping),
+            "--stale-after-hours",
+            "48",
+            "--mass-removal-threshold",
+            "30",
+            "--clear",
+            "mass-removal-threshold",
+        ],
+    )
+    assert result.exit_code == 1
+
+    result = CliRunner().invoke(
+        admin_directory_app,
+        [
+            "set-source",
+            "hr",
+            "--columns",
+            str(mapping),
+            "--stale-after-hours",
+            "48",
+            "--clear",
+            "mass-removal-threshold",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert sent == [
+        (
+            "/api/admin/directory/sources/hr",
+            {
+                "columns": {"Work Email": "email", "Notes": None},
+                "stale_after_hours": 48,
+                "mass_removal_threshold": None,
+            },
+        )
+    ]
