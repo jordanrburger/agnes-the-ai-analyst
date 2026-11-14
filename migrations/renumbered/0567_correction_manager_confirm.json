@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0567_directory_identity_sync"
+    "0558_issue_connectors",
+    "0568_directory_identity_sync"
   ],
-  "stamp": "0568_correction_manager_confirm"
+  "stamp": "0569_correction_manager_confirm"
 }

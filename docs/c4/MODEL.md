@@ -76,6 +76,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - ← `jira` Atlassian Jira — Pushes issue changes as signed webhooks
   - ← `twilio` Twilio — Delivers phone calls as signed webhooks and media streams
   - ← `supportTracker` Support tracker — Pushes status changes of mirrored reports
+  - ← `issueConnector` Issue Connector — Reads its own settings through the connector API
   - ← `slack` Slack — Delivers signed events, slash commands and interactivity over HTTP
   - ← `msTeams` Microsoft Teams — Delivers Bot Framework-signed activities from 1:1 chats over HTTP
   - ← `sharepoint` Microsoft SharePoint — Graph change notifications for subscribed drives
@@ -1902,7 +1903,7 @@ The admin routes of the ops export (status, run now, hand setup, the write-only 
 
 *Component · FastAPI*
 
-Report-a-problem REST with attachments, mirrored to an external tracker (while an issue triage rubric is on, only reports assigned to the support tracker, by triage against the admin rubric or by a responder's reassign), the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once every change it applies is durable, and with per-change results names each change it refused and each it ignored.
+Report-a-problem REST with attachments, mirrored to an external tracker (while an issue triage rubric is on, only reports assigned to the support tracker, by triage against the admin rubric or by a responder's reassign), the inbound /api/support/changes receiver, the support secret endpoints, and the Issue Connector registry (/api/admin/issue-connectors) with the connector API under /api/issue-connector/v1/, which only a connector's scoped token reaches. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once every change it applies is durable, and with per-change results names each change it refused and each it ignored.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Mirrors reports and comments to the tracker [in-process]
@@ -1912,6 +1913,7 @@ Report-a-problem REST with attachments, mirrored to an external tracker (while a
   - → `wkProductJobs` Agent, support, voice and wallet jobs — Queues an issue-triage job with each new report while a rubric is on [job queue]
 - Used by:
   - ← `supportTracker` Support tracker — Status changes of mirrored reports [HTTPS + shared secret]
+  - ← `issueConnector` Issue Connector — Connector API calls with a token carrying write:issue-connector [HTTPS + scoped PAT]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Applies fetched support changes through the receiver's code [in-process]
   - ← `cliMcp` Stdio MCP server — Issue tools [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — Support mirror secrets [HTTPS]
@@ -4151,6 +4153,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
 - **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`, `wkProductJobs`.
+- **Issue Connector** — `issueConnector`: A program an admin registers that carries issue reports between the instance and a chat or ticketing tool, calling the connector API with its own scoped token. Linked to: `agnes`, `apiIssues`.
 - **OTLP collector** — `otlpCollector`: Admin-configured endpoint for LLM traces and artifact usage logs. Linked to: `agnes`, `apiArtifacts`, `apiBroker`, `apiLlmObservability`, `apiUsage`, `wkArtifactsJobs`.
 - **Usage receiver** — `usageReceiver`: The operator-configured HTTPS endpoint product events are sent to, such as a Keboola Stream source. Linked to: `agnes`, `apiProductEvents`, `wkProductEventsJobs`.
 - **EVM chain (Base)** — `evmChain`: JSON-RPC node for USDC state and wallet reconciliation. Linked to: `agnes`, `apiWalletPayments`, `wkProductJobs`.

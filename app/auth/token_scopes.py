@@ -14,6 +14,7 @@ READ_DATA_SCOPE = "read:data"
 OWN_GROUPS_SCOPE = "write:own-groups"
 USER_LOOKUP_SCOPE = "read:user-lookup"
 SERVICE_PROBLEMS_SCOPE = "write:service-problems"
+ISSUE_CONNECTOR_SCOPE = "write:issue-connector"
 MINTABLE_SCOPES = frozenset({READ_DATA_SCOPE})
 SERVER_MINTED_SCOPES = frozenset({OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, SERVICE_PROBLEMS_SCOPE})
 DATA_APP_SCOPE_PREFIX = "data-app:"
@@ -25,6 +26,7 @@ _DIRECTORY_RESERVED_PREFIX = "sync:"
 OWN_GROUPS_PATH = "/api/own-groups"
 USER_LOOKUP_PATH = "/api/users/lookup"
 SERVICE_PROBLEMS_PATH = "/api/service-problems"
+ISSUE_CONNECTOR_PATH_PREFIX = "/api/issue-connector/v1/"
 
 _READ_METHODS = frozenset({"GET", "HEAD"})
 _QUERY_METHODS = _READ_METHODS | {"POST"}
@@ -49,11 +51,16 @@ def _on_service_problems_surface(method: str, path: str) -> bool:
     return path == SERVICE_PROBLEMS_PATH and method == "PUT"
 
 
+def _on_issue_connector_surface(method: str, path: str) -> bool:
+    return path.startswith(ISSUE_CONNECTOR_PATH_PREFIX)
+
+
 _SURFACES: dict[str, Callable[[str, str], bool]] = {
     READ_DATA_SCOPE: _on_read_surface,
     OWN_GROUPS_SCOPE: _on_own_groups_surface,
     USER_LOOKUP_SCOPE: _on_user_lookup_surface,
     SERVICE_PROBLEMS_SCOPE: _on_service_problems_surface,
+    ISSUE_CONNECTOR_SCOPE: _on_issue_connector_surface,
 }
 
 
@@ -109,6 +116,10 @@ class InvalidTokenScope(ValueError):
         self.scope_id = scope_id
         if scope_id in SERVER_MINTED_SCOPES:
             super().__init__(f"{scope_id!r} is given only by Agnes to a job run's token: use {READ_DATA_SCOPE}")
+        elif scope_id == ISSUE_CONNECTOR_SCOPE:
+            super().__init__(
+                f"{scope_id!r} is given only by Agnes to an Issue Connector's token: use {READ_DATA_SCOPE}"
+            )
         else:
             super().__init__(
                 f"{scope_id!r} is not a token scope: use {READ_DATA_SCOPE} or "

@@ -178,6 +178,10 @@ supportTracker = softwareSystem "Support tracker" "External issue tracker that r
     tags "Vendor"
 }
 
+issueConnector = softwareSystem "Issue Connector" "A program an admin registers that carries issue reports between the instance and a chat or ticketing tool, calling the connector API with its own scoped token." {
+    tags "Vendor"
+}
+
 otlpCollector = softwareSystem "OTLP collector" "Admin-configured endpoint for LLM traces and artifact usage logs." {
     tags "Vendor"
 }
