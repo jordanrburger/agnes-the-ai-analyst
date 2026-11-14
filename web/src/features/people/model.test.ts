@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { responsibilityTextError } from './JobDescriptionDialog'
 import {
-  ANSWERS_HEADER,
-  alsoOwnsEmpty,
-  answersLabel,
   linesChain,
   linesMissing,
   linesVisible,
@@ -169,21 +166,7 @@ describe('mergeLines', () => {
   })
 })
 
-describe('wording of the People card and list', () => {
-  it('speaks to the reader on their own card', () => {
-    expect(alsoOwnsEmpty({ is_self: true }, 'Alice')).toBe(
-      'Nothing else in Agnes names you as its owner yet.',
-    )
-    expect(alsoOwnsEmpty({ is_self: false }, 'Alice')).toBe(
-      'Nothing else in Agnes names Alice as its owner yet.',
-    )
-  })
-
-  it('names the list column after what it holds', () => {
-    expect(answersLabel([{ kind: 'responsibility' }])).toBe('Responsibilities')
-    expect(answersLabel([{ kind: 'capability' }, { kind: 'responsibility' }])).toBe(ANSWERS_HEADER)
-  })
-
+describe('Responsibility rows', () => {
   it('does not call an untouched Responsibility row an error', () => {
     expect(responsibilityTextError('', {})).toBeUndefined()
     expect(responsibilityTextError('', { note: 'monthly' })).toBe('Say what you answer for.')

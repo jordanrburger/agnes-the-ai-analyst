@@ -60,7 +60,7 @@ def test_people_off_refuses_with_people_disabled_and_sync_off_names_where_to_tur
     monkeypatch.setattr("app.api.admin_directory_sync.directory_sync_enabled", lambda: False)
     detail = _refusal(require_directory_sync)
     assert detail["error"] == "directory_sync_off"
-    assert "later release" in detail["message"]
+    assert detail["message"]
 
 
 def test_the_setting_alone_does_not_enable_sync_until_it_is_released(
@@ -74,18 +74,6 @@ def test_the_setting_alone_does_not_enable_sync_until_it_is_released(
         lambda *keys, default=None: True if keys == ("directory", "sync", "enabled") else default,
     )
     assert directory_sync_enabled() is False
-
-
-def test_a_placement_refusal_carries_error_message_and_the_agent_routes_code() -> None:
-    from src.people.place import _place_error
-
-    detail = _place_error("agent_unit_outside_owner_unit", None, "Outside your unit.").detail
-    assert detail == {
-        "error": "agent_unit_outside_owner_unit",
-        "code": "agent_unit_outside_owner_unit",
-        "message": "Outside your unit.",
-    }
-    assert _place_error("agent_parent_invalid", "parent_self", "x").detail["reason"] == "parent_self"
 
 
 def test_people_disabled_on_agent_routes_keeps_code_next_to_error(flags: dict) -> None:

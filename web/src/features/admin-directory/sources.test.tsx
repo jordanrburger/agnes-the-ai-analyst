@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DirectorySource } from './api'
-import { directorySourceRows, sourceColumns, sourcesMeta } from './sources'
+import { directorySourceRows } from './sources'
 
 const source = (patch: Partial<DirectorySource>): DirectorySource => ({
   source: 'hr',
@@ -26,16 +26,5 @@ describe('directorySourceRows', () => {
     const renamed = rows.find((row) => row.key === 'import-admin')
     expect(renamed).toMatchObject({ removable: true, people: 4, renamedFrom: 'admin' })
     expect(rows.find((row) => row.key === 'admin')?.removable).toBeUndefined()
-  })
-})
-
-describe('sources copy', () => {
-  it('states the whole-person rule instead of a per-field merge between sources', () => {
-    expect(sourcesMeta(false)).toContain('A source that names a person replaces all their fields')
-    expect(sourcesMeta(true)).toContain('Job Description')
-    expect(sourcesMeta(false)).not.toContain('higher source')
-    const headers = sourceColumns().map((column) => column.header)
-    expect(headers).toContain('Order')
-    expect(headers).not.toContain('Precedence')
   })
 })

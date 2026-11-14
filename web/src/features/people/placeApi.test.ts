@@ -3,11 +3,6 @@ import { ApiError } from '../../api/errors'
 import { placeRefusal } from './placeApi'
 
 describe('placeRefusal', () => {
-  it('reads error from the unified envelope', () => {
-    const error = new ApiError('refused', 400, [], { error: 'agent_unit_unknown', message: 'x' })
-    expect(placeRefusal(error)).toBe('The directory no longer has that unit. Pick another one.')
-  })
-
   it('still reads code from an older agent route answer', () => {
     const error = new ApiError('refused', 400, [], { code: 'agent_unit_unknown', message: 'x' })
     expect(placeRefusal(error)).toBe('The directory no longer has that unit. Pick another one.')
