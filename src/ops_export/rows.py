@@ -29,6 +29,8 @@ INSTANCE_TABLES = (
     "memory_impact",
     "memory_impact_nodes",
     "llm_routes",
+    "graph_size",
+    "graph_reads_daily",
     "change_events_daily",
     "change_events_recent",
     STATUS_TABLE,
