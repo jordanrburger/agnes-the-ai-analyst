@@ -8,13 +8,14 @@ from typing import Any, Callable
 
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
+from sqlalchemy.pool import Pool
 
 logger = logging.getLogger(__name__)
 
 TTL_SECONDS = 30.0
 GENERATION_KEY = "people:snapshot:gen"
 GENERATION_TTL_SECONDS = 30 * 24 * 3600
-RECHECK_DELAY_SECONDS = 1.0
+COMMITTED_FLAG = "people_snapshot_committed"
 
 _WRITES = re.compile(
     r"^\s*(insert|update|delete|truncate|merge|copy)\b.*\b(users|user_org_attributes|job_descriptions|org_sources|directory_\w+)\b",
@@ -62,13 +63,33 @@ def _on_commit(conn):
     if conn.info.pop("people_snapshot_dirty", False):
         invalidate()
         _bump_shared_generation()
-        timer = threading.Timer(RECHECK_DELAY_SECONDS, _bump_shared_generation)
-        timer.daemon = True
-        timer.start()
+        conn.info[COMMITTED_FLAG] = True
+
+
+def _on_rollback(conn):
+    conn.info.pop("people_snapshot_dirty", None)
+
+
+def _after_commit_landed(info: dict) -> None:
+    if info.pop(COMMITTED_FLAG, False):
+        invalidate()
+        _bump_shared_generation()
+
+
+def _on_begin(conn):
+    _after_commit_landed(conn.info)
+
+
+def _on_checkin(dbapi_connection, connection_record):
+    if connection_record is not None:
+        _after_commit_landed(connection_record.info)
 
 
 event.listen(Engine, "before_cursor_execute", _on_execute)
 event.listen(Engine, "commit", _on_commit)
+event.listen(Engine, "rollback", _on_rollback)
+event.listen(Engine, "begin", _on_begin)
+event.listen(Pool, "checkin", _on_checkin)
 
 
 def invalidate() -> None:

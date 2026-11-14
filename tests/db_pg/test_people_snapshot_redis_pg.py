@@ -60,9 +60,7 @@ def test_a_write_in_another_process_is_seen_by_the_next_search(tmp_path, monkeyp
 
     monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "redis")
     monkeypatch.setenv("AGNES_REDIS_URL", redis_url)
-    from src.people import snapshot
 
-    monkeypatch.setattr(snapshot, "RECHECK_DELAY_SECONDS", 0.0)
     reset_coordination_for_tests()
     try:
         client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
