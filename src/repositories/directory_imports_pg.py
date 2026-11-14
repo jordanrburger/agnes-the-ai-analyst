@@ -127,44 +127,73 @@ def _flag(alias: str) -> str:
     return f"COALESCE({alias}.summary ->> 'no_change', 'false') = 'true'"
 
 
-def superseded_imports(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
-    """The applied imports of `source` that a later applied revert discarded, each with the revert that did.
+def read_states(conn: sa.Connection, source: str) -> dict[str, dict[str, Any]]:
+    """The imports of `source` whose read status differs from the stored one, each with the extra fields it carries.
 
-    An applied import Y is superseded while a revert R of an older import X is applied, not reverted itself and
-    not a no-change revert, and Y was applied after X and before R. Reverting R brings Y back in force.
+    Walking the applied and reverted imports newest first, a revert is in force while no in-force revert reverts it.
+    An import a revert reverted reads `reverted` while that revert is in force and `applied` again once every revert
+    of it has itself been reverted. An applied import is `superseded` while an in-force revert of an older import
+    was applied after it and the older import was applied before it.
     """
     found = (
         conn.execute(
             sa.text(
-                f"""SELECT DISTINCT ON (y.id) y.id, r.id AS by_id, r.summary ->> 'reverts_import' AS undone
-                    FROM directory_imports y
-                    JOIN directory_imports r
-                      ON r.source = y.source AND r.status = 'applied' AND NOT ({_flag("r")})
-                     AND r.summary ->> 'reverts_applied_at' IS NOT NULL
-                     AND CAST(r.summary ->> 'reverts_applied_at' AS timestamptz) < y.applied_at
-                     AND y.applied_at < r.applied_at
-                    WHERE y.source = :source AND y.status = 'applied' AND NOT ({_flag("y")})
-                    ORDER BY y.id, r.applied_at, r.id"""
+                f"""SELECT id, status, applied_at, summary ->> 'reverts_import' AS undone,
+                           summary ->> 'reverts_applied_at' AS undone_at, ({_flag("directory_imports")}) AS no_change
+                    FROM directory_imports
+                    WHERE source = :source AND status IN ('applied','reverted') AND applied_at IS NOT NULL
+                    ORDER BY applied_at DESC, id DESC"""
             ),
             {"source": source},
         )
         .mappings()
         .all()
     )
-    return {r["id"]: {"superseded_by": r["by_id"], "superseded_reverts": r["undone"]} for r in found}
+    targeted: set[str] = set()
+    in_force: list[Any] = []
+    for row in found:
+        if row["id"] in targeted:
+            continue
+        in_force.append(row)
+        if row["undone"]:
+            targeted.add(row["undone"])
+    lifted = {row["undone"] for row in found if row["undone"] and row["id"] in targeted}
+    forced = {row["id"] for row in in_force}
+    shown: dict[str, dict[str, Any]] = {}
+    revertors = sorted(
+        (r for r in in_force if r["undone_at"] and not r["no_change"]), key=lambda r: (r["applied_at"], r["id"])
+    )
+    for row in found:
+        if row["id"] not in forced:
+            continue
+        if row["status"] == "reverted":
+            if row["id"] in lifted:
+                shown[row["id"]] = {"status": "applied"}
+            continue
+        if row["no_change"]:
+            continue
+        for r in revertors:
+            if datetime.fromisoformat(r["undone_at"]) < row["applied_at"] < r["applied_at"]:
+                shown[row["id"]] = {
+                    "status": "superseded",
+                    "superseded_by": r["id"],
+                    "superseded_reverts": r["undone"],
+                }
+                break
+    return shown
 
 
 def _read_state(conn: sa.Connection, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     cache: dict[str, dict[str, dict[str, Any]]] = {}
     shown: list[dict[str, Any]] = []
     for row in rows:
-        if row["status"] != "applied":
+        if row["status"] not in ("applied", "reverted"):
             shown.append(row)
             continue
         if row["source"] not in cache:
-            cache[row["source"]] = superseded_imports(conn, row["source"])
+            cache[row["source"]] = read_states(conn, row["source"])
         found = cache[row["source"]].get(row["id"])
-        shown.append({**row, "status": "superseded", **found} if found else row)
+        shown.append({**row, **found} if found else row)
     return shown
 
 
@@ -465,7 +494,7 @@ class DirectoryImportsPgRepository:
             summary = dict(row["summary"])
             if row["reverts"]:
                 undone_at = conn.execute(
-                    sa.text("SELECT applied_at FROM directory_imports WHERE id = :id AND status = 'applied'"),
+                    sa.text("SELECT applied_at FROM directory_imports WHERE id = :id AND status IN ('applied','reverted')"),
                     {"id": row["reverts"]},
                 ).scalar()
                 if undone_at is not None:

@@ -293,7 +293,7 @@ with their status (`planned`, `applied`, `refused`, `expired`, `reverted`,
 `superseded`), the channel and the counts. After an older import is reverted, the
 imports that came after it read `superseded`: the revert discarded them, they offer
 no Revert (`409 import_not_revertable`) and name the revert that did; reverting
-that revert puts them back in force. The last 20 applied imports are kept; a plan nobody
+that revert puts them back in force. Likewise an import that a revert undid reads `reverted` only while that revert is in force: revert the revert and it reads `applied` again with Revert, and reverting it again makes the later imports read `superseded`. The last 20 applied imports are kept; a plan nobody
 applies expires after 24 hours. `agnes admin directory plan show ID --source
 hr` shows one plan with its changes, and `plan apply ID --source hr [--accept
 CODE]` applies one that is waiting.

@@ -332,3 +332,28 @@ def test_imports_a_revert_discarded_read_superseded_until_the_revert_is_reverted
     back = states()
     for later in ("third", "fourth"):
         assert back[ids[later]] == ("applied", True, None)
+    assert back[ids["second"]] == ("applied", True, None)
+    assert back[revert["plan_id"]][0] == "reverted"
+    shown_second = client.get(f"{BASE}/hr/imports/{ids['second']}", headers=admin).json()
+    assert shown_second["status"] == "applied"
+
+    again = client.post(f"{BASE}/hr/imports/{ids['second']}/revert", headers=admin)
+    assert again.status_code in (200, 201)
+    assert _apply(client, admin, again.json()["plan_id"]).status_code == 200
+    final = states()
+    assert final[ids["second"]][0] == "reverted"
+    assert final[ids["first"]] == ("applied", True, None)
+    for later in ("third", "fourth"):
+        assert final[ids[later]] == ("superseded", False, again.json()["plan_id"])
+
+    redo = client.post(f"{BASE}/hr/imports/{again.json()['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, redo["plan_id"]).status_code == 200
+    chain = states()
+    assert chain[ids["second"]][0] == "applied"
+    assert chain[again.json()["plan_id"]][0] == "reverted"
+
+    third = client.post(f"{BASE}/hr/imports/{redo['plan_id']}/revert", headers=admin).json()
+    assert _apply(client, admin, third["plan_id"]).status_code == 200
+    longer = states()
+    assert longer[ids["second"]][0] == "reverted"
+    assert longer[again.json()["plan_id"]][0] == "applied"
