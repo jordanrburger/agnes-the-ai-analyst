@@ -438,17 +438,17 @@ function focusVisible(element: Element): boolean {
 
 function paletteOf(element: Element): ExportPalette {
   const style = getComputedStyle(element)
-  const read = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback
+  const read = (name: string, fallback = 'currentColor') => style.getPropertyValue(name).trim() || fallback
   return {
-    background: read('--ds-surface-sunken', '#f4f5f7'),
-    surface: read('--ds-surface', '#ffffff'),
-    accentSoft: read('--ds-kind-agent-soft', '#eef2ff'),
-    selected: read('--ds-state-selected-bg', '#e8f0fe'),
-    border: read('--ds-border', '#d0d5dd'),
-    borderStrong: read('--ds-border-strong', '#98a2b3'),
-    accent: read('--ds-accent', '#1a73e8'),
-    text: read('--ds-text-primary', '#101828'),
-    muted: read('--ds-text-muted', '#667085'),
+    background: read('--ds-surface-sunken', 'none'),
+    surface: read('--ds-surface'),
+    accentSoft: read('--ds-kind-agent-soft'),
+    selected: read('--ds-state-selected-bg'),
+    border: read('--ds-border'),
+    borderStrong: read('--ds-border-strong'),
+    accent: read('--ds-accent'),
+    text: read('--ds-text-primary'),
+    muted: read('--ds-text-muted'),
     font: style.fontFamily || 'sans-serif',
   }
 }
