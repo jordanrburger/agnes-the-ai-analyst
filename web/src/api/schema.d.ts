@@ -3094,22 +3094,106 @@ export interface paths {
         get?: never;
         /**
          * Replace Directory Source
-         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. The answer also says how many were added (`added_count`), kept (`kept_count`) and who left: `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut) name the people the source held before and the import no longer lists. An import that names nobody with an email is refused with `409 directory_import_empty`, because it would remove everyone the source holds; remove a source on purpose with `DELETE /api/admin/directory/sources/{source}`. With `dry_run: true` the import is validated exactly the same way and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count` and the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`). Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out of the rows says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Plan and apply an import of `source` in one call, the shorthand for `POST /sources/{source}/imports` followed by `POST /sources/{source}/imports/{id}/apply`. `rows` give each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email, their title and their name; every row is stored, keyed by email, whether or not that person has an account yet, and `unmatched_emails` lists the ones without an account today. `mode` is `replace` (default: the rows are everyone the source holds), `upsert` or `delete` (see the plan route). The answer says how many people were added (`added_count`), kept (`kept_count`) and who left (`removed_count`, `removed_emails` sorted and at most 200, `removed_truncated` when cut), and carries `plan_id`, `no_change` and `notices`. Guards are always on: an import that names nobody with an email, removes more than 20 percent of the source's people (more than 10; the source's `mass_removal_threshold` replaces the 20), carries an older `generated_at` than the stored one, or has rows with no valid email is refused with `409 import_guard_not_accepted`, which lists the guards and the `plan_id`; nothing changes. Send the guard codes in `accept` to import anyway, or apply the kept plan with `POST /sources/{source}/imports/{id}/apply`. With `dry_run: true` the import is planned and nothing is written; the answer is `would_add`, `would_remove`, `would_keep`, `unmatched_count`, the sorted emails (`would_add_emails`, `would_remove_emails`, at most 200 each, with `would_add_truncated` and `would_remove_truncated`), the `guards` that would refuse it and the `plan_id`. Each field of a person is decided on its own: an admin edit wins, then the first source in source order (`GET /api/admin/directory/sources`, reorder with `PATCH /api/admin/directory/sources/{source}`) that speaks for the field, then directory sync fills what is still empty. A source speaks for the fields whose key its rows carry, even when a row sends `null` for it (an empty value in a present column clears the field); a key left out says nothing, so a file with only `title` changes only titles. A new source goes last in the source order, and an import never removes or overwrites another source's data or an admin edit; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
         post?: never;
         /**
          * Remove Directory Source
-         * @description Remove an imported source and the people it holds, with the same effect as an import that no longer lists any of them: each person leaves the directory unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. Answers `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Remove an imported source and the people it holds as an import plan that applies at once, with the same effect as an import that no longer lists any of them: each person leaves the directory unless another source, directory sync or an admin edit still holds them, and the fields the other sources speak for stay. Admin edits are never removed. The remaining sources close up the source order. The removal is explicit, so the `mass_removal` guard does not apply, and it can be reverted with `POST /sources/{source}/imports/{plan_id}/revert` (which brings back the people, the settings and the place in the order). Answers `plan_id`, `removed_count` and `removed_emails` (sorted, at most 200, `removed_truncated` when cut). `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         delete: operations["remove_directory_source_api_admin_directory_sources__source__delete"];
         options?: never;
         head?: never;
         /**
          * Rank Directory Source
-         * @description Move an imported source to a position in the source order (1 is first): the source in front wins a field before the ones behind it. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. The other sources close up around it; a position past the last one means last. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`). Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         * @description Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`.
          */
         patch: operations["rank_directory_source_api_admin_directory_sources__source__patch"];
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Imports
+         * @description The history of imports of `source`, newest first: each plan with its status (`planned`, `applied`, `refused`, `expired`, `reverted`), the channel it came by (`web`, `cli`, `mcp`, `job`), who made and applied it, its summary and guards, and whether it can be reverted. The last 20 applied imports of a source are kept. A removed source keeps its history, so its removal can be reverted. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["list_imports_api_admin_directory_sources__source__imports_get"];
+        put?: never;
+        /**
+         * Create Import Plan
+         * @description Plan an import of `source` and write nothing. Send JSON: `mode` (`replace`, the default, makes the rows everyone the source holds; `upsert` adds or updates the people named and keeps the rest; `delete` removes the people named from this source only), `generated_at` (when the source produced the rows; now when left out), and either `rows` (row objects) or `csv` (the text of a CSV file with a header row, matched case-insensitively, a byte order mark ignored). `columns` maps file headers to `email`, `unit`, `unit_path`, `manager_email`, `title` and `name`; left out, the source's saved map and then the usual header names apply, and the map used is saved on the source when the plan is applied. `unit_path_separator` (default `/`) splits a `unit_path` cell into levels and is never applied to `unit`, so `Sales/Marketing` in `unit` stays one unit. A source speaks for the columns present in the file, and an empty cell in a present column clears that field. The answer is `201` with a plan: a `summary` (added, changed, removed, unchanged, how many have no account, duplicates, rows with no valid email), `changes` per person and per field (a page of 100, more with `changes_cursor` or `GET /sources/{source}/imports/{id}`), `guards` that refuse the import until accepted (`empty`, `mass_removal`, `older_snapshot`, `invalid_email`, each with the `accept` value to send), `notices` that do not block (`agent_owner_removed`, `manager_unknown`), and `plan_id`. A plan whose `no_change` is true changes nothing when applied. A plan expires after 24 hours. An agent run may create a plan; it shows as planned by the agent and only an admin can apply it. Apply with `POST /sources/{source}/imports/{id}/apply`. `422 directory_rows_inconsistent`, `422 import_columns_invalid`, `422 import_email_column_missing`, `422 import_body_invalid`; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `404 directory_source_not_found` for mode `delete` on a source that does not exist. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["create_import_plan_api_admin_directory_sources__source__imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/imports/{import_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Import
+         * @description One import plan or applied import with its summary, guards, notices and a page of per-person, per-field `changes`, optionally only one `kind`, paged by `changes_cursor`. A plan that was not applied within 24 hours reads as `expired`. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["get_import_api_admin_directory_sources__source__imports__import_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/imports/{import_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Import
+         * @description Apply an import plan: write the rows, derive the directory and bump the source's version. `accept` lists the guard codes to accept; a guard the plan lists and `accept` does not is `409 import_guard_not_accepted` with the guards still unaccepted, and nothing changes. `409 import_plan_stale` when the source changed since the plan was made, `409 import_plan_expired` after 24 hours; plan again. Applying a plan that is already applied answers it unchanged, and a repeated `Idempotency-Key` returns the first result, so a retry never applies twice. Only a person who is an admin can apply: an agent run gets `403` asking for an admin. `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["apply_import_api_admin_directory_sources__source__imports__import_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/imports/{import_id}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revert Import
+         * @description Make a new plan that brings `source` back to the state before an applied import: the rows it held then, as a `replace`. Nothing is written until the new plan is applied with `POST /sources/{source}/imports/{id}/apply`; the guards apply to it as to any plan, and applying it marks the original import `reverted`. Reverting the first import of a source plans the removal of the source, and reverting a source's removal plans bringing it back with its settings and place in the source order. `409 import_not_revertable` for an import that is not applied or was reverted already; `404 import_plan_not_found`. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["revert_import_api_admin_directory_sources__source__imports__import_id__revert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/directory/sync": {
@@ -22578,6 +22662,26 @@ export interface paths {
          */
         get: operations["get_reporting_lines_api_directory_reporting_lines_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/sources/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace Directory Source From Job
+         * @description Refresh one directory source from a scheduled job. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it; any other caller, source or route is refused, and a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}`. The body, the plan and the always-on guards are the admin shorthand's (`mode`, `accept`, `dry_run`; `409 import_guard_not_accepted` lists the guards that refused it), recorded in the source's history as channel `job`, but the answer carries counts only, never emails. Grants, access policies and group membership never change. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        put: operations["replace_directory_source_from_job_api_directory_sources__source__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -60019,23 +60123,54 @@ export interface components {
         };
         /**
          * DirectoryImport
-         * @description Every person one source knows. It replaces what an earlier import from the same source stored.
+         * @description Every person one source knows. In the default mode `replace` it replaces what an earlier import from the same source stored.
          */
         DirectoryImport: {
             /**
+             * Accept
+             * @description Guard codes to accept, for example `mass_removal`; a guard that trips and is not listed refuses the import.
+             */
+            accept?: string[];
+            /**
+             * Columns
+             * @description Map from a CSV header to a field; the source's saved map when left out.
+             */
+            columns?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Csv
+             * @description The text of a CSV file with a header row, read on the server like `rows`.
+             */
+            csv?: string | null;
+            /**
              * Dry Run
-             * @description Validate the import exactly as a real one would, write nothing and answer who would be added and removed.
+             * @description Plan the import exactly as a real one would, write nothing and answer who would be added and removed.
              * @default false
              */
             dry_run: boolean;
             /**
              * Generated At
-             * Format: date-time
-             * @description When the source produced the rows.
+             * @description When the source produced the rows; the time of the request when left out.
              */
-            generated_at: string;
-            /** Rows */
-            rows: components["schemas"]["DirectoryRowIn"][];
+            generated_at?: string | null;
+            /**
+             * Mode
+             * @description `replace`: the rows are everyone the source holds. `upsert`: add or update these people, keep the rest. `delete`: remove the people these rows name from this source only.
+             * @default replace
+             * @enum {string}
+             */
+            mode: "replace" | "upsert" | "delete";
+            /**
+             * Rows
+             * @description The rows. Send `rows` or `csv`, not both.
+             */
+            rows?: components["schemas"]["DirectoryRowIn"][] | null;
+            /**
+             * Unit Path Separator
+             * @description Splits a `unit_path` cell of the CSV into levels; `/` when left out.
+             */
+            unit_path_separator?: string | null;
         };
         /** DirectoryImportDryRun */
         DirectoryImportDryRun: {
@@ -60045,6 +60180,18 @@ export interface components {
              * @constant
              */
             dry_run: true;
+            /**
+             * Guards
+             * @description Guards that would refuse the import.
+             */
+            guards?: components["schemas"]["ImportGuard"][];
+            /** Notices */
+            notices?: components["schemas"]["ImportNotice"][];
+            /**
+             * Plan Id
+             * @description The plan this dry run made; apply it with `POST /sources/{source}/imports/{id}/apply`.
+             */
+            plan_id: string;
             /** Source */
             source: string;
             /**
@@ -60090,6 +60237,13 @@ export interface components {
              */
             added_count: number;
             /**
+             * Columns
+             * @description The saved map from a file header to a field, used when an upload names none.
+             */
+            columns?: {
+                [key: string]: string;
+            } | null;
+            /**
              * Dry Run
              * @default false
              * @constant
@@ -60117,8 +60271,26 @@ export interface components {
              * @default import
              */
             kind: string;
+            /**
+             * Mass Removal Threshold
+             * @description Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.
+             */
+            mass_removal_threshold?: number | null;
             /** Matched Count */
             matched_count: number;
+            /**
+             * No Change
+             * @description True when the import changed nothing and wrote nothing.
+             * @default false
+             */
+            no_change: boolean;
+            /** Notices */
+            notices?: components["schemas"]["ImportNotice"][];
+            /**
+             * Plan Id
+             * @description The import plan this import applied; see `GET /sources/{source}/imports/{id}`.
+             */
+            plan_id: string;
             /**
              * Rank
              * @description Position in the source order, 1 first; only imported sources have one.
@@ -60148,10 +60320,101 @@ export interface components {
             row_count: number;
             /** Source */
             source: string;
+            /**
+             * Stale
+             * @description Whether the source was last imported longer ago than `stale_after_hours`.
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Stale After Hours
+             * @description Hours after the last import when the source counts as stale; `null` means never.
+             */
+            stale_after_hours?: number | null;
             /** Unmatched Count */
             unmatched_count: number;
             /** Unmatched Emails */
             unmatched_emails: string[];
+            /**
+             * Version
+             * @description How many times the source was imported.
+             * @default 0
+             */
+            version: number;
+        };
+        /** DirectoryJobImportResult */
+        DirectoryJobImportResult: {
+            /** Added Count */
+            added_count: number;
+            /**
+             * Columns
+             * @description The saved map from a file header to a field, used when an upload names none.
+             */
+            columns?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Imported By */
+            imported_by: string | null;
+            /** Kept Count */
+            kept_count: number;
+            /**
+             * Kind
+             * @default import
+             */
+            kind: string;
+            /**
+             * Mass Removal Threshold
+             * @description Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.
+             */
+            mass_removal_threshold?: number | null;
+            /** Matched Count */
+            matched_count: number;
+            /**
+             * No Change
+             * @default false
+             */
+            no_change: boolean;
+            /** Plan Id */
+            plan_id: string;
+            /**
+             * Rank
+             * @description Position in the source order, 1 first; only imported sources have one.
+             */
+            rank?: number | null;
+            /** Removed Count */
+            removed_count: number;
+            /**
+             * Renamed From
+             * @description The name this source had before the migration renamed it because that name became reserved.
+             */
+            renamed_from?: string | null;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /**
+             * Stale
+             * @description Whether the source was last imported longer ago than `stale_after_hours`.
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Stale After Hours
+             * @description Hours after the last import when the source counts as stale; `null` means never.
+             */
+            stale_after_hours?: number | null;
+            /** Unmatched Count */
+            unmatched_count: number;
             /**
              * Version
              * @description How many times the source was imported.
@@ -60407,6 +60670,13 @@ export interface components {
         /** DirectorySource */
         DirectorySource: {
             /**
+             * Columns
+             * @description The saved map from a file header to a field, used when an upload names none.
+             */
+            columns?: {
+                [key: string]: string;
+            } | null;
+            /**
              * Generated At
              * Format: date-time
              */
@@ -60423,6 +60693,11 @@ export interface components {
              * @default import
              */
             kind: string;
+            /**
+             * Mass Removal Threshold
+             * @description Percent of the source's people an import may remove before the `mass_removal` guard trips; `null` means 20.
+             */
+            mass_removal_threshold?: number | null;
             /** Matched Count */
             matched_count: number;
             /**
@@ -60439,6 +60714,17 @@ export interface components {
             row_count: number;
             /** Source */
             source: string;
+            /**
+             * Stale
+             * @description Whether the source was last imported longer ago than `stale_after_hours`.
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Stale After Hours
+             * @description Hours after the last import when the source counts as stale; `null` means never.
+             */
+            stale_after_hours?: number | null;
             /** Unmatched Count */
             unmatched_count: number;
             /**
@@ -60448,16 +60734,38 @@ export interface components {
              */
             version: number;
         };
-        /** DirectorySourceRank */
-        DirectorySourceRank: {
+        /**
+         * DirectorySourcePatch
+         * @description Settings of one imported source. Only the fields present in the body are changed; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`.
+         */
+        DirectorySourcePatch: {
+            /**
+             * Columns
+             * @description Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`.
+             */
+            columns?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Mass Removal Threshold
+             * @description Percent of the source's people an import may remove before it is refused.
+             */
+            mass_removal_threshold?: number | null;
             /**
              * Rank
              * @description The new 1-based position among the imported sources.
              */
-            rank: number;
+            rank?: number | null;
+            /** Stale After Hours */
+            stale_after_hours?: number | null;
         };
         /** DirectorySourceRemoved */
         DirectorySourceRemoved: {
+            /**
+             * Plan Id
+             * @description The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`.
+             */
+            plan_id: string;
             /** Removed Count */
             removed_count: number;
             /**
@@ -66126,6 +66434,14 @@ export interface components {
              */
             topics: components["schemas"]["NodeImpactOut"][];
         };
+        /** ImportApplyRequest */
+        ImportApplyRequest: {
+            /**
+             * Accept
+             * @description Guard codes to accept, each as the plan's `accept` says.
+             */
+            accept?: string[];
+        };
         /** ImportBody */
         ImportBody: {
             /** Project Ids */
@@ -66149,6 +66465,22 @@ export interface components {
             /** Stub Users Created */
             stub_users_created: number;
         };
+        /** ImportChange */
+        ImportChange: {
+            /** Email */
+            email: string;
+            /** Fields */
+            fields?: {
+                [key: string]: components["schemas"]["ImportFieldChange"];
+            } | null;
+            /** Has Account */
+            has_account: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "changed" | "removed" | "kept";
+        };
         /** ImportExamplesResponse */
         ImportExamplesResponse: {
             /**
@@ -66171,6 +66503,303 @@ export interface components {
              * @description Slugs whose head was an unchanged shipped bundle and got the current one as a new version.
              */
             upgraded?: string[];
+        };
+        /** ImportFieldChange */
+        ImportFieldChange: {
+            /** After */
+            after?: unknown;
+            /** Before */
+            before?: unknown;
+            /**
+             * Speaks
+             * @description Set when only whether the source speaks for the field changed.
+             */
+            speaks?: boolean | null;
+        };
+        /** ImportGuard */
+        ImportGuard: {
+            /**
+             * Accept
+             * @description The value to pass in `accept` to import anyway.
+             */
+            accept: string;
+            /** Code */
+            code: string;
+            /** Detail */
+            detail?: {
+                [key: string]: unknown;
+            };
+            /** Message */
+            message: string;
+        };
+        /** ImportHistory */
+        ImportHistory: {
+            /** Data */
+            data: components["schemas"]["ImportHistoryItem"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Source */
+            source: string;
+        };
+        /** ImportHistoryItem */
+        ImportHistoryItem: {
+            /** Applied At */
+            applied_at?: string | null;
+            /** Applied By */
+            applied_by?: string | null;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "web" | "cli" | "mcp" | "job";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by?: string | null;
+            /** Guards */
+            guards: components["schemas"]["ImportGuard"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "upsert" | "delete";
+            /** Plan Id */
+            plan_id: string;
+            /** Planned By */
+            planned_by?: string | null;
+            /** Revertable */
+            revertable: boolean;
+            /** Reverts */
+            reverts?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "applied" | "refused" | "expired" | "reverted";
+            summary: components["schemas"]["ImportSummary"];
+        };
+        /** ImportNotice */
+        ImportNotice: {
+            /** Code */
+            code: string;
+            /** Detail */
+            detail?: {
+                [key: string]: unknown;
+            };
+            /** Message */
+            message: string;
+        };
+        /** ImportPlanOut */
+        ImportPlanOut: {
+            /** Applied At */
+            applied_at?: string | null;
+            /** Applied By */
+            applied_by?: string | null;
+            /** Base Version */
+            base_version: number;
+            /** Changes */
+            changes?: components["schemas"]["ImportChange"][];
+            /**
+             * Changes Cursor
+             * @description Pass as `cursor` to read the next page of changes.
+             */
+            changes_cursor?: string | null;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "web" | "cli" | "mcp" | "job";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by?: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Generated At */
+            generated_at?: string | null;
+            /** Guards */
+            guards: components["schemas"]["ImportGuard"][];
+            /**
+             * Has More Changes
+             * @default false
+             */
+            has_more_changes: boolean;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "replace" | "upsert" | "delete";
+            /** No Change */
+            no_change: boolean;
+            /** Notices */
+            notices: components["schemas"]["ImportNotice"][];
+            /** Plan Id */
+            plan_id: string;
+            /**
+             * Planned By
+             * @description The agent that made the plan, when an agent did.
+             */
+            planned_by?: string | null;
+            /**
+             * Reverts
+             * @description The import this plan undoes.
+             */
+            reverts?: string | null;
+            /** Source */
+            source: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "planned" | "applied" | "refused" | "expired" | "reverted";
+            summary: components["schemas"]["ImportSummary"];
+        };
+        /**
+         * ImportPlanRequest
+         * @description What to plan. Send `rows` (a list of row objects) or `csv` (the text of a CSV file with a header row), not both.
+         */
+        ImportPlanRequest: {
+            /**
+             * Columns
+             * @description Map from a file header to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`; the source's saved map, then the header names, when left out. The map used is saved on the source when the plan is applied.
+             */
+            columns?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Csv
+             * @description The CSV text; the header is matched case-insensitively.
+             */
+            csv?: string | null;
+            /**
+             * Generated At
+             * @description When the source produced the rows; the time of the request when left out.
+             */
+            generated_at?: string | null;
+            /**
+             * Mode
+             * @description `replace`: the rows are everyone the source holds. `upsert`: add or update these people, keep the rest. `delete`: remove the people these rows name from this source only.
+             * @default replace
+             * @enum {string}
+             */
+            mode: "replace" | "upsert" | "delete";
+            /** Rows */
+            rows?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Unit Path Separator
+             * @description Splits a `unit_path` cell into levels; `/` when left out. Never applied to `unit`.
+             */
+            unit_path_separator?: string | null;
+        };
+        /** ImportSummary */
+        ImportSummary: {
+            /** Accepted */
+            accepted?: string[];
+            /**
+             * Added
+             * @default 0
+             */
+            added: number;
+            /**
+             * Changed
+             * @default 0
+             */
+            changed: number;
+            /** Columns */
+            columns?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Duplicates
+             * @default 0
+             */
+            duplicates: number;
+            /**
+             * Invalid Email
+             * @default 0
+             */
+            invalid_email: number;
+            /**
+             * Joins Directory
+             * @description Added people no other source, sync or admin edit holds.
+             * @default 0
+             */
+            joins_directory: number;
+            /**
+             * Leaves Directory
+             * @description Removed people no other source, sync or admin edit holds.
+             * @default 0
+             */
+            leaves_directory: number;
+            /** Mode */
+            mode: string;
+            /**
+             * No Change
+             * @default false
+             */
+            no_change: boolean;
+            /**
+             * Not Held
+             * @description In mode `delete`: named people the source did not hold.
+             * @default 0
+             */
+            not_held: number;
+            /** Planned By */
+            planned_by?: string | null;
+            /**
+             * Removed
+             * @default 0
+             */
+            removed: number;
+            /**
+             * Result
+             * @description After apply: the source's `version` and counts.
+             */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Rows Received
+             * @default 0
+             */
+            rows_received: number;
+            /**
+             * Rows Valid
+             * @default 0
+             */
+            rows_valid: number;
+            /**
+             * Source Rows Before
+             * @default 0
+             */
+            source_rows_before: number;
+            /**
+             * Unchanged
+             * @description People the source holds before and after with nothing changed.
+             * @default 0
+             */
+            unchanged: number;
+            /** Unmapped Columns */
+            unmapped_columns?: string[];
+            /**
+             * Without Account
+             * @description People the source holds after the import who have no account.
+             * @default 0
+             */
+            without_account: number;
         };
         /** InboxStatus */
         InboxStatus: {
@@ -101302,6 +101931,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "X-Agnes-Channel"?: string | null;
                 authorization?: string | null;
             };
             path: {
@@ -101354,6 +101984,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                "X-Agnes-Channel"?: string | null;
                 authorization?: string | null;
             };
             path: {
@@ -101405,14 +102036,14 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
-                /** @description Name of the imported source to move. */
+                /** @description Name of the imported source to change. */
                 source: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DirectorySourceRank"];
+                "application/json": components["schemas"]["DirectorySourcePatch"];
             };
         };
         responses: {
@@ -101423,6 +102054,273 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectorySources"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_imports_api_admin_directory_sources__source__imports_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the imported source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportHistory"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_import_plan_api_admin_directory_sources__source__imports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Channel"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the directory the rows come from, such as `hr` or `workspace`. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPlanOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_import_api_admin_directory_sources__source__imports__import_id__get: {
+        parameters: {
+            query?: {
+                /** @description Only the changes of this kind; `without_account` lists people without an account. */
+                kind?: ("added" | "changed" | "removed" | "kept" | "without_account") | null;
+                limit?: number;
+                /** @description `changes_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the imported source. */
+                source: string;
+                /** @description The import plan's id. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPlanOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_import_api_admin_directory_sources__source__imports__import_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the imported source. */
+                source: string;
+                /** @description The import plan's id. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportApplyRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPlanOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revert_import_api_admin_directory_sources__source__imports__import_id__revert_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Agnes-Channel"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the imported source. */
+                source: string;
+                /** @description The applied import to undo. */
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportPlanOut"];
                 };
             };
             /** @description Not authenticated */
@@ -143416,6 +144314,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReportingLines"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_directory_source_from_job_api_directory_sources__source__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the directory source the token may refresh. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryJobImportResult"] | components["schemas"]["DirectoryImportDryRun"];
                 };
             };
             /** @description Not authenticated */

@@ -24,7 +24,8 @@ import {
 } from '../../features/admin-directory/api'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
 import { DirectorySettings } from '../../features/admin-directory/DirectorySettings'
-import { ImportDialog } from '../../features/admin-directory/ImportDialog'
+import { ImportHistoryPanel } from '../../features/admin-directory/ImportHistoryPanel'
+import { ImportWizard } from '../../features/admin-directory/ImportWizard'
 import { RemoveSourceDialog } from '../../features/admin-directory/RemoveSourceDialog'
 import {
   directorySourceRows,
@@ -85,6 +86,7 @@ function AdminDirectoryRoute() {
   const [transferring, setTransferring] = useState(false)
   const [importing, setImporting] = useState(false)
   const [removing, setRemoving] = useState<SourceRow | null>(null)
+  const [historyOf, setHistoryOf] = useState<string | null>(null)
 
   const sources = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const peopleOn = bootstrap.flags?.guards.people === true
@@ -214,8 +216,11 @@ function AdminDirectoryRoute() {
               rowKey: (row) => row.key,
               rowActions: {
                 label: (row: SourceRow) => `Actions for ${row.name}`,
-                menu: (row: SourceRow) =>
-                  row.removable
+                menu: (row: SourceRow) => [
+                  ...(row.history
+                    ? [{ label: 'History', onSelect: () => setHistoryOf(row.key) }]
+                    : []),
+                  ...(row.removable
                     ? [
                         {
                           label: 'Remove source',
@@ -223,7 +228,8 @@ function AdminDirectoryRoute() {
                           onSelect: () => setRemoving(row),
                         },
                       ]
-                    : [],
+                    : []),
+                ],
               },
               messages: {
                 loading: 'Loading sources…',
@@ -236,7 +242,8 @@ function AdminDirectoryRoute() {
         </>
       }
     >
-      {importing && <ImportDialog onClose={() => setImporting(false)} />}
+      <ImportWizard open={importing} onOpenChange={setImporting} />
+      {historyOf && <ImportHistoryPanel source={historyOf} onClose={() => setHistoryOf(null)} />}
       {removing && (
         <RemoveSourceDialog
           source={removing.key}

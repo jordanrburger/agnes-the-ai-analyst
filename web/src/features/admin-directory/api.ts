@@ -3,12 +3,16 @@ import { humanError } from '../../api/errorMessages'
 import { ApiError, errorCode, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { sessionFetch } from '../../api/sessionExpiry'
-import type { ImportBody } from './importFile'
 import type { CorrectionList, CorrectionOut, OrphanList } from '../people/model'
 
 export type DirectorySource = components['schemas']['DirectorySource']
-export type DirectoryImportResult = components['schemas']['DirectoryImportResult']
-export type DirectoryImportDryRun = components['schemas']['DirectoryImportDryRun']
+export type ImportPlan = components['schemas']['ImportPlanOut']
+export type ImportChange = components['schemas']['ImportChange']
+export type ImportGuard = components['schemas']['ImportGuard']
+export type ImportHistory = components['schemas']['ImportHistory']
+export type ImportHistoryItem = components['schemas']['ImportHistoryItem']
+export type ImportMode = ImportPlan['mode']
+export type ImportChangeKind = ImportChange['kind'] | 'without_account'
 export type DirectorySourceRemoved = components['schemas']['DirectorySourceRemoved']
 export type AgentTransferred = components['schemas']['AdminAgentTransferred']
 
@@ -26,6 +30,7 @@ async function call<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const res = await sessionFetch(path, {
     method,
@@ -33,6 +38,7 @@ async function call<T>(
     headers: {
       Accept: 'application/json',
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
@@ -53,12 +59,46 @@ async function call<T>(
 
 const sourcePath = (source: string) => `/api/admin/directory/sources/${encodeURIComponent(source)}`
 
-export function previewImport(source: string, body: ImportBody): Promise<DirectoryImportDryRun> {
-  return call('PUT', sourcePath(source), { ...body, dry_run: true })
+export interface PlanRequest {
+  mode: ImportMode
+  generated_at?: string
+  rows?: unknown[]
+  csv?: string
+  columns?: Record<string, string>
 }
 
-export function importSource(source: string, body: ImportBody): Promise<DirectoryImportResult> {
-  return call('PUT', sourcePath(source), { ...body, dry_run: false })
+export const IMPORT_CHANGES_PAGE = 50
+
+export function planImport(source: string, body: PlanRequest): Promise<ImportPlan> {
+  return call('POST', `${sourcePath(source)}/imports`, body)
+}
+
+export function readPlan(
+  source: string,
+  planId: string,
+  options: { kind?: ImportChangeKind; cursor?: string | null; limit?: number } = {},
+): Promise<ImportPlan> {
+  const query = new URLSearchParams({ limit: String(options.limit ?? IMPORT_CHANGES_PAGE) })
+  if (options.kind) query.set('kind', options.kind)
+  if (options.cursor) query.set('cursor', options.cursor)
+  return call('GET', `${sourcePath(source)}/imports/${encodeURIComponent(planId)}?${query}`)
+}
+
+export function applyPlan(source: string, planId: string, accept: string[]): Promise<ImportPlan> {
+  return call(
+    'POST',
+    `${sourcePath(source)}/imports/${encodeURIComponent(planId)}/apply`,
+    { accept },
+    { 'Idempotency-Key': `web-${planId}` },
+  )
+}
+
+export function revertImport(source: string, planId: string): Promise<ImportPlan> {
+  return call('POST', `${sourcePath(source)}/imports/${encodeURIComponent(planId)}/revert`)
+}
+
+export function importHistory(source: string): Promise<ImportHistory> {
+  return call('GET', `${sourcePath(source)}/imports?limit=20`)
 }
 
 export function removeSource(source: string): Promise<DirectorySourceRemoved> {
