@@ -5153,6 +5153,11 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.source_rank": AuditEvent(
         "directory.source_rank", "mutation", "An admin moved an imported source in the source order."
     ),
+    "directory.source_settings": AuditEvent(
+        "directory.source_settings",
+        "mutation",
+        "An admin changed an imported source's column map, stale limit or mass-removal limit.",
+    ),
     "directory.differences_read": AuditEvent(
         "directory.differences_read", "read", "An admin read the admin edits that differ from the sources."
     ),

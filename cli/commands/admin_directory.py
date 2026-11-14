@@ -102,7 +102,7 @@ def _fields_text(fields: dict | None) -> str:
     return "; ".join(parts)
 
 
-def _print_plan(body: dict, *, cap: int = 10) -> None:
+def _print_plan(body: dict, *, cap: int = 10, kind: str | None = None) -> None:
     summary = body["summary"]
     typer.echo(
         f"{body['source']} (plan {body['plan_id']}, {body['mode']}, {body['status']}): "
@@ -112,13 +112,15 @@ def _print_plan(body: dict, *, cap: int = 10) -> None:
     )
     if body["no_change"]:
         typer.echo("  Nothing changes: the source already holds exactly this.")
-    for kind in ("removed", "added", "changed"):
-        items = [c for c in body["changes"] if c["kind"] == kind]
+    for group in ("removed", "added", "changed"):
+        items = [c for c in body["changes"] if c["kind"] == group]
         for item in items[:cap]:
-            detail = f" ({_fields_text(item.get('fields'))})" if kind == "changed" else ""
-            typer.echo(f"  {kind}: {item['email']}{detail}")
-        if summary[kind] > min(len(items), cap):
-            typer.echo(f"  … and {summary[kind] - min(len(items), cap)} more {kind} (use --json for the page)")
+            detail = f" ({_fields_text(item.get('fields'))})" if group == "changed" else ""
+            typer.echo(f"  {group}: {item['email']}{detail}")
+        if kind is None and summary[group] > min(len(items), cap):
+            typer.echo(f"  … and {summary[group] - min(len(items), cap)} more {group} (use --json for the page)")
+        elif kind is not None and len(items) > cap:
+            typer.echo(f"  … and {len(items) - cap} more {group} (use --json for the page)")
     for notice in body["notices"]:
         typer.echo(f"  notice {notice['code']}: {notice['message']}")
     for guard in body["guards"]:
@@ -308,6 +310,9 @@ def set_source(
     columns: Path | None = typer.Option(
         None,
         "--columns",
+        exists=True,
+        dir_okay=False,
+        readable=True,
         help="YAML or JSON file mapping file headers to fields; a header mapped to null is left out of every import",
     ),
     stale_after_hours: int | None = typer.Option(
@@ -669,6 +674,18 @@ def differences(
 
 plan_app = typer.Typer(help="Show, apply or revert an import plan.")
 
+_PLAN_KINDS = ("added", "changed", "removed", "without_account")
+
+
+def _kind_rejected(resp) -> bool:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(detail, list) and any(
+        "kind" in (item.get("loc") or []) for item in detail if isinstance(item, dict)
+    )
+
 
 def _plan_path(source: str, plan_id: str, suffix: str = "") -> str:
     return f"{BASE}/sources/{quote(source, safe='')}/imports/{quote(plan_id, safe='')}{suffix}"
@@ -688,17 +705,23 @@ def plan_show(
     """Show one import plan or applied import with its changes."""
     params: dict = {"limit": limit}
     if kind:
+        if kind not in _PLAN_KINDS:
+            typer.echo(f"Error: --kind must be one of {', '.join(_PLAN_KINDS)}; got {kind!r}.", err=True)
+            raise typer.Exit(1)
         params["kind"] = kind
     if cursor:
         params["cursor"] = cursor
     resp = api_get(_plan_path(source, plan_id), params=params)
+    if resp.status_code == 422 and kind and _kind_rejected(resp):
+        typer.echo(f"Error: --kind must be one of {', '.join(_PLAN_KINDS)}; got {kind!r}.", err=True)
+        raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    _print_plan(body, cap=limit)
+    _print_plan(body, cap=limit, kind=kind)
     if body["has_more_changes"]:
         typer.echo(f"More changes: add --cursor {body['changes_cursor']}")
 
@@ -781,6 +804,8 @@ def history(
     for item in body["data"]:
         s = item["summary"]
         undo = ", reverts another import" if item.get("reverts") else ""
+        if item.get("superseded_by"):
+            undo += f", discarded by the revert {item['superseded_by']}"
         typer.echo(
             f"{item['plan_id']} {item['created_at']} [{item['status']}] {item['mode']} via {item['channel']}{undo}: "
             f"+{s['added']} ~{s['changed']} -{s['removed']}"
