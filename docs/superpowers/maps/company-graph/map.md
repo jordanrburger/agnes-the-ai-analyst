@@ -79,6 +79,8 @@ each artifact publishes its entities and connections as part of publishing.
   - **Fill and view are separate today.** Jordan sees the Map as disconnected from how the graph gets filled. The largest instance's
     graph reads as small unconnected clusters. The Map's sampling can do that to a connected graph (ticket 18), but how much of it
     explains that instance hasn't been compared. One-hop data and duplicates may be part of it too.
+- **Ticket 20 builds the common-word gate** and waits on legal clearing wordfreq's licence, not on a ticket, so the frontier
+  query lists it, but nobody should pick it up before legal answers.
 - **Tickets 18 and 19 wait for that conversation.** They carry recommendations for when Jordan, Zena and Michal talk next, so the frontier
   query lists them, but nobody should pick them up unasked.
 - **Related work.** The [source-permissions map](../source-permissions/map.md)
