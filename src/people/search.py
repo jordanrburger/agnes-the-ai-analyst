@@ -119,11 +119,18 @@ def search(
     caller_id = str(user.get("id") or "")
     caller_email = normalize_email(user.get("email"))
     directory = directory_repo()
-    attributes = snapshot.load("attributes", directory.attributes_by_email)
-    people = [u for u in snapshot.load("users", users_repo().list_all) if is_person(u)]
+    loaded = snapshot.load_many(
+        {
+            "attributes": directory.attributes_by_email,
+            "users": users_repo().list_all,
+            "descriptions": job_descriptions_repo().all_rows,
+        }
+    )
+    attributes = loaded["attributes"]
+    people = [u for u in loaded["users"] if is_person(u)]
     accounts = accounts_by_email([u for u in people if _is_active(u)])
     known = {**accounts_by_email(people), **accounts}
-    descriptions = snapshot.load("descriptions", job_descriptions_repo().all_rows)
+    descriptions = loaded["descriptions"]
     leads = {normalize_email(m) for m in directory.managers()}
     wanted = terms(q)
     email_asked = any("@" in t for t in wanted)

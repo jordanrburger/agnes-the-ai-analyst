@@ -447,6 +447,28 @@ class IssueQueueRow(BaseModel):
     comment_count: int
 
 
+class IssueCommentVia(BaseModel):
+    name: str = Field(description="The Issue Connector the comment or report came through.")
+
+
+class IssueVia(IssueCommentVia):
+    connector_id: str
+
+
+class IssueExternalReporter(BaseModel):
+    name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
+
+
+class IssueStaffQueueRow(IssueQueueRow):
+    via: IssueVia | None = Field(
+        default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
+    )
+    external_reporter: IssueExternalReporter | None = Field(
+        default=None,
+        description="Who filed it through an Issue Connector when they matched no user here. Staff and admins only.",
+    )
+
+
 class IssueCommentUpload(BaseModel):
     """A file attached to a comment; ``deletable`` says whether the caller may remove it."""
 
@@ -496,6 +518,7 @@ class IssueComment(BaseModel):
     removed_attachments: list[IssueAttachmentRef] = []
     unavailable_attachments: list[IssueAttachmentRef] = []
     pending_attachments: list[IssueAttachmentRef] = []
+    via: IssueCommentVia | None = Field(default=None, description="Set when an Issue Connector posted the comment.")
 
 
 class IssueParticipantView(BaseModel):
@@ -548,7 +571,7 @@ class SessionAnalysisConversation(BaseModel):
     href: str
 
 
-class IssueDetail(IssueQueueRow):
+class IssueDetail(IssueStaffQueueRow):
     """One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
 
     ``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for
@@ -623,6 +646,10 @@ class IssueQueueEnvelope(BaseModel):
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
     shared_with_me: bool | None = None
+
+
+class IssueStaffQueueEnvelope(IssueQueueEnvelope):
+    data: list[IssueStaffQueueRow]
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -1378,7 +1405,11 @@ async def create_issue(
     page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
     screenshot = await _chat_screenshot(request, user, body.screenshot_file) if body.screenshot_file else None
-    row = repo.create(
+    row = file_report(
+        repo,
+        background,
+        base_url=_public_base_url(request),
+        expect_screenshot=bool(body.expect_screenshot),
         title=title,
         body=_clean(body.body),
         kind=body.kind,
@@ -1387,10 +1418,6 @@ async def create_issue(
         source_surface=_surface(request),
         page_url=page_url,
         context=context,
-        # Persisted, because the send queue is the other reader: without it a
-        # worker tick cannot tell a report awaiting an upload from any other
-        # and files the ticket bare, losing the screenshot for good.
-        screenshot_expected=bool(body.expect_screenshot),
     )
 
     from src.audit_helpers import log_safe
@@ -1410,7 +1437,19 @@ async def create_issue(
             resource=row["id"],
             params={"bytes": len(screenshot), "source": "chat_file"},
         )
-    base_url = _public_base_url(request)
+    return row
+
+
+def file_report(
+    repo: Any,
+    background: BackgroundTasks,
+    *,
+    base_url: str,
+    expect_screenshot: bool = False,
+    in_transaction: Any = None,
+    **fields: Any,
+) -> dict:
+    row = repo.create(**fields, screenshot_expected=expect_screenshot, in_transaction=in_transaction)
 
     async def _mirror() -> None:
         """Post the operator summary once, from the report's CURRENT state.
@@ -1443,7 +1482,7 @@ async def create_issue(
         from app.services.issue_notifier import notify_issue_filed
         from app.services.support_sender import deliver_report
 
-        loop_deadline = anyio.current_time() + _SCREENSHOT_WAIT_SEC if body.expect_screenshot else 0.0
+        loop_deadline = anyio.current_time() + _SCREENSHOT_WAIT_SEC if expect_screenshot else 0.0
         current = row
         while True:
             fresh = await anyio.to_thread.run_sync(lambda: repo.get(row["id"]))
@@ -1454,7 +1493,7 @@ async def create_issue(
                 break
             await anyio.sleep(_SCREENSHOT_POLL_SEC)
         # Did the wait give up on a screenshot that is still coming?
-        screenshot_pending = bool(body.expect_screenshot) and not current.get("screenshot_path")
+        screenshot_pending = bool(expect_screenshot) and not current.get("screenshot_path")
 
         # Bounded so the SUPPORT send below still happens. `notify_issue_filed`
         # swallows its own failures, but `mark_webhook_delivered` is a database
@@ -2105,7 +2144,7 @@ def list_shared_issues(
     return {**envelope, "categorizes": support_tracker_categorizes(), "shared_with_me": True}
 
 
-@router.get("/api/issues/assigned", response_model=IssueQueueEnvelope)
+@router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
     status: str | None = None,
     limit: int = 100,
@@ -2134,7 +2173,7 @@ async def list_assigned_issues(
         repo.count_for_responders(scope, status=st, **hidden),
         lim,
     )
-    return {**envelope, "categorizes": support_tracker_categorizes(), "responder_queue": True}
+    return {**_with_connector_names(envelope), "categorizes": support_tracker_categorizes(), "responder_queue": True}
 
 
 @router.get("/api/issues/{issue_id}", response_model=IssueDetail)
@@ -2166,6 +2205,12 @@ async def get_issue(
     duplicate_of = repo.duplicate_of(row["id"])
     if duplicate_of is not None and not _sees(repo, duplicate_of["id"], user):
         duplicate_of = {"id": None, "number": duplicate_of["number"], "can_open": False}
+    via, external_reporter, comment_via = _connector_view(
+        row, [comment["id"] for comment in comments], staff=admin or triage is not None
+    )
+    for comment in comments:
+        if comment["id"] in comment_via:
+            comment["via"] = {"name": comment_via[comment["id"]]}
     return {
         **row,
         "comments": comments,
@@ -2177,7 +2222,45 @@ async def get_issue(
         "duplicate_of": duplicate_of,
         "awaiting_reporter": _awaiting_action(repo, row) if admin or triage is not None else None,
         "session_analysis_conversations": _session_analysis_conversations(row, user),
+        "via": via,
+        "external_reporter": external_reporter,
     }
+
+
+def _connector_view(
+    row: dict, comment_ids: list[str], *, staff: bool
+) -> tuple[dict | None, dict | None, dict[str, str]]:
+    from src.issue_connectors import connectors_on
+
+    if not connectors_on():
+        return None, None, {}
+    from src.repositories import issue_connectors_repo
+
+    found = issue_connectors_repo().via(row["id"], comment_ids)
+    via, external = _via_fields(row, found["link"], staff=staff)
+    return via, external, found["comments"]
+
+
+def _via_fields(row: dict, link: dict | None, *, staff: bool) -> tuple[dict | None, dict | None]:
+    if link is None:
+        return None, None
+    via = {"connector_id": link["connector_id"], "name": link["name"]}
+    if staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]:
+        return via, {"name": link["reporter_name"]}
+    return via, None
+
+
+def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
+    from src.issue_connectors import connectors_on
+
+    if not connectors_on():
+        return envelope
+    from src.repositories import issue_connectors_repo
+
+    links = issue_connectors_repo().via_many([row["id"] for row in envelope["data"]])
+    for row in envelope["data"]:
+        row["via"], row["external_reporter"] = _via_fields(row, links.get(row["id"]), staff=True)
+    return envelope
 
 
 def _session_analysis_conversations(row: dict, user: Any) -> list[dict] | None:
@@ -2450,6 +2533,13 @@ async def add_comment(
             params={"comment_id": comment["id"], "bytes": upload["size_bytes"], "source": "chat_file"},
         )
 
+    await after_comment(background, repo, row, comment, kind=kind, author_id=author_id)
+    return {**comment, "uploads": uploads}
+
+
+async def after_comment(
+    background: BackgroundTasks, repo: Any, row: dict, comment: dict, *, kind: str, author_id: str | None
+) -> None:
     # Mirror this reply to the support tracker, in the background: the
     # comment is stored either way, and a tracker that is slow or down must
     # not delay or fail the 201 they are waiting on.
@@ -2479,10 +2569,9 @@ async def add_comment(
         await run_in_threadpool(close_reply_items, row["id"], author_id)
         if not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
             background.add_task(notify_staff_reply, row, comment)
-    return {**comment, "uploads": uploads}
 
 
-@router.get("/api/admin/issues", response_model=IssueQueueEnvelope)
+@router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
     limit: int = 100,
@@ -2500,7 +2589,7 @@ async def list_issue_queue(
         lim,
     )
     return {
-        **envelope,
+        **_with_connector_names(envelope),
         "categorizes": support_tracker_categorizes(),
         "mirror_gap": [{"name": name, "why": why} for name, why in support_mirror_gap()],
     }

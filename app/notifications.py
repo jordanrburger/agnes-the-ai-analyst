@@ -115,6 +115,7 @@ _REASONS: dict[str, str] = {
     "directory_correction_decided": "You reported a correction to the directory",
     "capability_evidence": "Someone did work for you and Agnes asks whether it helped",
     "capability_proposal": "People confirmed work you did, so Agnes proposes a Capability",
+    "issue_connector_paused": "You are an admin on this instance",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -145,6 +146,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "memory_curator",
         "issue_responder",
         "issue_responder_reply",
+        "issue_connector_paused",
         "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
         "help_record",
