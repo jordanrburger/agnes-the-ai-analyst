@@ -39,7 +39,7 @@ def show_unverified_trust() -> bool:
 def facts_repo_if_available() -> Any | None:
     from app.instance_config import feature_enabled_with_legacy
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True):
         return None
     try:
         from src.repositories import graph_repo

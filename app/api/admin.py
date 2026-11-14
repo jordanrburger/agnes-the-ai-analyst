@@ -9539,7 +9539,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "graph": {
         "enabled": {
             "kind": "bool",
-            "default": bool(_renamed_knob_default(("graph", "enabled"), False)),
+            "default": bool(_renamed_knob_default(("graph", "enabled"), True)),
             "hint": (
                 "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
@@ -9549,7 +9549,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "surface (search/neighbors/claims — any authenticated caller, over "
                 "REST, `agnes graph` and the MCP foundation tools) and the write "
                 "surface (ingest + corrections, scheduler-token-or-admin, REST only "
-                "by design). New feature — off by default."
+                "by design). On by default; an instance that saved it off stays off."
             ),
         },
         "visibility_mode": {
@@ -13890,7 +13890,7 @@ def _known_fields_resolved() -> dict:
     # boot-time value under the preferred key and outranked the live one.
     # Exactly the failure mode the preset-coupled leaves above describe, so
     # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
-    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
+    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), True))
     fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(("graph", "visibility_mode"), "any_evidence")
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no

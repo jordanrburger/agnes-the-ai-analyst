@@ -2211,7 +2211,7 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
-    (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
+    (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", True),
     (
         frozenset({"knowledge_repository_lease"})
         | KNOWLEDGE_REPOSITORY_TOOL_NAMES

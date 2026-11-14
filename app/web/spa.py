@@ -2337,7 +2337,7 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
 
 
 def _graph_enabled() -> bool:
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True)
 
 
 def _quiet_telemetry_enabled() -> bool:

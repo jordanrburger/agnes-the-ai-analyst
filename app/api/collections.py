@@ -1214,7 +1214,7 @@ def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:
     """
     from app.instance_config import feature_enabled_with_legacy
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True):
         return
     try:
         from src.repositories import RequiresPostgresBackend, graph_repo
@@ -1259,7 +1259,7 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
     """
     from app.instance_config import feature_enabled_with_legacy
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True):
         return 0
     try:
         from src.repositories import RequiresPostgresBackend, graph_repo

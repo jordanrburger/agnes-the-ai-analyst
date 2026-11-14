@@ -772,7 +772,7 @@ def facts_surface_enabled() -> bool:
     """
     from app.instance_config import feature_enabled_with_legacy
 
-    return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
+    return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True))
 
 
 def _standalone_timeout_seconds() -> float:

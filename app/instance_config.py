@@ -1430,7 +1430,7 @@ def get_library_knowledge_map_enabled() -> bool:
 
     if not switch_value("library_knowledge_map"):
         return False
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True)
 
 
 def get_knowledge_digests_ui_enabled() -> bool:
