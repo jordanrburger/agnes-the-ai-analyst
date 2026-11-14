@@ -1,6 +1,6 @@
 ---
 title: "Admin guide: the directory"
-summary: How to import where people sit in the company, what the import file holds, why each import replaces the last one, how to check what people and the Activity center see, and how to keep it current.
+summary: How to import where people sit in the company, what the import file holds, how a plan is checked by guards, applied and reverted, how to refresh it from a job, how to check what people and the Activity center see, and how to keep it current.
 section: For admins
 order: 22
 audience: admin
@@ -91,13 +91,18 @@ and when it produced the rows:
 }
 ```
 
-In CSV the first line is the header and the levels of `unit_path` are
-separated by `/`.
+In CSV the first line is the header. The server reads the file, not the
+command or the browser: header names match case-insensitively, a byte order
+mark is ignored, and the levels of a `unit_path` cell are separated by `/`
+unless you give another separator ([Column map](#column-map-and-separators)).
+A `unit` cell is never split, so `Sales/Marketing` in `unit` stays one unit.
 
 The import applies these rules:
 
-- A row without an email is skipped; the command tells you how many were.
-- When the same email appears twice, the last row wins.
+- A row whose email is missing or not an email address is left out and trips
+  the `invalid_email` [guard](#guards). A row with every cell empty is ignored.
+- When the same email appears twice, the last row wins, and the plan counts the
+  people who appeared more than once.
 - A file speaks only for the columns it has. A column in the header (or a key on
   a row) decides that field for everyone the file names, even when a cell is
   empty: an empty `title` cell says the person has no title. A column you leave
@@ -115,31 +120,51 @@ lacking an email, how many have no unit or no manager, and the list of units.
 
 ## Import
 
-Import as an admin, from a computer where the
-[CLI](/documentation/cli-and-claude-code) is signed in to your instance:
+An import is a **plan** you read first and then **apply**. The plan writes
+nothing: it lists who is added, changed and removed, field by field, and which
+[guards](#guards) would refuse it. Applying writes the rows, works out the
+directory again and keeps the import in the source's history, so you can
+[revert it](#history-and-revert).
+
+From a computer where the [CLI](/documentation/cli-and-claude-code) is signed
+in to your instance:
 
 ```bash
+agnes admin directory import rows.json --source hr --dry-run
 agnes admin directory import rows.json --source hr
 ```
 
-`--source` names the system the rows came from, such as `hr`; it is taken from
-the file's `source` when the file has one. `--generated-at` says when the
-source produced the rows (default: the file's `generated_at`, else now) and is
-what the sources list later shows as the export's date. A `.csv` file works
-the same way.
+The first command prints the plan and stops. The second plans again and applies
+it when no guard trips (or when you accepted every guard that did). The file is
+uploaded as it is and read on the server, so a `.csv` and a `.json` file behave
+the same everywhere. `--source` names the system the rows came from, such as
+`hr`; it is taken from the file's `source` when the file has one.
+`--generated-at` says when the source produced the rows (default: the file's
+`generated_at`, else now) and is what the sources list later shows as the
+export's date.
 
-Without the CLI, **Import a file** on [Admin → Directory](/admin/directory)
-takes the same CSV or JSON file and a source name. It first asks the server what
-the file would change and shows how many people would be added, removed and
-kept, with the emails of the added and removed ones ("and N more" past 200).
-Nothing is written until you confirm **Replace**; **Cancel** writes nothing.
-After the import the notice says how many were added, removed (with the first
-emails) and kept. A file that names nobody is refused with the server's own
-message, the same as the CLI. A row of an imported source has **Remove source**
-in its menu: it says how many people leave, and afterwards names who left. The
-Admin edits and directory sync rows cannot be removed. A source the update
-renamed because its name became reserved (`import-admin`, `import-sync:okta`)
-says which name it had before.
+`--mode` chooses what the file means:
+
+- `replace` (default): the file is everyone the source holds. People it leaves
+  out are removed from this source.
+- `upsert`: add or update the people the file names and keep everyone else.
+- `delete`: remove the people the file names from this source only; the file
+  needs just an `email` column. `agnes admin directory person remove EMAIL
+  --source hr` is the same for one person.
+
+The web does the same with **Import a file** on [Admin → Directory](/admin/directory):
+four steps, **Upload** (the file, the source name and the mode), **Columns**
+(how each header was read, with a preview of the first five people; change a
+mapping and the plan is made again), **Review** (tabs for the people added,
+changed and removed, those kept and those without an account, each with a
+field-by-field difference; a banner for every guard with a box you tick to
+accept it) and **Done** (the counts and a **Revert** button). Nothing is
+written before **Apply**; **Cancel** writes nothing. A source row's menu has
+**History** and **Remove source**. The Admin edits and directory sync rows
+cannot be removed. A source the update renamed because its name became reserved
+(`import-admin`, `import-sync:okta`) says which name it had before. A source
+shows **Stale** when its last import is older than the hours set for it
+(`stale_after_hours`, see [Keep it current](#keep-it-current)).
 
 The Sources table lists every source in its precedence even before the first
 import: Admin edits, then the HR export ("Not imported yet" until the first
@@ -152,42 +177,131 @@ data kept → Advanced → Optional pages.
 While **Directory** is off, opening Admin → Directory shows that it is not
 turned on here and links to the switch.
 
-The command reports what it stored:
+The command reports what it applied:
 
 ```text
-hr: 1559 people stored, 1015 with an account, 544 without one yet
-  no account yet: carla@example.com
+hr (plan 3f4c…, replace, planned): 3 people added, 12 changed, 2 removed, 1550 unchanged; 544 people without an account yet
+  removed: carla@example.com
+  changed: ben@example.com (title: Analyst -> Senior analyst)
+Applied plan 3f4c… to hr, version 7.
 ```
 
 Every row is stored, whether or not that person has an account yet. People are
 matched to accounts by email whenever the directory is read, so someone
 imported before their first sign-in appears with their unit as soon as they
-sign in. The command lists the first 20 emails without an account; `--json`
-gives the full list.
+sign in. `--json` gives the whole plan.
 
-An import replaces everything the same source stored before. That is how
-leavers and reorganizations disappear: each import is the whole organization
-as of its export, not a list of changes. A file that holds only part of the
-organization removes everyone it leaves out, so the command tells you how many
-people it added, removed and kept, and lists the ones who left (`--json` gives
-the full list). A file with no row that has an email is refused, in the web
-and in the CLI, because it would empty the source; remove a source on purpose
-with `agnes admin directory remove-source <source>`. A file the command cannot
-read as rows, or an import with no source name, is refused before anything is
-sent.
+An import in the default mode replaces everything the same source stored
+before. That is how leavers and reorganizations disappear: each import is the
+whole organization as of its export, not a list of changes. A file that holds
+only part of the organization would remove everyone it leaves out, which is
+what the guards are for. Remove a source on purpose with `agnes admin directory
+remove-source <source>`; that is also a plan, applied at once, that you can
+revert. A file the command cannot read as rows, or an import with no source
+name, is refused before anything is sent.
 
-To see the effect first, add `--dry-run`: the command checks the file exactly
-as an import would, writes nothing, and says who would be added and who would
-be removed (up to 200 emails of each):
-
-```bash
-agnes admin directory import rows.json --source hr --dry-run
-```
+Importing the same file again gives a plan that says **no change**: applying
+it writes nothing and leaves the version where it was. Applying a plan twice
+returns the first result, and a retry with the same `Idempotency-Key` never
+applies twice.
 
 Compare the row count your script reports with the previous import in
 `agnes admin directory sources`, and stop if it is far below.
 
-Each import is recorded in the audit log.
+Each plan, apply, refusal, revert and removal is recorded in the audit log with
+the channel it came by (`web`, `cli`, `mcp` or `job`), the plan id and the
+counts, never the rows.
+
+### Guards
+
+Guards are always on and cannot be turned off. A plan lists each guard that
+trips, with a code, a message and the value to accept it. An import that trips
+a guard you did not accept is refused and changes nothing (`409
+import_guard_not_accepted`, listing the guards still open); the plan stays for
+24 hours so you can review it and apply it.
+
+| Code | Trips when |
+|---|---|
+| `empty` | No row names a person with an email. |
+| `mass_removal` | The import removes more than 10 people and more than a fifth of the people the source holds. The source's `mass_removal_threshold` (a percent, 1 to 100) replaces the fifth. |
+| `older_snapshot` | `generated_at` is earlier than the one stored for the source. |
+| `invalid_email` | Some rows have no valid email address; they are left out. |
+
+Accept a guard with `--accept CODE` (repeatable) or all of them with `--force`:
+
+```bash
+agnes admin directory import rows.json --source hr --accept mass_removal
+```
+
+Two **notices** never block: `agent_owner_removed` (a removed person owns
+agents; see Agents without an active owner) and `manager_unknown` (a manager
+named in the file is neither in the directory nor an account).
+
+An agent run may make a plan, which the history shows as planned by the agent.
+Only an admin can apply it: an agent gets `403` with "Ask an admin to apply
+plan ‹id›". Over MCP the tools are `admin_directory_import_plan`,
+`admin_directory_import_apply`, `admin_directory_import_revert`,
+`admin_directory_sources` and `admin_directory_source_remove`.
+
+### Column map and separators
+
+`--columns map.yaml` maps the headers of your file onto the columns above:
+
+```yaml
+Work Email: email
+Department: unit
+Reports To: manager_email
+```
+
+Without it the server uses the map saved on the source, then the usual names
+(`email`, `e-mail`, `mail`, `department`, `team`, `manager`, `job title`,
+`full name` and similar). The map used is saved on the source when a plan is
+applied, so the next upload from the same system needs none. Set or clear it
+yourself with `PATCH /api/admin/directory/sources/{source}` and `columns`.
+`--unit-path-separator '>'` splits a `unit_path` cell such as `R&D > Platform`
+into two levels; the default is `/`.
+
+### History and revert
+
+`agnes admin directory history hr` lists the source's imports, newest first,
+with their status (`planned`, `applied`, `refused`, `expired`, `reverted`), the
+channel and the counts. The last 20 applied imports are kept; a plan nobody
+applies expires after 24 hours. `agnes admin directory plan show ID --source
+hr` shows one plan with its changes, and `plan apply ID --source hr [--accept
+CODE]` applies one that is waiting.
+
+`agnes admin directory plan revert ID --source hr` makes a new plan that
+brings the source back to what it held before that import; add `--apply` to
+apply it at once. The guards apply to it like to any plan, and applying it marks
+the original import reverted. Reverting a source's removal brings back its
+people, its settings and its place in the source order. The web has the same in
+the source's **History**.
+
+A plan is made against the source as it is now. When the source changed since
+(another import, a revert), applying the plan answers `409 import_plan_stale`;
+make the plan again.
+
+### Refresh from a job
+
+A scheduled job refreshes one source with a token that can do nothing else. An
+admin mints a token for a [service account](/documentation/service-accounts)
+with the scope `directory-import:hr`:
+
+```bash
+agnes admin service-account token SERVICE_ACCOUNT --name nightly --scope directory-import:hr
+```
+
+The job runs, with that token:
+
+```bash
+agnes directory import rows.json --source hr --accept older_snapshot
+```
+
+It calls `PUT /api/directory/sources/hr` with the same body as the admin
+shorthand, plans and applies in one step, and the import shows in the history as
+channel `job`. The guards apply; the token's request may carry `accept`. The
+answer has counts only, never emails. Any other caller, including an admin, gets
+`403 token_scope_required` on that route, and the token works on no other route.
 
 ### Source order
 
@@ -282,7 +396,10 @@ tools. Every lookup is recorded in the audit log.
 An import is a snapshot. Every reorganization, joiner and leaver after it is
 missing until the next import, and {{ brand }} does not fetch a new one on its
 own. Decide who refreshes it and how often, monthly or after each
-reorganization, and make the refresh one documented step:
+reorganization, or let a job do it ([Refresh from a job](#refresh-from-a-job)),
+and make the refresh one documented step. Set `stale_after_hours` on the source
+(`PATCH /api/admin/directory/sources/{source}`, 1 to 2160) and the Sources list
+marks the source **Stale** when its last import is older:
 
 1. Export the organization from your source system.
 2. Run your conversion script and read its summary.
@@ -381,7 +498,7 @@ The admin MCP tools are `admin_directory_sync_status` and
 `admin_directory_corrections`, `admin_directory_correction_decide` and
 `admin_directory_orphans`, and for admin edits and the source order
 `admin_directory_person_set`, `admin_directory_person_release`,
-`admin_directory_differences` and `admin_directory_source_rank`. Deciding a report over MCP is the same admin write as
+`admin_directory_differences` and `admin_directory_source_rank`, and for imports the five tools named under [Guards](#guards). Deciding a report over MCP is the same admin write as
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
 
@@ -392,10 +509,16 @@ The REST calls behind the commands, documented in the
 
 | Call | Who | What |
 |---|---|---|
-| `PUT /api/admin/directory/sources/{source}` | admins | Replace what one source knows; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to preview; an empty import answers `409 directory_import_empty` |
-| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds |
+| `POST /api/admin/directory/sources/{source}/imports` | admins | Plan an import; JSON with `mode`, `generated_at`, and `rows` or `csv`, plus `columns` and `unit_path_separator`; answers `201` with the plan |
+| `GET /api/admin/directory/sources/{source}/imports` | admins | The source's import history |
+| `GET /api/admin/directory/sources/{source}/imports/{id}` | admins | One plan with its changes, paged |
+| `POST /api/admin/directory/sources/{source}/imports/{id}/apply` | admins | Apply a plan; `{"accept": [...]}` and an `Idempotency-Key` header; `409 import_plan_stale`, `import_guard_not_accepted`, `import_plan_expired` |
+| `POST /api/admin/directory/sources/{source}/imports/{id}/revert` | admins | Plan the undo of an applied import |
+| `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
+| `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
+| `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted |
 | `GET /api/admin/directory/sources` | admins | The sources, imports first in source order, and their counts |
-| `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order: `{"rank": 1}` |
+| `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order (`rank`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
 | `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
 | `DELETE /api/admin/directory/people/{person}/edits/{field}` | admins | Release one admin edit |
 | `GET /api/admin/directory/differences` | admins | The admin edits that differ from the sources |

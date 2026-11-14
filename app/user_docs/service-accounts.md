@@ -95,6 +95,13 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
+- `directory-import:<source>` lets a job refresh one directory source, for
+  example `directory-import:hr`, through `PUT /api/directory/sources/hr` and
+  nothing else (see [Admin guide: the
+  directory](/documentation/admin-directory#refresh-from-a-job)). You can mint
+  it from the CLI or the API (`--scope directory-import:hr`); the Mint token
+  dialog offers only `read:data`. The import is planned and applied in one
+  step and the directory's guards apply to it.
 - `write:own-groups` lets a job create owned groups and change the ones its
   account owns: members and deletion.
 - `read:user-lookup` lets a job find the user id of a person by exact id,
@@ -102,7 +109,7 @@ groups are granted.
 - `write:service-problems` lets a job tell every admin about a problem it
   cannot fix itself, such as a failed run.
 
-You cannot mint the last three yourself. They are [job rights](#job-rights):
+You cannot mint the last three listed here yourself. They are [job rights](#job-rights):
 {{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
