@@ -1348,7 +1348,6 @@ class TestToolUpdateSourceIdBehavioral:
 
 class TestFactsReadSurfaceSmoke:
     def test_flag_off_404s_every_read_route(self, seeded_app_both, monkeypatch):
-        """With graph.enabled off the whole router disappears, on either backend."""
         monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)

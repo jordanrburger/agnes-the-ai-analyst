@@ -81,8 +81,6 @@ def _grant_collection(group_name: str, collection_id: str, member_user_id: str) 
 
 
 def test_facts_section_absent_when_flag_off(seeded_app_both, monkeypatch):
-    """Flag off: the section simply is not there — no error, no
-    empty shell — regardless of backend."""
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     s = seeded_app_both
     corpus_id = _new_corpus("No Flag", "no-flag")
