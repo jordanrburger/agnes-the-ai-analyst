@@ -434,6 +434,7 @@ __all__ = [
     "directory_corrections_repo",
     "agent_place_repo",
     "agent_units_repo",
+    "agent_responsibilities_repo",
     "capabilities_repo",
     "capability_evidence_repo",
 ]
@@ -1619,6 +1620,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_place": {PG: ("src.repositories.agent_place_pg", "AgentPlacePgRepository")},
     "agent_units": {PG: ("src.repositories.agent_units_pg", "AgentUnitsPgRepository")},
+    "agent_responsibilities": {
+        PG: ("src.repositories.agent_responsibilities_pg", "AgentResponsibilitiesPgRepository"),
+    },
     "capabilities": {PG: ("src.repositories.capabilities_pg", "CapabilitiesPgRepository")},
     "capability_evidence": {PG: ("src.repositories.capability_evidence_pg", "CapabilityEvidencePgRepository")},
 }
@@ -2996,6 +3000,10 @@ def agent_place_repo() -> Any:
 
 def agent_units_repo() -> Any:
     return _build("agent_units")
+
+
+def agent_responsibilities_repo() -> Any:
+    return _build("agent_responsibilities")
 
 
 def capabilities_repo() -> Any:
