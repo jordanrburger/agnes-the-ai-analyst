@@ -1939,6 +1939,8 @@ same guard module then requires it (alongside `DATABASE_URL` and explicit
 secrets) for any topology that is role-split or runs
 `UVICORN_WORKERS > 1`.
 
+The People search keeps its account, directory and job-description loads for up to 30 seconds per process (`src/people/snapshot.py`). Every committed write to those tables bumps the counter `people:snapshot:gen` through `incr`, and each search reads it once and drops a snapshot built under another value, so with `redis` an edit made in one process is visible to the next search in every other process; the 30 seconds cover writers outside the app processes, and an unreachable backend makes the search read uncached.
+
 Consumers riding this abstraction: chat WS auth tickets, leader leases,
 shared rate limits/chat quotas, cache-invalidation pub/sub, operational
 auth codes, and `.env_overlay` token reload — enumerated with their key
