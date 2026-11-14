@@ -54,18 +54,21 @@ def world(pg_engine_at_head, config, monkeypatch):
     from src.artifacts.service import ArtifactsService
     from src.repositories.artifact_assets_pg import ArtifactAssetsPgRepository
     from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+    from src.repositories.artifact_guests_pg import ArtifactGuestsPgRepository
     from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
     from src.repositories.artifact_spaces_pg import ArtifactSpacesPgRepository
     from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
     from src.repositories.artifacts_pg import ArtifactsPgRepository
     from src.repositories.design_systems_pg import DesignSystemsPgRepository
 
-    state = {"knowledge": True, "alive": True, "levels": {OWNER: "owner", READER: "read"}}
+    state = {"knowledge": True, "alive": True, "guests": False, "levels": {OWNER: "owner", READER: "read"}}
     real_switch = switches.switch_value
 
     def switch(name):
         if name == "artifact_knowledge_spaces":
             return state["knowledge"]
+        if name in ("artifact_guests", "artifact_guests_enabled"):
+            return state["guests"]
         if name == "artifact_space_reader":
             return True
         return real_switch(name)
@@ -95,6 +98,8 @@ def world(pg_engine_at_head, config, monkeypatch):
     working_copies = ArtifactWorkingCopiesPgRepository(pg_engine_at_head)
     spaces = ArtifactSpacesPgRepository(pg_engine_at_head)
     monkeypatch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces)
+    guest_repo = ArtifactGuestsPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_guests_repo", lambda: guest_repo)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     monkeypatch.setattr("src.repositories.artifact_comments_repo", lambda: comments)
     monkeypatch.setattr("src.repositories.artifact_assets_repo", lambda: assets)
@@ -460,6 +465,46 @@ def test_revoked_access_ends_tokens_before_they_expire(world, client):
     assert client.get(signed_in).status_code == 404
     world["svc"].trash(actor=OWNER_ACTOR, artifact_id=artifact["id"])
     assert client.get(signed_in).status_code == 404
+
+
+def _guest_cookie(artifact: dict, email: str) -> tuple[dict, str]:
+    from src.artifacts import guests
+    from src.artifacts.secrets import mint_guest_cookie
+
+    row = guests.invite_guest(
+        artifact,
+        email=email,
+        display_name="Ada",
+        level="read",
+        expires_at=datetime.now(UTC) + timedelta(days=30),
+        actor_user_id=OWNER,
+    )
+    cookie = mint_guest_cookie(
+        guest_id=str(row["id"]),
+        artifact_id=str(artifact["id"]),
+        generation=int(row["generation"]),
+        epoch=int(guests.admit() or 0),
+        host=HOST,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    return row, cookie
+
+
+def test_a_guest_of_an_instance_artifact_reads_its_assets_only_while_invited(world, client):
+    from src.artifacts import guests
+
+    world["state"]["guests"] = True
+    artifact, sha = published(world, visibility="instance")
+    ada, ada_cookie = _guest_cookie(artifact, "ada@example.org")
+    _bob, bob_cookie = _guest_cookie(artifact, "bob@example.org")
+    client.cookies.set("__Host-pub_guest", ada_cookie, domain=HOST)
+    url = signed(world, client, artifact, sha)
+    assert client.get(url).status_code == 200
+    client.cookies.set("__Host-pub_guest", bob_cookie, domain=HOST)
+    assert client.get(url).status_code == 404
+    client.cookies.set("__Host-pub_guest", ada_cookie, domain=HOST)
+    guests.revoke_guest(str(ada["id"]), actor_user_id=OWNER)
+    assert client.get(url).status_code == 404
 
 
 def _waits_on_artifact_row_lock(world, seconds=10.0) -> bool:
