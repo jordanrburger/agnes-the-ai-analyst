@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 SWITCH = "issue_answer_first"
@@ -49,7 +49,7 @@ def holds(report: Mapping[str, Any], *, state: str, sensitive: bool) -> bool:
 
 
 def resolve_after(answered_at: datetime) -> datetime:
-    day, counted = answered_at, 0
+    day, counted = answered_at.astimezone(UTC), 0
     while counted < RESOLVE_AFTER_WORKING_DAYS:
         day += timedelta(days=1)
         if day.weekday() < 5:

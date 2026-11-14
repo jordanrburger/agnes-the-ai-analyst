@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
+from src.issue_answer_hold import answer_first_on
 from src.issue_connectors import (
     FEED_SCAN_LIMIT,
     PENDING_COMMENTS_MAX,
@@ -101,7 +102,7 @@ def _event_data(
         return {"responder": responder_view(data.get("to_responder_id"), data.get("to_responder_kind"), names)}
     if kind == "thread.requested":
         return {"title": report["title"], "body": report["body"], "reporter": {"name": report["reporter_name"]}}
-    if kind == "answer.requested" and report["hold_state"] == "answering":
+    if kind == "answer.requested" and report["hold_state"] == "answering" and answer_first_on():
         return _answer_data(report, names)
     return None
 
@@ -200,6 +201,8 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
 
 
 def answer_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str, Any]], bool]:
+    if not answer_first_on():
+        return [], False
     rows = _repo().pending_answer_requests(connector_id, limit=ANSWER_REQUESTS_MAX + 1)
     names = _ResponderNames()
     requests = [

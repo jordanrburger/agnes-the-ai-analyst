@@ -1065,6 +1065,10 @@ async def answer_connector_report(
         answered = await run_in_threadpool(record)
     except AnswerRefused as refused:
         raise _answer_refusal(refused) from None
+    except KeyError:
+        raise connector_error(
+            404, "unknown_thread", "No report is linked to that thread or held for this connector."
+        ) from None
     except IntegrityError as exc:
         if violates(exc, "pk_issue_connector_messages"):
             raise _message_id_taken() from None
@@ -1085,7 +1089,8 @@ def _notify_answer(background: BackgroundTasks, report: dict[str, Any], answered
     from app.services.issue_reply_notify import notify_awaiting, notify_staff_reply
 
     if answered["verdict"] == VERDICT_SOLVED:
-        background.add_task(notify_awaiting, report, actor_id=None)
+        if report["status"] == "awaiting_customer":
+            background.add_task(notify_awaiting, report, actor_id=None)
     elif answered["comment_id"] is not None:
         comment = {"id": answered["comment_id"], "author_id": None}
         background.add_task(notify_staff_reply, report, comment)

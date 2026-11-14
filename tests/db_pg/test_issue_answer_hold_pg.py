@@ -384,6 +384,15 @@ def test_answers_are_refused_late_from_another_connector_and_with_the_switch_off
 
     late_id = fake.file(ANA, "Slow dashboard").report_id
     _triage(late_id)
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_answer_holds SET answer_by = now() - interval '1 minute' WHERE issue_id = :i"),
+            {"i": late_id},
+        )
+    overdue = _answer(fake, report_id=late_id, message_id="A9", body="Too late.", verdict="solved")
+    assert overdue.status_code == 409 and overdue.json()["detail"]["outcome"] == "timed_out", overdue.text
     _time_out(late_id)
     late = _answer(fake, report_id=late_id, verdict="escalate")
     assert late.status_code == 409, late.text

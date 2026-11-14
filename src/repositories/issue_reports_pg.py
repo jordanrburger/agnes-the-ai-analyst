@@ -25,6 +25,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.issue_answer_hold import (
     OUTCOME_ESCALATED,
     OUTCOME_STAFF,
+    OUTCOME_TIMED_OUT,
     VERDICT_SOLVED,
     resolve_after,
 )
@@ -1702,6 +1703,9 @@ class IssueReportsPgRepository:
                 raise AnswerRefused("already_answered")
             if hold["state"] != "answering" or current is None or current["responder_id"] is None:
                 raise AnswerRefused("not_held", hold["outcome"])
+            answered_at = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+            if answered_at >= hold["answer_by"]:
+                raise AnswerRefused("not_held", OUTCOME_TIMED_OUT)
             comment_id = None
             if body is not None:
                 comment_id = f"isc_{uuid4().hex[:16]}"
@@ -1728,7 +1732,6 @@ class IssueReportsPgRepository:
                     {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
                 )
                 _touch_activity(conn, issue_id)
-            answered_at = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
             solved = verdict == VERDICT_SOLVED
             conn.execute(
                 sa.text(
