@@ -93,3 +93,62 @@ def test_extend_asks_the_server_to_add_days(monkeypatch):
     assert result.exit_code == 0, result.output
     assert calls[-1][:2] == ("PATCH", "/api/artifacts/art1/guests/agu_1")
     assert calls[-1][2]["json"] == {"extend_days": 30}
+
+
+def test_reads_names_guest_and_member_readers_instead_of_anonymous(monkeypatch):
+    from cli.commands import artifact as artifact_cmd
+
+    body = {
+        "summary": {"total": 3, "unique_readers": 2},
+        "readers": [
+            {
+                "guest_id": "agu_1",
+                "user_id": None,
+                "anonymous": False,
+                "opens": 1,
+                "kind": "guest",
+                "name": "Ada (guest)",
+                "email": "ada@example.org",
+            },
+            {
+                "guest_id": None,
+                "user_id": "u1",
+                "anonymous": False,
+                "opens": 1,
+                "kind": "member",
+                "name": "Olga",
+                "email": "olga@example.org",
+            },
+        ],
+        "recent": [
+            {
+                "read_at": "2026-11-14T08:00:00+00:00",
+                "version_number": 1,
+                "guest_id": "agu_1",
+                "user_id": None,
+                "source": "reader",
+            },
+            {
+                "read_at": "2026-11-14T08:01:00+00:00",
+                "version_number": 1,
+                "guest_id": None,
+                "user_id": "u1",
+                "source": "reader",
+            },
+            {
+                "read_at": "2026-11-14T08:02:00+00:00",
+                "version_number": 1,
+                "guest_id": None,
+                "user_id": None,
+                "source": "reader",
+            },
+        ],
+    }
+    monkeypatch.setattr("cli.commands.artifact._resolve_ref", lambda ctx, value: value)
+    monkeypatch.setattr(artifact_cmd, "api_get", lambda url, **kwargs: _Response(body))
+    result = CliRunner().invoke(artifact_cmd.artifact_app, ["reads", "art1"])
+    assert result.exit_code == 0, result.output
+    lines = [line for line in result.output.splitlines() if line.startswith("  ")]
+    assert lines[0].endswith("Ada (guest) (reader)")
+    assert lines[1].endswith("Olga (reader)")
+    assert lines[2].endswith("anonymous (reader)")
