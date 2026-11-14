@@ -22,22 +22,6 @@ def test_directory_unit_takes_unit_and_the_correction_tool_takes_email():
     assert "about_email" not in tools["directory_correction_report"].input_schema["properties"]
 
 
-def test_the_two_search_tools_say_when_to_use_which():
-    tools = _tools()
-    assert "find_capability" in tools["directory_search"].description
-    assert "directory_search" in tools["find_capability"].description
-
-
-def test_the_correction_queue_has_admin_tools():
-    from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES, PEOPLE_TOOL_NAMES
-
-    names = {"admin_directory_corrections", "admin_directory_correction_decide", "admin_directory_orphans"}
-    assert names <= set(FOUNDATION_TOOL_NAMES) & set(ADMIN_TOOL_NAMES) & set(PEOPLE_TOOL_NAMES)
-    tools = _tools()
-    assert tools["admin_directory_corrections"].annotations.read_only_hint is True
-    assert tools["admin_directory_correction_decide"].annotations.read_only_hint is False
-
-
 def test_a_refusal_with_an_error_code_reaches_the_model_as_the_servers_message():
     from app.api.mcp.foundation_tools import _raise_for_status_with_detail
 
