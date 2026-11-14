@@ -263,6 +263,15 @@ class ArtifactViewerSharing(_Out):
     people: int = 0
 
 
+class ArtifactViewerStatusBars(_Out):
+    draft_mode: Literal["badge", "full"] = Field(
+        description="How a draft is marked to readers: a small badge, or a full-width bar (artifacts.status_bars.draft)."
+    )
+    expiry_warning_days: int = Field(
+        description="How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days)."
+    )
+
+
 class ArtifactViewerContext(_Out):
     """What the artifact viewer needs about the caller (``include=viewer``)."""
 
@@ -298,6 +307,9 @@ class ArtifactViewerContext(_Out):
     )
     design_system: ArtifactHeadSystem | None = Field(
         default=None, description="The design system the current version was styled with, when it names one."
+    )
+    status_bars: ArtifactViewerStatusBars | None = Field(
+        default=None, description="The instance's status-bar settings, read on every request."
     )
 
 
@@ -699,6 +711,124 @@ class ArtifactSummarySuggestion(_Out):
 class ArtifactEmbedCodesResponse(_Out):
     codes: dict[str, str] = Field(description="version number -> one-time code")
     expires_in: int
+    frames: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "purpose=view only: version number -> frame ticket. Pass it as `frame` to "
+            "GET /api/artifacts/{artifact_id}/data-status to learn whether the frame opened with that code still "
+            "has live data."
+        ),
+    )
+
+
+class ArtifactDataHeld(_Out):
+    state: str
+    message: str
+
+
+class ArtifactDataContact(_Out):
+    owner_name: str | None = None
+    owner_email: str | None = None
+    support: bool = False
+
+
+class ArtifactDataError(_Out):
+    query: str | None = None
+    code: Literal["access_policy", "refresh_failed"]
+    message: str = Field(description="An approved reader-facing sentence; never the error text of the query.")
+
+
+class ArtifactDataRefusal(_Out):
+    query: str | None = None
+    kind: str
+    source: str | None = None
+    source_id: str | None = Field(default=None, description="The source to connect, when it is a valid id.")
+    refreshed_at: str | None = None
+
+
+class ArtifactDataAttempt(_Out):
+    at: str
+    outcome: Literal["succeeded", "failed"]
+
+
+class ArtifactDataRefreshState(_Out):
+    state: Literal["idle", "queued", "running", "unobservable"] = Field(
+        description=(
+            "shared: the worker job is queued or running; viewer with fetches: this reader's fetch run is running; "
+            "unobservable: a viewer refresh runs inside the reader's own request and cannot be seen from here."
+        )
+    )
+
+
+class ArtifactFrameState(_Out):
+    state: Literal["connected", "disconnected", "unknown"] = Field(
+        description=(
+            "Whether the frame opened with the given frame ticket still has live data: unknown when no valid "
+            "ticket for this caller and version was given."
+        )
+    )
+    reason: Literal["session_ended", "sharing_changed", "queries_changed", "password_changed"] | None = None
+
+
+class ArtifactDataStatus(_Out):
+    """Live-data state of one version for the caller, as the reader host would answer that caller's frame."""
+
+    mode: Literal["none", "shared", "viewer"]
+    version: int
+    reader: Literal["self", "view_as", "non_interactive"] = Field(
+        description="self: the person in their own browser session; anyone else gets no per-reader state."
+    )
+    frame: ArtifactFrameState
+    held: ArtifactDataHeld | None = None
+    readers_note: str | None = Field(default=None, description="Managers only: which version readers see.")
+    contact: ArtifactDataContact | None = None
+    can_refresh: bool = False
+    next_allowed_at: str | None = None
+    refresh_min_interval_s: int | None = None
+    has_fetches: bool = False
+    refreshed_at: str | None = None
+    oldest_refreshed_at: str | None = None
+    stale_seconds: int | None = None
+    last_attempt_at: str | None = None
+    truncated: bool = False
+    incomplete: bool = False
+    stale: bool = False
+    last_error: ArtifactDataError | None = None
+    refusals: list[ArtifactDataRefusal] = []
+    last_attempt: ArtifactDataAttempt | None = None
+    refresh: ArtifactDataRefreshState | None = None
+
+
+class ArtifactDataProgressFetch(_Out):
+    name: str
+    source: str | None = None
+    pages_received: int = 0
+    pages_expected: int | None = None
+    state: str
+
+
+class ArtifactDataProgress(_Out):
+    state: Literal["idle", "running"]
+    phase: str | None = None
+    started_at: str | None = None
+    fetches: list[ArtifactDataProgressFetch] = []
+
+
+class ArtifactPresencePerson(_Out):
+    u: str = Field(description="Stable for one person in one room, without exposing their id.")
+    name: str
+    colour: str
+
+
+class ArtifactPresenceRoster(_Out):
+    enabled: bool
+    visibility: Literal["unset", "visible", "hidden"]
+    count: int = 0
+    people: list[ArtifactPresencePerson] = []
+
+
+class ArtifactLiveCursorsChoice(_Out):
+    visibility: Literal["unset", "visible", "hidden"]
 
 
 class ArtifactDiffStats(_Out):
@@ -1207,6 +1337,10 @@ class ArtifactCommentsResponse(_Out):
     counts: ArtifactCommentCounts
     may_comment: bool
     may_moderate: bool
+    page_passages: bool | None = Field(
+        default=None,
+        description="Passage comments can be made on the artifact's Pages, not only on its home document.",
+    )
     guest_visibility: Literal["all", "own"] | None = Field(
         default=None,
         description="Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when "

@@ -16011,6 +16011,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/data-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Progress
+         * @description How far the caller's own fetch run for this artifact has got.
+         *
+         *     ``{state: "idle"}`` unless the caller is a person in their own browser
+         *     session, the artifact is in ``viewer`` mode with fetches, the version's
+         *     data is not held and the fetch gates pass; then the reader host's own
+         *     progress record. Behind the ``artifact_viewer`` switch.
+         */
+        get: operations["get_data_progress_api_artifacts__artifact_id__data_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/data-settings": {
         parameters: {
             query?: never;
@@ -16022,6 +16047,34 @@ export interface paths {
         get: operations["get_data_settings_api_artifacts__artifact_id__data_settings_get"];
         /** Set Data Settings */
         put: operations["set_data_settings_api_artifacts__artifact_id__data_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Status
+         * @description Live-data state of one version for the caller, for the artifact viewer's chrome.
+         *
+         *     Answers what the reader host would answer this caller's frame for the
+         *     version: freshness, refusals, a held version, whether a refresh may run
+         *     and whether a refresh is under way. Per-reader state goes only to a
+         *     person in their own browser session; view-as, personal access tokens and
+         *     principals get the shared state or nothing. ``frame`` tells whether the
+         *     frame opened with that view code still has live data. Never rows, SQL or
+         *     error text. Behind the ``artifact_viewer`` switch.
+         */
+        get: operations["get_data_status_api_artifacts__artifact_id__data_status_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -16268,6 +16321,11 @@ export interface paths {
          *     home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
          *     it is minted without ``page_id``; an unknown, moved or trashed Page, or
          *     Pages switched off, is ``404 page_not_found``.
+         *
+         *     A ``view`` code also comes with a frame ticket per version (``frames``):
+         *     signed, bound to the caller, the version and the same credential binding
+         *     as the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether
+         *     the frame opened with that code still has live data.
          */
         post: operations["mint_embed_codes_api_artifacts__artifact_id__embed_codes_post"];
         delete?: never;
@@ -16696,6 +16754,32 @@ export interface paths {
         post?: never;
         /** Clear Password */
         delete: operations["clear_password_api_artifacts__artifact_id__password_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Presence
+         * @description Who is reading this version (or Page) now, for the artifact viewer.
+         *
+         *     Only people who chose to be shown are listed, at most 50, with the name
+         *     and colour the live-cursor socket uses. ``enabled`` is false, with nobody
+         *     listed, unless the caller is a person in their own browser session and
+         *     live cursors are on for the instance and the artifact. ``visibility`` is
+         *     the caller's own choice. Behind the ``artifact_viewer`` switch.
+         */
+        get: operations["get_presence_api_artifacts__artifact_id__presence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -25316,6 +25400,33 @@ export interface paths {
          * @description Unfollow an artifact. Events not yet delivered for it are cancelled and automatic following stays off for it.
          */
         delete: operations["remove_follow_api_me_artifact_follows__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-live-cursors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Live Cursors Choice
+         * @description Show or hide the caller's cursor and name to others reading the same artifact page.
+         *
+         *     The caller's own choice, the same for every artifact. Only a person in
+         *     their own browser session may make it: a personal access token, an agent,
+         *     a shared session or an admin's view-as get ``403
+         *     interactive_session_required``. The person's open live-cursor sockets
+         *     apply it at once. ``404`` while live cursors or the ``artifact_viewer``
+         *     switch is off.
+         */
+        put: operations["put_live_cursors_choice_api_me_artifact_live_cursors_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -45675,6 +45786,11 @@ export interface components {
             may_comment: boolean;
             /** May Moderate */
             may_moderate: boolean;
+            /**
+             * Page Passages
+             * @description Passage comments can be made on the artifact's Pages, not only on its home document.
+             */
+            page_passages?: boolean | null;
             /** Scope */
             scope: string;
         };
@@ -46033,6 +46149,43 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactDataAttempt */
+        ArtifactDataAttempt: {
+            /** At */
+            at: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "succeeded" | "failed";
+        };
+        /** ArtifactDataContact */
+        ArtifactDataContact: {
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /**
+             * Support
+             * @default false
+             */
+            support: boolean;
+        };
+        /** ArtifactDataError */
+        ArtifactDataError: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "access_policy" | "refresh_failed";
+            /**
+             * Message
+             * @description An approved reader-facing sentence; never the error text of the query.
+             */
+            message: string;
+            /** Query */
+            query?: string | null;
+        };
         /** ArtifactDataFetch */
         ArtifactDataFetch: {
             /** Columns */
@@ -46059,6 +46212,13 @@ export interface components {
             /** Tool */
             tool: string;
         };
+        /** ArtifactDataHeld */
+        ArtifactDataHeld: {
+            /** Message */
+            message: string;
+            /** State */
+            state: string;
+        };
         /** ArtifactDataPanel */
         ArtifactDataPanel: {
             /** Backing Accounts */
@@ -46077,6 +46237,39 @@ export interface components {
             remote_tables_available: boolean;
             settings?: components["schemas"]["ArtifactDataSettings"] | null;
             viewer_authors: components["schemas"]["ArtifactViewerAuthors"];
+        };
+        /** ArtifactDataProgress */
+        ArtifactDataProgress: {
+            /**
+             * Fetches
+             * @default []
+             */
+            fetches: components["schemas"]["ArtifactDataProgressFetch"][];
+            /** Phase */
+            phase?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "idle" | "running";
+        };
+        /** ArtifactDataProgressFetch */
+        ArtifactDataProgressFetch: {
+            /** Name */
+            name: string;
+            /** Pages Expected */
+            pages_expected?: number | null;
+            /**
+             * Pages Received
+             * @default 0
+             */
+            pages_received: number;
+            /** Source */
+            source?: string | null;
+            /** State */
+            state: string;
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
@@ -46145,6 +46338,31 @@ export interface components {
             /** Truncated */
             truncated?: boolean | null;
         };
+        /** ArtifactDataRefreshState */
+        ArtifactDataRefreshState: {
+            /**
+             * State
+             * @description shared: the worker job is queued or running; viewer with fetches: this reader's fetch run is running; unobservable: a viewer refresh runs inside the reader's own request and cannot be seen from here.
+             * @enum {string}
+             */
+            state: "idle" | "queued" | "running" | "unobservable";
+        };
+        /** ArtifactDataRefusal */
+        ArtifactDataRefusal: {
+            /** Kind */
+            kind: string;
+            /** Query */
+            query?: string | null;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Source */
+            source?: string | null;
+            /**
+             * Source Id
+             * @description The source to connect, when it is a valid id.
+             */
+            source_id?: string | null;
+        };
         /** ArtifactDataResponse */
         ArtifactDataResponse: {
             /** Can Refresh */
@@ -46205,6 +46423,78 @@ export interface components {
             verification?: components["schemas"]["ArtifactVerification"] | null;
             /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
+        };
+        /**
+         * ArtifactDataStatus
+         * @description Live-data state of one version for the caller, as the reader host would answer that caller's frame.
+         */
+        ArtifactDataStatus: {
+            /**
+             * Can Refresh
+             * @default false
+             */
+            can_refresh: boolean;
+            contact?: components["schemas"]["ArtifactDataContact"] | null;
+            frame: components["schemas"]["ArtifactFrameState"];
+            /**
+             * Has Fetches
+             * @default false
+             */
+            has_fetches: boolean;
+            held?: components["schemas"]["ArtifactDataHeld"] | null;
+            /**
+             * Incomplete
+             * @default false
+             */
+            incomplete: boolean;
+            last_attempt?: components["schemas"]["ArtifactDataAttempt"] | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            last_error?: components["schemas"]["ArtifactDataError"] | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "none" | "shared" | "viewer";
+            /** Next Allowed At */
+            next_allowed_at?: string | null;
+            /** Oldest Refreshed At */
+            oldest_refreshed_at?: string | null;
+            /**
+             * Reader
+             * @description self: the person in their own browser session; anyone else gets no per-reader state.
+             * @enum {string}
+             */
+            reader: "self" | "view_as" | "non_interactive";
+            /**
+             * Readers Note
+             * @description Managers only: which version readers see.
+             */
+            readers_note?: string | null;
+            refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /**
+             * Refusals
+             * @default []
+             */
+            refusals: components["schemas"]["ArtifactDataRefusal"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /** Version */
+            version: number;
         };
         /**
          * ArtifactDetail
@@ -46463,6 +46753,13 @@ export interface components {
             };
             /** Expires In */
             expires_in: number;
+            /**
+             * Frames
+             * @description purpose=view only: version number -> frame ticket. Pass it as `frame` to GET /api/artifacts/{artifact_id}/data-status to learn whether the frame opened with that code still has live data.
+             */
+            frames?: {
+                [key: string]: string;
+            } | null;
         };
         /** ArtifactErrorConnection */
         ArtifactErrorConnection: {
@@ -46654,6 +46951,17 @@ export interface components {
             time_range?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ArtifactFrameState */
+        ArtifactFrameState: {
+            /** Reason */
+            reason?: ("session_ended" | "sharing_changed" | "queries_changed" | "password_changed") | null;
+            /**
+             * State
+             * @description Whether the frame opened with the given frame ticket still has live data: unknown when no valid ticket for this caller and version was given.
+             * @enum {string}
+             */
+            state: "connected" | "disconnected" | "unknown";
         };
         /** ArtifactGuest */
         ArtifactGuest: {
@@ -47462,6 +47770,14 @@ export interface components {
             /** View */
             view: string;
         };
+        /** ArtifactLiveCursorsChoice */
+        ArtifactLiveCursorsChoice: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "unset" | "visible" | "hidden";
+        };
         /** ArtifactMentionablePeopleResponse */
         ArtifactMentionablePeopleResponse: {
             /** Data */
@@ -47825,6 +48141,38 @@ export interface components {
             name?: string | null;
             /** User Id */
             user_id: string;
+        };
+        /** ArtifactPresencePerson */
+        ArtifactPresencePerson: {
+            /** Colour */
+            colour: string;
+            /** Name */
+            name: string;
+            /**
+             * U
+             * @description Stable for one person in one room, without exposing their id.
+             */
+            u: string;
+        };
+        /** ArtifactPresenceRoster */
+        ArtifactPresenceRoster: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * People
+             * @default []
+             */
+            people: components["schemas"]["ArtifactPresencePerson"][];
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "unset" | "visible" | "hidden";
         };
         /** ArtifactQueriesChange */
         ArtifactQueriesChange: {
@@ -48714,6 +49062,8 @@ export interface components {
             owner_name?: string | null;
             /** @description Who can open it, for the bar's sharing mark; null when it could not be read. */
             sharing?: components["schemas"]["ArtifactViewerSharing"] | null;
+            /** @description The instance's status-bar settings, read on every request. */
+            status_bars?: components["schemas"]["ArtifactViewerStatusBars"] | null;
         };
         /** ArtifactViewerSharing */
         ArtifactViewerSharing: {
@@ -48732,6 +49082,20 @@ export interface components {
              * @default 0
              */
             people: number;
+        };
+        /** ArtifactViewerStatusBars */
+        ArtifactViewerStatusBars: {
+            /**
+             * Draft Mode
+             * @description How a draft is marked to readers: a small badge, or a full-width bar (artifacts.status_bars.draft).
+             * @enum {string}
+             */
+            draft_mode: "badge" | "full";
+            /**
+             * Expiry Warning Days
+             * @description How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days).
+             */
+            expiry_warning_days: number;
         };
         /**
          * ArtifactVisit
@@ -67412,6 +67776,14 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** LiveCursorsChoiceBody */
+        LiveCursorsChoiceBody: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "visible" | "hidden";
+        };
         /** LlmCostResponse */
         LlmCostResponse: {
             /** By */
@@ -84881,6 +85253,11 @@ export interface components {
             group_label?: string | null;
             /** Id */
             id: string;
+            /**
+             * Navigation Enabled
+             * @description GET /spaces only: the Space shows its navigation to readers. Absent elsewhere.
+             */
+            navigation_enabled?: boolean | null;
             /** Position */
             position?: number | null;
             /** Share Id */
@@ -126075,6 +126452,56 @@ export interface operations {
             };
         };
     };
+    get_data_progress_api_artifacts__artifact_id__data_progress_get: {
+        parameters: {
+            query: {
+                /** @description The version the viewer shows. */
+                version: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataProgress"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_data_settings_api_artifacts__artifact_id__data_settings_get: {
         parameters: {
             query?: never;
@@ -126155,6 +126582,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_status_api_artifacts__artifact_id__data_status_get: {
+        parameters: {
+            query: {
+                /** @description The version the viewer shows. */
+                version: number;
+                /** @description The frame ticket returned with the version's view code. */
+                frame?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -128097,6 +128576,58 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_presence_api_artifacts__artifact_id__presence_get: {
+        parameters: {
+            query: {
+                /** @description The version the viewer shows. */
+                version: number;
+                /** @description The Page's id; the home document when omitted. */
+                page_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPresenceRoster"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -145718,6 +146249,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_live_cursors_choice_api_me_artifact_live_cursors_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveCursorsChoiceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactLiveCursorsChoice"];
+                };
             };
             /** @description Not authenticated */
             401: {

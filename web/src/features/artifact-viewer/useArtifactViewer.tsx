@@ -10,6 +10,7 @@ import {
   ArtifactFrame,
   AskAgnesButton,
   copyText,
+  ConfirmAction,
   StateView,
   useNarrow,
   type ViewerPageProps,
@@ -25,9 +26,8 @@ import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifa
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
-import { OfferBanner } from '../ownership-transfer/OfferBanner'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
-import { Banners } from './banners'
+import { NoticeSlot, bannerItems } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
 import { CompareView } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
@@ -59,10 +59,30 @@ import {
   hasArrival,
   readArrival,
   stayOnReader,
+  utmTags,
   withVersion,
   withoutArrival,
 } from './arrival'
 import { useArtifactSave } from './settings/autosave'
+import { ApiError } from '../../api/errors'
+import {
+  frameMessage,
+  navigateRequest,
+  openHref,
+  postToFrame as sendToFrame,
+  requestId,
+  slideOf,
+  SECTION_RE,
+  spaceTrailFor,
+  userActivation,
+  type NavigateRequest,
+} from './bridge'
+import type { DataProgress, DataStatus } from './liveData'
+import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
+import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
+import { offerItems } from './offer'
+import type { NoteItem } from '../../patterns'
+import { ReadingNow, cursorItems, usePresence } from './presence'
 
 function storage(): Storage | null {
   try {
@@ -172,16 +192,23 @@ export function useArtifactViewer(
     !!spaceContext.data?.knowledge_spaces_enabled && !!spaceContext.data?.space_reader_enabled
   const trail = useSpaceTrail(api, id, data?.share_id, search, spacesOn)
   const spaceHome = useSpaceHome(api, id, spacesOn && !!spaceContext.data?.is_space)
+  const navigationOff =
+    !at(viewer?.level, 'manage') &&
+    (trail.steps.length > 0
+      ? trail.steps[0]!.navigation === false
+      : !!spaceContext.data?.is_space && spaceHome.data?.navigation_enabled === false)
+  const steps = navigationOff ? [] : trail.steps
   const appearsIn = useQuery({
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => artifactDetailApi(api).spaces(id),
-    enabled: spacesOn && trail.steps.length === 0 && !spaceContext.data?.is_space,
+    enabled: spacesOn && !navigationOff && trail.steps.length === 0 && !spaceContext.data?.is_space,
     staleTime: 60_000,
   })
   const hasContents =
     !trail.pending &&
     (!!spaceContext.data?.has_pages ||
       (spacesOn &&
+        !navigationOff &&
         (trail.steps.length > 0 ||
           !!spaceContext.data?.is_space ||
           (appearsIn.data?.data.length ?? 0) > 0)))
@@ -228,6 +255,7 @@ export function useArtifactViewer(
 
   const head = data?.head_version ?? null
   const arrival = useRef(readArrival(window.location))
+  const [campaign] = useState(() => utmTags(window.location.search))
   const pendingPick = useRef<number | null>(null)
   const [arriving, setArriving] = useState(() => arrival.current.version !== null)
   const [picked, setPicked] = useState<number | null>(null)
@@ -269,24 +297,31 @@ export function useArtifactViewer(
   const [embedsOn] = useState(() => artifactEmbedsOn())
   const player = useEmbedPlayer({ enabled: embedsOn, readerOrigin: readerOrigin(data?.url) })
   const { frameRef: playerFrame } = player
+  const frameGen = useRef(0)
+  const watched = useRef(new WeakSet<HTMLIFrameElement>())
+  const onFrameLoad = useRef<(node: HTMLIFrameElement) => void>(() => undefined)
   const frameFor = useMemo(() => {
     const make = (key: string) => {
       const register = playerFrame(key)
       return (node: HTMLIFrameElement | null) => {
         frameRef.current = node
         register(node)
+        if (node && !watched.current.has(node)) {
+          watched.current.add(node)
+          node.addEventListener('load', () => onFrameLoad.current(node))
+        }
       }
     }
     return { reading: make('reading'), page: make('page') }
   }, [playerFrame])
+  const [reloadTick, setReloadTick] = useState(0)
+  const reloadFrame = () => setReloadTick((n) => n + 1)
+  const [ticket, setTicket] = useState<{ key: string; value: string | null } | null>(null)
   const pendingReveal = useRef<string | null>(null)
   const revealOnAnchor = useRef<string | null>(null)
   const anchored = useRef<Set<string>>(new Set())
   const mayComment = useRef<boolean | undefined>(undefined)
-  const postToFrame = (message: Record<string, unknown>) => {
-    const win = frameRef.current?.contentWindow
-    if (win) win.postMessage(message, '*')
-  }
+  const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
   const showing = picked ?? current
   const [panel, setPanel] = useState<string | null>(
     () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
@@ -296,6 +331,7 @@ export function useArtifactViewer(
     if (panel) setLastPanel(panel)
   }, [panel])
   const [presenting, setPresenting] = useState(false)
+  const [presentMode, setPresentMode] = useState<'full' | 'inline'>('inline')
   const playing = player.state !== null
   useEffect(() => {
     if (playing) setPresenting(false)
@@ -512,10 +548,26 @@ export function useArtifactViewer(
   const manage = at(viewer?.level, 'manage')
   const hides = readerHides(data, viewer?.level)
   const presentable = head !== null && data?.presentation !== 'off' && !hides.has('present')
+  const autoPresent = useRef<{ slide: number | null } | null>(null)
+  const autoDecided = useRef(false)
   useEffect(() => {
-    if (!arrival.current.present || !data) return
-    arrival.current.present = false
-    if (presentable && (!askedPage || askedPage === 'home')) setPresenting(true)
+    if (!data || autoDecided.current) return
+    autoDecided.current = true
+    const asked = arrival.current
+    if (asked.present) {
+      asked.present = false
+      if (presentable) autoPresent.current = { slide: asked.slide }
+      return
+    }
+    if (
+      data.presentation === 'start' &&
+      asked.version === null &&
+      !asked.comments &&
+      !asked.thread &&
+      (!askedPage || askedPage === 'home') &&
+      presentable
+    )
+      autoPresent.current = { slide: null }
   }, [data, presentable, askedPage])
   const pageList = useQuery({
     queryKey: ['artifact-viewer', id, 'comment-pages'],
@@ -535,6 +587,7 @@ export function useArtifactViewer(
       null)
     : null
   const onPage = !!askedPage && askedPage !== 'home'
+  const shownPage = onPage && viewedPage ? viewedPage.id : null
   const pageMissing = onPage && pageList.isSuccess && !viewedPage
   const pageVersion =
     viewedPage && search.page_version && search.page_version <= (viewedPage.latest_version ?? 0)
@@ -612,7 +665,14 @@ export function useArtifactViewer(
   const anchors = useMemo(
     () =>
       (comments.query.data?.data ?? [])
-        .filter((th) => th.kind !== 'document' && th.selector)
+        .filter(
+          (th) =>
+            th.kind !== 'document' &&
+            th.selector &&
+            (shownPage
+              ? th.page_id === shownPage || th.page_canonical_id === shownPage
+              : !th.page_id || th.page_id === 'home'),
+        )
         .map((th) => {
           const s = th.selector as { exact?: string; prefix?: string; suffix?: string }
           return {
@@ -623,7 +683,7 @@ export function useArtifactViewer(
           }
         })
         .filter((x) => x.exact),
-    [comments.query.data],
+    [comments.query.data, shownPage],
   )
   mayComment.current = comments.query.data?.may_comment
   const canComment = comments.query.data?.may_comment === true && !trashed
@@ -662,10 +722,14 @@ export function useArtifactViewer(
   }, [showing, setPassage])
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      const win = frameRef.current?.contentWindow
-      if (!win || event.source !== win) return
-      const msg = event.data as Record<string, unknown> | null
-      if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
+      const msg = frameMessage(event, frameRef.current)
+      if (!msg) return
+      if (bridgeRef.current(msg)) return
+      if (
+        (msg.type === 'pub-comment' || msg.type === 'pub-select') &&
+        (msg.page ?? null) !== shownPageRef.current
+      )
+        return
       if (msg.type === 'pub-ready') {
         postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
         postToFrame({ type: 'pub-config', comment: mayComment.current === true })
@@ -698,6 +762,283 @@ export function useArtifactViewer(
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
   }, [setPassage, setActive])
+  const shownPageRef = useRef<string | null>(null)
+  shownPageRef.current = shownPage
+  const securityContext = `${bootstrap.user.id ?? ''}`
+  const liveOn =
+    enabled &&
+    !!data &&
+    (data.data_mode ?? 'none') !== 'none' &&
+    !trashed &&
+    !onPage &&
+    !comparing &&
+    showing !== null &&
+    !!data.url &&
+    !locked(data)
+  const ticketValue = ticket && ticket.key === `${showing}` ? ticket.value : null
+  const liveContext = liveOn ? `${securityContext}|${id}|${showing}|${ticketValue ?? ''}` : null
+  const live = useLiveData(liveContext, {
+    readStatus: async (signal) => {
+      const { data: body, response } = await api.GET('/api/artifacts/{artifact_id}/data-status', {
+        params: {
+          path: { artifact_id: id },
+          query: { version: showing!, ...(ticketValue ? { frame: ticketValue } : {}) },
+        },
+        signal,
+      } as never)
+      if (!response.ok) throw new ApiError('data status', response.status)
+      return body as unknown as DataStatus
+    },
+    readProgress: async (signal) => {
+      const { data: body, response } = await api.GET('/api/artifacts/{artifact_id}/data-progress', {
+        params: { path: { artifact_id: id }, query: { version: showing! } },
+        signal,
+      } as never)
+      if (!response.ok) throw new ApiError('data progress', response.status)
+      return body as unknown as DataProgress
+    },
+    post: (message) => {
+      postToFrame(message)
+    },
+  })
+  const liveRef = useRef(live.controller)
+  liveRef.current = live.controller
+  const presenceVersion = onPage ? pageVersion : showing
+  const presence = usePresence(
+    api,
+    id,
+    securityContext,
+    presenceVersion,
+    onPage && viewedPage ? viewedPage.id : null,
+    enabled && !!data && !trashed && !comparing && !!data.url && presenceVersion !== null,
+  )
+  const presentingRef = useRef(presenting)
+  presentingRef.current = presenting
+  const bridgeSeen = useRef(false)
+  const pendingPresent = useRef<{ req: string; gen: number; timer: number } | null>(null)
+  const stopTimer = useRef<number | null>(null)
+  const [stopStuck, setStopStuck] = useState(false)
+  const clearPending = () => {
+    if (pendingPresent.current) window.clearTimeout(pendingPresent.current.timer)
+    pendingPresent.current = null
+  }
+  const askPresent = (opts: { auto: boolean; slide?: number | null }) => {
+    clearPending()
+    const req = requestId()
+    const gen = frameGen.current
+    const timer = window.setTimeout(() => {
+      if (pendingPresent.current?.req === req) pendingPresent.current = null
+    }, 2000)
+    pendingPresent.current = { req, gen, timer }
+    postToFrame({
+      type: 'pub-present',
+      req,
+      ...(opts.auto ? { auto: true } : {}),
+      ...(opts.slide ? { slide: opts.slide } : {}),
+    })
+    if (opts.auto) return
+    setPresentMode('full')
+    setPresenting(true)
+  }
+  const sendStop = () => {
+    if (!bridgeSeen.current) return
+    postToFrame({ type: 'pub-present-stop' })
+    if (stopTimer.current !== null) window.clearTimeout(stopTimer.current)
+    stopTimer.current = window.setTimeout(() => {
+      stopTimer.current = null
+      setStopStuck(true)
+    }, 1500)
+  }
+  const leavePresenting = () => {
+    clearPending()
+    setPresenting(false)
+    sendStop()
+  }
+  const onPresentState = (msg: Record<string, unknown>) => {
+    const req = typeof msg.req === 'string' ? msg.req : null
+    if (msg.active === true) {
+      const waiting = pendingPresent.current
+      if (waiting && req === waiting.req && waiting.gen === frameGen.current) {
+        clearPending()
+        if (!presentingRef.current) setPresentMode('inline')
+        setPresenting(true)
+      }
+      return
+    }
+    if (msg.active !== false) return
+    if (req) {
+      if (pendingPresent.current?.req === req) clearPending()
+      return
+    }
+    if (stopTimer.current !== null) {
+      window.clearTimeout(stopTimer.current)
+      stopTimer.current = null
+    }
+    setStopStuck(false)
+    if (presentingRef.current) setPresenting(false)
+  }
+  const [navigating, setNavigating] = useState(false)
+  const [navConfirm, setNavConfirm] = useState<NavigateRequest | null>(null)
+  useEffect(() => {
+    const onShow = () => setNavigating(false)
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
+  }, [])
+  const navAt = useRef(0)
+  const followLink = (request: NavigateRequest) => {
+    if (!data) return
+    const anchor = request.anchor
+    const thread = anchor?.startsWith('rv-thread-') ? anchor.slice('rv-thread-'.length) : null
+    const slide = anchor?.startsWith('present')
+      ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
+      : null
+    const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
+    if (presentingRef.current && !slide) leavePresenting()
+    if (request.share !== data.share_id) {
+      const path = trail.pending ? [] : trail.steps.map((step) => step.shareId)
+      const spaces = spaceTrailFor(
+        path,
+        { shareId: data.share_id, isSpace: !!spaceContext.data?.is_space },
+        request.share,
+      )
+      setNavigating(true)
+      window.location.assign(openHref(request, spaces))
+      return
+    }
+    if (thread) {
+      setActive(thread)
+      setPanel('comments')
+    }
+    const inPlace = () => {
+      if (slide) askPresent({ auto: true, slide })
+      else if (section) postToFrame({ type: 'pub-anchor', anchor: section })
+    }
+    const keepSection = () => {
+      if (!section) return
+      const { pathname, search: query } = window.location
+      window.history.replaceState(window.history.state, '', `${pathname}${query}#${section}`)
+    }
+    if (request.page) {
+      const listed = (pageList.data ?? []).find((p) => p.id === request.page)
+      const wanted = request.pageVersion ?? listed?.head_version ?? null
+      if (
+        onPage &&
+        shownPageRef.current === request.page &&
+        wanted !== null &&
+        wanted === pageVersion
+      ) {
+        inPlace()
+        return
+      }
+      if (slide) autoPresent.current = { slide }
+      setNavigating(true)
+      void router
+        .navigate({
+          to: '.',
+          search: (prev: Record<string, unknown>) => ({
+            ...prev,
+            page: request.page,
+            page_version: request.pageVersion ?? undefined,
+          }),
+          ...(section ? { hash: section } : {}),
+        } as never)
+        .finally(() => setNavigating(false))
+      return
+    }
+    const wanted = request.version ?? head
+    if (!onPage && wanted === showing) {
+      inPlace()
+      return
+    }
+    if (slide) autoPresent.current = { slide }
+    keepSection()
+    pick(request.version && request.version !== head ? request.version : null)
+    setComparing(null)
+    if (onPage) {
+      setNavigating(true)
+      void router
+        .navigate({ href: `${homeHref()}${section ? `#${section}` : ''}` })
+        .finally(() => setNavigating(false))
+    }
+  }
+  const onNavigate = (msg: Record<string, unknown>) => {
+    const request = navigateRequest(msg as never)
+    if (!request || navigating || navConfirm) return
+    const now = Date.now()
+    if (now - navAt.current < 1000) return
+    const activation = userActivation()
+    if (activation === 'inactive') return
+    navAt.current = now
+    if (activation === 'unknown') setNavConfirm(request)
+    else followLink(request)
+  }
+  onFrameLoad.current = (node) => {
+    if (node !== frameRef.current) return
+    frameGen.current += 1
+    bridgeSeen.current = false
+    clearPending()
+    if (presentingRef.current) setPresenting(false)
+    sendToFrame(node, { type: 'pub-nav-ready' })
+    liveRef.current?.frameLoaded()
+  }
+  const bridgeRef = useRef<(msg: Record<string, unknown> & { type: string }) => boolean>(
+    () => false,
+  )
+  bridgeRef.current = (msg) => {
+    switch (msg.type) {
+      case 'pub-bridge':
+        bridgeSeen.current = true
+        if (autoPresent.current && head !== null) {
+          const slide = autoPresent.current.slide
+          autoPresent.current = null
+          askPresent({ auto: true, slide })
+        }
+        return true
+      case 'pub-data':
+      case 'pub-data-progress':
+      case 'pub-data-disconnected':
+        liveRef.current?.hint(msg.type)
+        return true
+      case 'pub-present-state':
+        onPresentState(msg)
+        return true
+      case 'pub-navigate':
+        onNavigate(msg)
+        return true
+      default:
+        return false
+    }
+  }
+  const pageUrl = (a: ArtifactView, pageId: string) =>
+    `${String(a.url ?? '').replace(/\/+$/, '')}/pages/${encodeURIComponent(pageId)}`
+  const shownUrl = (a: ArtifactView) => {
+    const base = String(a.url ?? '').replace(/\/+$/, '')
+    if (onPage && viewedPage)
+      return `${pageUrl(a, viewedPage.id)}${search.page_version && pageVersion ? `/v/${pageVersion}` : ''}`
+    return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
+  }
+  const offerDecision = useOfferDecision(api, id)
+  const stopItems: NoteItem[] = stopStuck
+    ? [
+        {
+          id: 'present-stop',
+          tone: 'warn',
+          title: 'The document may still be showing slides.',
+          action: {
+            label: 'Stop slides',
+            onClick: () => {
+              setStopStuck(false)
+              sendStop()
+            },
+          },
+        },
+      ]
+    : []
+  const liveActions = {
+    brand,
+    onReload: reloadFrame,
+    supportHref: bootstrap.instance.support?.find((part) => part.href)?.href ?? null,
+  }
   const versionsCtx = {
     api,
     id,
@@ -731,7 +1072,11 @@ export function useArtifactViewer(
             head={head}
             showing={showing}
             trashed={trashed}
-            page={viewedPage ? { id: viewedPage.id, title: viewedPage.title } : null}
+            page={
+              viewedPage
+                ? { id: viewedPage.id, title: viewedPage.title, version: pageVersion }
+                : null
+            }
             artifactId={id}
             imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
           />
@@ -775,11 +1120,11 @@ export function useArtifactViewer(
                 title={a.title || 'Untitled artifact'}
                 url={a.url}
                 shareId={a.share_id}
-                isSpace={!!spaceContext.data?.is_space}
-                trail={trail.steps}
+                isSpace={!navigationOff && !!spaceContext.data?.is_space}
+                trail={steps}
                 pageId={search.page}
                 changed={changedList.data ? isChanged : undefined}
-                spaces={spacesOn}
+                spaces={spacesOn && !navigationOff}
               />
             ),
           }
@@ -787,16 +1132,23 @@ export function useArtifactViewer(
     leadingOpen: contentsOpen,
     onLeadingChange: setContentsOpen,
     presenting,
-    onPresentingChange: setPresenting,
+    onPresentingChange: (next: boolean) => {
+      if (next) askPresent({ auto: false })
+      else leavePresenting()
+    },
+    onPresentKey: (key: string) => postToFrame({ type: 'pub-present-key', key }),
+    presentMode,
+    presentNotes: () => <NoticeSlot items={heldItems(live.state, liveActions)} />,
     bar: (a) => ({
       back: standalone()
         ? { onClick: () => window.location.assign(backHref()), label: 'Back to Artifacts' }
         : { href: backHref(), label: 'Back to Artifacts' },
-      crumbs: trail.pending
-        ? undefined
-        : onPage
-          ? [...trail.crumbs, { label: a.title || 'Untitled artifact', href: homeHref() }]
-          : trail.crumbs,
+      crumbs:
+        trail.pending || navigationOff
+          ? undefined
+          : onPage
+            ? [...trail.crumbs, { label: a.title || 'Untitled artifact', href: homeHref() }]
+            : trail.crumbs,
       lead: <Lead />,
       title: onPage
         ? (viewedPage?.title ?? (pageMissing ? 'Page not found' : ''))
@@ -825,6 +1177,13 @@ export function useArtifactViewer(
             reader={!at(a.viewer?.level, 'manage')}
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
+            data={
+              <DataMark
+                state={live.state}
+                onRefresh={() => void live.controller?.refresh()}
+                onRetry={() => void live.controller?.read()}
+              />
+            }
             status={
               at(a.viewer?.level, 'manage') && !trashed
                 ? {
@@ -841,6 +1200,7 @@ export function useArtifactViewer(
         </>
       ),
       titleMenu: true,
+      secondaryAction: <ReadingNow presence={presence} />,
       assistant:
         a.viewer?.ask_url && !trashed ? (
           <AskAgnesButton
@@ -890,13 +1250,16 @@ export function useArtifactViewer(
         narrow,
         xlsxVersion: showing,
         present:
-          !comparing &&
-          !onPage &&
-          head !== null &&
-          a.presentation !== 'off' &&
-          !hides.has('present')
-            ? () => setPresenting(true)
+          !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')
+            ? () => askPresent({ auto: false })
             : undefined,
+        shownUrl: shownUrl(a),
+        presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
+        printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
+        chatHref:
+          a.viewer?.may_start_chat && !a.viewer.ask_url && !onPage && !trashed && a.share_id
+            ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
+            : null,
         edit: a.viewer?.edit
           ? editHref(a.viewer.edit, id)
             ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
@@ -922,50 +1285,64 @@ export function useArtifactViewer(
     }),
     banners: (a) =>
       comparing ? null : (
-        <>
-          {!at(a.viewer?.level, 'owner') && a.ownership_transfer?.status === 'pending' && (
-            <OfferBanner api={api} artifactId={a.id} offer={a.ownership_transfer} />
-          )}
-          <Banners
-            trashed={trashed}
-            showing={onPage ? head : showing}
-            head={head}
-            showingNote={onPage ? undefined : showingRow?.note}
-            onBackToCurrent={() => pick(null)}
-            published={
-              onPage || published === null ? null : { version: published, onShow: () => pick(null) }
-            }
-            onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
-            changes={changesShut || onPage ? null : changes}
-            highlight={highlight}
-            onHighlight={setHighlight}
-            onDismissChanges={() => setChangesShut(true)}
-            onOpenComments={() => setPanel('comments')}
-            onCompare={(from, to) => setComparing({ from, to })}
-            requests={requests.data ?? []}
-            onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
-            draftSavedAt={
-              !trashed && !onPage && a.viewer?.edit?.state === 'edit'
-                ? a.viewer.edit.draft_saved_at
-                : null
-            }
-            pageDraft={
-              !trashed && viewedPage && isChanged(viewedPage.id)
-                ? { title: viewedPage.title || 'this page', onContinue: startEdit }
-                : null
-            }
-            onDiscardDraft={() => setDialog({ kind: 'confirm', action: 'discard' })}
-            checks={redesigned ? (spaceContext.data?.reach?.checks ?? []) : []}
-            validUntil={spaceContext.isPending ? null : validityNote(a, redesigned)}
-            onReviewData={at(a.viewer?.level, 'manage') ? () => setSettings('pd-data') : undefined}
-            onReviewValidity={
-              at(a.viewer?.level, 'manage') ? () => setSettings('lifecycle') : undefined
-            }
-          />
-        </>
+        <NoticeSlot
+          items={[
+            ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
+            ...bannerItems({
+              draftBar:
+                !at(a.viewer?.level, 'manage') &&
+                a.status === 'draft' &&
+                a.viewer?.status_bars?.draft_mode === 'full'
+                  ? `Draft · by ${a.viewer.owner_name || 'its author'}`
+                  : null,
+              trashed: trashed,
+              showing: onPage ? head : showing,
+              head: head,
+              showingNote: onPage ? undefined : showingRow?.note,
+              onBackToCurrent: () => pick(null),
+              published:
+                onPage || published === null
+                  ? null
+                  : { version: published, onShow: () => pick(null) },
+              onCompareOlder: (n) => head !== null && setComparing({ from: n, to: head }),
+              changes: changesShut || onPage ? null : changes,
+              highlight: highlight,
+              onHighlight: setHighlight,
+              onDismissChanges: () => setChangesShut(true),
+              onOpenComments: () => setPanel('comments'),
+              onCompare: (from, to) => setComparing({ from, to }),
+              requests: requests.data ?? [],
+              onDecide: (rid, decision) => decide.mutate({ id: rid, decision }),
+              draftSavedAt:
+                !trashed && !onPage && a.viewer?.edit?.state === 'edit'
+                  ? a.viewer.edit.draft_saved_at
+                  : null,
+              pageDraft:
+                !trashed && viewedPage && isChanged(viewedPage.id)
+                  ? { title: viewedPage.title || 'this page', onContinue: startEdit }
+                  : null,
+              onDiscardDraft: () => setDialog({ kind: 'confirm', action: 'discard' }),
+              checks: redesigned ? (spaceContext.data?.reach?.checks ?? []) : [],
+              validUntil: spaceContext.isPending
+                ? null
+                : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
+              onReviewData: at(a.viewer?.level, 'manage')
+                ? () => setSettings('pd-data')
+                : undefined,
+              onReviewValidity: at(a.viewer?.level, 'manage')
+                ? () => setSettings('lifecycle')
+                : undefined,
+            }),
+            ...liveItems(live.state, liveActions),
+            ...stopItems,
+            ...cursorItems(presence),
+          ]}
+        />
       ),
     canvas: (a) =>
-      onPage && !trashed ? (
+      navigating ? (
+        <StateView size="page" state="loading" message="Opening the link…" />
+      ) : onPage && !trashed ? (
         viewedPage && pageVersion && a.url && locked(a) ? (
           <Unlock
             href={stayOnReader(
@@ -983,11 +1360,12 @@ export function useArtifactViewer(
             openHref={stayOnReader(
               `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
             )}
-            loadKey={`${viewedPage.id}:${pageVersion}`}
+            loadKey={`${viewedPage.id}:${pageVersion}:${reloadTick}`}
             load={() =>
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
                 pageId: viewedPage.id,
                 reading: true,
+                utm: campaign,
                 hash: documentHash(window.location.hash),
               })
             }
@@ -1065,14 +1443,19 @@ export function useArtifactViewer(
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
           openHref={a.url ? stayOnReader(a.url) : a.url}
-          loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}`}
+          loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}:${reloadTick}`}
           load={() =>
             embedSrc(
               api,
               { id: a.id, url: a.url },
               showing,
               highlight && showing === head ? (changes?.compare?.from ?? null) : null,
-              { reading: true, hash: documentHash(window.location.hash) },
+              {
+                reading: true,
+                utm: campaign,
+                hash: documentHash(window.location.hash),
+                onTicket: (value) => setTicket({ key: `${showing}`, value }),
+              },
             )
           }
         />
@@ -1083,6 +1466,30 @@ export function useArtifactViewer(
   const overlays = data ? (
     <>
       <EmbedPlayerDialog player={player} />
+      {navConfirm && (
+        <ConfirmAction
+          open
+          tone="primary"
+          title="Open this link?"
+          body={
+            navConfirm.share !== data.share_id
+              ? 'The document asks to open another artifact here.'
+              : navConfirm.page
+                ? 'The document asks to open one of its Pages here.'
+                : navConfirm.version
+                  ? `The document asks to open version ${navConfirm.version} here.`
+                  : 'The document asks to open its first page here.'
+          }
+          confirmLabel="Open"
+          busy={false}
+          onCancel={() => setNavConfirm(null)}
+          onConfirm={() => {
+            const request = navConfirm
+            setNavConfirm(null)
+            followLink(request)
+          }}
+        />
+      )}
       {dialog?.kind === 'confirm' && (
         <ConfirmDialog
           action={dialog.action}
@@ -1265,13 +1672,16 @@ function validityNote(
     effective_expiry_reminder_days?: number | null
   },
   redesigned: boolean,
+  warningDays?: number | null,
 ): { date: string; ended: boolean } | null {
   if (a.status === 'trashed' || !a.expires_at) return null
   if (!redesigned && a.status !== 'final') return null
   const expires = Date.parse(a.expires_at)
   if (!Number.isFinite(expires)) return null
   const remaining = expires - Date.now()
-  const days = redesigned ? (a.effective_expiry_reminder_days ?? 0) : EXPIRY_WARNING_DAYS
+  const days = redesigned
+    ? (a.effective_expiry_reminder_days ?? 0)
+    : (warningDays ?? EXPIRY_WARNING_DAYS)
   if (remaining > days * 86_400_000) return null
   return { date: validUntilDate(a.expires_at), ended: remaining <= 0 }
 }
