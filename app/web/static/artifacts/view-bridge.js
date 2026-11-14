@@ -17,6 +17,7 @@
   var SYNC_MS = 1000;
   var NAVIGATE_MS = 1000;
   var MAX_SLIDES = 10000;
+  var MAX_PATH = 2048;
 
   function attempt(work) {
     try { return work(); } catch (err) { return undefined; }
@@ -192,12 +193,20 @@
     return null;
   }
 
-  function readerUrl(link) {
+  function linkUrl(link) {
     if (link.hasAttribute("download")) { return null; }
     var raw = String(link.getAttribute("href") || "");
     if (!raw || raw.charAt(0) === "#") { return null; }
     var url = attempt(function () { return new URL(raw, document.baseURI); });
-    return url && url.origin === READER ? url : null;
+    return url && (url.origin === READER || url.origin === ORIGIN) ? url : null;
+  }
+
+  function appPath(link, url) {
+    if (url.origin !== ORIGIN || authorTarget(link) || url.username || url.password) { return null; }
+    var path = url.pathname + url.search + url.hash;
+    if (path.length > MAX_PATH || path.charAt(0) !== "/" || path.charAt(1) === "/" || path.charAt(1) === "\\") { return null; }
+    if (/[\u0000-\u001f\u007f]/.test(path)) { return null; }
+    return { type: "pub-open", path: path };
   }
 
   function authorTarget(link) {
@@ -235,9 +244,10 @@
     if (!navigationReady || !event.isTrusted || event.defaultPrevented || event.button !== 0) { return; }
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) { return; }
     var link = linkOf(event.target);
-    var url = link ? readerUrl(link) : null;
+    var url = link ? linkUrl(link) : null;
     if (!url) { return; }
-    var request = destination(link, url);
+    var request = url.origin === READER ? destination(link, url) : null;
+    if (!request) { request = appPath(link, url); }
     if (!request) {
       outOfFrame(link);
       return;

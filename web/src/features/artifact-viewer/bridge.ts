@@ -68,6 +68,23 @@ export function navigateRequest(msg: FrameMessage): NavigateRequest | null {
   return { share, page, pageVersion, version, anchor }
 }
 
+const MAX_OPEN_PATH = 2048
+
+export function openRequest(msg: FrameMessage, origin: string): string | null {
+  if (msg.type !== 'pub-open' || typeof msg.path !== 'string') return null
+  const path = msg.path
+  if (path.length === 0 || path.length > MAX_OPEN_PATH) return null
+  if (path[0] !== '/' || path[1] === '/' || path[1] === '\\') return null
+  if (/[\u0000-\u001f\u007f]/.test(path)) return null
+  let url: URL
+  try {
+    url = new URL(path, origin)
+  } catch {
+    return null
+  }
+  return url.origin === origin ? url.href : null
+}
+
 export function spaceTrailFor(
   trail: readonly string[],
   current: { shareId: string | null | undefined; isSpace: boolean },

@@ -4,6 +4,7 @@ import {
   frameMessage,
   navigateRequest,
   openHref,
+  openRequest,
   postToFrame,
   spaceTrailFor,
   userActivation,
@@ -73,6 +74,26 @@ describe('navigateRequest', () => {
       { type: 'pub-data', share: 's1' },
     ])
       expect(navigateRequest(msg)).toBeNull()
+  })
+})
+
+describe('openRequest', () => {
+  const APP = 'https://agnes.example.com'
+  const open = (path: unknown) => openRequest({ type: 'pub-open', path }, APP)
+
+  it('opens a path of the app itself', () => {
+    expect(open('/artifacts/abc?page=p1#top')).toBe(`${APP}/artifacts/abc?page=p1#top`)
+  })
+
+  it('refuses another origin, a protocol-relative or backslash path, control characters and an over-long path', () => {
+    expect(open('//evil.com')).toBeNull()
+    expect(open('https://evil.com')).toBeNull()
+    expect(open('/\\evil')).toBeNull()
+    expect(open('/\tx')).toBeNull()
+    expect(open(`/${'a'.repeat(2048)}`)).toBeNull()
+    expect(open('')).toBeNull()
+    expect(open(42)).toBeNull()
+    expect(openRequest({ type: 'pub-navigate', path: '/artifacts' }, APP)).toBeNull()
   })
 })
 

@@ -69,6 +69,7 @@ import {
   frameMessage,
   navigateRequest,
   openHref,
+  openRequest,
   postToFrame as sendToFrame,
   requestId,
   slideOf,
@@ -878,7 +879,9 @@ export function useArtifactViewer(
     if (presentingRef.current) setPresenting(false)
   }
   const [navigating, setNavigating] = useState(false)
-  const [navConfirm, setNavConfirm] = useState<NavigateRequest | null>(null)
+  const [navConfirm, setNavConfirm] = useState<
+    { kind: 'navigate'; request: NavigateRequest } | { kind: 'open'; url: string } | null
+  >(null)
   useEffect(() => {
     const onShow = () => setNavigating(false)
     window.addEventListener('pageshow', onShow)
@@ -961,16 +964,23 @@ export function useArtifactViewer(
         .finally(() => setNavigating(false))
     }
   }
+  const openApp = (url: string) => {
+    setNavigating(true)
+    window.location.assign(url)
+  }
   const onNavigate = (msg: Record<string, unknown>) => {
     const request = navigateRequest(msg as never)
-    if (!request || navigating || navConfirm) return
+    const url = request ? null : openRequest(msg as never, window.location.origin)
+    if ((!request && !url) || navigating || navConfirm) return
     const now = Date.now()
     if (now - navAt.current < 1000) return
     const activation = userActivation()
     if (activation === 'inactive') return
     navAt.current = now
-    if (activation === 'unknown') setNavConfirm(request)
-    else followLink(request)
+    if (activation === 'unknown')
+      setNavConfirm(request ? { kind: 'navigate', request } : { kind: 'open', url: url! })
+    else if (request) followLink(request)
+    else openApp(url!)
   }
   onFrameLoad.current = (node) => {
     if (node !== frameRef.current) return
@@ -1003,6 +1013,7 @@ export function useArtifactViewer(
         onPresentState(msg)
         return true
       case 'pub-navigate':
+      case 'pub-open':
         onNavigate(msg)
         return true
       default:
@@ -1472,21 +1483,24 @@ export function useArtifactViewer(
           tone="primary"
           title="Open this link?"
           body={
-            navConfirm.share !== data.share_id
-              ? 'The document asks to open another artifact here.'
-              : navConfirm.page
-                ? 'The document asks to open one of its Pages here.'
-                : navConfirm.version
-                  ? `The document asks to open version ${navConfirm.version} here.`
-                  : 'The document asks to open its first page here.'
+            navConfirm.kind === 'open'
+              ? 'The document asks to open another page of Agnes here.'
+              : navConfirm.request.share !== data.share_id
+                ? 'The document asks to open another artifact here.'
+                : navConfirm.request.page
+                  ? 'The document asks to open one of its Pages here.'
+                  : navConfirm.request.version
+                    ? `The document asks to open version ${navConfirm.request.version} here.`
+                    : 'The document asks to open its first page here.'
           }
           confirmLabel="Open"
           busy={false}
           onCancel={() => setNavConfirm(null)}
           onConfirm={() => {
-            const request = navConfirm
+            const intent = navConfirm
             setNavConfirm(null)
-            followLink(request)
+            if (intent.kind === 'open') openApp(intent.url)
+            else followLink(intent.request)
           }}
         />
       )}
