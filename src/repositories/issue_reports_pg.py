@@ -1454,6 +1454,7 @@ class IssueReportsPgRepository:
         an ordinary queued one and files the ticket without the screenshot —
         permanently, because the attachment rides the file operation.
         """
+        from src.issue_connectors import requests_threads
         from src.issue_triage import initial_triage
 
         issue_id = f"iss_{uuid4().hex[:16]}"
@@ -1491,6 +1492,10 @@ class IssueReportsPgRepository:
             )
             if triage is not None:
                 write_initial_triage(conn, issue_id, triage)
+            if requests_threads(source_surface=source_surface, page_url=page_url):
+                from src.repositories import issue_connectors_repo
+
+                issue_connectors_repo().request_threads(conn, issue_id)
             if in_transaction is not None:
                 in_transaction(conn, issue_id)
         if triage is not None and triage.state == "waiting":

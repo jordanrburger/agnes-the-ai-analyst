@@ -158,6 +158,8 @@ prints to whoever runs the connector.
 Name the email domains whose posters should be recognised as users with
 `--domain` (repeatable, on `create` or `update`); with none, everyone posts as
 an external reporter.
+Add `--opens-threads` to have the connector open a thread for each report
+filed in Agnes.
 
 ## Setting up triage
 
