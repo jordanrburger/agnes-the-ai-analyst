@@ -191,17 +191,19 @@ def accountability_for(agents: list[dict[str, Any]], caller_id: str, *, admin: b
     }
     child_ids = [c["id"] for i in ids for c in children.get(i, [])]
     named = nameable_agent_ids(caller_id, [*parent_ids, *child_ids], admin=admin)
+    manager_emails = sorted({e for attrs in owner_attrs.values() if (e := normalize_email(attrs.get("manager_email")))})
+    manager_accounts: dict[str, dict[str, Any]] = {}
+    for row in users_repo().list_by_emails_ci(manager_emails):
+        manager_accounts.setdefault(normalize_email(row.get("email")), row)
     managers: dict[str, dict[str, Any] | None] = {}
-    for attrs in owner_attrs.values():
-        email = normalize_email(attrs.get("manager_email"))
-        if email and email not in managers:
-            account = users_repo().get_by_email_ci(email)
-            gone = account is not None and (account.get("deactivated_at") is not None or account.get("active") is False)
-            managers[email] = (
-                None
-                if gone
-                else person_ref(email, account.get("id") if account else None, account.get("name") if account else None)
-            )
+    for email in manager_emails:
+        account = manager_accounts.get(email)
+        gone = account is not None and (account.get("deactivated_at") is not None or account.get("active") is False)
+        managers[email] = (
+            None
+            if gone
+            else person_ref(email, account.get("id") if account else None, account.get("name") if account else None)
+        )
     hidden = hidden_people()
     owner_paths = placed_units(owner_attrs, owner_ids)
     owner_units: dict[str, list[str] | None] = {}

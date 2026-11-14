@@ -6,7 +6,11 @@ PATH_JOIN = " / "
 
 
 def fold(value: str | None) -> str:
-    decomposed = unicodedata.normalize("NFKD", value or "")
+    if not value:
+        return ""
+    if value.isascii():
+        return value.casefold()
+    decomposed = unicodedata.normalize("NFKD", value)
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
 
 
