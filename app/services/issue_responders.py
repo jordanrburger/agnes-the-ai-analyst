@@ -461,7 +461,7 @@ def _settle_assignment_items(row: Mapping[str, Any], responder: Responder, paylo
         with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
             current = _current_key(issue_id, state)
             inbox.resolve_target_on(conn, KIND, TARGET_TYPE, issue_id, MOVED_ON, except_event_key=current)
-            if envelope is None or current != payload["event_key"]:
+            if envelope is None or current != payload["event_key"] or state is None or state["status"] == "resolved":
                 return []
             return [member_id for member_id in members if inbox.add_on(conn, user_id=member_id, **envelope)]
     except Exception:

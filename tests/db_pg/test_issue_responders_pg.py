@@ -1689,6 +1689,15 @@ def test_a_delayed_reassignment_cleanup_keeps_the_items_of_the_group_now_assigne
     assert _open_items("coord1") == []
 
 
+def test_an_assignment_announced_after_the_report_was_resolved_writes_no_item(env, monkeypatch):
+    held = _Held(monkeypatch, "announce_assignment")
+    row = _triaged(env)
+    held.stop()
+    _settle(env, row["id"], "resolve")
+    held.release()
+    assert _open_items("member1") == []
+
+
 def test_a_decline_announced_after_a_reassignment_writes_no_item_for_the_group_it_declined_to(env, monkeypatch):
     reports = type(repo())
     real = reports._announce_decline
