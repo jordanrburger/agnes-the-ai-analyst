@@ -324,43 +324,36 @@ def close_items(issue_id: str, resolution: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
-    resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, resolution)
+    if resolution == MOVED_ON:
+        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, resolution)
+    else:
+        _settle_reply_items(issue_id, resolution, None)
 
 
-def _reporter_spoke_last(issue_id: str) -> bool:
-    from src.repositories import issue_reports_repo
-
-    return issue_reports_repo().last_word(issue_id) in ("reporter", "participant")
-
-
-def close_reply_items(issue_id: str, by_user_id: str | None, *, after_reply: bool = False) -> None:
-    from app.notifications import resolve_target_notifications
-
-    if after_reply and _reporter_spoke_last(issue_id):
-        return
-    resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, ANSWERED, by_user_id=by_user_id)
+def _needs_reply(state: Mapping[str, Any] | None) -> bool:
+    if state is None or state["status"] == "resolved" or state["last_word"] not in ("reporter", "participant"):
+        return False
+    if state["status"] != AWAITING:
+        return True
+    replied, awaited = state["replied_at"], state["awaited_at"]
+    return replied is not None and awaited is not None and replied > awaited
 
 
-def _awaited_reply_status(issue_id: str) -> str | None:
-    from src.repositories import issue_reports_repo
+def _settle_reply_items(issue_id: str, resolution: str, by_user_id: str | None) -> None:
+    try:
+        from src.repositories import issue_reports_repo, notifications_inbox_repo
 
-    current = issue_reports_repo().get(issue_id)
-    if current is None or current.get("status") == "resolved" or not _reporter_spoke_last(issue_id):
-        return None
-    return str(current.get("status"))
+        with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+            if not _needs_reply(state):
+                notifications_inbox_repo().resolve_target_on(
+                    conn, REPLY_KIND, TARGET_TYPE, issue_id, resolution, by_user_id=by_user_id
+                )
+    except Exception:
+        logger.warning("issue %s: could not close its reply items", issue_id, exc_info=True)
 
 
-def _settled_since(issue_id: str, status: str) -> str | None:
-    from src.repositories import issue_reports_repo
-
-    current = issue_reports_repo().get(issue_id)
-    if current is not None and current.get("status") == "resolved":
-        return RESOLVED
-    if current is None or not _reporter_spoke_last(issue_id):
-        return ANSWERED
-    if current.get("status") == AWAITING and status != AWAITING:
-        return ANSWERED
-    return None
+def close_reply_items(issue_id: str, by_user_id: str | None) -> None:
+    _settle_reply_items(issue_id, ANSWERED, by_user_id)
 
 
 def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
@@ -370,13 +363,10 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         rubric = active_rubric()
         if rubric is None:
             return
-        from app.notifications import inbox_envelope, publish_notification, resolve_target_notifications
-        from src.repositories import issue_triage_repo, notifications_inbox_repo
+        from app.notifications import inbox_envelope, publish_notification
+        from src.repositories import issue_reports_repo, issue_triage_repo, notifications_inbox_repo
 
         issue_id = str(row["id"])
-        status = _awaited_reply_status(issue_id)
-        if status is None:
-            return
         triage = issue_triage_repo().get(issue_id)
         if triage is None or triage.get("responder_kind") != "group":
             return
@@ -384,18 +374,19 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         members = [m for m in _members_who_see(group_id, row) if m != author_id]
         if not members:
             return
-        inbox = notifications_inbox_repo()
-        waiting = {user for user, _ in inbox.open_target_pairs(REPLY_KIND, TARGET_TYPE, target_id=issue_id)}
-        fresh = [m for m in members if m not in waiting]
         payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{issue_id}", f"Report #{row['number']} has a new reply")
         envelope = inbox_envelope(payload)
-        if not fresh or envelope is None:
+        if envelope is None:
             return
-        written = inbox.upsert_rolling_many(user_ids=fresh, **envelope)
-        settled = _settled_since(issue_id, status)
-        if settled is not None:
-            resolve_target_notifications(REPLY_KIND, TARGET_TYPE, issue_id, settled)
-            return
+        inbox = notifications_inbox_repo()
+        with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+            if not _needs_reply(state):
+                return
+            waiting = {
+                user for user, _ in inbox.open_target_pairs_on(conn, REPLY_KIND, TARGET_TYPE, target_id=issue_id)
+            }
+            fresh = [m for m in members if m not in waiting]
+            written = inbox.upsert_rolling_many_on(conn, user_ids=fresh, **envelope) if fresh else []
         for member_id in written:
             publish_notification(member_id, {**payload, **envelope}, inbox=False)
     except Exception:

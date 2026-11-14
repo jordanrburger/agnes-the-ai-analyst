@@ -1461,7 +1461,7 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     assert _reply_items("member1") == [(row["id"], "Answered")]
     add_comment(env["client"], row["id"], reporter, "still broken")
     assert _reply_items("member1") == [(row["id"], None)]
-    close_reply_items(row["id"], "member1", after_reply=True)
+    close_reply_items(row["id"], "member1")
     assert _reply_items("member1") == [(row["id"], None)]
     version = _version(env, row["id"], member)
     done = env["client"].post(f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(member))
@@ -1482,49 +1482,88 @@ def test_a_reporter_reply_gives_the_group_one_needs_you_item_until_the_group_ans
     assert dict(_reply_items("member1"))[moved["id"]] == "Assigned to another responder"
 
 
-@pytest.mark.parametrize(
-    ("move", "resolution"), [("answer", "Answered"), ("resolve", "Resolved"), ("await", "Answered")]
-)
-def test_a_reply_item_written_after_the_group_settled_the_report_is_closed_not_left_open(
-    env, monkeypatch, move, resolution
-):
-    from app.services.issue_responders import announce_reply
-    from src.repositories import notifications_inbox_repo
+class _Held:
+    def __init__(self, monkeypatch, name: str) -> None:
+        import app.services.issue_responders as responders
 
+        self._monkeypatch, self._module, self._name = monkeypatch, responders, name
+        self._real = getattr(responders, name)
+        self.calls: list[tuple] = []
+        monkeypatch.setattr(responders, name, lambda *args, **_kw: self.calls.append(args))
+
+    def stop(self) -> None:
+        self._monkeypatch.setattr(self._module, self._name, self._real)
+
+    def release(self) -> None:
+        self.stop()
+        assert len(self.calls) == 1
+        self._real(*self.calls[0])
+
+
+def _settle(env, issue_id: str, move: str) -> None:
+    member = env["member"]
+    if move == "answer":
+        add_comment(env["client"], issue_id, member, "fixed now")
+        return
+    version = _version(env, issue_id, member)
+    if move == "resolve":
+        done = env["client"].post(f"/api/issues/{issue_id}/resolve", json={"version": version}, headers=auth(member))
+    else:
+        done = _await(env, issue_id, member, version=version)
+    assert done.status_code == 200, done.text
+
+
+@pytest.mark.parametrize("move", ["answer", "resolve", "await"])
+def test_an_announcement_delayed_past_the_group_settling_the_report_writes_no_item(env, monkeypatch, move):
+    env["flags"]["issue_responder_reply_items"] = True
     env["flags"]["issue_awaiting_reporter"] = True
     row = _triaged(env)
-    member = env["member"]
+    held = _Held(monkeypatch, "announce_reply")
     add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    held.stop()
+    _settle(env, row["id"], move)
+    held.release()
     assert _reply_items("member1") == []
 
-    def _settle() -> None:
-        if move == "answer":
-            add_comment(env["client"], row["id"], member, "fixed now")
-            return
-        version = _version(env, row["id"], member)
-        if move == "resolve":
-            done = env["client"].post(
-                f"/api/issues/{row['id']}/resolve", json={"version": version}, headers=auth(member)
-            )
-        else:
-            done = _await(env, row["id"], member, version=version)
-        assert done.status_code == 200, done.text
 
-    inbox = type(notifications_inbox_repo())
-    original = inbox.upsert_rolling_many
-    settled: list[str] = []
-
-    def _settle_first(self, **kw):
-        if not settled:
-            settled.append(move)
-            _settle()
-        return original(self, **kw)
-
-    monkeypatch.setattr(inbox, "upsert_rolling_many", _settle_first)
+@pytest.mark.parametrize("delayed", ["announce_reply", "close_reply_items"])
+def test_a_delayed_step_after_the_group_answers_keeps_the_newer_reply_item_open(env, monkeypatch, delayed):
     env["flags"]["issue_responder_reply_items"] = True
-    announce_reply(row, "analyst1")
-    assert settled == [move]
-    assert _reply_items("member1") == [(row["id"], resolution)]
+    row = _triaged(env)
+    reporter = env["analyst_token"]
+    held = _Held(monkeypatch, delayed) if delayed == "announce_reply" else None
+    add_comment(env["client"], row["id"], reporter, "still broken")
+    if held is None:
+        held = _Held(monkeypatch, delayed)
+    else:
+        held.stop()
+    add_comment(env["client"], row["id"], env["member"], "fixed now")
+    held.stop()
+    add_comment(env["client"], row["id"], reporter, "no, still broken")
+    assert _reply_items("member1") == [(row["id"], None)]
+    held.release()
+    assert _reply_items("member1") == [(row["id"], None)]
+
+
+def test_a_reply_item_is_written_while_the_report_row_is_locked(env, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    row = _triaged(env)
+    inbox = notifications_inbox_repo()
+    original = type(inbox).upsert_rolling_many_on
+    probed: list[bool] = []
+
+    def _probe(self, conn, **kw):
+        with inbox.engine.connect() as other, pytest.raises(sa.exc.OperationalError):
+            other.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE NOWAIT"), {"id": row["id"]})
+        probed.append(True)
+        return original(self, conn, **kw)
+
+    monkeypatch.setattr(type(inbox), "upsert_rolling_many_on", _probe)
+    add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    assert probed == [True]
+    assert _reply_items("member1") == [(row["id"], None)]
 
 
 def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_participants(env):

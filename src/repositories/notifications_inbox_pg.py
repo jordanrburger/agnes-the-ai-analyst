@@ -157,30 +157,55 @@ class NotificationsInboxPgRepository:
         target_id: str | None = None,
     ) -> list[str]:
         with self._engine.begin() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "INSERT INTO notifications "
-                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
-                    "SELECT replace(gen_random_uuid()::text, '-', ''), u.id, CAST(:kind AS text), "
-                    "CAST(:title AS text), CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), "
-                    "CAST(:tid AS text), CAST(:ek AS text) FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
-                    "ON CONFLICT (user_id, event_key) DO UPDATE SET "
-                    "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
-                    "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
-                    "read_at = NULL, resolved_at = NULL, resolution = NULL, resolved_by = NULL, created_at = now() "
-                    "RETURNING user_id"
-                ),
-                {
-                    "uids": list(user_ids),
-                    "kind": kind,
-                    "title": title,
-                    "body": body,
-                    "url": url,
-                    "tt": target_type,
-                    "tid": target_id,
-                    "ek": event_key,
-                },
-            ).all()
+            return self.upsert_rolling_many_on(
+                conn,
+                user_ids=user_ids,
+                kind=kind,
+                title=title,
+                event_key=event_key,
+                body=body,
+                url=url,
+                target_type=target_type,
+                target_id=target_id,
+            )
+
+    def upsert_rolling_many_on(
+        self,
+        conn: Connection,
+        *,
+        user_ids: list[str],
+        kind: str,
+        title: str,
+        event_key: str,
+        body: str | None = None,
+        url: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> list[str]:
+        rows = conn.execute(
+            sa.text(
+                "INSERT INTO notifications "
+                "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                "SELECT replace(gen_random_uuid()::text, '-', ''), u.id, CAST(:kind AS text), "
+                "CAST(:title AS text), CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), "
+                "CAST(:tid AS text), CAST(:ek AS text) FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
+                "ON CONFLICT (user_id, event_key) DO UPDATE SET "
+                "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
+                "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
+                "read_at = NULL, resolved_at = NULL, resolution = NULL, resolved_by = NULL, created_at = now() "
+                "RETURNING user_id"
+            ),
+            {
+                "uids": list(user_ids),
+                "kind": kind,
+                "title": title,
+                "body": body,
+                "url": url,
+                "tt": target_type,
+                "tid": target_id,
+                "ek": event_key,
+            },
+        ).all()
         return [str(r[0]) for r in rows]
 
     def resolve_except(self, event_key: str, keep_user_ids: list[str], resolution: str | None = None) -> int:
@@ -195,6 +220,12 @@ class NotificationsInboxPgRepository:
             return int(result.rowcount or 0)
 
     def open_target_pairs(self, kind: str, target_type: str, *, target_id: str | None = None) -> list[tuple[str, str]]:
+        with self._engine.connect() as conn:
+            return self.open_target_pairs_on(conn, kind, target_type, target_id=target_id)
+
+    def open_target_pairs_on(
+        self, conn: Connection, kind: str, target_type: str, *, target_id: str | None = None
+    ) -> list[tuple[str, str]]:
         sql = (
             "SELECT user_id, target_id FROM notifications "
             "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
@@ -203,8 +234,7 @@ class NotificationsInboxPgRepository:
         if target_id is not None:
             sql += " AND target_id = :tid"
             params["tid"] = target_id
-        with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), params).all()
+        rows = conn.execute(sa.text(sql), params).all()
         return [(str(user_id), str(target)) for user_id, target in rows]
 
     def open_by_event_prefix(self, kind: str, prefix: str) -> list[dict[str, Any]]:
@@ -507,6 +537,22 @@ class NotificationsInboxPgRepository:
         except_event_key: str | None = None,
         by_user_id: str | None = None,
     ) -> int:
+        with self._engine.begin() as conn:
+            return self.resolve_target_on(
+                conn, kind, target_type, target_id, resolution, user_id, except_event_key, by_user_id
+            )
+
+    def resolve_target_on(
+        self,
+        conn: Connection,
+        kind: str,
+        target_type: str,
+        target_id: str | None = None,
+        resolution: str | None = None,
+        user_id: str | None = None,
+        except_event_key: str | None = None,
+        by_user_id: str | None = None,
+    ) -> int:
         where = "kind = :kind AND target_type = :tt AND resolved_at IS NULL"
         if target_id is not None:
             where += " AND target_id = :tid"
@@ -514,23 +560,22 @@ class NotificationsInboxPgRepository:
             where += " AND user_id = :uid"
         if except_event_key is not None:
             where += " AND event_key <> :xek"
-        with self._engine.begin() as conn:
-            result = conn.execute(
-                sa.text(
-                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text), "
-                    f"resolved_by = CAST(:by AS text) WHERE {where}"
-                ),
-                {
-                    "kind": kind,
-                    "tt": target_type,
-                    "tid": target_id,
-                    "uid": user_id,
-                    "res": resolution,
-                    "xek": except_event_key,
-                    "by": by_user_id,
-                },
-            )
-            return int(result.rowcount or 0)
+        result = conn.execute(
+            sa.text(
+                "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text), "
+                f"resolved_by = CAST(:by AS text) WHERE {where}"
+            ),
+            {
+                "kind": kind,
+                "tt": target_type,
+                "tid": target_id,
+                "uid": user_id,
+                "res": resolution,
+                "xek": except_event_key,
+                "by": by_user_id,
+            },
+        )
+        return int(result.rowcount or 0)
 
     def prune_older_than(self, days: int) -> int:
         with self._engine.begin() as conn:
