@@ -1805,7 +1805,8 @@ flowchart LR
   e_apiSearchModelClient -->|"Reads the search model API key from the vault on every call [SQL]"| e_appState
   e_apiArtifacts -->|"Artifacts tables, and the editor assistant's per-day spend reservations [SQL]"| e_appState
   e_apiArtifacts -->|"Uploads design-system bundle versions; probes the store [in-process]"| e_apiArtifactsBlobStore
-  e_apiArtifacts -->|"Reads data manifests and snapshots; queues a shared refresh [in-process]"| e_apiArtifactsLiveData
+  e_apiArtifacts -->|"Reads data manifests and snapshots; queues a shared refresh; summarises a…"| e_apiArtifactsLiveData
+  e_apiArtifacts -->|"Lists who is reading an artifact page from the live-cursor rooms and applies a…"| e_apiArtifactsReader
   e_apiArtifacts -->|"Suggests a summary on request, sends the telemetry test batch, reads and…"| e_wkArtifactsJobs
   e_apiArtifacts -->|"One-time reader embed and editor preview codes and per-user rate windows…"| e_coordination
   e_apiArtifacts -->|"Owner and admin checks under the Reader, Commenter and Editor role model…"| e_apiAccess
