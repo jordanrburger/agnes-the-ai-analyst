@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
+import src.db_pg as db_pg
 from scripts import debug_access
+from tests.db_pg._schema_replay import url_string
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROLE = "agnes_debug_ro"
@@ -22,9 +24,22 @@ def migrated(pg_engine) -> sa.Engine:
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = pg_engine.url.render_as_string(hide_password=False)
+    cfg.attributes["sqlalchemy.url"] = url_string(pg_engine)
     command.upgrade(cfg, "head")
     return pg_engine
+
+
+@pytest.fixture
+def run_script(migrated, monkeypatch, capsys):
+    monkeypatch.setenv("AGNES_DB_URL", url_string(migrated))
+    db_pg.dispose()
+
+    def run(*args: str) -> str:
+        assert debug_access.main(list(args)) == 0
+        return capsys.readouterr().out
+
+    yield run
+    db_pg.dispose()
 
 
 def _scalars(engine: sa.Engine, sql: str, **params) -> list:
@@ -32,54 +47,76 @@ def _scalars(engine: sa.Engine, sql: str, **params) -> list:
         return [row[0] for row in conn.execute(sa.text(sql), params)]
 
 
-def _grant(monkeypatch, capsys, engine: sa.Engine, *args: str) -> tuple[str, str]:
-    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
-    assert debug_access.main(["grant", "--name", "tester", *args]) == 0
-    out = capsys.readouterr().out
-    login = re.search(r"^login:\s+(\S+)", out, re.M).group(1)
-    password = re.search(r"^password:\s+(\S+)", out, re.M).group(1)
-    return login, password
-
-
-def _as_login(engine: sa.Engine, login: str, password: str) -> sa.Engine:
-    return sa.create_engine(engine.url.set(username=login, password=password))
-
-
 def test_role_has_no_direct_table_access_and_views_hide_content(migrated):
     tables = _scalars(migrated, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
     assert tables
-    readable = _scalars(
-        migrated,
-        "SELECT t FROM unnest(CAST(:tables AS text[])) AS t WHERE has_table_privilege(:role, format('public.%I', t), 'SELECT')",
-        tables=tables,
-        role=ROLE,
-    )
-    assert readable == []
-
-    views = _scalars(migrated, "SELECT viewname FROM pg_views WHERE schemaname = 'agnes_debug'")
-    assert views
-    for view in views:
-        assert _scalars(
+    assert (
+        _scalars(
             migrated,
-            "SELECT has_table_privilege(:role, format('agnes_debug.%I', CAST(:v AS text)), 'SELECT')",
+            "SELECT t FROM unnest(CAST(:tables AS text[])) AS t "
+            "WHERE has_table_privilege(:role, format('public.%I', t), 'SELECT')",
+            tables=tables,
             role=ROLE,
-            v=view,
-        ) == [True]
-    columns = _scalars(
-        migrated,
-        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'agnes_debug'",
+        )
+        == []
     )
+    assert (
+        _scalars(
+            migrated,
+            "SELECT viewname FROM pg_views WHERE schemaname = 'agnes_debug' "
+            "AND NOT has_table_privilege(:role, format('%I.%I', schemaname, viewname), 'SELECT')",
+            role=ROLE,
+        )
+        == []
+    )
+    columns = _scalars(
+        migrated, "SELECT column_name FROM information_schema.columns WHERE table_schema = 'agnes_debug'"
+    )
+    assert columns
     assert [c for c in columns if HIDDEN_COLUMN_RE.search(c)] == []
 
 
-def test_login_reads_views_only_and_extra_grant_dies_with_the_login(migrated, monkeypatch, capsys):
-    login, password = _grant(monkeypatch, capsys, migrated, "--extra", "sync_state", "--reason", "contract test")
-    engine = _as_login(migrated, login, password)
+def test_login_reads_reduced_views_only(migrated, run_script):
+    with migrated.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO jobs (id, kind, payload_json, status, error, created_at) VALUES "
+                '(\'j1\', \'sp-content-delta\', \'{"connection_id": "c1", "drive_id": "d1", "path": "Private/Name.xlsx"}\', '
+                "'failed', 'psycopg.errors.QueryCanceled: INSERT INTO corpus_chunks (text) VALUES (''secret'')', now()), "
+                "('j2', 'x', 'not json', 'done', 'Customer_File.xlsx could not be read', now())"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO sp_drives (connection_id, drive_id, site_id, web_url, content_cursor, requested_gen, "
+                "content_completed_gen, walk_error, walk_stats) VALUES ('c1', 'd1', 's1', 'https://x/Customer', "
+                "'https://graph/delta?token=SECRET', 10, 3, 'RuntimeError: failed on /Customer Folder', "
+                '\'{"files": 5, "Customer X": 3, "ok": true}\')'
+            )
+        )
+    out = run_script("grant", "--name", "tester")
+    login = re.search(r"^login:\s+(\S+)", out, re.M).group(1)
+    password = re.search(r"^password:\s+(\S+)", out, re.M).group(1)
+    engine = sa.create_engine(migrated.url.set(username=login, password=password))
     try:
         with engine.connect() as conn:
-            assert conn.execute(sa.text("SELECT count(*) FROM agnes_debug.jobs")).scalar() == 0
-            assert conn.execute(sa.text("SELECT count(*) FROM public.sync_state")).scalar() == 0
+            jobs = conn.execute(
+                sa.text("SELECT id, connection_id, drive_id, error_class FROM agnes_debug.jobs ORDER BY id")
+            ).all()
+            drive = conn.execute(
+                sa.text(
+                    "SELECT content_backlog, walk_error_class, content_cursor_fp, walk_stats FROM agnes_debug.sp_drives"
+                )
+            ).one()
             assert conn.execute(sa.text("SHOW default_transaction_read_only")).scalar() == "on"
+        assert jobs == [
+            ("j1", "c1", "d1", "psycopg.errors.QueryCanceled"),
+            ("j2", None, None, "other"),
+        ]
+        assert drive[0] == 7
+        assert drive[1] == "RuntimeError"
+        assert re.fullmatch(r"[0-9a-f]{10}", drive[2])
+        assert drive[3] == {"files": 5, "ok": True}
         for statement in (
             "SELECT 1 FROM public.jobs",
             "SELECT 1 FROM public.corpus_chunks",
@@ -91,10 +128,5 @@ def test_login_reads_views_only_and_extra_grant_dies_with_the_login(migrated, mo
     finally:
         engine.dispose()
 
-    assert debug_access.main(["revoke", login]) == 0
+    run_script("revoke", login)
     assert _scalars(migrated, "SELECT rolname FROM pg_roles WHERE rolname = :n", n=login) == []
-
-    for extra in ("chat_messages", "corpus_chunks", "system_secrets", "personal_access_tokens", "users"):
-        with pytest.raises(SystemExit):
-            debug_access.main(["grant", "--name", "tester", "--extra", extra, "--reason", "x"])
-    assert _scalars(migrated, "SELECT rolname FROM pg_roles WHERE rolname LIKE 'dbg\\_tester%'") == []

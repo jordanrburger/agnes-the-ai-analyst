@@ -41,9 +41,15 @@ docker compose exec app python -m scripts.debug_access grant --name martin --hou
 ```
 
 It prints the login, a password that is shown once, the expiry and a connect
-line. Put the password in 1Password. A login lives at most 72 hours, allows two
-connections and runs every session read-only with a 30 s statement timeout.
-Expired logins are dropped by the next `grant` or `list`.
+line. Put the password in 1Password. A login lives at most 72 hours and allows
+two connections. Expired logins are dropped, and their sessions ended, by the
+next `grant` or `list`; until then an open session keeps running, because
+`VALID UNTIL` only stops new connections. Use `revoke` to end one at once.
+
+Every session starts read-only with a 30 s statement timeout and an idle
+timeout. Those are defaults a session can change with `SET`. The boundary is
+the privileges: the role can read the views and nothing else, and it cannot
+write.
 
 Connect with the host name, not the loopback socket. The loopback socket of the
 Postgres container trusts every local user, so it skips the password and the
@@ -60,21 +66,6 @@ FROM agnes_debug.sp_drives;
 
 `python -m scripts.debug_access list` shows the logins and their sessions;
 `python -m scripts.debug_access revoke <login>` drops one now.
-
-## One more table, for one session
-
-When the views do not answer the question:
-
-```bash
-docker compose exec app python -m scripts.debug_access grant --name martin --hours 4 \
-  --extra sp_walk_reads --reason "why this table is needed"
-```
-
-The table is readable by that login only and the grant goes with the login. The
-reason is stored on the role (`list` shows it) and in the command's log line.
-Tables with content or secrets are refused: chat, memory, artifacts, users,
-tokens, secrets, LLM calls, `corpus_chunks`, the audit log and similar. Anything
-that needs those goes through the instance's operator, not through this login.
 
 ## Add a view for a new table
 

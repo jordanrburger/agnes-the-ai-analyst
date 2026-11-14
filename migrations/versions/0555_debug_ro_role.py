@@ -17,7 +17,7 @@ _FUNCTIONS = (
     CREATE OR REPLACE FUNCTION {SCHEMA}.numbers(j jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
         SELECT CASE WHEN jsonb_typeof(j) = 'object' THEN COALESCE(
-            (SELECT jsonb_object_agg(key, value) FROM jsonb_each(j) WHERE jsonb_typeof(value) IN ('number', 'boolean')),
+            (SELECT jsonb_object_agg(key, value) FROM jsonb_each(j) WHERE jsonb_typeof(value) IN ('number', 'boolean') AND key ~ '^[a-z][a-z0-9_]{{0,39}}$'),
             '{{}}'::jsonb
         ) END
     $f$
@@ -26,19 +26,15 @@ _FUNCTIONS = (
     CREATE OR REPLACE FUNCTION {SCHEMA}.error_class(t text) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
         SELECT CASE WHEN t IS NULL THEN NULL ELSE COALESCE(
-            substring(t from '^(([A-Za-z_][A-Za-z0-9_]*\\.)*[A-Za-z0-9_]*(Error|Exception|Timeout|Cancelled|Canceled|Interrupt))'),
+            substring(t from '^(([a-z_][a-z0-9_]*\\.)*[A-Z][A-Za-z0-9]*(Error|Exception|Timeout|Cancelled|Canceled|Interrupt))'),
             'other'
         ) END
     $f$
     """,
     f"""
     CREATE OR REPLACE FUNCTION {SCHEMA}.json_key(doc text, k text) RETURNS text
-    LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $f$
-    BEGIN
-        RETURN (doc::jsonb) ->> k;
-    EXCEPTION WHEN others THEN
-        RETURN NULL;
-    END
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
+        SELECT substring(doc from '"' || k || '"\\s*:\\s*"([^"]*)"')
     $f$
     """,
     f"""
@@ -155,6 +151,7 @@ _VIEWS: dict[str, str] = {
     "corpus_event_counts": """
         SELECT corpus_id, change, date_trunc('day', observed_at) AS day, count(*) AS events
         FROM public.corpus_file_events
+        WHERE observed_at > now() - interval '30 days'
         GROUP BY corpus_id, change, date_trunc('day', observed_at)
     """,
     "source_connections": """
@@ -185,12 +182,14 @@ _VIEWS: dict[str, str] = {
     """,
 }
 
-_CREATE_ROLE = f"""
+_CREATE_ROLE_AND_GRANT = f"""
 DO $do$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ROLE}') THEN
         CREATE ROLE {ROLE} NOLOGIN;
     END IF;
+    GRANT USAGE ON SCHEMA {SCHEMA} TO {ROLE};
+    GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA} TO {ROLE};
 EXCEPTION
     WHEN duplicate_object THEN NULL;
     WHEN insufficient_privilege THEN
@@ -199,39 +198,16 @@ END
 $do$
 """
 
-_GRANT = f"""
-DO $do$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ROLE}') THEN
-        GRANT USAGE ON SCHEMA {SCHEMA} TO {ROLE};
-        GRANT SELECT ON ALL TABLES IN SCHEMA {SCHEMA} TO {ROLE};
-    END IF;
-END
-$do$
-"""
-
-_DROP_ROLE = f"""
-DO $do$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ROLE}') THEN
-        REVOKE ALL ON SCHEMA {SCHEMA} FROM {ROLE};
-    END IF;
-END
-$do$
-"""
-
 
 def upgrade() -> None:
     op.execute(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
     op.execute(f"REVOKE ALL ON SCHEMA {SCHEMA} FROM PUBLIC")
-    op.execute(_CREATE_ROLE)
     for statement in _FUNCTIONS:
         op.execute(statement)
     for name, select in _VIEWS.items():
         op.execute(f"CREATE OR REPLACE VIEW {SCHEMA}.{name} AS {select}")
-    op.execute(_GRANT)
+    op.execute(_CREATE_ROLE_AND_GRANT)
 
 
 def downgrade() -> None:
-    op.execute(_DROP_ROLE)
     op.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
