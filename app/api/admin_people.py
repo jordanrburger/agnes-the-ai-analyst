@@ -145,7 +145,7 @@ def decide_directory_correction(
     admin: dict = Depends(require_admin),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): no later import or sync overwrites it, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`, which no import overwrites or deletes; a person an import supplied still leaves the directory when a later import of that source no longer lists them. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`."""
+    """Apply or decline one correction report. `apply` writes the proposal as an `admin` value of that one field (a manager must be an email address, a unit may be a path with ` / ` between the levels): no later import or sync overwrites it, while the person's other fields keep their source and keep updating. A person the directory did not know yet becomes a row of source `admin`, which no import overwrites or deletes; a person an import supplied still leaves the directory when a later import of that source no longer lists them. A manager who is the person themselves (`422 correction_manager_is_self`) or is nobody in the directory and has no account (`422 correction_manager_unknown`) is refused and the report stays open. A report about something `other` cannot be applied here (`409 correction_not_applicable`): change it in the source and decline the report. The reporter gets an Inbox update either way. `404 directory_correction_not_found`, `409 directory_correction_decided` for a report already decided. While the People section is switched off it answers `409 people_disabled`."""
     repo = directory_corrections_repo()
     found = repo.get(correction_id)
     if found is None:
@@ -161,6 +161,11 @@ def decide_directory_correction(
             raise HTTPException(
                 status_code=409, detail={"error": "correction_not_applicable", "message": str(exc)}
             ) from exc
+        if found["field"] == "manager":
+            try:
+                corrections.check_manager(found["about_email"], found["proposed"])
+            except corrections.CorrectionManagerRefused as exc:
+                raise HTTPException(status_code=422, detail={"error": exc.error, "message": exc.message}) from exc
     directory = directory_repo()
     written: dict[str, Any] = {}
 

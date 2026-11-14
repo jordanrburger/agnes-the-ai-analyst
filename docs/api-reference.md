@@ -5138,7 +5138,8 @@ path with ` / `). The row keeps the source that supplied the person: later impor
 pinned field and update the others, and a full import that no longer lists the person removes the row.
 A row an admin created for someone no source knew stays source `admin` and survives imports. The report
 and the directory change are written together. A report about `other` answers
-`409 correction_not_applicable`;
+`409 correction_not_applicable`; a manager who is the person themselves answers
+`422 correction_manager_is_self` and one nobody knows `422 correction_manager_unknown`, the report staying open;
 `404 directory_correction_not_found`, `409 directory_correction_decided`. The reporter gets an Inbox
 update (`directory_correction_decided`) either way. `GET /orphans` answers `{data, has_more: false, next_cursor: null}` and lists agents whose owner was
 deactivated (not a person's own Chief of Staff), oldest first, each with candidates: the agent's

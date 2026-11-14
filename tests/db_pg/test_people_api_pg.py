@@ -1037,6 +1037,30 @@ class TestCorrectionsAndOrphans:
         assert repo.submit({**row, "proposed": "Staff"}, per_window=2, since=since)[0] == "created"
         assert repo.submit({**row, "proposed": "Chief"}, per_window=2, since=since)[0] == "rate_limited"
 
+    def test_applying_a_manager_report_refuses_the_person_themselves_and_a_stranger(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        _set_people_switches(tmp_path)
+        assert _import(client, admin_token, [{"email": "dan@test.com", "unit": "Data"}]).status_code == 200
+        ann = _auth(create_access_token("analyst1", "analyst@test.com"))
+        for proposed, error in (
+            ("Dan@test.com", "correction_manager_is_self"),
+            ("ghost@test.com", "correction_manager_unknown"),
+        ):
+            report = client.post(
+                "/api/directory/corrections",
+                json={"about_email": "dan@test.com", "field": "manager", "proposed": proposed},
+                headers=ann,
+            ).json()
+            refused = client.post(
+                f"/api/admin/directory/corrections/{report['id']}/decide",
+                json={"decision": "apply"},
+                headers=_auth(admin_token),
+            )
+            assert (refused.status_code, refused.json()["detail"]["error"]) == (422, error)
+            assert refused.json()["detail"]["message"]
+
     def test_every_refusal_carries_a_message(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         _seed_directory(client, admin_token)

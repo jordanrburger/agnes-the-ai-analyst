@@ -21,6 +21,26 @@ class CorrectionNotApplicable(Exception):
     pass
 
 
+class CorrectionManagerRefused(Exception):
+    def __init__(self, error: str, message: str) -> None:
+        super().__init__(message)
+        self.error = error
+        self.message = message
+
+
+def check_manager(about_email: str, proposed: str) -> None:
+    manager = normalize_email(proposed)
+    if manager == normalize_email(about_email):
+        raise CorrectionManagerRefused(
+            "correction_manager_is_self", f"{manager} cannot be their own manager, so this report cannot be applied."
+        )
+    if not known_person(manager):
+        raise CorrectionManagerRefused(
+            "correction_manager_unknown",
+            f"Nobody with the email {manager} is in the directory or has an account, so it cannot become a manager.",
+        )
+
+
 def current_value(field: str, attrs: dict[str, Any] | None) -> str | None:
     if not attrs:
         return None
