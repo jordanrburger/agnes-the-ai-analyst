@@ -1,7 +1,7 @@
 import { Alert, Button, Checkbox, FileUpload, FormGroup, Label, Select } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FactList, PanelSteps, Segmented, type Fact } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { toast } from '../../patterns/toast'
@@ -59,16 +59,24 @@ function text(value: unknown): string {
   return value === null || value === undefined || value === '' ? '—' : String(value)
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  name: 'Name',
+  unit: 'Unit',
+  unit_path: 'Unit path',
+  manager_email: 'Manager',
+  title: 'Title',
+}
+
 export function changeFacts(change: ImportChange): Fact[] {
   const fields = Object.entries(change.fields ?? {})
-  if (fields.length === 0) return [{ label: change.email, value: 'No change' }]
-  return fields.map(([name, diff], index) => ({
-    label: index === 0 ? change.email : '',
+  if (fields.length === 0) return [{ label: 'Fields', value: 'No change' }]
+  return fields.map(([name, diff]) => ({
+    label: FIELD_LABELS[name] ?? name,
     key: `${change.email}:${name}`,
     value:
       change.kind === 'changed'
-        ? `${name}: ${text(diff.before)} → ${text(diff.after)}`
-        : `${name}: ${text(change.kind === 'removed' ? diff.before : diff.after)}`,
+        ? `${text(diff.before)} → ${text(diff.after)}`
+        : text(change.kind === 'removed' ? diff.before : diff.after),
   }))
 }
 
@@ -93,12 +101,14 @@ function ChangesList({
   if (changes.length === 0) return <p>Nobody.</p>
   return (
     <>
-      <FactList
-        layout="properties"
-        wrapLabels
-        label={`People ${kind.replace('_', ' ')}`}
-        facts={changes.flatMap(changeFacts)}
-      />
+      <ul aria-label={`People ${kind.replace('_', ' ')}`} className="tw:flex tw:flex-col tw:gap-4">
+        {changes.map((change) => (
+          <li key={change.email}>
+            <p className="tw:font-medium tw:break-all">{change.email}</p>
+            <FactList layout="properties" label={change.email} facts={changeFacts(change)} />
+          </li>
+        ))}
+      </ul>
       {query.hasNextPage && (
         <Button
           type="button"
@@ -118,28 +128,42 @@ function ReviewBody({
   plan,
   accepted,
   onAccept,
+  nudge,
 }: {
   source: string
   plan: ImportPlan
   accepted: string[]
   onAccept: (code: string, on: boolean) => void
+  nudge: number
 }) {
-  const [tab, setTab] = useState<ImportChangeKind>('changed')
+  const guardsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (nudge > 0) guardsRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [nudge])
+  const [tab, setTab] = useState<ImportChangeKind>(
+    () => TABS.find((item) => item.count(plan) > 0)?.value ?? 'added',
+  )
   return (
     <>
       <p>{planCounts(plan)}.</p>
       {plan.no_change && <Alert variant="info">This source already holds exactly this file.</Alert>}
-      {plan.guards.map((guard) => (
-        <Alert key={guard.code} variant="warning">
-          <p>{guard.message}</p>
-          <Checkbox
-            checked={accepted.includes(guard.accept)}
-            onCheckedChange={(on) => onAccept(guard.accept, on === true)}
-          >
-            {`Accept ${guard.code}`}
-          </Checkbox>
-        </Alert>
-      ))}
+      <div ref={guardsRef} className="tw:flex tw:flex-col tw:gap-2">
+        {plan.guards.map((guard) => {
+          const waiting = nudge > 0 && !accepted.includes(guard.accept)
+          return (
+            <Alert key={guard.code} variant={waiting ? 'error' : 'warning'}>
+              <p>{guard.message}</p>
+              {waiting && <p role="alert">Tick Import anyway to apply this import, or cancel.</p>}
+              <Checkbox
+                checked={accepted.includes(guard.accept)}
+                onCheckedChange={(on) => onAccept(guard.accept, on === true)}
+              >
+                Import anyway
+              </Checkbox>
+            </Alert>
+          )
+        })}
+      </div>
       {plan.notices.map((notice) => (
         <Alert key={notice.code} variant="info">
           {notice.message}
@@ -186,10 +210,12 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
   const [file, setFile] = useState<File | null>(null)
   const [source, setSource] = useState('')
   const [mode, setMode] = useState<ImportMode>('replace')
+  const [separator, setSeparator] = useState('/')
   const [request, setRequest] = useState<PlanRequest | null>(null)
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [accepted, setAccepted] = useState<string[]>([])
+  const [nudge, setNudge] = useState(0)
   const [applied, setApplied] = useState<ImportPlan | null>(null)
   const [reverted, setReverted] = useState(false)
   const [reverting, setReverting] = useState(false)
@@ -201,10 +227,12 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       setFile(null)
       setSource('')
       setMode('replace')
+      setSeparator('/')
       setRequest(null)
       setPlan(null)
       setDraft({})
       setAccepted([])
+      setNudge(0)
       setApplied(null)
       setReverted(false)
       setRevertError(null)
@@ -222,6 +250,7 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       setPlan(made)
       setDraft({})
       setAccepted([])
+      setNudge(0)
       return null
     } catch (failure) {
       return directoryFailure(failure)
@@ -234,8 +263,9 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       return 'Name the source with 1 to 64 characters, such as hr. The names admin and sync: are taken by Agnes.'
     try {
       const read = uploadRequest(file.name, await file.text(), mode, new Date())
-      setRequest(read.request)
-      return await makePlan(read.request)
+      const next = { ...read.request, unit_path_separator: separator.trim() || '/' }
+      setRequest(next)
+      return await makePlan(next)
     } catch (failure) {
       return failure instanceof UploadError ? failure.message : directoryFailure(failure)
     }
@@ -254,8 +284,10 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
   const finish = async () => {
     if (!plan) return 'Choose a file first.'
     const pending = plan.guards.filter((guard) => !accepted.includes(guard.accept))
-    if (pending.length > 0)
-      return `Accept ${pending.map((guard) => guard.code).join(', ')} to import, or cancel.`
+    if (pending.length > 0) {
+      setNudge((count) => count + 1)
+      return 'Tick Import anyway on each warning above to apply this import, or cancel.'
+    }
     try {
       const done = await applyPlan(name, plan.plan_id, accepted)
       setApplied(done)
@@ -316,6 +348,18 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
         </FormGroup.Help>
       </FormGroup>
       <FormGroup>
+        <Label htmlFor="dir-import-separator">Levels in a unit path are separated by</Label>
+        <FormGroup.TextInput
+          id="dir-import-separator"
+          autoComplete="off"
+          value={separator}
+          onValueChange={setSeparator}
+        />
+        <FormGroup.Help>
+          Such as / or &gt;. Only a Unit path column is split; a Unit column stays one unit.
+        </FormGroup.Help>
+      </FormGroup>
+      <FormGroup>
         <Label>What the file means</Label>
         <Select
           aria-label="What the file means"
@@ -360,6 +404,7 @@ export function ImportWizard({ open, onOpenChange }: ImportWizardProps) {
       source={name}
       plan={plan}
       accepted={accepted}
+      nudge={nudge}
       onAccept={(code, on) =>
         setAccepted((current) => (on ? [...current, code] : current.filter((c) => c !== code)))
       }

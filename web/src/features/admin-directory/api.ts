@@ -65,6 +65,7 @@ export interface PlanRequest {
   rows?: unknown[]
   csv?: string
   columns?: Record<string, string>
+  unit_path_separator?: string
 }
 
 export const IMPORT_CHANGES_PAGE = 50

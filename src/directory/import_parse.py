@@ -14,7 +14,7 @@ LOGICAL_FIELDS = ("email", "unit", "unit_path", "manager_email", "title", "name"
 MAX_ROWS = 100_000
 MAX_SEPARATOR = 8
 
-_EMAIL_ADDRESS = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)+")
+_EMAIL_ADDRESS = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)*")
 
 _ALIASES = {
     "email": "email",
@@ -187,7 +187,8 @@ def _build(records: list[tuple[dict[str, Any], set[str]]], separator: str) -> Pa
     if inconsistent:
         raise ImportParseError(
             "directory_rows_inconsistent",
-            "For some rows `unit` is not the last level of `unit_path`; fix those rows and import again.",
+            f"For some rows `unit` is not the last level of `unit_path` split by `{separator}`; set the separator "
+            "the file uses between levels, or fix those rows and import again.",
             emails=sorted(inconsistent)[:50],
         )
     parsed.rows = list(by_email.values())

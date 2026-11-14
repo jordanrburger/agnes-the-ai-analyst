@@ -289,7 +289,8 @@ def _guards(
                 "code": INVALID_EMAIL,
                 "accept": INVALID_EMAIL,
                 "message": (
-                    f"{len(invalid)} rows have no valid email address and are left out of the import. "
+                    f"{len(invalid)} {'row has' if len(invalid) == 1 else 'rows have'} no valid email address "
+                    "and are left out of the import. "
                     "Fix them and import again, or accept invalid_email to import the rest."
                 ),
                 "detail": {"count": len(invalid), "values": _capped(v for v in invalid if v)},

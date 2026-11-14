@@ -24,7 +24,7 @@ const STATUS: Record<ImportHistoryItem['status'], string> = {
 function describe(item: ImportHistoryItem): string {
   const { added, changed, removed } = item.summary
   const undo = item.reverts ? ', undoes an earlier import' : ''
-  return `${STATUS[item.status]} · ${item.mode} via ${item.channel}${undo} · +${added} ~${changed} −${removed}`
+  return `${item.mode} via ${item.channel}${undo} · +${added} ~${changed} −${removed}`
 }
 
 function Item({
@@ -78,11 +78,11 @@ export function ImportHistoryPanel({ source, onClose }: { source: string; onClos
   })
   const items = history.data?.data ?? []
   const facts: Fact[] = items.map((item) => ({
-    label: item.applied_at ?? item.created_at,
+    label: STATUS[item.status],
     key: item.plan_id,
     value: (
       <>
-        {describe(item)} <Timestamp value={item.applied_at ?? item.created_at} />{' '}
+        {describe(item)} · <Timestamp value={item.applied_at ?? item.created_at} />{' '}
         <Item item={item} source={source} onFailed={setError} />
       </>
     ),

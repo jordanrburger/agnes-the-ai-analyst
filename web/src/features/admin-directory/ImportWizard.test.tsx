@@ -108,10 +108,12 @@ describe('ImportWizard', () => {
 
     await screen.findByText(/would remove 53 of 65/)
     await user.click(screen.getByRole('button', { name: 'Apply the import' }))
-    expect(await screen.findByText(/Accept mass_removal to import/)).toBeInTheDocument()
+    expect(
+      await screen.findByText('Tick Import anyway to apply this import, or cancel.'),
+    ).toBeInTheDocument()
     expect(calls.some((call) => call.path.endsWith('/apply'))).toBe(false)
 
-    await user.click(screen.getByRole('checkbox', { name: 'Accept mass_removal' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Import anyway' }))
     await user.click(screen.getByRole('button', { name: 'Apply the import' }))
     await waitFor(() => expect(success).toHaveBeenCalled())
     const apply = calls.find((call) => call.path.endsWith('/apply'))
