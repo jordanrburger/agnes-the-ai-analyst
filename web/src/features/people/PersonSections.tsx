@@ -98,7 +98,7 @@ export function personHeader(person: DirectoryPerson, actions: PersonActions): D
         ? [
             {
               label: 'Show their reporting line',
-              href: `/people?from=${encodeURIComponent(person.email)}`,
+              href: `/people?view=chart&from=${encodeURIComponent(person.email)}`,
             },
           ]
         : []),

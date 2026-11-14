@@ -23,8 +23,12 @@ provider or an admin's correction), else their email.
 
 ## Reporting lines, People and Units
 
-Three tabs sit under the page title. **Reporting lines** is what opening
-People shows: who reports to whom as a chart from the top, cards joined by lines, with **Show focus view** for one person at a time (a phone opens the focus view; **Show as chart** switches back). The tree
+One page, three views, picked by the tabs under the page title: **Reporting
+lines**, **People** and **Units**. The People list is what opens first; Agnes
+remembers the last view you used in this browser. Switching views keeps your
+search and the person you were looking at, and an old link such as
+`/people/list`, `/people/units` or `/people?focus=…` lands in the right view.
+**Reporting lines** shows who reports to whom as a chart from the top, cards joined by lines, with **Show focus view** for one person at a time (a phone opens the focus view; **Show as chart** switches back). The tree
 holds the people in the directory; a line under it says how many people have an
 account but are not in the directory and opens their list under Units. It opens
 on the top of the company and your own line: the people above you, the
@@ -36,8 +40,8 @@ in place of their peers, so the top and your card fit on screen together; click
 the card to show those peers. Your own direct reports stay visible. **Expand
 all** and **Collapse all** (which returns to your line) sit above the chart
 with **From:**, which names where the chart starts (× goes back to the top), and
-**Display**, which shows or hides agents and sets how many levels open (2 to 5, 3
-by default). **Expand all** opens branches level by level up to about 150 cards,
+**Display**, which sets how many levels open (2 to 5, 3
+by default); the **People / People and agents** row above the chart shows or hides agents. **Expand all** opens branches level by level up to about 150 cards,
 keeps the card you were looking at where it was on screen, and then says
 "Showing N of M people" with **Expand more** to continue. The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,

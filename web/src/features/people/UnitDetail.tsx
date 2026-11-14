@@ -45,9 +45,9 @@ interface UnitDetailProps {
 
 function chartLink(email: string | undefined, agentId?: string): ReactNode {
   const href = agentId
-    ? `/people?show=agents&focus=${encodeURIComponent(`agent:${agentId}`)}`
+    ? `/people?view=chart&agents=true&focus=${encodeURIComponent(`agent:${agentId}`)}`
     : email
-      ? `/people?focus=${encodeURIComponent(email)}`
+      ? `/people?view=chart&focus=${encodeURIComponent(email)}`
       : undefined
   if (!href) return undefined
   return (
