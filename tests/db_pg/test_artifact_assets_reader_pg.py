@@ -507,17 +507,25 @@ def test_a_guest_of_an_instance_artifact_reads_its_assets_only_while_invited(wor
     assert client.get(url).status_code == 404
 
 
-def test_a_guest_on_a_public_artifact_gets_the_anonymous_address_while_the_link_is_public(world, client, config):
-    from app.artifacts import reader_auth
+def test_a_guest_address_of_a_public_artifact_holds_while_the_guest_or_the_public_link_does(
+    world, client, config, monkeypatch
+):
+    from app.artifacts import asset_delivery, reader_auth
     from src.artifacts.secrets import read_asset_token, read_guest_claims
 
     world["state"]["guests"] = True
     artifact, sha = published(world, visibility="public")
-    _ada, ada_cookie = _guest_cookie(artifact, "ada@example.org")
+    ada, ada_cookie = _guest_cookie(artifact, "ada@example.org")
     client.cookies.set("__Host-pub_guest", ada_cookie, domain=HOST)
     url = signed(world, client, artifact, sha)
     held = read_asset_token(url.split("?t=", 1)[1], HOST)
-    assert held is not None and "gst" not in held and not held.get("sub")
+    assert held is not None and held["gst"]["gid"] == str(ada["id"])
+    assert client.get(url).status_code == 200
+    link = {"ended": True}
+    real_active = asset_delivery.public_link_active
+    monkeypatch.setattr(asset_delivery, "public_link_active", lambda row: not link["ended"] and real_active(row))
+    assert client.get(url).status_code == 200
+    link["ended"] = False
     client.cookies.clear()
     assert reader_auth.end_reader_session(read_guest_claims(ada_cookie, HOST).session_id, int(held["exp"]))
     assert client.get(url).status_code == 200

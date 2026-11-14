@@ -65,21 +65,11 @@ def mint(
         ttl_s = reader_auth.data_token_ttl(binding, ttl_s)
     elif guest:
         claims["gst"] = dict(guest)
-        ttl_s = _guest_ttl(guest, ttl_s)
     if read_only:
         claims["vas"] = True
     return create_access_token(
         str(user_id or ""), "", timedelta(seconds=ttl_s), typ=ASSET_TOKEN_TYPE, extra_claims=claims
     )
-
-
-def _guest_ttl(guest: dict, ttl_s: int) -> int:
-    ends = [int(guest.get(key) or 0) for key in ("sexp", "iexp")]
-    now = int(time.time())
-    for moment in ends:
-        if moment:
-            ttl_s = min(ttl_s, moment - now)
-    return max(1, ttl_s)
 
 
 def guest_binding(principal: Any) -> dict:
@@ -114,11 +104,7 @@ def delivered(stream: Iterator[bytes], ctx: ReaderContext, *, page_id: str, revi
     if ctx.actor is not None and not binding:
         return stream
     user_id = str(ctx.actor["id"]) if ctx.actor is not None and ctx.actor.get("id") else None
-    guest = (
-        guest_binding(ctx.guest)
-        if ctx.actor is None and ctx.guest is not None and not anonymously_readable(ctx.artifact)
-        else None
-    )
+    guest = guest_binding(ctx.guest) if ctx.actor is None and ctx.guest is not None else None
     cache: dict[str, str] = {}
 
     def resolve(sha256: str) -> str | None:
