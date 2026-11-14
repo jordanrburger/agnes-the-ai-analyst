@@ -148,12 +148,12 @@ def _public_extensions(url: str) -> list[str]:
 
 def _take_dump(url: str) -> str:
     """``public`` as replayable SQL: the extensions it holds first, psql meta-commands and ``CREATE SCHEMA public`` dropped."""
-    out = run_pg_dump(url, "--no-owner", "--no-privileges", "-n", "public", "--inserts")
+    out = run_pg_dump(url, "--no-owner", "--no-privileges", "-n", "public", "-n", "agnes_debug", "--inserts")
     extensions = [
         f"CREATE EXTENSION IF NOT EXISTS {quote_ident(name)} WITH SCHEMA public;" for name in _public_extensions(url)
     ]
     return "\n".join(
-        [*extensions]
+        ["DROP SCHEMA IF EXISTS agnes_debug CASCADE;", *extensions]
         + [line for line in out.splitlines() if not line.startswith("\\") and line.strip() != "CREATE SCHEMA public;"]
     )
 
