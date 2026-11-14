@@ -40728,6 +40728,19 @@
       },
       "ConnectorAckLink": {
         "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the report is held for an automated answer: `responder` is null and `answer.responder` names the responder it is held for.",
+            "title": "Answer"
+          },
           "event_id": {
             "title": "Event Id",
             "type": "string"
@@ -40851,6 +40864,140 @@
         "title": "ConnectorAcks",
         "type": "object"
       },
+      "ConnectorAnswerCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer; required with `solved`.",
+            "title": "Body"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The answer's idempotency key; required with a body.",
+            "title": "Message Id"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report's id, in place of `thread_ref`.",
+            "title": "Report Id"
+          },
+          "thread_ref": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Ref"
+          },
+          "verdict": {
+            "enum": [
+              "solved",
+              "escalate"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "ConnectorAnswerCreate",
+        "type": "object"
+      },
+      "ConnectorAnswerRequest": {
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConnectorEventReport"
+          },
+          "thread_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread Ref"
+          }
+        },
+        "required": [
+          "report",
+          "data"
+        ],
+        "title": "ConnectorAnswerRequest",
+        "type": "object"
+      },
+      "ConnectorAnswered": {
+        "properties": {
+          "comment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment Id"
+          },
+          "replayed": {
+            "default": false,
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ConnectorReportRef"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report",
+          "verdict"
+        ],
+        "title": "ConnectorAnswered",
+        "type": "object"
+      },
       "ConnectorCommentAdded": {
         "properties": {
           "comment_id": {
@@ -40940,6 +41087,12 @@
             "title": "Author",
             "type": "object"
           },
+          "automated": {
+            "default": false,
+            "description": "True for the answer-first connector's automated answer.",
+            "title": "Automated",
+            "type": "boolean"
+          },
           "body": {
             "title": "Body",
             "type": "string"
@@ -40999,7 +41152,7 @@
             "title": "Thread Ref"
           },
           "type": {
-            "description": "comment.created, status.changed, responder.changed or thread.requested.",
+            "description": "comment.created, status.changed, responder.changed, thread.requested or answer.requested.",
             "title": "Type",
             "type": "string"
           }
@@ -41072,6 +41225,19 @@
       },
       "ConnectorLinkEntry": {
         "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the report is held for an automated answer: `responder` is null and `answer.responder` names the responder it is held for.",
+            "title": "Answer"
+          },
           "link_id": {
             "title": "Link Id",
             "type": "string"
@@ -41163,6 +41329,19 @@
       },
       "ConnectorLinksPage": {
         "properties": {
+          "answer_requests": {
+            "description": "First page only: the reports this connector was asked to answer and has not, each in the shape of its `answer.requested` event.",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorAnswerRequest"
+            },
+            "title": "Answer Requests",
+            "type": "array"
+          },
+          "answer_requests_more": {
+            "default": false,
+            "title": "Answer Requests More",
+            "type": "boolean"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/ConnectorLinkEntry"
@@ -73022,6 +73201,12 @@
             ],
             "description": "The responder team a staff reply was written for, when the report had one; null otherwise.",
             "title": "Author Team"
+          },
+          "automated": {
+            "default": false,
+            "description": "True for the answer-first connector's automated answer to the report.",
+            "title": "Automated",
+            "type": "boolean"
           },
           "body": {
             "title": "Body",
@@ -167974,7 +168159,8 @@
                   "await_reporter",
                   "reporter_replied",
                   "await_undone",
-                  "answer_routed"
+                  "answer_routed",
+                  "answer_solved"
                 ],
                 "type": "string"
               },
@@ -227372,6 +227558,72 @@
           }
         },
         "summary": "Ack Connector Events",
+        "tags": [
+          "issue-connector"
+        ]
+      }
+    },
+    "/api/issue-connector/v1/answer": {
+      "post": {
+        "description": "Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves\nthe report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff\ncomment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the\n`issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),\n`409 already_answered`, `409 message_id_taken`.",
+        "operationId": "answer_connector_report_api_issue_connector_v1_answer_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorAnswerCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorAnswered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Connector Report",
         "tags": [
           "issue-connector"
         ]

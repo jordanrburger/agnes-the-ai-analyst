@@ -519,6 +519,9 @@ class IssueComment(BaseModel):
     unavailable_attachments: list[IssueAttachmentRef] = []
     pending_attachments: list[IssueAttachmentRef] = []
     via: IssueCommentVia | None = Field(default=None, description="Set when an Issue Connector posted the comment.")
+    automated: bool = Field(
+        default=False, description="True for the answer-first connector's automated answer to the report."
+    )
 
 
 class IssueParticipantView(BaseModel):

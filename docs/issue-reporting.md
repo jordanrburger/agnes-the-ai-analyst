@@ -1202,7 +1202,23 @@ Needs you or reply item, no admin queue item, no send to the support tracker
 `responder.changed` on the connector feed (the feed trigger skips it). The
 responder queue leaves the report out; it can still be opened by link.
 
-The hold ends in one of three ways, each in the transaction that causes it:
+The hold asks the connector with an `answer.requested` event on its feed, which
+carries the report, so a connector can answer a report that has no thread of
+its own. The connector answers once, with a verdict (`POST /answer`, see the
+[API reference](api-reference.md#issue-connector-api)); a late answer is refused
+and nothing is stored. The answer is stored as a staff comment named after the
+connector and marked automated. It reaches the report's other connector threads
+as any comment does and, once the report has been routed and filed, the support
+tracker as an ordinary staff comment. With `solved`, the report moves to
+waiting on its reporter, the hold stays active (state `solved`, with an
+`answer_solved` history move), and the reporter and participants get **Waiting
+for your reply**. With `escalate`, the hold ends and routes the report, and a
+body reaches them as **New reply**. While held, a connector sees `responder`
+null and the held responder under `answer`.
+
+The hold ends in one of four ways, each in the transaction that causes it:
+
+- **An `escalate` answer**, which routes the report.
 
 - **The timeout.** `issue-answer-timeout` runs at the hold's `answer_by`, which
   is stamped when the hold starts from the connector's `answer_timeout_minutes`

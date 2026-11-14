@@ -6248,6 +6248,7 @@ unconfigured, so a brief vault or database error does not unregister it).
 - /api/issue-connector/v1/reports
 - /api/issue-connector/v1/comments
 - /api/issue-connector/v1/resolve
+- /api/issue-connector/v1/answer
 - /api/issue-connector/v1/feed
 - /api/issue-connector/v1/acks
 - /api/issue-connector/v1/links
@@ -6350,6 +6351,19 @@ still answers the original.
   it as done), `409 changed_meanwhile` when the report moved to another
   responder during the call. Audited as `issue.connector_resolved` under the connector's
   service account, with the actor in `actor_user_id`.
+- `POST /api/issue-connector/v1/answer` — body `{thread_ref | report_id,
+  message_id?, body?, verdict}`, from the answer-first connector, for a report
+  held for its answer. `verdict` is `solved` or `escalate`; `body` is required
+  with `solved`, and `message_id` with a body. `report_id` works without a
+  thread. The body becomes a staff comment named after the connector and
+  marked `automated`; `solved` moves the report to `awaiting_customer`, and
+  `escalate` sends it on to its responder. Answers `200 {report: {id, number,
+  url, status}, comment_id, verdict, replayed: false}`; the same `message_id`,
+  or with no body the same verdict, answers `replayed: true`. `404 not_found`
+  while the `issue_answer_first` switch is off, `404 unknown_thread`, `409
+  not_held` with the hold's `outcome` (the hold ended, or is another
+  connector's), `409 already_answered`, `409 message_id_taken`. Audited as
+  `issue.connector_answered` with `verdict` and `has_body`.
 
 Caps count the last 60 seconds per connector: `filing_cap_per_min` new
 reports and `comment_cap_per_min` comments. Going over the filing cap again a
@@ -6359,7 +6373,8 @@ clears it. While the switch is on, `GET /api/issues/{issue_id}`, `GET
 /api/admin/issues` and `GET /api/issues/assigned` carry `via: {connector_id,
 name}` for a report linked to a connector's thread and, for staff and admins,
 `external_reporter: {name}` when the poster matched no user; each comment a
-connector posted carries `via: {name}`.
+connector posted carries `via: {name}`, and each comment carries `automated`,
+true for an automated answer.
 
 - `GET /api/issue-connector/v1/feed?cursor=&limit=&wait=` — the events of the
   connector's linked reports after `cursor`, oldest first: `{events, cursor,
@@ -6379,7 +6394,7 @@ connector posted carries `via: {name}`.
   message id is answered as an echo. A `thread.requested` ack carries the
   `thread_ref` of the thread it opened and links the report to it. Answers
   `{acked, rejected: [{index, error}], links: [{event_id, report_id, link_id,
-  status, responder, pending_comments, pending_more}]}`; `links` gives, for
+  status, responder, answer, pending_comments, pending_more}]}`; `links` gives, for
   each `thread.requested` ack, the report's status and responder and the
   comments not yet delivered to that thread (up to 50). Acking again with the
   same `message_id` changes nothing. Per-entry errors: `invalid_ack` (not
@@ -6392,21 +6407,28 @@ connector posted carries `via: {name}`.
   in the last 7 days, by link id, `limit` up to 100 (`after` is the previous
   `next_cursor`). Each entry: `link_id`, `report: {id, number, title, status,
   url}`, `thread_ref`, `role` (`origin` or `mirror`), `responder: {id, name,
-  kind}` or null, `pending_comments` (up to 50) and `pending_more`. The first
-  page also carries `thread_requests` (up to 100, with `thread_requests_more`):
-  the thread requests not acked yet, each `{event_id, occurred_at, report,
-  data}`, acked as its feed event would be. Audited as
-  `issue.connector_links_read`.
+  kind}` or null, `answer`, `pending_comments` (up to 50) and `pending_more`.
+  The first page also carries `thread_requests` (up to 100, with
+  `thread_requests_more`): the thread requests not acked yet, each `{event_id,
+  occurred_at, report, data}`, acked as its feed event would be; and
+  `answer_requests` (up to 100, with `answer_requests_more`): the reports this
+  connector was asked to answer and has not, each `{report, thread_ref, data}`
+  as in `answer.requested`. Audited as `issue.connector_links_read`.
+
+While a report is held for an automated answer, `responder` is null on
+`/links` and on a `thread.requested` ack, and `answer: {responder}` names the
+responder it is held for; otherwise `answer` is null.
 
 An event is `{event_id, type, occurred_at, report: {id, number, url},
 thread_ref, data}`. A connector ignores a type it does not know.
 
 | `type` | `data` |
 |---|---|
-| `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count |
+| `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at, automated}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count, `automated` true for an automated answer |
 | `status.changed` | `{from, to, note}`; `note` is the resolution note when `to` is `resolved` |
 | `responder.changed` | `{responder: {id, name, kind}}` |
 | `thread.requested` | `{title, body, reporter: {name}}`, with `thread_ref` null: open a thread for a report filed here, sent only to a connector with `opens_threads` |
+| `answer.requested` | `{title, body, reporter: {name}, responder: {id, name, kind}, answer_by}`, with `thread_ref` this connector's thread or null: answer with `POST /answer` by `answer_by`; sent only to the answer-first connector, served while the report waits for that answer, and needs no ack |
 
 A pending comment has the shape of `comment.created`'s `data`. The feed leaves
 out a connector's own comments and everything about a report filed from a page

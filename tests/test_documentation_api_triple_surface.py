@@ -2658,6 +2658,10 @@ _EXEMPT: dict[str, str] = {
         "scoped token. The caller is a machine; responders resolve through `agnes issue resolve` and "
         "resolve_assigned_issue"
     ),
+    "/api/issue-connector/v1/answer": (
+        "the answer-first hold (#7488): the answer-first connector answers a held report with its own scoped token. "
+        "The caller is a machine; people answer through `agnes admin issue reply` and issue_comment"
+    ),
     "/api/issue-connector/v1/feed": (
         "the Issue Connector API (#7448): a connector reads the events of its linked reports with its own scoped "
         "token. The caller is a machine; people read a thread through `agnes issue show` and get_issue"
