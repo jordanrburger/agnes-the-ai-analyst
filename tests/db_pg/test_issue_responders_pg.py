@@ -1575,14 +1575,14 @@ def _wait_for_a_lock_waiter(engine) -> None:
             waiting = probe.execute(
                 sa.text(
                     "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-                    "AND wait_event_type = 'Lock' AND query ILIKE '%FROM issue_reports%FOR UPDATE%'"
+                    "AND wait_event_type = 'Lock' AND query ILIKE '%issue_reports%'"
                 )
             ).scalar()
             probe.rollback()
             if waiting:
                 return
             time.sleep(0.01)
-    raise AssertionError("the closer never waited on the report lock")
+    raise AssertionError("nothing waited on the report lock")
 
 
 def test_a_closer_that_waited_on_the_report_lock_keeps_the_reply_committed_meanwhile(env):
@@ -1618,10 +1618,47 @@ def test_a_closer_that_waited_on_the_report_lock_keeps_the_reply_committed_meanw
     assert _reply_items("member1") == [(row["id"], None)]
 
 
+def test_an_await_that_takes_the_report_lock_after_a_reply_counts_as_settling_it(env):
+    import threading
+
+    from app.services.issue_responders import REPLY_KIND, _payload, close_reply_items
+    from src.repositories import notifications_inbox_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    env["flags"]["issue_awaiting_reporter"] = True
+    row = _triaged(env)
+    inbox = notifications_inbox_repo()
+    payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{row['id']}", "Report has a new reply")
+
+    def _await_then_close() -> None:
+        repo().set_awaiting(row["id"], waiting=True, actor_id="member1")
+        close_reply_items(row["id"], "member1")
+
+    waiter = threading.Thread(target=_await_then_close)
+    with inbox.engine.connect() as holder:
+        with holder.begin():
+            holder.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": row["id"]})
+            waiter.start()
+            _wait_for_a_lock_waiter(inbox.engine)
+            holder.execute(
+                sa.text(
+                    "INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_kind, body, created_at) "
+                    "SELECT 'isc_before_await', r.id, r.created_by, r.created_by, 'reporter', 'still broken', "
+                    "clock_timestamp() FROM issue_reports r WHERE r.id = :id"
+                ),
+                {"id": row["id"]},
+            )
+            assert inbox.upsert_rolling_many_on(holder, user_ids=["member1"], **payload) == ["member1"]
+        waiter.join(timeout=30)
+    assert not waiter.is_alive()
+    assert repo().get(row["id"])["status"] == "awaiting_customer"
+    assert _reply_items("member1") == [(row["id"], "Answered")]
+
+
 def _move_to(env, issue_id: str, to: str) -> None:
-    coordinator = env["coordinator"]
-    version = _version(env, issue_id, coordinator)
-    moved = _reassign(env, issue_id, coordinator, to=to, reason="theirs", version=version)
+    admin = env["admin_token"]
+    version = _version(env, issue_id, admin)
+    moved = _reassign(env, issue_id, admin, to=to, reason="theirs", version=version)
     assert moved.status_code == 200, moved.text
 
 

@@ -1314,8 +1314,9 @@ class IssueReportsPgRepository:
                         "(SELECT max(c.created_at) FROM issue_comments c WHERE c.issue_id = r.id "
                         "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
                         "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
-                        "AND m.move = :awaited) AS awaited_at "
-                        "FROM issue_reports r WHERE r.id = :id"
+                        "AND m.move = :awaited) AS awaited_at, "
+                        "t.responder_id, t.responder_kind "
+                        "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :id"
                     ),
                     {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},
                 )
@@ -1541,7 +1542,7 @@ class IssueReportsPgRepository:
                     INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
                                                 author_team, body, attachments_expected, created_at)
                     VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team, :body,
-                            :attachments_expected, current_timestamp)
+                            :attachments_expected, clock_timestamp())
                     """
                 ),
                 {

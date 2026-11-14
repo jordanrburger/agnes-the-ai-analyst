@@ -41,6 +41,7 @@ ANSWERED = "Answered"
 MOVED_ON = "Assigned to another responder"
 SWITCHED_OFF = "Responder queues are off"
 AWAITING = "awaiting_customer"
+ASSIGNEE_ATTEMPTS = 3
 
 
 def event_key(issue_id: str, version: int) -> str:
@@ -353,13 +354,22 @@ def close_reply_items(issue_id: str, by_user_id: str | None) -> None:
     _settle_reply_items(issue_id, ANSWERED, by_user_id)
 
 
-def _assigned_holders(rubric: Rubric | None, row: Mapping[str, Any]) -> list[str]:
+def _assignee_of(issue_id: str) -> tuple[str | None, str | None]:
     from src.repositories import issue_triage_repo
 
-    triage = issue_triage_repo().get(str(row["id"]))
-    if rubric is None or triage is None or triage.get("responder_kind") != "group":
+    triage = issue_triage_repo().get(issue_id)
+    return (None, None) if triage is None else (triage.get("responder_id"), triage.get("responder_kind"))
+
+
+def _locked_assignee(state: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    return (None, None) if state is None else (state["responder_id"], state["responder_kind"])
+
+
+def _holders_of(rubric: Rubric | None, assignee: tuple[str | None, str | None], row: Mapping[str, Any]) -> list[str]:
+    responder_id, kind = assignee
+    if rubric is None or responder_id is None or kind != "group":
         return []
-    return _members_who_see(resolve_responder(rubric, triage["responder_id"]).group_id, row)
+    return _members_who_see(resolve_responder(rubric, responder_id).group_id, row)
 
 
 def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
@@ -367,11 +377,17 @@ def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
 
     issue_id = str(row["id"])
     try:
-        with issue_reports_repo().locked_reply_state(issue_id) as (conn, _state):
-            keep = _assigned_holders(active_rubric(), row) if reply_items_on() else []
-            notifications_inbox_repo().resolve_target_on(
-                conn, REPLY_KIND, TARGET_TYPE, issue_id, MOVED_ON, keep_user_ids=keep
-            )
+        rubric, on = active_rubric(), reply_items_on()
+        for _attempt in range(ASSIGNEE_ATTEMPTS):
+            assignee = _assignee_of(issue_id)
+            keep = _holders_of(rubric, assignee, row) if on else []
+            with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+                if _locked_assignee(state) != assignee:
+                    continue
+                notifications_inbox_repo().resolve_target_on(
+                    conn, REPLY_KIND, TARGET_TYPE, issue_id, MOVED_ON, keep_user_ids=keep
+                )
+            return
     except Exception:
         logger.warning("issue %s: could not hand its reply items over", issue_id, exc_info=True)
 
@@ -392,17 +408,21 @@ def announce_reply(row: Mapping[str, Any], author_id: str) -> None:
         if envelope is None:
             return
         inbox = notifications_inbox_repo()
-        with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
-            if not _needs_reply(state):
-                return
-            members = [m for m in _assigned_holders(rubric, row) if m != author_id]
-            waiting = {
-                user for user, _ in inbox.open_target_pairs_on(conn, REPLY_KIND, TARGET_TYPE, target_id=issue_id)
-            }
-            fresh = [m for m in members if m not in waiting]
-            written = inbox.upsert_rolling_many_on(conn, user_ids=fresh, **envelope) if fresh else []
-        for member_id in written:
-            publish_notification(member_id, {**payload, **envelope}, inbox=False)
+        for _attempt in range(ASSIGNEE_ATTEMPTS):
+            assignee = _assignee_of(issue_id)
+            members = [m for m in _holders_of(rubric, assignee, row) if m != author_id]
+            with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+                if not _needs_reply(state):
+                    return
+                if _locked_assignee(state) != assignee:
+                    continue
+                pairs = inbox.open_target_pairs_on(conn, REPLY_KIND, TARGET_TYPE, target_id=issue_id)
+                waiting = {user for user, _ in pairs}
+                fresh = [m for m in members if m not in waiting]
+                written = inbox.upsert_rolling_many_on(conn, user_ids=fresh, **envelope) if fresh else []
+            for member_id in written:
+                publish_notification(member_id, {**payload, **envelope}, inbox=False)
+            return
     except Exception:
         logger.warning("issue %s: could not tell its responder group about a reply", row.get("id"), exc_info=True)
 
