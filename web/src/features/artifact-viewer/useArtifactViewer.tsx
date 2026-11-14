@@ -56,6 +56,7 @@ import { humanError } from '../../api/errorMessages'
 import {
   arrivalVersion,
   documentHash,
+  sectionHash,
   hasArrival,
   readArrival,
   stayOnReader,
@@ -380,7 +381,8 @@ export function useArtifactViewer(
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
-      const section = next || tab ? '' : documentHash(window.location.hash)
+      const section =
+        next || tab || shellHash(hashKey(window.location.hash)) ? '' : sectionHash(window.location.hash)
       if (section) sendToFrame(frameRef.current, { type: 'pub-anchor', anchor: section.slice(1) })
     }
     window.addEventListener('hashchange', onHash)

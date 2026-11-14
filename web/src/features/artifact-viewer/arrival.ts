@@ -77,13 +77,16 @@ export function arrivalVersion(
 
 const SECTION_RE = /^[A-Za-z0-9_.:%-]{1,200}$/
 
-export function documentHash(hash: string): string {
+export function sectionHash(hash: string): string {
   const raw = hash.replace(/^#/, '')
   if (!SECTION_RE.test(raw)) return ''
   const key = hashKey(hash)
-  if (THREAD_RE.test(key) || PRESENT_RE.test(key) || key.startsWith('pd-') || key === 'lifecycle')
-    return ''
+  if (THREAD_RE.test(key) || PRESENT_RE.test(key) || key === 'lifecycle') return ''
   return `#${raw}`
+}
+
+export function documentHash(hash: string): string {
+  return hashKey(hash).startsWith('pd-') ? '' : sectionHash(hash)
 }
 
 export function reviewHref(reviewUrl: string, version?: number | null): string {

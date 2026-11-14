@@ -1,4 +1,4 @@
-import { documentHash } from './arrival'
+import { sectionHash } from './arrival'
 
 export type FrameMessage = Record<string, unknown> & { type: string }
 
@@ -109,11 +109,11 @@ export function samePageLink(
   const target = targetHash.replace(/^#/, '')
   if (target) {
     if (shellOwned(decodedHash(target))) return { kind: 'shell', hash: targetHash }
-    const section = documentHash(targetHash)
+    const section = sectionHash(targetHash)
     return section ? { kind: 'section', anchor: section.slice(1) } : { kind: 'none' }
   }
   const current = currentHash.replace(/^#/, '')
-  return current && !shellOwned(decodedHash(current)) && documentHash(currentHash)
+  return current && !shellOwned(decodedHash(current)) && sectionHash(currentHash)
     ? { kind: 'clear' }
     : { kind: 'none' }
 }

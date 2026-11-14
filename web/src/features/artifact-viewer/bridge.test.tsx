@@ -109,6 +109,10 @@ describe('samePageLink', () => {
       kind: 'shell',
       hash: '#pd-comments-section',
     })
+    expect(samePageLink('#intro', '#pd-overview', shell)).toEqual({
+      kind: 'section',
+      anchor: 'pd-overview',
+    })
     expect(samePageLink('#intro', '', shell)).toEqual({ kind: 'clear' })
     expect(samePageLink('#pd-comments-section', '', shell)).toEqual({ kind: 'none' })
     expect(samePageLink('', '', shell)).toEqual({ kind: 'none' })
