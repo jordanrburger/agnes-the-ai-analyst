@@ -1212,9 +1212,9 @@ def _sweep_facts_orphans_after_delete(*, trigger: str) -> None:
     immediate-delete behavior an admin deleting a file expects is both safe
     and correct here.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True):
+    if not graph_enabled():
         return
     try:
         from src.repositories import RequiresPostgresBackend, graph_repo
@@ -1257,9 +1257,9 @@ def _purge_facts_claims_for_replaced_file(file_id: str) -> int:
     a no-op with zero DB round trips when the ``facts`` flag is off, and a
     DuckDB-backed instance can never have claims to begin with.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=True):
+    if not graph_enabled():
         return 0
     try:
         from src.repositories import RequiresPostgresBackend, graph_repo
