@@ -81,7 +81,7 @@ def test_login_reads_reduced_views_only(migrated, run_script):
         conn.execute(
             sa.text(
                 "INSERT INTO jobs (id, kind, payload_json, status, error, created_at) VALUES "
-                '(\'j1\', \'sp-content-delta\', \'{"connection_id": "c1", "drive_id": "d1", "path": "Private/Name.xlsx"}\', '
+                '(\'j1\', \'sp-content-delta\', \'{"result": {"drive_id": "nested"}, "connection_id": "c1", "drive_id": "d1", "path": "Private/Name.xlsx"}\', '
                 "'failed', 'psycopg.errors.QueryCanceled: INSERT INTO corpus_chunks (text) VALUES (''secret'')', now()), "
                 "('j2', 'x', 'not json', 'done', 'Customer_File.xlsx could not be read', now())"
             )

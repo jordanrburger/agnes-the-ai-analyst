@@ -164,7 +164,6 @@ def _extra_schemas(url: str) -> list[str]:
 
 
 def _take_dump(url: str) -> str:
-    """``public`` and any other schema as replayable SQL: the extensions it holds first, psql meta-commands and ``CREATE SCHEMA public`` dropped."""
     extras = _extra_schemas(url)
     schema_args = [arg for name in ("public", *extras) for arg in ("-n", name)]
     out = run_pg_dump(url, "--no-owner", "--no-privileges", *schema_args, "--inserts")

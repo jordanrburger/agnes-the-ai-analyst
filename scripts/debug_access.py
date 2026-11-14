@@ -14,7 +14,7 @@ from src.sql_ident import quote_ident, quote_literal
 
 ROLE = "agnes_debug_ro"
 NAME_RE = re.compile(r"^[a-z][a-z0-9]{0,15}$")
-LOGIN_RE = re.compile(r"^dbg_[a-z][a-z0-9]{0,15}_[0-9]{12}$")
+LOGIN_RE = re.compile(r"^dbg_[a-z][a-z0-9]{0,15}_[0-9]{14}$")
 MAX_HOURS = 72
 SESSION_SETTINGS = {
     "default_transaction_read_only": "on",
@@ -57,7 +57,7 @@ def grant(hours: int, name: str) -> int:
         raise SystemExit(f"--hours must be between 1 and {MAX_HOURS}")
     engine = get_engine()
     now = datetime.now(timezone.utc)
-    login = f"dbg_{name}_{now:%Y%m%d%H%M}"
+    login = f"dbg_{name}_{now:%Y%m%d%H%M%S}"
     password = secrets.token_urlsafe(24)
     valid_until = now + timedelta(hours=hours)
     with engine.begin() as conn:

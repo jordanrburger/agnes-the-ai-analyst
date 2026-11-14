@@ -33,8 +33,12 @@ _FUNCTIONS = (
     """,
     f"""
     CREATE OR REPLACE FUNCTION {SCHEMA}.json_key(doc text, k text) RETURNS text
-    LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $f$
-        SELECT substring(doc from '"' || k || '"\\s*:\\s*"([^"]*)"')
+    LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $f$
+    BEGIN
+        RETURN (doc::jsonb) ->> k;
+    EXCEPTION WHEN others THEN
+        RETURN NULL;
+    END
     $f$
     """,
     f"""
