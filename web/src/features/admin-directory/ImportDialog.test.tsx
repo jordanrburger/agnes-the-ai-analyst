@@ -80,7 +80,12 @@ const IMPORTED = {
   dry_run: false,
 }
 
+async function nameSource() {
+  await userEvent.type(document.getElementById('dir-import-source') as HTMLInputElement, 'hr')
+}
+
 async function chooseFile() {
+  await nameSource()
   const file = new File(['email,name\neve@example.com,Eve\n'], 'hr.csv', { type: 'text/csv' })
   await userEvent.upload(document.getElementById('dir-import-file') as HTMLInputElement, file)
 }
@@ -133,6 +138,7 @@ describe('ImportDialog', () => {
       },
     })
     mount(<ImportDialog onClose={vi.fn()} />)
+    await nameSource()
     const file = new File(['email,name\n'], 'empty.csv', { type: 'text/csv' })
     await userEvent.upload(document.getElementById('dir-import-file') as HTMLInputElement, file)
     await userEvent.click(screen.getByRole('button', { name: 'Review import' }))
