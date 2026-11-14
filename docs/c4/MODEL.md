@@ -1353,14 +1353,14 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 
 *Component · Python*
 
-Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced.
+Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Grantee, access-request and mention notifications [in-process]
   - → `wkDeliveries` Outbound deliveries — Watch digests and relays [job queue]
-  - → `smtpRelay` SMTP relay — Grant notification emails [SMTP]
+  - → `smtpRelay` SMTP relay — Grant notification and guest invitation emails [SMTP]
   - → `webhookReceivers` Webhook receivers — Signed test POST to a watch channel [HTTPS]
-  - → `appState` App state — Grants, access requests, watch channels and watches [SQL]
+  - → `appState` App state — Grants, access requests, watch channels, watches and guest invitations [SQL]
   - → `wkDeliveries` Outbound deliveries — Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test [in-process]
 - Used by:
   - ← `apiArtifactsService` Artifacts service — Watches, grants and mention fan-out [in-process]
@@ -3463,7 +3463,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, and the guest sign-in key in the vault [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
-  - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels and watches [SQL]
+  - ← `apiArtifactsSharing` Artifacts sharing — Grants, access requests, watch channels, watches and guest invitations [SQL]
   - ← `apiArtifactsLiveData` Artifacts live data — artifact_data snapshot rows [SQL]
   - ← `apiContentSystems` Content systems — Store entities a ref resolves to [SQL]
   - ← `apiStackApi` Stack and library API — Packages, subscriptions, recipes and grants [SQL]

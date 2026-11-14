@@ -46,6 +46,10 @@ export type VisitsResponse = components['schemas']['ArtifactVisitsResponse']
 export type Visit = components['schemas']['ArtifactVisit']
 export type Webhook = components['schemas']['ArtifactWebhook']
 export type WebhookCreate = components['schemas']['WebhookCreate']
+export type ArtifactGuest = components['schemas']['ArtifactGuest']
+export type ArtifactGuestsResponse = components['schemas']['ArtifactGuestsResponse']
+export type ArtifactGuestInvite = components['schemas']['ArtifactGuestInvite']
+export type ArtifactGuestUpdate = components['schemas']['ArtifactGuestUpdate']
 export type ArtifactWatch = components['schemas']['ArtifactWatch']
 export type DeliveryTestResult = components['schemas']['DeliveryTestResult']
 export type AuthHeader = components['schemas']['AuthHeaderIn']
@@ -92,6 +96,7 @@ export const KEYS = {
   reads: (id: string) => ['artifact-detail', id, 'reads'] as const,
   visits: (id: string) => ['artifact-detail', id, 'visits'] as const,
   webhooks: (id: string) => ['artifact-detail', id, 'webhooks'] as const,
+  guests: (id: string) => ['artifact-detail', id, 'guests'] as const,
   data: (id: string) => ['artifact-detail', id, 'data'] as const,
   share: (id: string) => ['artifact-detail', id, 'share'] as const,
   shareGroups: ['artifact-detail', 'share-groups'] as const,
@@ -300,6 +305,23 @@ export const artifactDetailApi = (api: ApiClient) => ({
       api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
         ...path(id),
         body: { new_owner_user_id: newOwner },
+      }),
+    ),
+  guests: (id: string): Promise<ArtifactGuestsResponse> =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/guests', path(id))),
+  inviteGuest: (id: string, body: ArtifactGuestInvite): Promise<ArtifactGuest> =>
+    unwrap(api.POST('/api/artifacts/{artifact_id}/guests', { ...path(id), body })),
+  updateGuest: (id: string, guestId: string, body: ArtifactGuestUpdate): Promise<ArtifactGuest> =>
+    unwrap(
+      api.PATCH('/api/artifacts/{artifact_id}/guests/{guest_id}', {
+        params: { path: { artifact_id: id, guest_id: guestId } },
+        body,
+      }),
+    ),
+  removeGuest: (id: string, guestId: string) =>
+    unwrap(
+      api.DELETE('/api/artifacts/{artifact_id}/guests/{guest_id}', {
+        params: { path: { artifact_id: id, guest_id: guestId } },
       }),
     ),
   webhooks: async (id: string): Promise<Webhook[]> =>

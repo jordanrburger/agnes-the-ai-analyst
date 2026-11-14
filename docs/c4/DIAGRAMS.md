@@ -1831,9 +1831,9 @@ flowchart LR
   e_apiArtifactsService -->|"Records product events [in-process]"| e_apiProductEvents
   e_apiArtifactsSharing -->|"Grantee, access-request and mention notifications [in-process]"| e_apiNotify
   e_apiArtifactsSharing -->|"Watch digests and relays [job queue]"| e_wkDeliveries
-  e_apiArtifactsSharing -->|"Grant notification emails [SMTP]"| e_smtpRelay
+  e_apiArtifactsSharing -->|"Grant notification and guest invitation emails [SMTP]"| e_smtpRelay
   e_apiArtifactsSharing -->|"Signed test POST to a watch channel [HTTPS]"| e_webhookReceivers
-  e_apiArtifactsSharing -->|"Grants, access requests, watch channels and watches [SQL]"| e_appState
+  e_apiArtifactsSharing -->|"Grants, access requests, watch channels, watches and guest invitations [SQL]"| e_appState
   e_apiArtifactsSharing -->|"Sends grant and access-request notices to linked Telegram or Slack; delivers a…"| e_wkDeliveries
   e_apiArtifactsLiveData -->|"run_catalog_query with RBAC, policies and engine caps [in-process]"| e_apiQuery
   e_apiArtifactsLiveData -->|"Validates remote references in a manifest [in-process]"| e_apiRemoteEngines

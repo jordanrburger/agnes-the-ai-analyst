@@ -1341,6 +1341,11 @@ class ArtifactCommentsResponse(_Out):
         default=None,
         description="Passage comments can be made on the artifact's Pages, not only on its home document.",
     )
+    guest_visibility: Literal["all", "own"] | None = Field(
+        default=None,
+        description="Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when "
+        "they see every thread, `own` when they see only the threads they start. Null without live guests.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1922,6 +1927,11 @@ class ArtifactPageContext(_Out):
         default=False,
         description="Share opens the share dialog and access requests are answered with a role "
         "(rollout switch `artifact_quick_share`).",
+    )
+    guests_enabled: bool = Field(
+        default=False,
+        description="Artifact guests are rolled out on this instance (switch `artifact_guests`, Postgres only), "
+        "so Editors see the Guests section.",
     )
     space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
