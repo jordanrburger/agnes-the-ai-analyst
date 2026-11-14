@@ -4869,8 +4869,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact guests: a person outside the organization, invited by email to one artifact, signs in on "
             "the reader host with a one-time code or link sent to that email and gets a guest session for that "
-            "artifact only, never an Agnes account. Off: every guest sign-in page and form on the reader host "
-            "answers 404, no code is sent and no guest session is accepted. Also needs "
+            "artifact only, never an Agnes account. Editors invite and manage guests in the artifact's Share "
+            "dialog. Off: every guest sign-in page and form on the reader host and every guest management route "
+            "answers 404, no code or invitation is sent and no guest session is accepted. Also needs "
             "`artifact_guests_enabled` and email delivery (SMTP). Postgres only. Live, read per request."
         ),
     ),
