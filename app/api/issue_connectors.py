@@ -78,6 +78,7 @@ from src.issue_connectors import (
 )
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
 from src.repositories.issue_connectors_pg import AckRefused, AnswersFirstTaken, ConnectorNameTaken
+from src.repositories.issue_reports_pg import AnswerRefused
 from src.service_accounts import SERVICE_ACCOUNT_EMAIL_DOMAIN, default_token_ttl_days
 
 SERVICE_ACCOUNT_PURPOSE = "Issue Connector"
@@ -780,7 +781,9 @@ def _comment_replay(connector: dict[str, Any], message_id: str, issue_id: str) -
     return ConnectorCommentAdded(comment_id=known["comment_id"], replayed=True)
 
 
-def _thread_link(connector: dict[str, Any], payload: ConnectorCommentCreate) -> dict[str, Any] | None:
+def _thread_link(
+    connector: dict[str, Any], payload: ConnectorCommentCreate | ConnectorAnswerCreate
+) -> dict[str, Any] | None:
     connectors = issue_connectors_repo()
     if payload.thread_ref is not None:
         return connectors.link_by_thread(connector["id"], payload.thread_ref)
@@ -993,21 +996,21 @@ class ConnectorAnswered(BaseModel):
     replayed: bool = False
 
 
-def _answer_target(connector: dict[str, Any], payload: ConnectorAnswerCreate, repo: Any) -> dict[str, Any]:
+def _unknown_answer_thread() -> HTTPException:
+    return connector_error(404, "unknown_thread", "No report is linked to that thread or held for this connector.")
+
+
+def _answer_target(connector: dict[str, Any], payload: ConnectorAnswerCreate) -> str:
     from src.repositories import issue_triage_repo
 
-    connectors = issue_connectors_repo()
-    if payload.thread_ref is not None:
-        link = connectors.link_by_thread(connector["id"], payload.thread_ref)
-        issue_id = link["issue_id"] if link else None
-    else:
-        issue_id = str(payload.report_id)
-        link = connectors.link_by_issue(connector["id"], issue_id)
-    hold = issue_triage_repo().answer_hold(issue_id) if issue_id else None
-    row = repo.get(issue_id) if issue_id else None
-    if row is None or (link is None and (hold is None or hold["connector_id"] != connector["id"])):
-        raise connector_error(404, "unknown_thread", "No report is linked to that thread or held for this connector.")
-    return row
+    link = _thread_link(connector, payload)
+    if link is not None:
+        return str(link["issue_id"])
+    issue_id = payload.report_id
+    hold = issue_triage_repo().answer_hold(issue_id) if issue_id is not None else None
+    if issue_id is None or hold is None or hold["connector_id"] != connector["id"]:
+        raise _unknown_answer_thread()
+    return issue_id
 
 
 def _answer_refusal(refused: Any) -> HTTPException:
@@ -1047,12 +1050,11 @@ async def answer_connector_report(
         raise _invalid("body is required with the solved verdict.")
     if body is not None and payload.message_id is None:
         raise _invalid("message_id is required with a body.")
-    row = await run_in_threadpool(_answer_target, connector, payload, repo)
-    from src.repositories.issue_reports_pg import AnswerRefused
+    issue_id = await run_in_threadpool(_answer_target, connector, payload)
 
     def record() -> dict[str, Any]:
         return repo.record_answer(
-            row["id"],
+            issue_id,
             connector_id=connector["id"],
             connector_name=connector["name"],
             author_id=connector["service_account_id"],
@@ -1066,19 +1068,17 @@ async def answer_connector_report(
     except AnswerRefused as refused:
         raise _answer_refusal(refused) from None
     except KeyError:
-        raise connector_error(
-            404, "unknown_thread", "No report is linked to that thread or held for this connector."
-        ) from None
+        raise _unknown_answer_thread() from None
     except IntegrityError as exc:
         if violates(exc, "pk_issue_connector_messages"):
             raise _message_id_taken() from None
         raise
-    done = await run_in_threadpool(repo.get, row["id"])
+    done = await run_in_threadpool(repo.get, issue_id)
     if not answered["replayed"]:
         log_safe(
             user_id=connector["service_account_id"],
             action="issue.connector_answered",
-            resource=row["id"],
+            resource=issue_id,
             params={"connector_id": connector["id"], "verdict": payload.verdict, "has_body": body is not None},
         )
         _notify_answer(background, done, answered)

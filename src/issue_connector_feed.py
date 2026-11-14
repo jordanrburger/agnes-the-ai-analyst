@@ -75,11 +75,13 @@ def _responder_fields(row: Mapping[str, Any], names: _ResponderNames) -> dict[st
     return {"responder": responder, "answer": None}
 
 
+def _request_data(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}}
+
+
 def _answer_data(row: Mapping[str, Any], names: _ResponderNames) -> dict[str, Any]:
     return {
-        "title": row["title"],
-        "body": row["body"],
-        "reporter": {"name": row["reporter_name"]},
+        **_request_data(row),
         "responder": responder_view(row["responder_id"], row["responder_kind"], names),
         "answer_by": row["answer_by"],
     }
@@ -101,7 +103,7 @@ def _event_data(
     if kind == "responder.changed":
         return {"responder": responder_view(data.get("to_responder_id"), data.get("to_responder_kind"), names)}
     if kind == "thread.requested":
-        return {"title": report["title"], "body": report["body"], "reporter": {"name": report["reporter_name"]}}
+        return _request_data(report)
     if kind == "answer.requested" and report["hold_state"] == "answering" and answer_first_on():
         return _answer_data(report, names)
     return None
@@ -192,7 +194,7 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
                 "status": row["status"],
                 "url": report_url(base_url, row["issue_id"]),
             },
-            "data": {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}},
+            "data": _request_data(row),
         }
         for row in rows[:THREAD_REQUESTS_MAX]
         if not withheld_from_connectors(row)

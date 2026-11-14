@@ -333,7 +333,7 @@ def _insert_comment(conn: Connection, values: dict[str, Any]) -> None:
 
 def _same_answer(
     conn: Connection,
-    hold: Mapping[str, Any],
+    hold: Any,
     *,
     connector_id: str,
     verdict: str,
@@ -1724,29 +1724,25 @@ class IssueReportsPgRepository:
                         "attachments_expected": 0,
                     },
                 )
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO issue_connector_messages (connector_id, external_message_id, issue_id, "
-                        "comment_id, direction) VALUES (:c, :m, :i, :k, 'in')"
-                    ),
-                    {"c": connector_id, "m": message_id, "i": issue_id, "k": comment_id},
+                from src.repositories import issue_connectors_repo
+
+                issue_connectors_repo().insert_inbound_message(
+                    conn, connector_id=connector_id, message_id=message_id, issue_id=issue_id, comment_id=comment_id
                 )
                 _touch_activity(conn, issue_id)
             solved = verdict == VERDICT_SOLVED
             conn.execute(
                 sa.text(
                     "UPDATE issue_answer_holds SET verdict = :verdict, answered_at = :at, answer_comment_id = :k, "
-                    "state = CASE WHEN :solved THEN 'solved' ELSE state END, "
-                    "resolve_after = CASE WHEN :solved THEN CAST(:resolve_after AS timestamptz) END "
-                    "WHERE issue_id = :id"
+                    "state = :state, resolve_after = :resolve_after WHERE issue_id = :id"
                 ),
                 {
                     "id": issue_id,
                     "verdict": verdict,
                     "at": answered_at,
                     "k": comment_id,
-                    "solved": solved,
-                    "resolve_after": resolve_after(answered_at),
+                    "state": "solved" if solved else "answering",
+                    "resolve_after": resolve_after(answered_at) if solved else None,
                 },
             )
             if solved:
