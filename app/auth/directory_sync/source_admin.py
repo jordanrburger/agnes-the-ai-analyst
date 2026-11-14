@@ -318,3 +318,40 @@ def kind_of(name: str) -> str | None:
 
     header = directory_hr_repo().header(name)
     return header["kind"] if header and header["kind"] in (*HR_KINDS, SCIM_KIND) else None
+
+
+REDELIVER_MAX_DAYS = 30
+
+
+def _webhook_context(name: str):
+    from src.repositories import directory_hr_repo, system_secrets_repo
+
+    settings = hr_settings(name)
+    header = directory_hr_repo().header(name) or {}
+    secret = system_secrets_repo().get(secret_name(name))
+    if settings is None or not header.get("webhook_id") or not secret:
+        raise invalid("webhook_missing", "No webhook is registered for this source.", status=409)
+    return settings, secret, header["webhook_id"]
+
+
+def rotate_webhook(name: str) -> str:
+    from src.directory.sources import personio
+
+    settings, secret, webhook_id = _webhook_context(name)
+    new_secret = personio.rotate_webhook_secret(settings, secret, webhook_id)
+    store_secret(name, new_secret, webhook=True)
+    return webhook_id
+
+
+def redeliver_webhook(name: str, since: datetime) -> dict[str, Any]:
+    from src.directory.sources import personio
+
+    earliest = datetime.now(UTC) - timedelta(days=REDELIVER_MAX_DAYS)
+    aware = since if since.tzinfo else since.replace(tzinfo=UTC)
+    if aware < earliest:
+        raise invalid(
+            "since_too_old", f"Personio resends events from the last {REDELIVER_MAX_DAYS} days only.", "since"
+        )
+    settings, secret, webhook_id = _webhook_context(name)
+    result = personio.redeliver_webhook(settings, secret, webhook_id, aware)
+    return {"webhook_id": webhook_id, "redelivery_id": result.get("redelivery_id"), "total": result.get("total")}

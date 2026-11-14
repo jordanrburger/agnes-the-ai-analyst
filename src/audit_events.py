@@ -5188,6 +5188,15 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.webhook_register": AuditEvent(
         "directory.webhook_register", "mutation", "An admin registered a webhook with an HR system."
     ),
+    "directory.webhook_rotate": AuditEvent(
+        "directory.webhook_rotate", "mutation", "An admin rotated the signing secret of an HR source's webhook."
+    ),
+    "directory.webhook_ping": AuditEvent(
+        "directory.webhook_ping", "mutation", "An admin asked an HR system to ping the webhook of a source."
+    ),
+    "directory.webhook_redeliver": AuditEvent(
+        "directory.webhook_redeliver", "mutation", "An admin asked an HR system to resend webhook events."
+    ),
     "directory.webhook_remove": AuditEvent(
         "directory.webhook_remove", "mutation", "An admin removed the webhook of an HR source."
     ),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -83,10 +84,9 @@ class ScimDriver:
         }
 
     def lookup(self, user_name: str) -> list[dict[str, Any]]:
-        if self.flavour == "entra":
-            params = {"filter": f'userName eq "{user_name}"'}
-        else:
-            params = {"filter": f'userName eq "{user_name}"', "startIndex": "1", "count": "100"}
+        params = {"filter": "userName eq " + json.dumps(user_name)}
+        if self.flavour == "okta":
+            params.update({"startIndex": "1", "count": "100"})
         status, data = self._call("GET", "/Users", None, params)
         if status == 404:
             return []

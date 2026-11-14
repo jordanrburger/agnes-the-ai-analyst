@@ -484,3 +484,100 @@ def _hr_http(error: HrError) -> HTTPException:
         status_code=status,
         detail={"error": error.code, "message": error.detail or error.code, "missing_scope": error.missing_scope},
     )
+
+
+class DirectoryWebhookRotated(BaseModel):
+    name: str
+    webhook_id: str
+    rotated: bool = True
+
+
+class DirectoryWebhookPing(BaseModel):
+    name: str
+    webhook_id: str | None = None
+    is_delivered: bool
+    status_code: int | None = None
+
+
+class DirectoryWebhookRedeliverIn(BaseModel):
+    since: datetime = Field(description="Resend events that happened at or after this time; at most 30 days back.")
+
+
+class DirectoryWebhookRedelivered(BaseModel):
+    name: str
+    webhook_id: str
+    redelivery_id: str | None = None
+    total: int | None = Field(default=None, description="How many events Personio resends; duplicates are absorbed.")
+
+
+@router.post("/sources/{source}/webhook/rotate", response_model=DirectoryWebhookRotated)
+async def rotate_directory_webhook(
+    source: SourceName = Path(description="Name of the Personio source."),
+    user: dict = Depends(require_admin),
+    _g: None = Depends(_gate),
+) -> DirectoryWebhookRotated:
+    """Rotate the webhook signing secret of a Personio source: Personio makes a new secret, which is stored in the vault at once and never returned. For 7 days Personio signs with both the old and the new secret (two entries in the signature header), so no delivery is refused during the switch. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    _hr_source_or_404(source, ("hris:personio",))
+
+    def work() -> str:
+        try:
+            return source_admin.rotate_webhook(source)
+        except HrError as error:
+            raise _hr_http(error) from error
+
+    webhook_id = await run_in_threadpool(work)
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.webhook_rotate",
+        resource=RESOURCE,
+        params={"source": source, "webhook_id": webhook_id},
+    )
+    return DirectoryWebhookRotated(name=source, webhook_id=webhook_id)
+
+
+@router.post("/sources/{source}/webhook/ping", response_model=DirectoryWebhookPing)
+async def ping_directory_webhook(
+    source: SourceName = Path(description="Name of the Personio source."),
+    user: dict = Depends(require_admin),
+    _g: None = Depends(_gate),
+) -> DirectoryWebhookPing:
+    """Ask Personio to send a ping to this source's receiver and answer whether it was delivered (`is_delivered`, `status_code`); the time of the ping is kept as `last_ping_at`. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    _hr_source_or_404(source, ("hris:personio",))
+
+    def work() -> dict[str, Any]:
+        try:
+            return source_admin.ping_webhook(source)
+        except HrError as error:
+            raise _hr_http(error) from error
+
+    result = await run_in_threadpool(work)
+    log_safe(
+        user_id=user.get("id"), action="directory.webhook_ping", resource=RESOURCE, params={"source": source, **result}
+    )
+    return DirectoryWebhookPing(name=source, **result)
+
+
+@router.post("/sources/{source}/webhook/redeliver", response_model=DirectoryWebhookRedelivered)
+async def redeliver_directory_webhook(
+    body: DirectoryWebhookRedeliverIn,
+    source: SourceName = Path(description="Name of the Personio source."),
+    user: dict = Depends(require_admin),
+    _g: None = Depends(_gate),
+) -> DirectoryWebhookRedelivered:
+    """Ask Personio to resend the events since `since` (at most 30 days back; Personio resends up to 100 per request and 500 an hour). Events already applied are absorbed as duplicates, so nothing changes twice. `422 since_too_old` beyond 30 days; `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    _hr_source_or_404(source, ("hris:personio",))
+
+    def work() -> dict[str, Any]:
+        try:
+            return source_admin.redeliver_webhook(source, body.since)
+        except HrError as error:
+            raise _hr_http(error) from error
+
+    result = await run_in_threadpool(work)
+    log_safe(
+        user_id=user.get("id"),
+        action="directory.webhook_redeliver",
+        resource=RESOURCE,
+        params={"source": source, "since": body.since.isoformat(), "total": result["total"]},
+    )
+    return DirectoryWebhookRedelivered(name=source, **result)

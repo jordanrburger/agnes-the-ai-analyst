@@ -39,6 +39,14 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/directory/sync/run": ("admin directory sync run", "admin_directory_sync_run"),
     "/api/admin/directory/sources/{source}/test": ("admin directory source test", "admin_directory_source_test"),
     "/api/admin/directory/sources/{source}/sweep": ("admin directory source sweep", "admin_directory_source_sweep"),
+    "/api/admin/directory/sources/{source}/webhook/ping": (
+        "admin directory source webhook ping",
+        "admin_directory_source_webhook_ping",
+    ),
+    "/api/admin/directory/sources/{source}/webhook/redeliver": (
+        "admin directory source webhook redeliver",
+        "admin_directory_source_webhook_redeliver",
+    ),
     "/api/directory/people": ("directory search", "directory_search"),
     "/api/directory/units": ("directory units", "directory_units"),
     "/api/directory/reporting-lines": ("directory reporting-lines", "directory_reporting_lines"),
@@ -1622,6 +1630,7 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/directory/sources/{source}/secret": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/admin/directory/sources/{source}/scim-token": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/admin/directory/sources/{source}/webhook": _DIRECTORY_SOURCE_SECRETS_REASON,
+    "/api/admin/directory/sources/{source}/webhook/rotate": _DIRECTORY_SOURCE_SECRETS_REASON,
     "/api/directory/sources/{source}": (
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
         "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "

@@ -59130,6 +59130,102 @@
         "title": "DirectoryUnmatched",
         "type": "object"
       },
+      "DirectoryWebhookPing": {
+        "properties": {
+          "is_delivered": {
+            "title": "Is Delivered",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "webhook_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Id"
+          }
+        },
+        "required": [
+          "name",
+          "is_delivered"
+        ],
+        "title": "DirectoryWebhookPing",
+        "type": "object"
+      },
+      "DirectoryWebhookRedeliverIn": {
+        "properties": {
+          "since": {
+            "description": "Resend events that happened at or after this time; at most 30 days back.",
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since"
+        ],
+        "title": "DirectoryWebhookRedeliverIn",
+        "type": "object"
+      },
+      "DirectoryWebhookRedelivered": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "redelivery_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redelivery Id"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many events Personio resends; duplicates are absorbed.",
+            "title": "Total"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "webhook_id"
+        ],
+        "title": "DirectoryWebhookRedelivered",
+        "type": "object"
+      },
       "DirectoryWebhookRegistered": {
         "properties": {
           "is_delivered": {
@@ -59184,6 +59280,29 @@
           "url"
         ],
         "title": "DirectoryWebhookRegistered",
+        "type": "object"
+      },
+      "DirectoryWebhookRotated": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rotated": {
+            "default": true,
+            "title": "Rotated",
+            "type": "boolean"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "webhook_id"
+        ],
+        "title": "DirectoryWebhookRotated",
         "type": "object"
       },
       "DisablePluginRequest": {
@@ -169740,6 +169859,217 @@
           }
         },
         "summary": "Register Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/webhook/ping": {
+      "post": {
+        "description": "Ask Personio to send a ping to this source's receiver and answer whether it was delivered (`is_delivered`, `status_code`); the time of the ping is kept as `last_ping_at`. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "ping_directory_webhook_api_admin_directory_sources__source__webhook_ping_post",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryWebhookPing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ping Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/webhook/redeliver": {
+      "post": {
+        "description": "Ask Personio to resend the events since `since` (at most 30 days back; Personio resends up to 100 per request and 500 an hour). Events already applied are absorbed as duplicates, so nothing changes twice. `422 since_too_old` beyond 30 days; `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "redeliver_directory_webhook_api_admin_directory_sources__source__webhook_redeliver_post",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryWebhookRedeliverIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryWebhookRedelivered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Redeliver Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/webhook/rotate": {
+      "post": {
+        "description": "Rotate the webhook signing secret of a Personio source: Personio makes a new secret, which is stored in the vault at once and never returned. For 7 days Personio signs with both the old and the new secret (two entries in the signature header), so no delivery is refused during the switch. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "rotate_directory_webhook_api_admin_directory_sources__source__webhook_rotate_post",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryWebhookRotated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Directory Webhook",
         "tags": [
           "admin-directory"
         ]

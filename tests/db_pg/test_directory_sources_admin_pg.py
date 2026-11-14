@@ -159,3 +159,65 @@ def test_a_personio_webhook_is_registered_pinged_and_removed_and_a_scim_source_c
     token = _admin(world, "POST", f"{SOURCES}/idp-scim/scim-token", json={}).json()
     assert token["scim_endpoint"].endswith("/scim/v2") and token["token"]
     assert _admin(world, "POST", f"{SOURCES}/workday/scim-token", json={}).status_code == 404
+
+
+def test_a_registered_webhook_is_adopted_rotated_pinged_and_redelivered(world):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import system_secrets_repo
+
+    _admin(
+        world,
+        "POST",
+        SOURCES,
+        json={"name": "personio", "kind": "hris:personio", "base_url": PERSONIO_HOST, "client_id": "c1", "secret": "s"},
+    )
+
+    def sender(url, headers, body):
+        return world.client.post("/api/directory/sources/personio/webhook", content=body, headers=headers).status_code
+
+    world.mock.webhooks.sender = sender
+    url = f"{PUBLIC}/api/directory/sources/personio/webhook"
+    status, _, body = world.mock.handle(
+        "personio", "POST", "/v2/auth/token", {}, {}, b"grant_type=client_credentials&client_id=c&client_secret=s"
+    )
+    import json
+
+    token = json.loads(body)["access_token"]
+    world.mock.handle(
+        "personio",
+        "POST",
+        "/v2/webhooks",
+        {},
+        {"authorization": f"Bearer {token}"},
+        json.dumps({"url": url, "enabled_events": ["ping"]}).encode(),
+    )
+    adopted = _admin(world, "POST", f"{SOURCES}/personio/webhook")
+    assert adopted.status_code == 201, adopted.text
+    (subscription,) = world.mock.webhooks.subscriptions.values()
+    assert subscription["status"] == "ENABLED" and len(subscription["enabled_events"]) == 8
+    vault = system_secrets_repo()
+    assert vault.get("directory-personio-webhook-secret") == subscription["active"]["value"]
+    assert adopted.json()["is_delivered"] is True
+
+    before = vault.get("directory-personio-webhook-secret")
+    rotated = _admin(world, "POST", f"{SOURCES}/personio/webhook/rotate")
+    assert rotated.status_code == 200
+    after = vault.get("directory-personio-webhook-secret")
+    assert after != before and after == subscription["active"]["value"]
+    world.mock.scenario("pe_webhook_rotation")
+    assert world.rows("SELECT count(*) AS n FROM directory_source_events")[0]["n"] >= 1
+
+    pinged = _admin(world, "POST", f"{SOURCES}/personio/webhook/ping")
+    assert pinged.status_code == 200 and pinged.json()["is_delivered"] is True
+    assert _admin(world, "GET", f"{SOURCES}/personio").json()["last_ping_at"] is not None
+
+    since = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    resent = _admin(world, "POST", f"{SOURCES}/personio/webhook/redeliver", json={"since": since})
+    assert resent.status_code == 200 and resent.json()["total"] >= 1
+    duplicates = world.rows("SELECT COALESCE(sum(duplicate_count), 0) AS n FROM directory_source_events")[0]["n"]
+    assert duplicates >= 1
+    too_old = (datetime.now(UTC) - timedelta(days=45)).isoformat()
+    assert _admin(world, "POST", f"{SOURCES}/personio/webhook/redeliver", json={"since": too_old}).status_code == 422
+    actions = [r["action"] for r in world.rows("SELECT action FROM audit_log")]
+    assert "directory.webhook_rotate" in actions and "directory.webhook_redeliver" in actions

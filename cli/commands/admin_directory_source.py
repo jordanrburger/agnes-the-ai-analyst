@@ -11,9 +11,7 @@ from cli.client import api_delete, api_get, api_patch, api_post, api_put
 BASE = "/api/admin/directory/sources"
 KINDS = {"workday": "hris:workday", "personio": "hris:personio", "scim": "scim"}
 
-admin_directory_source_app = typer.Typer(
-    help="Admin: add, test, read and secure HR and SCIM directory sources (Workday, Personio, SCIM)."
-)
+admin_directory_source_app = typer.Typer(help="Admin: manage HR and SCIM directory sources.")
 webhook_app = typer.Typer(help="Admin: the Personio webhook of a source.")
 
 
@@ -127,7 +125,10 @@ def show(
     name: str = typer.Argument(..., help="Name of the source"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Show a source: settings, whether its secrets are set, the last read and the last error."""
+    """Show a source and its last read.
+
+    Settings, whether its secrets are set, the last read and the last error.
+    """
     resp = api_get(_path(name))
     if resp.status_code != 200:
         _fail(resp)
@@ -177,7 +178,10 @@ def update(
 
 @admin_directory_source_app.command("secret")
 def secret(name: str = typer.Argument(..., help="Name of the Workday or Personio source")) -> None:
-    """Set the password or client secret of a source; it is read from the prompt or standard input and never shown again."""
+    """Set the password or client secret of a source.
+
+    It is read from the prompt or standard input and never shown again.
+    """
     resp = api_put(_path(name, "/secret"), json={"secret": _read_secret("Secret")})
     if resp.status_code != 200:
         _fail(resp)
@@ -189,7 +193,10 @@ def test(
     name: str = typer.Argument(..., help="Name of the source"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Read five people from the source without storing them, or show the vendor's error."""
+    """Read five people without storing them.
+
+    On failure it shows the vendor's own error text.
+    """
     resp = api_post(_path(name, "/test"), timeout=120.0)
     if resp.status_code != 200:
         _fail(resp)
@@ -243,7 +250,10 @@ def token(
     expires_in_days: int = typer.Option(365, "--expires-in-days", min=1, max=730),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    """Issue the bearer token for a SCIM source; it is shown once and replaces the earlier one."""
+    """Issue the bearer token for a SCIM source.
+
+    It is shown once and replaces the earlier one.
+    """
     resp = api_post(_path(name, "/scim-token"), json={"expires_in_days": expires_in_days})
     if resp.status_code != 201:
         _fail(resp)
@@ -278,6 +288,37 @@ def webhook_remove(name: str = typer.Argument(..., help="Name of the Personio so
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("The webhook is removed.")
+
+
+@webhook_app.command("rotate")
+def webhook_rotate(name: str = typer.Argument(..., help="Name of the Personio source")) -> None:
+    """Rotate the signing secret; Personio signs with both for 7 days."""
+    resp = api_post(_path(name, "/webhook/rotate"), timeout=60.0)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo("The signing secret is rotated and stored.")
+
+
+@webhook_app.command("ping")
+def webhook_ping(name: str = typer.Argument(..., help="Name of the Personio source")) -> None:
+    """Ask Personio to ping the receiver."""
+    resp = api_post(_path(name, "/webhook/ping"), timeout=60.0)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    typer.echo(f"Ping: {'delivered' if body['is_delivered'] else 'not delivered'} (HTTP {body['status_code']}).")
+
+
+@webhook_app.command("redeliver")
+def webhook_redeliver(
+    name: str = typer.Argument(..., help="Name of the Personio source"),
+    since: str = typer.Option(..., "--since", help="Resend events since this ISO time, at most 30 days back"),
+) -> None:
+    """Ask Personio to resend events; duplicates change nothing."""
+    resp = api_post(_path(name, "/webhook/redeliver"), json={"since": since}, timeout=60.0)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Personio resends {resp.json()['total']} events.")
 
 
 admin_directory_source_app.add_typer(webhook_app, name="webhook")

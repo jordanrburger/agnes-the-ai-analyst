@@ -108,3 +108,25 @@ def test_sweep_and_token_print_their_answers(monkeypatch):
     assert swept.exit_code == 0 and "read 65" in swept.output and "unmatched 2" in swept.output
     issued = CliRunner().invoke(admin_directory_source_app, ["token", "idp"])
     assert issued.exit_code == 0 and issued.output.strip().endswith("tok-123")
+
+
+def test_webhook_commands_print_their_answers(monkeypatch):
+    seen = []
+
+    def post(path, **kwargs):
+        seen.append((path, kwargs.get("json")))
+        if path.endswith("/ping"):
+            return Reply(200, {"is_delivered": True, "status_code": 202})
+        if path.endswith("/redeliver"):
+            return Reply(200, {"total": 4})
+        return Reply(200, {"rotated": True})
+
+    monkeypatch.setattr("cli.commands.admin_directory_source.api_post", post)
+    for args, expected in (
+        (["webhook", "rotate", "p"], "rotated"),
+        (["webhook", "ping", "p"], "delivered"),
+        (["webhook", "redeliver", "p", "--since", "2026-11-01T00:00:00Z"], "4 events"),
+    ):
+        result = CliRunner().invoke(admin_directory_source_app, args)
+        assert result.exit_code == 0 and expected in result.output
+    assert seen[-1] == ("/api/admin/directory/sources/p/webhook/redeliver", {"since": "2026-11-01T00:00:00Z"})

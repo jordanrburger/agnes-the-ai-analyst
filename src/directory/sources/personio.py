@@ -138,6 +138,8 @@ class PersonioClient:
             raise HrError("not_found", detail)
         if status == 412:
             raise HrError("precondition_failed", detail)
+        if status == 409:
+            raise HrError("conflict", detail)
         if status == 429:
             raise HrError("rate_limited", detail)
         if status >= 500:
@@ -344,7 +346,41 @@ def register_webhook(settings: HrSettings, secret: str, url: str, *, http=None) 
             "status": "ENABLED",
             "auth_type": "NONE",
         }
-        return client.request("POST", "/v2/webhooks", body=body).json()["_data"]
+        try:
+            return client.request("POST", "/v2/webhooks", body=body).json()["_data"]
+        except HrError as error:
+            if error.code != "conflict":
+                raise
+        existing = next((w for w in client.pages("/v2/webhooks", {}) if w.get("url") == url), None)
+        if existing is None:
+            raise HrError("conflict", "Personio reports a webhook with this address but does not list it.")
+        client.request(
+            "PATCH",
+            f"/v2/webhooks/{existing['id']}",
+            body={"enabled_events": list(WEBHOOK_EVENTS), "status": "ENABLED"},
+        )
+        return client.request("POST", f"/v2/webhooks/{existing['id']}/signing-secret").json()["_data"]
+    finally:
+        client.close()
+
+
+def rotate_webhook_secret(settings: HrSettings, secret: str, webhook_id: str, *, http=None) -> str:
+    client = PersonioClient(settings, secret, http=http)
+    try:
+        data = client.request("POST", f"/v2/webhooks/{webhook_id}/signing-secret").json()["_data"]
+        value = ((data.get("signing") or {}).get("active_secret") or {}).get("value")
+        if not value:
+            raise HrError("bad_response", "Personio returned no signing secret.")
+        return value
+    finally:
+        client.close()
+
+
+def redeliver_webhook(settings: HrSettings, secret: str, webhook_id: str, since: datetime, *, http=None) -> dict:
+    client = PersonioClient(settings, secret, http=http)
+    try:
+        body = {"occurred_at.gte": since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        return client.request("POST", f"/v2/webhooks/{webhook_id}/redelivery", body=body).json().get("_data") or {}
     finally:
         client.close()
 

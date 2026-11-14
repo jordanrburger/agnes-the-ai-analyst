@@ -1211,6 +1211,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_directory_sync_run": "Run The Directory Sync Now",
     "admin_directory_source_test": "Test A Directory Source",
     "admin_directory_source_sweep": "Read A Directory Source Now",
+    "admin_directory_source_webhook_ping": "Ping A Directory Source Webhook",
+    "admin_directory_source_webhook_redeliver": "Resend A Directory Source Webhook Events",
     "directory_search": "Search People And Agents In The Directory",
     "directory_units": "Read The Units Of The Directory",
     "directory_reporting_lines": "Read The Reporting Lines",

@@ -1203,6 +1203,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_directory_sync_run",
     "admin_directory_source_test",
     "admin_directory_source_sweep",
+    "admin_directory_source_webhook_ping",
+    "admin_directory_source_webhook_redeliver",
     "directory_search",
     "directory_units",
     "directory_reporting_lines",
@@ -2277,6 +2279,8 @@ DIRECTORY_SYNC_TOOL_NAMES = frozenset(
         "admin_directory_sync_run",
         "admin_directory_source_test",
         "admin_directory_source_sweep",
+        "admin_directory_source_webhook_ping",
+        "admin_directory_source_webhook_redeliver",
     }
 )
 CAPABILITIES_TOOL_NAMES = frozenset(
@@ -9080,6 +9084,44 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.post(
                 f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep", headers=headers_fn(), timeout=120
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_webhook_ping(source: str) -> dict:
+        """Ask Personio to ping the webhook receiver of an HR source (admin only) and answer whether it was delivered.
+
+        Args:
+            source: The name of the Personio source.
+
+        Answers ``is_delivered`` and ``status_code``. Mirrors ``POST /api/admin/directory/sources/{source}/webhook/ping`` and ``agnes admin directory source webhook ping``. 409 ``webhook_missing`` when no webhook is registered. Registering, rotating and removing the webhook handle secrets, so they are not tools.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/webhook/ping",
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_webhook_redeliver(source: str, since: str) -> dict:
+        """Ask Personio to resend the webhook events since a time (admin only); events already applied are absorbed as duplicates.
+
+        Args:
+            source: The name of the Personio source.
+            since: An ISO 8601 time, at most 30 days back.
+
+        Answers ``redelivery_id`` and ``total``. Mirrors ``POST /api/admin/directory/sources/{source}/webhook/redeliver`` and ``agnes admin directory source webhook redeliver --since``. 422 ``since_too_old`` beyond 30 days; 409 ``webhook_missing``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/webhook/redeliver",
+                headers=headers_fn(),
+                json={"since": since.strip()},
+                timeout=60,
             )
             _raise_for_status_with_detail(r)
             return r.json()

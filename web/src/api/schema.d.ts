@@ -3392,6 +3392,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/sources/{source}/webhook/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ping Directory Webhook
+         * @description Ask Personio to send a ping to this source's receiver and answer whether it was delivered (`is_delivered`, `status_code`); the time of the ping is kept as `last_ping_at`. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["ping_directory_webhook_api_admin_directory_sources__source__webhook_ping_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/webhook/redeliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeliver Directory Webhook
+         * @description Ask Personio to resend the events since `since` (at most 30 days back; Personio resends up to 100 per request and 500 an hour). Events already applied are absorbed as duplicates, so nothing changes twice. `422 since_too_old` beyond 30 days; `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["redeliver_directory_webhook_api_admin_directory_sources__source__webhook_redeliver_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}/webhook/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Directory Webhook
+         * @description Rotate the webhook signing secret of a Personio source: Personio makes a new secret, which is stored in the vault at once and never returned. For 7 days Personio signs with both the old and the new secret (two entries in the signature header), so no delivery is refused during the switch. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        post: operations["rotate_directory_webhook_api_admin_directory_sources__source__webhook_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/directory/sync": {
         parameters: {
             query?: never;
@@ -61666,6 +61726,40 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** DirectoryWebhookPing */
+        DirectoryWebhookPing: {
+            /** Is Delivered */
+            is_delivered: boolean;
+            /** Name */
+            name: string;
+            /** Status Code */
+            status_code?: number | null;
+            /** Webhook Id */
+            webhook_id?: string | null;
+        };
+        /** DirectoryWebhookRedeliverIn */
+        DirectoryWebhookRedeliverIn: {
+            /**
+             * Since
+             * Format: date-time
+             * @description Resend events that happened at or after this time; at most 30 days back.
+             */
+            since: string;
+        };
+        /** DirectoryWebhookRedelivered */
+        DirectoryWebhookRedelivered: {
+            /** Name */
+            name: string;
+            /** Redelivery Id */
+            redelivery_id?: string | null;
+            /**
+             * Total
+             * @description How many events Personio resends; duplicates are absorbed.
+             */
+            total?: number | null;
+            /** Webhook Id */
+            webhook_id: string;
+        };
         /** DirectoryWebhookRegistered */
         DirectoryWebhookRegistered: {
             /** Is Delivered */
@@ -61678,6 +61772,18 @@ export interface components {
             status_code?: number | null;
             /** Url */
             url: string;
+            /** Webhook Id */
+            webhook_id: string;
+        };
+        /** DirectoryWebhookRotated */
+        DirectoryWebhookRotated: {
+            /** Name */
+            name: string;
+            /**
+             * Rotated
+             * @default true
+             */
+            rotated: boolean;
             /** Webhook Id */
             webhook_id: string;
         };
@@ -103833,6 +103939,154 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ping_directory_webhook_api_admin_directory_sources__source__webhook_ping_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the Personio source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryWebhookPing"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    redeliver_directory_webhook_api_admin_directory_sources__source__webhook_redeliver_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the Personio source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryWebhookRedeliverIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryWebhookRedelivered"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_directory_webhook_api_admin_directory_sources__source__webhook_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the Personio source. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryWebhookRotated"];
+                };
             };
             /** @description Not authenticated */
             401: {
