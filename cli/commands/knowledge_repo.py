@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from urllib.parse import quote
 
 import typer
@@ -449,6 +451,7 @@ def shared_list(
     """List who shares notes with you, and the folders and counts.
 
     Server-only: shared notes live in their owners' repositories in Agnes, never on your computer.
+    --json and --owner given here also apply to the search after them.
     """
     if ctx.invoked_subcommand is not None:
         return
@@ -473,8 +476,14 @@ def shared_list(
     typer.echo("source: server")
 
 
+def _group_options(ctx: typer.Context) -> tuple[str | None, bool]:
+    params = ctx.parent.params if ctx.parent is not None else {}
+    return params.get("owner"), bool(params.get("as_json"))
+
+
 @shared_app.command("search")
 def shared_search(
+    ctx: typer.Context,
     query: str = typer.Argument(..., help="Words to look for"),
     owner: str | None = typer.Option(None, "--owner", help="Only notes this person shares, by email or user id"),
     path_prefix: str | None = typer.Option(None, "--path-prefix", help="Only notes under this folder"),
@@ -486,6 +495,16 @@ def shared_search(
     Server-only: it searches the notes their owners shared with you in Agnes.
     Every hit names whose repository it is from and who else it is shared with.
     """
+    group_owner, group_json = _group_options(ctx)
+    if group_owner and owner and group_owner.strip().lower() != owner.strip().lower():
+        typer.echo(
+            "Two different --owner values; give it once: "
+            f"agnes knowledge-repo shared search {shlex.quote(query)} --owner {shlex.quote(owner)}",
+            err=True,
+        )
+        raise typer.Exit(2)
+    owner = owner or group_owner
+    as_json = as_json or group_json
     params: dict = {"q": query, "k": limit}
     if owner:
         params["owner"] = owner
@@ -516,20 +535,34 @@ def shared_search(
 
 @shared_app.command("read")
 def shared_read(
+    ctx: typer.Context,
     owner: str = typer.Argument(..., help="The owner's email or user id"),
-    path: str = typer.Argument(..., help="The note's path, as search shows it"),
+    path: str = typer.Argument(..., help="The note's path as search shows it, or a link to it as a note shows it"),
     offset: int = typer.Option(0, "--offset", min=0, help="Character offset to start from"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Read one note another person shares with you.
 
     Server-only: it reads the owner's copy in Agnes, 20,000 characters at a time; --offset continues.
+    A link as a note shows it, such as design or sub/notes.md, opens the note it names among those shared
+    with you; a name that fits several lists their full paths.
     Links to notes you cannot see show their text only.
     """
     from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
 
+    group_owner, group_json = _group_options(ctx)
+    if group_owner and group_owner.strip().lower() != owner.strip().lower():
+        typer.echo(
+            "read takes the owner as its first argument; drop --owner: "
+            f"agnes knowledge-repo shared read {shlex.quote(owner)} {shlex.quote(path)}",
+            err=True,
+        )
+        raise typer.Exit(2)
+    as_json = as_json or group_json
+
+    target = re.sub(r"^(?:\.{1,2}/)+", "", path.strip().lstrip("/"))
     resp = api_get(
-        f"{_SHARED_PATH}/{quote(owner.strip(), safe='@')}/files/{quote(path.lstrip('/'), safe='/')}",
+        f"{_SHARED_PATH}/{quote(owner.strip(), safe='@')}/files/{quote(target, safe='/')}",
         params={"offset": offset},
     )
     if resp.status_code != 200:

@@ -29,6 +29,7 @@ SWITCH = "knowledge_repository_sharing"
 ORIGIN = "shared_knowledge"
 OWNER_NOT_FOUND = "owner_not_found"
 FILE_NOT_FOUND = "file_not_found"
+AMBIGUOUS_NAME = "ambiguous_name"
 _CONFIDENCE_ORDER = {"low": 0, "medium": 1, "high": 2}
 
 _MD_TITLE = re.compile(r"""[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\Z""")
@@ -740,17 +741,78 @@ def _repository_row(owner_id: str) -> dict[str, Any] | None:
     return knowledge_repositories_repo().get(reader=RepositoryReader.owner(owner_id))
 
 
+_LIST_HINTS = {
+    "cli": "`agnes knowledge-repo shared` lists what is",
+    "mcp": "shared_with_me lists what is",
+    "chat": "shared_with_me lists what is",
+}
+_LEADING_DOTS = re.compile(r"^(?:\.{1,2}/)+")
+_MAX_CHOICES = 10
+
+
+def note_not_shared(surface: str) -> RepositoryReadError:
+    hint = _LIST_HINTS.get(surface, "GET /api/v1/me/shared-knowledge lists what is")
+    return RepositoryReadError(FILE_NOT_FOUND, 404, f"No note by that path or name is shared with you; {hint}")
+
+
+def _visible_targets(view: _OwnerView, path: str) -> list[str]:
+    target = unquote(path.strip().split("#", 1)[0].split("?", 1)[0]).replace("\\", "/")
+    key = link_key(_LEADING_DOTS.sub("", target))
+    if not key:
+        return []
+    view.live.prime(view.paths)
+    found = []
+    for candidate in view.paths:
+        bare = (candidate[:-3] if candidate.lower().endswith(".md") else candidate).lower()
+        if (bare == key or bare.endswith(f"/{key}")) and view.live.normal(candidate):
+            found.append(candidate)
+    return sorted(found)
+
+
+def _which_one(paths: list[str]) -> RepositoryReadError:
+    shown = paths[:_MAX_CHOICES]
+    more = f" and {len(paths) - len(shown)} more" if len(paths) > len(shown) else ""
+    return RepositoryReadError(
+        AMBIGUOUS_NAME,
+        409,
+        f"That name matches more than one note shared with you: {', '.join(shown)}{more}. Read one by its full path",
+        {"candidates": shown},
+    )
+
+
 def read_shared(
     reader_user_id: str, owner: str, path: str, *, offset: int, session_id: str | None, surface: str
 ) -> dict[str, Any]:
     view = _named_view(reader_user_id, owner, session_id)
-    not_found = RepositoryReadError(
-        FILE_NOT_FOUND, 404, "That note is not shared with you. See what is with shared_with_me"
-    )
-    clean = normalize_path(path)
-    indexed = _index().file(reader=view.reader, path=clean)
-    if indexed is None or not view.live.normal(clean):
-        raise not_found
+    not_found = note_not_shared(surface)
+    try:
+        exact: str | None = normalize_path(path)
+    except RepositoryReadError:
+        exact = None
+    indexed = _index().file(reader=view.reader, path=exact) if exact else None
+    if exact is not None and indexed is not None and view.live.normal(exact):
+        clean = exact
+    else:
+        found = _visible_targets(view, path)
+        if len(found) > 1:
+            _deliver(session_id, reader_user_id, {view.owner_id: []})
+            _audit(
+                "knowledge_repository.shared_listed",
+                reader_user_id,
+                None,
+                surface,
+                session_id,
+                {"owners": 1, "owner_user_ids": [view.owner_id]},
+            )
+            raise _which_one(found)
+        if not found:
+            if exact is None:
+                normalize_path(path)
+            raise not_found
+        clean = found[0]
+        indexed = _index().file(reader=view.reader, path=clean)
+        if indexed is None:
+            raise not_found
     repository = _repository_row(view.owner_id)
     if repository is None or kr_paths.is_local_only(clean, list(repository["local_only_paths"])):
         raise not_found

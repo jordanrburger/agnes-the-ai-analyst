@@ -19,11 +19,12 @@ _MAX_PATH_CHARS = 1024
 
 
 class RepositoryReadError(Exception):
-    def __init__(self, code: str, status: int, message: str) -> None:
+    def __init__(self, code: str, status: int, message: str, extra: dict[str, Any] | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.status = status
         self.message = message
+        self.extra = extra or {}
 
 
 def _index() -> Any:

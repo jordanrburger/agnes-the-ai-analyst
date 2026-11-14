@@ -36995,8 +36995,11 @@ export interface paths {
          * Read Shared With Me
          * @description Read one note another person shares with you, 20,000 characters at a time.
          *
-         *     `owner` is their email or user id, `path` the note's path as search returns it. A note that is not
-         *     shared with you answers `404 file_not_found`, whether or not it exists. Your read is recorded for the owner.
+         *     `owner` is their email or user id, `path` the note's path as search returns it, or a link to it as a note
+         *     shows it (`design`, `design.md`, `sub/notes.md`), which opens the one note shared with you that it names.
+         *     A name that matches more than one note shared with you answers `409 ambiguous_name`, its `candidates`
+         *     the full paths of those notes. A note that is not shared with you answers `404 file_not_found`, whether or not it exists. Your read
+         *     is recorded for the owner.
          */
         get: operations["read_shared_with_me_api_v1_me_shared_knowledge__owner__files__path__get"];
         put?: never;
