@@ -9,7 +9,9 @@
     "0552_artifact_guest_observed",
     "0553_artifact_guest_reads",
     "0554_artifact_guest_invites",
-    "0555_debug_ro_role"
+    "0555_debug_ro_role",
+    "0556_graph_match_keys",
+    "0557_graph_match_key_sources"
   ],
-  "stamp": "0556_people_section"
+  "stamp": "0558_people_section"
 }
