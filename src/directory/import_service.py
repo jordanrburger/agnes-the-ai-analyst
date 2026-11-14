@@ -119,13 +119,21 @@ def plan_revert(*, import_id: str, created_by: str | None, channel: str) -> dict
     if before is None:
         raise DirectoryImportError(
             "import_not_revertable",
-            f"Import {import_id} is {original['status']}; only an applied import that was not reverted can be reverted.",
+            f"Import {import_id} is {original['status']}; only an applied import that changed something and was not reverted can be reverted.",
         )
     source = original["source"]
+    open_plan = repo.open_revert(import_id, base_version=repo.source_state(source).version, created_by=created_by)
+    if open_plan is not None:
+        return open_plan
     meta = before.get("meta")
     if meta is None:
         return plan_removal(source=source, created_by=created_by, channel=channel, reverts=import_id)
     state = repo.source_state(source)
+    if not state.exists and repo.latest_removal(source) != import_id:
+        raise DirectoryImportError(
+            "import_not_revertable",
+            f"The source {source!r} was removed; revert its removal first.",
+        )
     incoming = list(before["rows"])
     everyone = set(state.rows) | {r["email"] for r in incoming}
     generated_at = datetime.fromisoformat(meta["generated_at"]) if meta.get("generated_at") else datetime.now(UTC)

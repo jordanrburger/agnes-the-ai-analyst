@@ -52,8 +52,8 @@ const TABS: { value: ImportChangeKind; label: string; count: (plan: ImportPlan) 
   { value: 'removed', label: 'Removed', count: (plan) => plan.summary.removed },
   {
     value: 'without_account',
-    label: 'Without an account',
-    count: (plan) => plan.summary.without_account,
+    label: 'Added or changed, no account',
+    count: (plan) => plan.summary.changes_without_account,
   },
 ]
 
@@ -133,6 +133,7 @@ function ReviewBody({
   onAccept,
   nudge,
   discards = 0,
+  reverting = false,
 }: {
   source: string
   plan: ImportPlan
@@ -140,6 +141,7 @@ function ReviewBody({
   onAccept: (code: string, on: boolean) => void
   nudge: number
   discards?: number
+  reverting?: boolean
 }) {
   const guardsRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -153,6 +155,11 @@ function ReviewBody({
       {discards > 0 && (
         <Alert variant="warning">
           {`Reverting this import also discards the ${pluralize(discards, 'later import')} of ${source}: the source goes back to exactly what it held before this one.`}
+        </Alert>
+      )}
+      {reverting && (
+        <Alert variant="info">
+          {`The column map, stale limit and mass-removal limit of ${source} go back to what they were then too. Reverting this revert undoes it.`}
         </Alert>
       )}
       <p>{planCounts(plan)}.</p>
@@ -426,6 +433,7 @@ export function ImportWizard({ open, onOpenChange, revert = null, onRevert }: Im
       accepted={accepted}
       nudge={nudge}
       discards={revert?.later ?? 0}
+      reverting={revert !== null}
       onAccept={(code, on) =>
         setAccepted((current) => (on ? [...current, code] : current.filter((c) => c !== code)))
       }

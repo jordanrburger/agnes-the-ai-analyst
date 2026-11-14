@@ -204,6 +204,7 @@ def build_plan(
         "unchanged": unchanged,
         "no_change": no_change,
         "without_account": held_after_without_account,
+        "changes_without_account": sum(1 for c in changes if c["kind"] != "removed" and not c["has_account"]),
         "duplicates": len(duplicates or []),
         "invalid_email": len(invalid_emails or []),
         "not_held": len(not_held),

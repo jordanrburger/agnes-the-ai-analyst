@@ -9,3 +9,4 @@
   answers `direct_members` and `direct_member_count` next to `member_count`, a Capability's
   `confirmed_by_holder_at` is `holder_agreed_at`, and with the People section off
   `GET /api/directory/person` is exactly what it was before it.
+- **A People edit shows on every web process at once.** With Redis coordination (the role-split profile), a hide, rename or account change made in one process reaches the next People search in every other process instead of up to 30 seconds later.

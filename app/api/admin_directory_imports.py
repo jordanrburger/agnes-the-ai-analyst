@@ -72,6 +72,9 @@ class ImportSummary(BaseModel):
     unchanged: int = Field(default=0, description="People the source holds before and after with nothing changed.")
     no_change: bool = False
     without_account: int = Field(default=0, description="People the source holds after the import who have no account.")
+    changes_without_account: int = Field(
+        default=0, description="Added or changed people without an account: what `kind=without_account` lists."
+    )
     duplicates: int = 0
     invalid_email: int = 0
     not_held: int = Field(default=0, description="In mode `delete`: named people the source did not hold.")
@@ -229,7 +232,9 @@ def _page(
     items = [
         c
         for c in record.get("changes", [])
-        if kind is None or c["kind"] == kind or (kind == "without_account" and not c["has_account"])
+        if kind is None
+        or c["kind"] == kind
+        or (kind == "without_account" and c["kind"] != "removed" and not c["has_account"])
     ]
     page = items[offset : offset + limit]
     more = offset + limit < len(items)
@@ -355,6 +360,12 @@ def create_import_plan(
     return plan_out(record)
 
 
+def _revertable(record: dict[str, Any], source_exists: bool, removal_id: str | None) -> bool:
+    if record["status"] != "applied" or not record["has_before"] or record["summary"].get("no_change"):
+        return False
+    return source_exists or record["id"] == removal_id
+
+
 @router.get("/sources/{source}/imports", response_model=ImportHistory)
 def list_imports(
     source: SourceName = Path(description="Name of the imported source."),
@@ -372,6 +383,9 @@ def list_imports(
     log_safe(
         user_id=user.get("id"), action="directory.import_history_read", resource=RESOURCE, params={"source": source}
     )
+    repo = directory_imports_repo()
+    source_exists = repo.source_state(source).exists
+    removal_id = None if source_exists else repo.latest_removal(source)
     data = [
         ImportHistoryItem(
             plan_id=r["id"],
@@ -383,7 +397,7 @@ def list_imports(
             applied_at=r["applied_at"],
             applied_by=r["applied_by"],
             reverts=r["reverts"],
-            revertable=r["status"] == "applied" and bool(r["has_before"]),
+            revertable=_revertable(r, source_exists, removal_id),
             summary=_summary(r),
             guards=[ImportGuard(**g) for g in r["guards"]],
         )
@@ -414,7 +428,7 @@ def get_import(
     import_id: str = Path(description="The import plan's id."),
     kind: Literal["added", "changed", "removed", "without_account"] | None = Query(
         default=None,
-        description="Only the changes of this kind; `without_account` lists the changed people without an account.",
+        description="Only the changes of this kind; `without_account` lists the added and changed people without an account.",
     ),
     limit: int = Query(default=_PAGE, ge=1, le=500),
     cursor: str | None = Query(default=None, description="`changes_cursor` of the previous page."),
