@@ -83,7 +83,8 @@ def test_login_reads_reduced_views_only(migrated, run_script):
                 "INSERT INTO jobs (id, kind, payload_json, status, error, created_at) VALUES "
                 '(\'j1\', \'sp-content-delta\', \'{"result": {"drive_id": "nested"}, "connection_id": "c1", "drive_id": "d1", "path": "Private/Name.xlsx"}\', '
                 "'failed', 'psycopg.errors.QueryCanceled: INSERT INTO corpus_chunks (text) VALUES (''secret'')', now()), "
-                "('j2', 'x', 'not json', 'done', 'Customer_File.xlsx could not be read', now())"
+                "('j2', 'x', 'not json', 'done', 'Customer_File.xlsx could not be read', now()), "
+                '(\'j3\', \'x\', \'{"connection_id": {"inner": "private"}, "drive_id": ["private"]}\', \'done\', NULL, now())'
             )
         )
         conn.execute(
@@ -112,6 +113,7 @@ def test_login_reads_reduced_views_only(migrated, run_script):
         assert jobs == [
             ("j1", "c1", "d1", "psycopg.errors.QueryCanceled"),
             ("j2", None, None, "other"),
+            ("j3", None, None, None),
         ]
         assert drive[0] == 7
         assert drive[1] == "RuntimeError"

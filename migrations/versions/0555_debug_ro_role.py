@@ -34,8 +34,14 @@ _FUNCTIONS = (
     f"""
     CREATE OR REPLACE FUNCTION {SCHEMA}.json_key(doc text, k text) RETURNS text
     LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $f$
+    DECLARE
+        j jsonb;
     BEGIN
-        RETURN (doc::jsonb) ->> k;
+        j := doc::jsonb;
+        IF jsonb_typeof(j) = 'object' AND jsonb_typeof(j -> k) = 'string' THEN
+            RETURN left(j ->> k, 200);
+        END IF;
+        RETURN NULL;
     EXCEPTION WHEN others THEN
         RETURN NULL;
     END
