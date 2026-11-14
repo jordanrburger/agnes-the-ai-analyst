@@ -445,6 +445,21 @@ class IssueQueueRow(BaseModel):
     screenshot_expected: bool
     removed_attachment_ids: list[str] | None = None
     comment_count: int
+
+
+class IssueCommentVia(BaseModel):
+    name: str = Field(description="The Issue Connector the comment or report came through.")
+
+
+class IssueVia(IssueCommentVia):
+    connector_id: str
+
+
+class IssueExternalReporter(BaseModel):
+    name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
+
+
+class IssueStaffQueueRow(IssueQueueRow):
     via: IssueVia | None = Field(
         default=None, description="The Issue Connector whose thread the report is linked to, while connectors are on."
     )
@@ -473,18 +488,6 @@ class IssueCommentUpload(BaseModel):
 class IssueAttachmentRef(BaseModel):
     id: str
     filename: str
-
-
-class IssueCommentVia(BaseModel):
-    name: str = Field(description="The Issue Connector the comment or report came through.")
-
-
-class IssueVia(IssueCommentVia):
-    connector_id: str
-
-
-class IssueExternalReporter(BaseModel):
-    name: str = Field(description="The name the connector gave for a poster who matched no user of this instance.")
 
 
 class IssueComment(BaseModel):
@@ -568,7 +571,7 @@ class SessionAnalysisConversation(BaseModel):
     href: str
 
 
-class IssueDetail(IssueQueueRow):
+class IssueDetail(IssueStaffQueueRow):
     """One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
 
     ``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for
@@ -643,6 +646,10 @@ class IssueQueueEnvelope(BaseModel):
     mirror_gap: list[IssueMirrorGap] | None = None
     responder_queue: bool | None = None
     shared_with_me: bool | None = None
+
+
+class IssueStaffQueueEnvelope(IssueQueueEnvelope):
+    data: list[IssueStaffQueueRow]
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -1444,8 +1451,7 @@ def file_report(
 ) -> dict:
     """File one report and schedule its operator and support mirror. ``POST /api/issues`` and an Issue
     Connector's ``POST /reports`` both file through here, so triage, the tracker send and the webhook match."""
-    hook = {"in_transaction": in_transaction} if in_transaction is not None else {}
-    row = repo.create(**fields, screenshot_expected=expect_screenshot, **hook)
+    row = repo.create(**fields, screenshot_expected=expect_screenshot, in_transaction=in_transaction)
 
     async def _mirror() -> None:
         """Post the operator summary once, from the report's CURRENT state.
@@ -2140,7 +2146,7 @@ def list_shared_issues(
     return {**envelope, "categorizes": support_tracker_categorizes(), "shared_with_me": True}
 
 
-@router.get("/api/issues/assigned", response_model=IssueQueueEnvelope)
+@router.get("/api/issues/assigned", response_model=IssueStaffQueueEnvelope)
 async def list_assigned_issues(
     status: str | None = None,
     limit: int = 100,
@@ -2201,7 +2207,9 @@ async def get_issue(
     duplicate_of = repo.duplicate_of(row["id"])
     if duplicate_of is not None and not _sees(repo, duplicate_of["id"], user):
         duplicate_of = {"id": None, "number": duplicate_of["number"], "can_open": False}
-    via, external_reporter, comment_via = _connector_view(row, staff=admin or triage is not None)
+    via, external_reporter, comment_via = _connector_view(
+        row, [comment["id"] for comment in comments], staff=admin or triage is not None
+    )
     for comment in comments:
         if comment["id"] in comment_via:
             comment["via"] = {"name": comment_via[comment["id"]]}
@@ -2221,14 +2229,16 @@ async def get_issue(
     }
 
 
-def _connector_view(row: dict, *, staff: bool) -> tuple[dict | None, dict | None, dict[str, str]]:
+def _connector_view(
+    row: dict, comment_ids: list[str], *, staff: bool
+) -> tuple[dict | None, dict | None, dict[str, str]]:
     from src.issue_connectors import connectors_on
 
     if not connectors_on():
         return None, None, {}
     from src.repositories import issue_connectors_repo
 
-    found = issue_connectors_repo().via(row["id"])
+    found = issue_connectors_repo().via(row["id"], comment_ids)
     via, external = _via_fields(row, found["link"], staff=staff)
     return via, external, found["comments"]
 
@@ -2236,10 +2246,10 @@ def _connector_view(row: dict, *, staff: bool) -> tuple[dict | None, dict | None
 def _via_fields(row: dict, link: dict | None, *, staff: bool) -> tuple[dict | None, dict | None]:
     if link is None:
         return None, None
-    external = staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]
-    return {"connector_id": link["connector_id"], "name": link["name"]}, {
-        "name": link["reporter_name"]
-    } if external else None
+    via = {"connector_id": link["connector_id"], "name": link["name"]}
+    if staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]:
+        return via, {"name": link["reporter_name"]}
+    return via, None
 
 
 def _with_connector_names(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -2565,7 +2575,7 @@ async def after_comment(
             background.add_task(notify_staff_reply, row, comment)
 
 
-@router.get("/api/admin/issues", response_model=IssueQueueEnvelope)
+@router.get("/api/admin/issues", response_model=IssueStaffQueueEnvelope)
 async def list_issue_queue(
     status: str | None = None,
     limit: int = 100,

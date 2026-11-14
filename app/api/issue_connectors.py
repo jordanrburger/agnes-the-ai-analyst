@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 
 import uuid
-from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -99,7 +98,8 @@ class _ConnectorRoute(APIRoute):
 
         async def answer(request: Request) -> Response:
             if not connectors_on():
-                return _refusal(404, "not_found", "Issue Connectors are switched off on this instance.")
+                off = connectors_off()
+                return JSONResponse(status_code=off.status_code, content={"detail": off.detail})
             if request.method in ("POST", "PUT", "PATCH"):
                 refused = await _read_json_body(request)
                 if refused is not None:
@@ -547,18 +547,17 @@ def _check_filing_cap(connector: dict[str, Any]) -> None:
     )
 
 
-def _poster_writer(connector: dict[str, Any], payload: Any, matched: dict[str, Any] | None) -> Callable[[Any], None]:
-    def write(conn: Any) -> None:
-        issue_connectors_repo().upsert_person(
-            conn,
-            connector_id=connector["id"],
-            external_user_id=payload.poster.user_id,
-            display_name=payload.poster.name,
-            email=(payload.poster.email or "").lower() or None,
-            matched_user_id=matched["id"] if matched else None,
-        )
-
-    return write
+def _remember_poster(
+    conn: Any, connector: dict[str, Any], poster: ConnectorPoster, matched: dict[str, Any] | None
+) -> None:
+    issue_connectors_repo().upsert_person(
+        conn,
+        connector_id=connector["id"],
+        external_user_id=poster.user_id,
+        display_name=poster.name,
+        email=(poster.email or "").lower() or None,
+        matched_user_id=matched["id"] if matched else None,
+    )
 
 
 def _filed_replay(connector: dict[str, Any], thread_ref: str, base_url: str) -> ConnectorReportFiled | None:
@@ -604,10 +603,9 @@ async def file_connector_report(
     title = _clean(payload.title) or default_title(body)
     matched = await run_in_threadpool(match_poster, connector, payload.poster.email)
     link_id = new_link_id()
-    remember_poster = _poster_writer(connector, payload, matched)
 
     def write(conn: Any, issue_id: str) -> None:
-        remember_poster(conn)
+        _remember_poster(conn, connector, payload.poster, matched)
         issue_connectors_repo().insert_link(
             conn,
             link_id=link_id,
@@ -745,10 +743,9 @@ async def add_connector_comment(
     if body is None:
         raise _invalid("body is required.")
     matched, kind = await run_in_threadpool(_comment_author, connector, link, row, payload)
-    remember_poster = _poster_writer(connector, payload, matched)
 
     def write(conn: Any, comment_id: str) -> None:
-        remember_poster(conn)
+        _remember_poster(conn, connector, payload.poster, matched)
         issue_connectors_repo().insert_inbound_message(
             conn, connector_id=connector["id"], message_id=payload.message_id, issue_id=row["id"], comment_id=comment_id
         )

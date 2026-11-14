@@ -66180,8 +66180,6 @@ export interface components {
              * @default false
              */
             external_replies_closed: boolean;
-            /** @description Who filed it through an Issue Connector when they matched no user here. Staff and admins only. */
-            external_reporter?: components["schemas"]["IssueExternalReporter"] | null;
             /** External Updated At */
             external_updated_at?: string | null;
             /** Id */
@@ -66225,8 +66223,6 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-            /** @description The Issue Connector whose thread the report is linked to, while connectors are on. */
-            via?: components["schemas"]["IssueVia"] | null;
             /** Webhook Delivered At */
             webhook_delivered_at?: string | null;
         };
@@ -66354,6 +66350,111 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** IssueStaffQueueEnvelope */
+        IssueStaffQueueEnvelope: {
+            /** Categorizes */
+            categorizes?: boolean | null;
+            /** Count */
+            count: number;
+            /** Data */
+            data: components["schemas"]["IssueStaffQueueRow"][];
+            /** Mirror Gap */
+            mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
+            /** Responder Queue */
+            responder_queue?: boolean | null;
+            /** Shared With Me */
+            shared_with_me?: boolean | null;
+            truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        /** IssueStaffQueueRow */
+        IssueStaffQueueRow: {
+            /** Body */
+            body?: string | null;
+            /** Comment Count */
+            comment_count: number;
+            /** Context Json */
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** External Attempts */
+            external_attempts: number;
+            /** External Category */
+            external_category?: string | null;
+            /** External Error */
+            external_error?: string | null;
+            /** External Filed At */
+            external_filed_at?: string | null;
+            /** External Key */
+            external_key?: string | null;
+            /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
+            /**
+             * External Replies Closed
+             * @default false
+             */
+            external_replies_closed: boolean;
+            /** @description Who filed it through an Issue Connector when they matched no user here. Staff and admins only. */
+            external_reporter?: components["schemas"]["IssueExternalReporter"] | null;
+            /** External Updated At */
+            external_updated_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            last_activity_at: string;
+            /**
+             * Next Attempt At
+             * Format: date-time
+             */
+            next_attempt_at: string;
+            /** Number */
+            number: number;
+            /** Page Url */
+            page_url?: string | null;
+            /** Removed Attachment Ids */
+            removed_attachment_ids?: string[] | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Screenshot Expected */
+            screenshot_expected: boolean;
+            /** Screenshot Path */
+            screenshot_path?: string | null;
+            /** Source Surface */
+            source_surface: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** @description The Issue Connector whose thread the report is linked to, while connectors are on. */
+            via?: components["schemas"]["IssueVia"] | null;
+            /** Webhook Delivered At */
+            webhook_delivered_at?: string | null;
         };
         /**
          * IssueTriageView
@@ -103058,7 +103159,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueStaffQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -142804,7 +142905,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueStaffQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */

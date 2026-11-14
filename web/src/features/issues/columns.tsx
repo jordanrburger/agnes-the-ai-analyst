@@ -78,7 +78,7 @@ export function issueColumns(
       id: 'reporter',
       header: 'Reporter',
       className: 'iss-reporter-cell tw:text-sm tw:text-muted-foreground',
-      cell: (r) => reporterName(r),
+      cell: reporterName,
     })
   }
   if (showCategory) {

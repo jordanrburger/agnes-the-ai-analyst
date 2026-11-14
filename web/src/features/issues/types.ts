@@ -12,8 +12,8 @@ export interface IssueQueueRow {
   external_error?: string | null
   last_activity_at: string
   created_at: string
-  via?: { connector_id?: string; name: string } | null
-  external_reporter?: { name: string } | null
+  via?: components['schemas']['IssueVia'] | null
+  external_reporter?: components['schemas']['IssueExternalReporter'] | null
 }
 
 export type IssueQueueStatus = 'active' | 'resolved' | 'all'

@@ -212,35 +212,23 @@ class IssueConnectorsPgRepository:
         if not issue_ids:
             return {}
         with self._engine.connect() as conn:
-            rows = (
+            return _via_links(conn, issue_ids)
+
+    def via(self, issue_id: str, comment_ids: list[str]) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            link = _via_links(conn, [issue_id]).get(issue_id)
+            comments = (
                 conn.execute(
                     sa.text(
-                        "SELECT DISTINCT ON (l.issue_id) l.issue_id, l.connector_id, c.name, c.service_account_id, "
-                        "p.display_name AS reporter_name FROM issue_connector_links l "
-                        "JOIN issue_connectors c ON c.id = l.connector_id "
-                        "LEFT JOIN issue_connector_people p ON p.connector_id = l.connector_id "
-                        "AND p.external_user_id = l.reporter_external_user_id "
-                        "WHERE l.issue_id = ANY(:ids) AND l.role IN ('origin', 'mirror') "
-                        "ORDER BY l.issue_id, (l.role = 'origin') DESC, l.created_at"
+                        "SELECT m.comment_id, c.name FROM issue_connector_messages m "
+                        "JOIN issue_connectors c ON c.id = m.connector_id "
+                        "WHERE m.comment_id = ANY(:ids) AND m.issue_id = :i AND m.direction = 'in'"
                     ),
-                    {"ids": list(issue_ids)},
-                )
-                .mappings()
-                .all()
+                    {"ids": list(comment_ids), "i": issue_id},
+                ).all()
+                if comment_ids
+                else []
             )
-        return {row["issue_id"]: dict(row) for row in rows}
-
-    def via(self, issue_id: str) -> dict[str, Any]:
-        link = self.via_many([issue_id]).get(issue_id)
-        with self._engine.connect() as conn:
-            comments = conn.execute(
-                sa.text(
-                    "SELECT m.comment_id, c.name FROM issue_connector_messages m "
-                    "JOIN issue_connectors c ON c.id = m.connector_id "
-                    "WHERE m.issue_id = :i AND m.direction = 'in' AND m.comment_id IS NOT NULL"
-                ),
-                {"i": issue_id},
-            ).all()
         return {"link": link, "comments": {row[0]: row[1] for row in comments}}
 
     def upsert_person(
@@ -310,6 +298,26 @@ _LINK_SELECT = (
     "SELECT l.id, l.issue_id, l.connector_id, l.role, l.thread_ref, l.reporter_external_user_id, l.created_at, "
     "r.number, r.status, r.created_by FROM issue_connector_links l JOIN issue_reports r ON r.id = l.issue_id"
 )
+
+
+def _via_links(conn: Connection, issue_ids: list[str]) -> dict[str, dict[str, Any]]:
+    rows = (
+        conn.execute(
+            sa.text(
+                "SELECT DISTINCT ON (l.issue_id) l.issue_id, l.connector_id, c.name, c.service_account_id, "
+                "p.display_name AS reporter_name FROM issue_connector_links l "
+                "JOIN issue_connectors c ON c.id = l.connector_id "
+                "LEFT JOIN issue_connector_people p ON p.connector_id = l.connector_id "
+                "AND p.external_user_id = l.reporter_external_user_id "
+                "WHERE l.issue_id = ANY(:ids) AND l.role IN ('origin', 'mirror') "
+                "ORDER BY l.issue_id, (l.role = 'origin') DESC, l.created_at"
+            ),
+            {"ids": list(issue_ids)},
+        )
+        .mappings()
+        .all()
+    )
+    return {row["issue_id"]: dict(row) for row in rows}
 
 
 def _link(conn: Connection, where: str, params: dict[str, Any]) -> dict[str, Any] | None:

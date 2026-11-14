@@ -1,6 +1,7 @@
+import type { components } from '../../api/schema'
 import type { IssueQueueRow } from './types'
 
-export function viaSuffix(via: { name: string } | null | undefined): string {
+export function viaSuffix(via: components['schemas']['IssueCommentVia'] | null | undefined): string {
   return via ? ' via ' + via.name : ''
 }
 
