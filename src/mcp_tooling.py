@@ -1222,6 +1222,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_directory_person_set": "Set A Person's Admin Edits In The Directory",
     "admin_directory_person_release": "Remove A Person's Admin Edit In The Directory",
     "admin_directory_differences": "List Admin Edits That Differ From The Sources",
+    "admin_directory_person_get": "Read One Person's Directory Record With Aliases And Links",
     "admin_directory_unmatched": "List Directory Sync Records Waiting For A Decision",
     "admin_directory_link": "Link An Account Or A Provider Record To A Person",
     "admin_directory_unlink": "Undo The Link Of An Account Or A Provider Record",

@@ -535,6 +535,13 @@ def test_accounts_link_aliases_change_and_departed_people_are_listed(world):
     taken = world.client.post(f"{base}/aliases", json={"email": other.email}, headers=auth)
     assert (taken.status_code, taken.json()["detail"]["error"]) == (409, "directory_alias_taken")
     assert world.client.post(f"{base}/aliases", json={"email": "not-an-address"}, headers=auth).status_code == 422
+    read = world.client.get(base, headers=auth)
+    assert read.status_code == 200 and "old.name@lumen-labs.example" in read.json()["aliases"]
+    assert read.json()["person_id"] == world.client.get(
+        f"/api/admin/directory/people/{read.json()['person_id']}", headers=auth
+    ).json()["person_id"]
+    unknown = world.client.get("/api/admin/directory/people/nobody@nowhere.example", headers=auth)
+    assert (unknown.status_code, unknown.json()["detail"]["error"]) == (404, "directory_person_not_found")
     removed = world.client.delete(f"{base}/aliases/old.name@lumen-labs.example", headers=auth)
     assert removed.status_code == 200 and "old.name@lumen-labs.example" not in removed.json()["aliases"]
     assert world.client.delete(f"{base}/aliases/old.name@lumen-labs.example", headers=auth).status_code == 404
@@ -581,6 +588,17 @@ def test_a_photo_is_served_through_the_proxy_with_an_etag_and_okta_has_none(worl
         world.client.get("/api/directory/people/nobody@nowhere.example/photo", headers=_auth(world.token)).status_code
         == 404
     )
+
+    photos.forget_all()
+    asked: list[str] = []
+
+    def nothing(provider, external_id, email):
+        asked.append(provider)
+
+    monkeypatch.setattr(photos, "fetch", nothing)
+    for _ in range(3):
+        assert world.client.get(url, headers=_auth(world.token)).status_code == 404
+    assert asked == ["entra"]
 
     photos.forget_all()
     only_okta = world.mock.world.members("people")[0]
