@@ -2476,7 +2476,7 @@ async def add_comment(
         background.add_task(clear_awaiting, row["id"], REPLIED)
         await run_in_threadpool(announce_reply, row, author_id)
     else:
-        await run_in_threadpool(close_reply_items, row["id"], author_id, after_reply=True)
+        await run_in_threadpool(close_reply_items, row["id"], author_id)
         if not await run_in_threadpool(repo.tracker_holds, row["id"], bound_after=_tracker_bound_after()):
             background.add_task(notify_staff_reply, row, comment)
     return {**comment, "uploads": uploads}

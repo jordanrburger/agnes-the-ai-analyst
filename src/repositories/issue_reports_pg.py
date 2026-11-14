@@ -20,7 +20,7 @@ from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 from src.issue_duplicates import (
     MOVE_DUPLICATE,
@@ -1296,15 +1296,34 @@ class IssueReportsPgRepository:
                 ).scalar()
             )
 
-    def last_word(self, issue_id: str) -> str | None:
-        with self._engine.connect() as conn:
-            return conn.execute(
-                sa.text(
-                    "SELECT author_kind FROM issue_comments WHERE issue_id = :id AND author_kind <> 'support' "
-                    "ORDER BY created_at DESC, id DESC LIMIT 1"
-                ),
-                {"id": issue_id},
-            ).scalar()
+    @contextmanager
+    def locked_reply_state(self, issue_id: str) -> Iterator[tuple[Connection, dict[str, Any] | None]]:
+        with self._engine.begin() as conn:
+            locked = conn.execute(
+                sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            if locked is None:
+                yield conn, None
+                return
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.status, "
+                        "(SELECT c.author_kind FROM issue_comments c WHERE c.issue_id = r.id "
+                        "AND c.author_kind <> 'support' ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS last_word, "
+                        "(SELECT max(c.created_at) FROM issue_comments c WHERE c.issue_id = r.id "
+                        "AND c.author_kind IN ('reporter', 'participant')) AS replied_at, "
+                        "(SELECT max(m.created_at) FROM issue_responder_moves m WHERE m.issue_id = r.id "
+                        "AND m.move = :awaited) AS awaited_at, "
+                        "t.responder_id, t.responder_kind "
+                        "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :id"
+                    ),
+                    {"id": issue_id, "awaited": MOVE_AWAIT_REPORTER},
+                )
+                .mappings()
+                .first()
+            )
+            yield conn, None if row is None else dict(row)
 
     def list_comments(self, issue_id: str) -> list[dict[str, Any]]:
         """One thread, each comment carrying the files uploaded onto it.
@@ -1523,7 +1542,7 @@ class IssueReportsPgRepository:
                     INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
                                                 author_team, body, attachments_expected, created_at)
                     VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team, :body,
-                            :attachments_expected, current_timestamp)
+                            :attachments_expected, clock_timestamp())
                     """
                 ),
                 {

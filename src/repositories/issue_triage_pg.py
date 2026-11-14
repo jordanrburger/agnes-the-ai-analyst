@@ -82,7 +82,7 @@ def insert_move(
                  (id, issue_id, move, from_responder_id, to_responder_id, to_responder_kind,
                   confidence, reason, actor_id, actor_name, related_issue_id, created_at)
                VALUES (:id, :issue_id, :move, :from_id, :to_id, :to_kind, :confidence, :reason, :actor,
-                       :actor_name, :related, current_timestamp)"""
+                       :actor_name, :related, clock_timestamp())"""
         ),
         {
             "id": move_id,
