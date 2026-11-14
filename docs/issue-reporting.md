@@ -1162,6 +1162,27 @@ Each message a connector sends is recorded once per connector by its
 first result. A `message_id` the connector was given for a post it made from
 this instance is an echo: it is answered and stored nothing.
 
+The connector reads what happens to its reports from a feed
+(`issue_connector_events`). Postgres triggers write an event when a comment is
+added, the status changes or the responder changes, but only for a report that
+has a connector link, so every write path is covered, the tracker's push
+included, and an instance with no connector writes nothing. A report filed here
+gets a `thread.requested` event for each enabled connector with
+`opens_threads`, written in the filing transaction. A report filed from a page
+that needs a right, and a session-analysis report, never get one, and the feed
+leaves them out. Events hold ids only; bodies and names are read when the feed
+is served.
+
+An event gets its feed position after it commits: each feed read first numbers
+the waiting events in insert order, under a lock, so a row that commits late
+gets a later position and a reader that has already passed its place still
+sees it. A connector acks the events it posted, with the id of the message it
+posted, which makes that id an echo. The hourly `issue-connector-maintenance`
+job numbers what is waiting and deletes events older than seven days, except a
+thread request not acked yet while its report is open; a cursor
+behind the deleted ones, or one taken before an admin's resync, is refused,
+and the connector catches up from its links.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the

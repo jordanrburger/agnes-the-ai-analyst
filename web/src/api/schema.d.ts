@@ -4205,8 +4205,8 @@ export interface paths {
         };
         /**
          * List Issue Connectors
-         * @description Every Issue Connector, with its settings and health: enabled, filing paused, last feed read. One page holds
-         *     them all, so `has_more` is false and `next_cursor` null.
+         * @description Every Issue Connector, with its settings and health: enabled, filing paused, last feed read, unacked events.
+         *     One page holds them all, so `has_more` is false and `next_cursor` null.
          */
         get: operations["list_issue_connectors_api_admin_issue_connectors_get"];
         put?: never;
@@ -23134,6 +23134,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/acks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ack Connector Events
+         * @description Tell Agnes what the connector posted, up to 100 a call: each entry names an `event_id` or a pending
+         *     `comment_id`, with the id of the message it posted, which then counts as delivered and is answered as an echo. A
+         *     `thread.requested` ack carries the `thread_ref` of the thread opened, creates that link, and answers the report's
+         *     status, responder and comments not yet delivered to it. Re-acking with the same message id is a no-op; per-entry
+         *     errors: `invalid_ack`, `unknown_event`, `unknown_comment`, `thread_ref_required`, `message_id_taken`,
+         *     `thread_ref_taken`, `already_acked_differently`.
+         */
+        post: operations["ack_connector_events_api_issue_connector_v1_acks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-connector/v1/comments": {
         parameters: {
             query?: never;
@@ -23151,6 +23176,50 @@ export interface paths {
          *     is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`.
          */
         post: operations["add_connector_comment_api_issue_connector_v1_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Connector Feed
+         * @description The events of the connector's linked reports after `cursor`, oldest first. No cursor, or `from=now`, answers
+         *     an empty page with the head cursor. `400 invalid_cursor`; `410 cursor_expired` after an admin resync or once the
+         *     events past the cursor were purged (7 days): catch up from `GET /links` and read on from a new head cursor.
+         */
+        get: operations["read_connector_feed_api_issue_connector_v1_feed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Connector Links
+         * @description The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a
+         *     resync. Each carries the report, its responder and up to 50 comments not yet delivered to that link. The first
+         *     page also lists the thread requests the connector has not acked yet.
+         */
+        get: operations["list_connector_links_api_issue_connector_v1_links_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -54636,6 +54705,66 @@ export interface components {
                 [key: string]: components["schemas"]["ConnectionTestResult"];
             };
         };
+        /** ConnectorAck */
+        ConnectorAck: {
+            /**
+             * Comment Id
+             * @description In place of `event_id`: a pending comment from `GET /links` or a thread request's ack.
+             */
+            comment_id?: string | null;
+            /** Event Id */
+            event_id?: string | null;
+            /**
+             * Message Id
+             * @description The id of the message the connector posted.
+             */
+            message_id: string;
+            /**
+             * Thread Ref
+             * @description Required on a `thread.requested` ack: the thread the connector opened.
+             */
+            thread_ref?: string | null;
+        };
+        /** ConnectorAckLink */
+        ConnectorAckLink: {
+            /** Event Id */
+            event_id: string;
+            /** Link Id */
+            link_id: string;
+            /** Pending Comments */
+            pending_comments: components["schemas"]["ConnectorCommentView"][];
+            /** Pending More */
+            pending_more: boolean;
+            /** Report Id */
+            report_id: string;
+            /** Responder */
+            responder?: {
+                [key: string]: unknown;
+            } | null;
+            /** Status */
+            status?: string | null;
+        };
+        /** ConnectorAckRejected */
+        ConnectorAckRejected: {
+            /** Error */
+            error: string;
+            /** Index */
+            index: number;
+        };
+        /** ConnectorAckResult */
+        ConnectorAckResult: {
+            /** Acked */
+            acked: number;
+            /** Links */
+            links: components["schemas"]["ConnectorAckLink"][];
+            /** Rejected */
+            rejected: components["schemas"]["ConnectorAckRejected"][];
+        };
+        /** ConnectorAcks */
+        ConnectorAcks: {
+            /** Acks */
+            acks: components["schemas"]["ConnectorAck"][];
+        };
         /** ConnectorCommentAdded */
         ConnectorCommentAdded: {
             /** Comment Id */
@@ -54668,6 +54797,117 @@ export interface components {
             report_id?: string | null;
             /** Thread Ref */
             thread_ref?: string | null;
+        };
+        /** ConnectorCommentView */
+        ConnectorCommentView: {
+            /** Author */
+            author: {
+                [key: string]: unknown;
+            };
+            /** Body */
+            body: string;
+            /** Comment Id */
+            comment_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Files */
+            files: number;
+        };
+        /** ConnectorEvent */
+        ConnectorEvent: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Event Id */
+            event_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            report: components["schemas"]["ConnectorEventReport"];
+            /** Thread Ref */
+            thread_ref?: string | null;
+            /**
+             * Type
+             * @description comment.created, status.changed, responder.changed or thread.requested.
+             */
+            type: string;
+        };
+        /** ConnectorEventReport */
+        ConnectorEventReport: {
+            /** Id */
+            id: string;
+            /** Number */
+            number?: number | null;
+            /** Url */
+            url: string;
+        };
+        /** ConnectorFeedPage */
+        ConnectorFeedPage: {
+            /**
+             * Cursor
+             * @description Opaque; send it back as `cursor` to read on.
+             */
+            cursor: string;
+            /** Events */
+            events: components["schemas"]["ConnectorEvent"][];
+            /** More */
+            more: boolean;
+        };
+        /** ConnectorLinkEntry */
+        ConnectorLinkEntry: {
+            /** Link Id */
+            link_id: string;
+            /** Pending Comments */
+            pending_comments: components["schemas"]["ConnectorCommentView"][];
+            /** Pending More */
+            pending_more: boolean;
+            report: components["schemas"]["ConnectorLinkReport"];
+            /** Responder */
+            responder?: {
+                [key: string]: unknown;
+            } | null;
+            /** Role */
+            role: string;
+            /** Thread Ref */
+            thread_ref: string;
+        };
+        /** ConnectorLinkReport */
+        ConnectorLinkReport: {
+            /** Id */
+            id: string;
+            /** Number */
+            number?: number | null;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** ConnectorLinksPage */
+        ConnectorLinksPage: {
+            /** Data */
+            data: components["schemas"]["ConnectorLinkEntry"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Thread Requests
+             * @description First page only: thread requests not acked yet, each to ack as its feed event would be.
+             */
+            thread_requests?: components["schemas"]["ConnectorThreadRequest"][];
+            /**
+             * Thread Requests More
+             * @default false
+             */
+            thread_requests_more: boolean;
         };
         /**
          * ConnectorMeta
@@ -54801,6 +55041,21 @@ export interface components {
             note?: string | null;
             /** Thread Ref */
             thread_ref: string;
+        };
+        /** ConnectorThreadRequest */
+        ConnectorThreadRequest: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Event Id */
+            event_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            report: components["schemas"]["ConnectorLinkReport"];
         };
         /** ConnectorsManifestResponse */
         ConnectorsManifestResponse: {
@@ -65753,6 +66008,11 @@ export interface components {
             service_account_email?: string | null;
             /** Service Account Id */
             service_account_id: string;
+            /**
+             * Unacked Events
+             * @description Events in the connector's feed it has not acked yet; on list and show only.
+             */
+            unacked_events?: number | null;
             /**
              * Updated At
              * Format: date-time
@@ -142666,6 +142926,55 @@ export interface operations {
             };
         };
     };
+    ack_connector_events_api_issue_connector_v1_acks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorAcks"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorAckResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_connector_comment_api_issue_connector_v1_comments_post: {
         parameters: {
             query?: never;
@@ -142688,6 +142997,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorCommentAdded"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_connector_feed_api_issue_connector_v1_feed_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                /** @description `now` takes a head cursor. */
+                from?: string | null;
+                limit?: number;
+                /** @description Seconds to wait for a first event. */
+                wait?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorFeedPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_connector_links_api_issue_connector_v1_links_get: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                after?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorLinksPage"];
                 };
             };
             /** @description Not authenticated */

@@ -2079,6 +2079,13 @@ class TestIssueConnectorsSmoke:
         resolve = {"thread_ref": "T1", "actor": poster}
         refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
+        feed = client.get("/api/issue-connector/v1/feed", params={"from": "now"}, headers=token)
+        assert feed.status_code == 200 and feed.json()["events"] == [], feed.text
+        acks = {"acks": [{"event_id": "ice_missing", "message_id": "M3"}]}
+        acked = client.post("/api/issue-connector/v1/acks", json=acks, headers=token)
+        assert acked.status_code == 200 and acked.json()["rejected"][0]["error"] == "unknown_event", acked.text
+        links = client.get("/api/issue-connector/v1/links", headers=token)
+        assert links.status_code == 200 and links.json()["data"][0]["thread_ref"] == "T1", links.text
         for path in ("/api/admin/issue-connectors", "/api/admin/issues", "/api/health/detailed"):
             refused = client.get(path, headers=token)
             assert refused.status_code == 401, (path, refused.text)
@@ -2135,6 +2142,9 @@ class TestIssueConnectorsSmoke:
             ("POST", "/api/issue-connector/v1/reports"),
             ("POST", "/api/issue-connector/v1/comments"),
             ("POST", "/api/issue-connector/v1/resolve"),
+            ("GET", "/api/issue-connector/v1/feed"),
+            ("POST", "/api/issue-connector/v1/acks"),
+            ("GET", "/api/issue-connector/v1/links"),
         ):
             r = client.request(method, path, json={"name": "x"} if method != "GET" else None, headers=admin)
             assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", (method, path, r.text)
