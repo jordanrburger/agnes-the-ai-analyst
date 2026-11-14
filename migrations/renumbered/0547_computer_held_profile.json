@@ -11,7 +11,8 @@
     "0555_debug_ro_role",
     "0556_graph_match_keys",
     "0557_graph_match_key_sources",
-    "0558_issue_connectors"
+    "0558_issue_connectors",
+    "0559_issue_connector_filing"
   ],
-  "stamp": "0559_computer_held_profile"
+  "stamp": "0560_computer_held_profile"
 }

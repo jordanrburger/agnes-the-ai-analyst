@@ -155,6 +155,9 @@ transcript or the audit log, can only take participants who hold that right.
 With **Issue Connectors** (`issue_connectors`) on, create a connector with
 `agnes admin issue connector create --name <name>` and give the token it
 prints to whoever runs the connector.
+Name the email domains whose posters should be recognised as users with
+`--domain` (repeatable, on `create` or `update`); with none, everyone posts as
+an external reporter.
 
 ## Setting up triage
 
