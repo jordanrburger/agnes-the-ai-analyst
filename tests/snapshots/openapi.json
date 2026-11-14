@@ -74545,6 +74545,12 @@
             "title": "Changed",
             "type": "integer"
           },
+          "changes_without_account": {
+            "default": 0,
+            "description": "Added or changed people without an account: what `kind=without_account` lists.",
+            "title": "Changes Without Account",
+            "type": "integer"
+          },
           "columns": {
             "anyOf": [
               {
@@ -167829,7 +167835,7 @@
             }
           },
           {
-            "description": "Only the changes of this kind; `without_account` lists the changed people without an account.",
+            "description": "Only the changes of this kind; `without_account` lists the added and changed people without an account.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -167848,7 +167854,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only the changes of this kind; `without_account` lists the changed people without an account.",
+              "description": "Only the changes of this kind; `without_account` lists the added and changed people without an account.",
               "title": "Kind"
             }
           },

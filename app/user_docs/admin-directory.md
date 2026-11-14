@@ -259,7 +259,10 @@ Without it the server uses the map saved on the source, then the usual names
 (`email`, `e-mail`, `mail`, `department`, `team`, `manager`, `job title`,
 `full name` and similar). The map used is saved on the source when a plan is
 applied, so the next upload from the same system needs none. Set or clear it
-yourself with `PATCH /api/admin/directory/sources/{source}` and `columns`.
+yourself with `agnes admin directory set-source hr --columns map.yaml` (the same
+`PATCH /api/admin/directory/sources/{source}` over REST, with `columns`);
+`set-source` also takes `--stale-after-hours N` and `--mass-removal-threshold P`,
+and `--clear columns` (or either limit) drops a saved setting.
 A header mapped to `null` is left out of every import and is not guessed back
 from its name; the wizard sends this for a column you mark **Not imported**. A
 map that names a header the file does not have, or a file with the same header
@@ -278,7 +281,7 @@ applies expires after 24 hours. `agnes admin directory plan show ID --source
 hr` shows one plan with its changes, and `plan apply ID --source hr [--accept
 CODE]` applies one that is waiting.
 
-In the web, **Revert** in a source's History opens the undo plan for review first, with who changes and the warnings, and applies only when you press **Apply the revert**; it says when later imports of the source are discarded too. A removed source is listed under **Removed sources**, where its History offers the revert of the removal.
+In the web, **Revert** in a source's History opens the undo plan for review first, with who changes and the warnings, and applies only when you press **Apply the revert**; it says when later imports of the source are discarded too and that the source's column map and limits go back. An import that changes nothing is kept as one History row, cannot be reverted and does not count toward the 20; while a source is removed only its removal can be reverted. A removed source is listed under **Removed sources**, where its History offers the revert of the removal.
 
 `agnes admin directory plan revert ID --source hr` makes a new plan that
 brings the source back to what it held before that import; add `--apply` to

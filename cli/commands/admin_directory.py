@@ -64,8 +64,14 @@ def _read_columns(path: Path) -> dict:
     except yaml.YAMLError as exc:
         typer.echo(f"Error: {path} is not valid YAML or JSON: {exc}", err=True)
         raise typer.Exit(1) from None
-    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
-        typer.echo("Error: the columns file must map a file header to a field, e.g. `Work Email: email`.", err=True)
+    if not isinstance(data, dict) or not all(
+        isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in data.items()
+    ):
+        typer.echo(
+            "Error: the columns file must map a file header to a field, e.g. `Work Email: email`, "
+            "or to `null` to leave the column out.",
+            err=True,
+        )
         raise typer.Exit(1)
     return data
 
@@ -291,6 +297,72 @@ def sources(
             typer.echo(f"   Missing permission: {provider['missing_scope']}")
     for provider in offered:
         typer.echo(f"-. {provider['label']} sync ({provider['source']}): Not connected")
+
+
+_CLEARABLE = ("columns", "stale-after-hours", "mass-removal-threshold")
+
+
+@admin_directory_app.command("set-source")
+def set_source(
+    source: str = typer.Argument(..., help="Name of the imported source to change"),
+    columns: Path | None = typer.Option(
+        None,
+        "--columns",
+        help="YAML or JSON file mapping file headers to fields; a header mapped to null is left out of every import",
+    ),
+    stale_after_hours: int | None = typer.Option(
+        None,
+        "--stale-after-hours",
+        min=1,
+        max=2160,
+        help="Mark the source STALE after this many hours without an import",
+    ),
+    mass_removal_threshold: int | None = typer.Option(
+        None,
+        "--mass-removal-threshold",
+        min=1,
+        max=100,
+        help="Percent of the source's people an import may remove before it is refused",
+    ),
+    clear: list[str] = typer.Option(
+        [], "--clear", help="Clear a saved setting: columns, stale-after-hours or mass-removal-threshold (repeatable)"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Change the saved settings of an imported source: its column map, stale limit and mass-removal limit.
+
+    The settings apply to every later import of the source. --clear drops a saved setting, so the default applies again.
+    Move a source in the source order with `sources --order`.
+    """
+    body: dict = {}
+    if columns is not None:
+        body["columns"] = _read_columns(columns)
+    if stale_after_hours is not None:
+        body["stale_after_hours"] = stale_after_hours
+    if mass_removal_threshold is not None:
+        body["mass_removal_threshold"] = mass_removal_threshold
+    for name in clear:
+        if name not in _CLEARABLE:
+            typer.echo(f"Error: --clear takes one of {', '.join(_CLEARABLE)}.", err=True)
+            raise typer.Exit(1)
+        key = name.replace("-", "_")
+        if key in body:
+            typer.echo(f"Error: {name} is both set and cleared.", err=True)
+            raise typer.Exit(1)
+        body[key] = None
+    if not body:
+        typer.echo(
+            "Error: nothing to change; give --columns, --stale-after-hours, --mass-removal-threshold or --clear.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    resp = api_patch(f"{BASE}/sources/{quote(source, safe='')}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    typer.echo(f"{source}: updated {', '.join(sorted(k.replace('_', '-') for k in body))}")
 
 
 @admin_directory_app.command("remove-source")
@@ -751,7 +823,7 @@ def plan_show(
     plan_id: str = typer.Argument(..., help="The plan's id"),
     source: str = typer.Option(..., "--source", help="The source the plan belongs to"),
     kind: str | None = typer.Option(
-        None, "--kind", help="Only added, changed, removed, kept or without_account people"
+        None, "--kind", help="Only added, changed, removed or without_account (added or changed, no account) people"
     ),
     limit: int = typer.Option(100, "--limit", min=1, max=500, help="How many changes to fetch"),
     cursor: str | None = typer.Option(None, "--cursor", help="changes_cursor of the previous page"),

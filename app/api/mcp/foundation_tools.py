@@ -9403,7 +9403,7 @@ def register_foundation_tools(
         Args:
             source: The source the plan belongs to.
             plan_id: The plan's ``plan_id``.
-            kind: Only the changes of this kind: ``added``, ``changed``, ``removed`` or ``without_account``.
+            kind: Only the changes of this kind: ``added``, ``changed``, ``removed`` or ``without_account`` (added or changed people without an account).
             limit: 1 to 500 changes per page.
             cursor: ``changes_cursor`` of the previous page.
         """

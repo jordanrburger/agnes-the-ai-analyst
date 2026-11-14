@@ -8,7 +8,8 @@
   `person remove`), and MCP gets `admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`,
   `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_sources`, `admin_directory_source_update` and
   `admin_directory_source_remove`. An import that changes nothing still marks the source as fresh, so a nightly identical file never
-  shows it as Stale, and a column marked Not imported stays out.
+  shows it as Stale, and a column marked Not imported stays out. `agnes admin directory set-source <source>` saves a column map
+  (`--columns map.yaml`, where `null` means Not imported) and the stale and mass-removal limits of a source, `--clear` drops one.
 - **A scheduled job can refresh one directory source with a token that can do nothing else.** Mint a service account token with the scope
   `directory-import:<source>` and run `agnes directory import FILE --source <source>`; the guards apply and the import shows in the
   history as a job.
@@ -21,3 +22,8 @@
 - In the import wizard, a file whose email column is not recognised opens the Columns step so you can pick it, and **Not imported** keeps a column
   out. **Revert** in History or after an import opens the undo plan for review (who changes, the warnings, an explicit Apply the revert) and says
   when later imports are discarded too; a removed source stays reachable under Removed sources so its removal can be reverted.
+- An email address with no dot in its domain (for example `a@b`) is now invalid; `localhost` is allowed. With `replace`, such rows plan
+  as removals and the guards show it. The Without an account tab of the review lists and counts the added and changed people without an
+  account, never removed ones. Imports that change nothing are folded into one History row, cannot be reverted and do not use up the 20
+  kept imports. While a source is removed only its removal can be reverted, and asking twice for the revert of the same import returns
+  the open plan. The revert review also says that the source's column map and limits go back.
