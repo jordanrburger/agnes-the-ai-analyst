@@ -4,7 +4,7 @@ from datetime import datetime
 
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -142,4 +142,45 @@ class DirectoryAdminEdit(Base):
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     report_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("directory_corrections.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class DirectoryImport(Base):
+    __tablename__ = "directory_imports"
+    __table_args__ = (
+        CheckConstraint("mode IN ('replace','upsert','delete')", name="ck_directory_imports_mode"),
+        CheckConstraint(
+            "status IN ('planned','applied','refused','expired','reverted')", name="ck_directory_imports_status"
+        ),
+        CheckConstraint("channel IN ('web','cli','mcp','job')", name="ck_directory_imports_channel"),
+        Index("ix_directory_imports_source_created", "source", text("created_at DESC")),
+        Index(
+            "uq_directory_imports_source_key",
+            "source",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    mode: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String, nullable=False)
+    generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    changes: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    guards: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    before_rows: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    incoming_rows: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    applied_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    reverts: Mapped[str | None] = mapped_column(
+        String, ForeignKey("directory_imports.id", ondelete="SET NULL"), nullable=True
     )
