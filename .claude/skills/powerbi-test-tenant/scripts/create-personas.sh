@@ -4,7 +4,10 @@ require_tenant
 GENPASS="$(cd "$(dirname "$0")/../../sharepoint-test-tenant/scripts" && pwd)/genpass.py"
 SKU=$(pro_sku)
 ENV="$SECRETS_DIR/personas.env"
-mapfile -t UNLICENSED < <(python3 "$(dirname "$0")/spec.py" unlicensed POWER_BI_PRO)
+UNLICENSED=()
+while IFS= read -r persona; do
+  UNLICENSED+=("$persona")
+done < <(python3 "$(dirname "$0")/spec.py" unlicensed POWER_BI_PRO)
 touch "$ENV"
 for p in "${PERSONAS[@]}"; do
   upn="$p@$DOMAIN"

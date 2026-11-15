@@ -7,7 +7,9 @@ set -o pipefail; (cd $S && ../../../../.venv/bin/python verify.py) | tee "$PBI_H
 It needs the m365 CLI signed into the tenant (Graph reads), `PBI_ADMIN_UPN`, and
 `directory.json` and `state.json` from the setup scripts. Every line is `ok` or `FAIL`
 with what it got and what the spec wants; the last line is `PASS` or `FAIL: <n>
-difference(s)` and the exit code is non-zero on any difference.
+difference(s)` and the exit code is non-zero on any difference. A workspace with a
+`global_admin` entry requires `PBI_ADMIN_UPN`; verification stops if it is missing,
+so an unknown administrator cannot be silently excluded from the comparison.
 
 | Check | Source |
 |---|---|

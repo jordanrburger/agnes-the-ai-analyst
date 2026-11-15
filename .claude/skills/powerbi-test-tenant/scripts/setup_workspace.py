@@ -50,6 +50,18 @@ def access_body(entry: dict) -> dict:
     return {"identifier": directory()["apps"][entry["app"]]["spObjectId"], "principalType": "App"}
 
 
+def workspace_role_assignments(fc, ws_id: str) -> dict[str, str]:
+    url = f"{pbi.FABRIC_API}/workspaces/{ws_id}/roleAssignments"
+    assignments = {}
+    while url:
+        r = fc.get(url)
+        r.raise_for_status()
+        data = r.json()
+        assignments.update((a["principal"]["id"].lower(), a["id"]) for a in data["value"])
+        url = data.get("continuationUri")
+    return assignments
+
+
 def ensure_access(c, fc, ws_id: str, ws: dict, creator: str) -> None:
     users = f"{pbi.PBI_API}/groups/{ws_id}/users"
     live = c.get(users).json()["value"]
@@ -60,13 +72,19 @@ def ensure_access(c, fc, ws_id: str, ws: dict, creator: str) -> None:
                 have[key.lower()] = u["groupUserAccessRight"]
     wanted = {access_body(e)["identifier"].lower() for e in ws["access"]}
     wanted.add(f"{creator}@{pbi.DOMAIN}".lower())
+    assignments = None
     for u in live:
         if not {u["identifier"].lower(), u.get("graphId", "").lower()} & wanted:
             if u["principalType"] == "User":
                 r = c.delete(f"{users}/{u['identifier']}")
             else:
                 principal = u.get("graphId") or u["identifier"]
-                r = fc.delete(f"{pbi.FABRIC_API}/workspaces/{ws_id}/roleAssignments/{principal}")
+                if assignments is None:
+                    assignments = workspace_role_assignments(fc, ws_id)
+                assignment = assignments.get(principal.lower())
+                if not assignment:
+                    sys.exit(f"No Fabric workspace role assignment found for {principal}")
+                r = fc.delete(f"{pbi.FABRIC_API}/workspaces/{ws_id}/roleAssignments/{assignment}")
             if r.status_code != 200:
                 sys.exit(f"remove {u['identifier']}: HTTP {r.status_code} {r.text[:300]}")
             print(f"{u['identifier']}: removed (not in the spec)")

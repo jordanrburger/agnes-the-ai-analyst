@@ -83,7 +83,9 @@ def is_member(object_id: str, group_id: str) -> bool:
 
 def workspace_access(c, ws_id: str, ws: dict) -> None:
     d = directory()
-    admin = os.environ.get("PBI_ADMIN_UPN", "").lower()
+    admin = os.environ.get("PBI_ADMIN_UPN", "").strip().lower()
+    if any(e.get("global_admin") for e in ws["access"]) and not admin:
+        sys.exit("PBI_ADMIN_UPN is required to verify the complete workspace access list")
     names = {v["spObjectId"]: k for k, v in d.get("apps", {}).items()}
     names.update({v: k for k, v in d.get("groups", {}).items()})
     got = []
@@ -95,13 +97,7 @@ def workspace_access(c, ws_id: str, ws: dict) -> None:
             got.append((names.get(u.get("graphId", u["identifier"]), u["identifier"]), u["groupUserAccessRight"]))
         else:
             got.append((ident.split("@")[0], u["groupUserAccessRight"]))
-    want = [
-        (e.get("user") or e.get("app") or e.get("group") or "global_admin", e["role"])
-        for e in ws["access"]
-        if admin or not e.get("global_admin")
-    ]
-    if not admin:
-        got = [g for g in got if g[0] in {w[0] for w in want} or g[1] != "Admin"]
+    want = [(e.get("user") or e.get("app") or e.get("group") or "global_admin", e["role"]) for e in ws["access"]]
     check(f"workspace {ws['name']} access", sorted(got), sorted(want))
 
 

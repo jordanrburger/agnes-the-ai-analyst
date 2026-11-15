@@ -6,7 +6,10 @@ PBI_HOME="${PBI_HOME:-$HOME/.local/share/agnes-powerbi/$TENANT_ID}"
 SECRETS_DIR="$PBI_HOME/secrets"
 mkdir -p "$SECRETS_DIR" && chmod 700 "$PBI_HOME" "$SECRETS_DIR"
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-mapfile -t PERSONAS < <(python3 "$SCRIPTS_DIR/spec.py" personas)
+PERSONAS=()
+while IFS= read -r persona; do
+  PERSONAS+=("$persona")
+done < <(python3 "$SCRIPTS_DIR/spec.py" personas)
 DIRECTORY="$PBI_HOME/directory.json"
 
 record() {

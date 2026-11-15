@@ -89,9 +89,13 @@ def ensure_app(a: dict, users: dict) -> dict:
     out = pbi.SECRETS / f"{name}.json"
     if a["credential"] == "certificate":
         text, key, thumb = certificate(name)
-        if not any(k.get("customKeyIdentifier", "").upper() == thumb for k in app.get("keyCredentials", [])):
+        credentials = pbi.graph(f"{GRAPH}/applications/{app['id']}?$select=keyCredentials")["keyCredentials"]
+        identifier = base64.b64encode(bytes.fromhex(thumb)).decode()
+        if not any(k.get("customKeyIdentifier") == identifier for k in credentials):
+            if any(not k.get("key") for k in credentials):
+                raise RuntimeError(f"Cannot preserve existing certificates of {name}: Graph did not return their keys")
             cred = {"type": "AsymmetricX509Cert", "usage": "Verify", "key": key, "displayName": f"CN={name}"}
-            pbi.graph(f"{GRAPH}/applications/{app['id']}", "patch", {"keyCredentials": [cred]})
+            pbi.graph(f"{GRAPH}/applications/{app['id']}", "patch", {"keyCredentials": [*credentials, cred]})
             print(f"app {name}: certificate uploaded")
         (pbi.SECRETS / f"{name}.pem").write_text(text)
         out.write_text(json.dumps({"appId": app["appId"], "certificate": f"{name}.pem", "thumbprint": thumb}) + "\n")

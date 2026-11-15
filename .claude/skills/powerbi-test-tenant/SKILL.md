@@ -151,7 +151,8 @@ the step, and wait:
   BI picks up the group membership; for a new member that took about 10 minutes.
 - The Power BI REST API cannot remove an app or a group from a workspace (`DELETE
   groups/<id>/users/<object id>` returns 404); the Fabric API can
-  (`DELETE workspaces/<id>/roleAssignments/<object id>`).
+  (`DELETE workspaces/<id>/roleAssignments/<assignment id>`). List the workspace's
+  role assignments first and match `principal.id` to obtain the assignment's `id`.
 - Power BI service reads Snowflake with a key pair only through connector implementation
   2.0 (`Snowflake.Databases(host, warehouse, [Implementation = "2.0"])`) and a shareable
   cloud connection; the dataset's own credential dialog does not offer it.
