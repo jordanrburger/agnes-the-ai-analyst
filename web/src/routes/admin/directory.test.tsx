@@ -433,5 +433,7 @@ describe('HR and SCIM sources', () => {
     expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(false)
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(false)
+    await screen.findByRole('button', { name: 'Issue a new token and copy it' })
+    expect(screen.queryByText(/No new token was issued/)).not.toBeInTheDocument()
   })
 })

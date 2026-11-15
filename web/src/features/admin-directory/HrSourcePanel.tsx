@@ -5,6 +5,7 @@ import {
   AppLink,
   ConfirmAction,
   CopyValue,
+  obtainCancelled,
   DialogShell,
   FactList,
   SidePanel,
@@ -795,7 +796,7 @@ function ScimSections({
         },
         cancel: () => {
           setConfirming(null)
-          reject(new Error('cancelled'))
+          reject(obtainCancelled())
         },
       })
     })
