@@ -27,7 +27,7 @@ describe('ResponsibilitiesSection proposal hint', () => {
   it('links an admin to the settings', () => {
     show({ canPropose: false, isAdmin: true })
     expect(screen.getByRole('link', { name: 'Open settings' }).getAttribute('href')).toBe(
-      '/admin/server-config',
+      '/admin/server-config/ai#setting-features-agent-chat-setup',
     )
   })
 

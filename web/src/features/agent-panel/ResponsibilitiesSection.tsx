@@ -58,7 +58,12 @@ export function ResponsibilitiesSection({
             <Note
               tone="neutral"
               action={
-                isAdmin ? { label: 'Open settings', href: '/admin/server-config' } : undefined
+                isAdmin
+                  ? {
+                      label: 'Open settings',
+                      href: '/admin/server-config/ai#setting-features-agent-chat-setup',
+                    }
+                  : undefined
               }
             >
               Agents can propose responsibilities once agent conversations are on.
