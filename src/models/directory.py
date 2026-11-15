@@ -192,7 +192,9 @@ class DirectoryIdentity(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    person_id: Mapped[str] = mapped_column(String, ForeignKey("directory_people.id", ondelete="CASCADE"), nullable=False)
+    person_id: Mapped[str] = mapped_column(
+        String, ForeignKey("directory_people.id", ondelete="CASCADE"), nullable=False
+    )
     kind: Mapped[str] = mapped_column(String, nullable=False)
     value: Mapped[str] = mapped_column(String, nullable=False)
     source: Mapped[str | None] = mapped_column(String, nullable=True)

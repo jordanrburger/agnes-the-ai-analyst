@@ -282,6 +282,32 @@ def test_two_workday_tenants_that_report_one_person_under_one_worker_id_each_kee
     assert world.scalar("SELECT count(*) FROM directory_identities WHERE kind = 'workday' AND value = '2002'") == 2
 
 
+def test_a_lower_ranked_hr_record_never_gives_a_person_another_persons_address_as_an_alias(world):
+    from src.directory.sources.hr import HrRow
+    from src.repositories import directory_hr_repo
+
+    repo = directory_hr_repo()
+    for name in ("wd-a", "wd-b"):
+        repo.ensure_source(name, "hris:workday")
+    repo.apply_rows(
+        "wd-a",
+        "hris:workday",
+        [
+            HrRow(key="1", email="ada@x.example", name="Ada", employee_id="E-1"),
+            HrRow(key="2", email="bob@x.example", name="Bob", employee_id="E-2"),
+        ],
+    )
+    done = repo.apply_rows(
+        "wd-b", "hris:workday", [HrRow(key="9", email="bob@x.example", name="Ada", employee_id="E-1")]
+    )
+    assert done["unmatched"] == 1
+    held = world.rows(
+        "SELECT person_id FROM directory_identities WHERE kind IN ('email', 'alias') AND lower(value) = 'bob@x.example'"
+    )
+    assert len(held) == 1
+    assert world.scalar("SELECT reason FROM directory_unmatched WHERE source = 'wd-b'") == "email_taken"
+
+
 def test_a_workday_and_an_okta_record_that_disagree_on_the_email_do_not_rename_the_person_back_and_forth(world):
     from src.directory.sync import ListedUser
     from src.repositories import directory_repo
