@@ -28,6 +28,7 @@ from src.issue_answer_hold import MAX_TIMEOUT_MINUTES, MIN_TIMEOUT_MINUTES, VERD
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connector_feed import (
     CursorExpired,
+    Responders,
     answer_requests,
     comment_view,
     feed_bounds,
@@ -158,6 +159,8 @@ _TTL = Field(
     description="Days until the token expires; left out, the service account token default applies.",
 )
 
+_SHARES_PEOPLE = "Add `people` (name and email) and `people_more` to every group responder served to this connector."
+
 
 class IssueConnectorResponse(BaseModel):
     id: str
@@ -172,6 +175,7 @@ class IssueConnectorResponse(BaseModel):
     comment_cap_per_min: int
     answers_first: bool = Field(description="Whether this connector answers each report before it is routed.")
     answer_timeout_minutes: int = Field(description="How long a held report waits for its answer.")
+    shares_people: bool = Field(description="Whether this connector is told the people of each group responder.")
     filing_paused_at: datetime | None = None
     filing_paused_reason: str | None = None
     cursor_epoch: int
@@ -207,6 +211,7 @@ class IssueConnectorWithToken(BaseModel):
 class CreateIssueConnectorRequest(BaseModel):
     name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
     opens_threads: bool = False
+    shares_people: bool = Field(default=False, description=_SHARES_PEOPLE)
     match_email_domains: list[str] = Field(default_factory=list, max_length=MAX_DOMAINS)
     filing_cap_per_min: int = Field(default=DEFAULT_FILING_CAP_PER_MIN, ge=1, le=MAX_CAP_PER_MIN)
     comment_cap_per_min: int = Field(default=DEFAULT_COMMENT_CAP_PER_MIN, ge=1, le=MAX_CAP_PER_MIN)
@@ -230,6 +235,7 @@ class UpdateIssueConnectorRequest(BaseModel):
         le=MAX_TIMEOUT_MINUTES,
         description="Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.",
     )
+    shares_people: bool | None = Field(default=None, description=_SHARES_PEOPLE)
     resume_filing: bool = Field(default=False, description="Clears a filing pause set by the filing breaker.")
 
 
@@ -326,6 +332,7 @@ def create_issue_connector(
             service_account_id=account_id,
             created_by=admin.get("email"),
             opens_threads=payload.opens_threads,
+            shares_people=payload.shares_people,
             match_email_domains=domains,
             filing_cap_per_min=payload.filing_cap_per_min,
             comment_cap_per_min=payload.comment_cap_per_min,
@@ -351,7 +358,12 @@ def create_issue_connector(
         user_id=admin["id"],
         action="issue_connector.create",
         resource=f"issue_connector:{connector_id}",
-        params={"connector_id": connector_id, "service_account_id": account_id, "token_id": token.id},
+        params={
+            "connector_id": connector_id,
+            "service_account_id": account_id,
+            "token_id": token.id,
+            "shares_people": payload.shares_people,
+        },
     )
     return IssueConnectorWithToken(connector=IssueConnectorResponse(**connector), token=token)
 
@@ -381,7 +393,7 @@ def update_issue_connector(
     payload: UpdateIssueConnectorRequest,
     admin: dict = Depends(require_admin),
 ) -> IssueConnectorResponse:
-    """Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or
+    """Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or
     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
     `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning
     answers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off."""
@@ -415,7 +427,12 @@ def update_issue_connector(
         user_id=admin["id"],
         action="issue_connector.update",
         resource=f"issue_connector:{connector_id}",
-        params={"connector_id": connector_id, "fields": sorted(changes), "resume_filing": payload.resume_filing},
+        params={
+            "connector_id": connector_id,
+            "fields": sorted(changes),
+            "resume_filing": payload.resume_filing,
+            **({"shares_people": changes["shares_people"]} if "shares_people" in changes else {}),
+        },
     )
     return IssueConnectorResponse(**updated)
 
@@ -1310,7 +1327,12 @@ async def read_connector_feed(
     while True:
         try:
             events, position, more = await run_in_threadpool(
-                read_page, connector["id"], after=position, limit=limit, base_url=base_url
+                read_page,
+                connector["id"],
+                after=position,
+                limit=limit,
+                base_url=base_url,
+                responders=Responders(people=connector["shares_people"]),
             )
         except CursorExpired:
             raise _cursor_expired() from None
@@ -1338,7 +1360,7 @@ def _ack_target(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] 
     return {**comment, "kind": "comment", "event_id": None, "comment_id": ack.comment_id}
 
 
-def _ack_one(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] | str:
+def _ack_one(connector: dict[str, Any], ack: ConnectorAck, responders: Responders) -> dict[str, Any] | str:
     target = _ack_target(connector, ack)
     if isinstance(target, str):
         return target
@@ -1359,7 +1381,7 @@ def _ack_one(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] | s
                 return code
         raise
     if target["kind"] == "thread.requested":
-        result = {**result, **thread_state(target["issue_id"])}
+        result = {**result, **thread_state(target["issue_id"], responders=responders)}
     return {**result, "target": target}
 
 
@@ -1384,11 +1406,12 @@ def ack_connector_events(
     rejected: list[ConnectorAckRejected] = []
     links: list[ConnectorAckLink] = []
     acked = 0
+    responders = Responders(people=connector["shares_people"])
     for index, ack in enumerate(payload.acks):
         if (ack.event_id is None) == (ack.comment_id is None):
             rejected.append(ConnectorAckRejected(index=index, error="invalid_ack"))
             continue
-        result = _ack_one(connector, ack)
+        result = _ack_one(connector, ack, responders)
         if isinstance(result, str):
             rejected.append(ConnectorAckRejected(index=index, error=result))
             continue
@@ -1428,9 +1451,14 @@ def list_connector_links(
     from app.api.issues import _public_base_url
 
     base_url = _public_base_url(request)
-    entries, next_after = links_page(connector["id"], after=after, limit=limit, base_url=base_url)
+    responders = Responders(people=connector["shares_people"])
+    entries, next_after = links_page(
+        connector["id"], after=after, limit=limit, base_url=base_url, responders=responders
+    )
     requests, requests_more = thread_requests(connector["id"], base_url=base_url) if after is None else ([], False)
-    answers, answers_more = answer_requests(connector["id"], base_url=base_url) if after is None else ([], False)
+    answers, answers_more = (
+        answer_requests(connector["id"], base_url=base_url, responders=responders) if after is None else ([], False)
+    )
     return ConnectorLinksPage(
         data=[ConnectorLinkEntry(**entry) for entry in entries],
         has_more=next_after is not None,

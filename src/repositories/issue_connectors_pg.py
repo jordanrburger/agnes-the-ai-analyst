@@ -21,13 +21,14 @@ _SETTABLE = frozenset(
         "comment_cap_per_min",
         "answers_first",
         "answer_timeout_minutes",
+        "shares_people",
     }
 )
 
 _SELECT = (
     "SELECT c.id, c.name, c.service_account_id, u.email AS service_account_email, "
     "COALESCE(u.active, false) AS service_account_active, c.enabled, c.opens_threads, c.match_email_domains, "
-    "c.filing_cap_per_min, c.comment_cap_per_min, c.answers_first, c.answer_timeout_minutes, c.filing_paused_at, c.filing_paused_reason, c.cursor_epoch, "
+    "c.filing_cap_per_min, c.comment_cap_per_min, c.answers_first, c.answer_timeout_minutes, c.shares_people, c.filing_paused_at, c.filing_paused_reason, c.cursor_epoch, "
     "c.last_feed_read_at, c.last_feed_position, c.created_at, c.created_by, c.updated_at "
     "FROM issue_connectors c LEFT JOIN users u ON u.id = c.service_account_id"
 )
@@ -104,6 +105,7 @@ class IssueConnectorsPgRepository:
         service_account_id: str,
         created_by: str | None,
         opens_threads: bool,
+        shares_people: bool,
         match_email_domains: list[str],
         filing_cap_per_min: int,
         comment_cap_per_min: int,
@@ -111,15 +113,17 @@ class IssueConnectorsPgRepository:
         with _name_guard(name), self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO issue_connectors (id, name, service_account_id, opens_threads, match_email_domains, "
-                    "filing_cap_per_min, comment_cap_per_min, created_by) VALUES (:id, :name, :service_account_id, "
-                    ":opens_threads, CAST(:domains AS text[]), :filing_cap, :comment_cap, :created_by)"
+                    "INSERT INTO issue_connectors (id, name, service_account_id, opens_threads, shares_people, "
+                    "match_email_domains, filing_cap_per_min, comment_cap_per_min, created_by) VALUES (:id, :name, "
+                    ":service_account_id, :opens_threads, :shares_people, CAST(:domains AS text[]), :filing_cap, "
+                    ":comment_cap, :created_by)"
                 ),
                 {
                     "id": id,
                     "name": name,
                     "service_account_id": service_account_id,
                     "opens_threads": opens_threads,
+                    "shares_people": shares_people,
                     "domains": match_email_domains,
                     "filing_cap": filing_cap_per_min,
                     "comment_cap": comment_cap_per_min,
@@ -424,8 +428,9 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, "
-                    "COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, t.responder_id, "
+                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
+                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
+                    "t.responder_id, "
                     "t.responder_kind, h.state AS hold_state, h.answer_by FROM issue_reports r "
                     "LEFT JOIN users u ON u.id = r.created_by LEFT JOIN issue_triage t ON t.issue_id = r.id "
                     "LEFT JOIN issue_answer_holds h ON h.issue_id = r.id WHERE r.id = ANY(:ids)"
@@ -472,7 +477,8 @@ class IssueConnectorsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        f"SELECT r.status, t.responder_id, t.responder_kind, {ANSWER_HELD_SQL} AS held "
+                        "SELECT r.status, r.page_url, r.source_surface, r.created_by, r.created_by_email, t.responder_id, "
+                        f"t.responder_kind, {ANSWER_HELD_SQL} AS held "
                         "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :i"
                     ),
                     {"i": issue_id},
@@ -566,8 +572,8 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT l.id, l.issue_id, l.thread_ref, l.role, r.number, r.title, r.status, r.page_url, "
-                    f"r.source_surface, t.responder_id, t.responder_kind, {ANSWER_HELD_SQL} AS held "
-                    "FROM issue_connector_links l "
+                    "r.source_surface, r.created_by, r.created_by_email, t.responder_id, t.responder_kind, "
+                    f"{ANSWER_HELD_SQL} AS held FROM issue_connector_links l "
                     "JOIN issue_reports r ON r.id = l.issue_id LEFT JOIN issue_triage t ON t.issue_id = l.issue_id "
                     "WHERE l.connector_id = :c AND l.id > :after AND (r.status <> 'resolved' "
                     "OR r.resolved_at > now() - make_interval(days => :days)) ORDER BY l.id LIMIT :n"
@@ -597,8 +603,9 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, "
-                    "COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, t.responder_id, "
+                    "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
+                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
+                    "t.responder_id, "
                     "t.responder_kind, l.thread_ref FROM issue_answer_holds h "
                     "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
                     "LEFT JOIN issue_triage t ON t.issue_id = h.issue_id "

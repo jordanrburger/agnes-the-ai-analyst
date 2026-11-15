@@ -45568,6 +45568,12 @@
             "title": "Opens Threads",
             "type": "boolean"
           },
+          "shares_people": {
+            "default": false,
+            "description": "Add `people` (name and email) and `people_more` to every group responder served to this connector.",
+            "title": "Shares People",
+            "type": "boolean"
+          },
           "token_expires_in_days": {
             "anyOf": [
               {
@@ -73697,6 +73703,11 @@
             "title": "Service Account Id",
             "type": "string"
           },
+          "shares_people": {
+            "description": "Whether this connector is told the people of each group responder.",
+            "title": "Shares People",
+            "type": "boolean"
+          },
           "unacked_events": {
             "anyOf": [
               {
@@ -73727,6 +73738,7 @@
           "comment_cap_per_min",
           "answers_first",
           "answer_timeout_minutes",
+          "shares_people",
           "cursor_epoch",
           "created_at",
           "updated_at"
@@ -144425,6 +144437,18 @@
             "description": "Clears a filing pause set by the filing breaker.",
             "title": "Resume Filing",
             "type": "boolean"
+          },
+          "shares_people": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Add `people` (name and email) and `people_more` to every group responder served to this connector.",
+            "title": "Shares People"
           }
         },
         "title": "UpdateIssueConnectorRequest",
@@ -167951,7 +167975,7 @@
         ]
       },
       "patch": {
-        "description": "Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning\nanswers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.",
+        "description": "Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or\nanswer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.\n`409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning\nanswers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.",
         "operationId": "update_issue_connector_api_admin_issue_connectors__connector_id__patch",
         "parameters": [
           {

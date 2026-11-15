@@ -335,3 +335,102 @@ def test_silence_resolves_an_answered_report_and_an_escalate_verdict_reopens_it(
     assert _types(fake.poll()).count("responder.changed") == 1 and thread.status == "open"
     run_route(issue_id)
     assert needs_you(issue_id) == ["member1"]
+
+
+def _people(responder: dict) -> list[str]:
+    assert responder["people_more"] is False, responder
+    return [person["email"] for person in responder["people"]]
+
+
+def test_a_connector_that_shares_people_is_told_each_group_responders_people(env, monkeypatch):
+    from app.worker.kinds_issue_triage import time_out
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    _responders_on(env, monkeypatch, answer_first=True)
+    data_team = str(user_groups_repo().get_by_name("data-team")["id"])
+    users_repo().create(id="gone1", email="gone@test.com", name="Gone")
+    users_repo().update("gone1", active=False)
+    users_repo().create_service_account(id="bot1", email="bot@agents.test", name="Bot")
+    for user_id in ("analyst1", "gone1", "bot1"):
+        user_group_members_repo().add_member(user_id, data_team, source="admin", added_by="test")
+    client, fake = env["client"], env["fake"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    shared = client.patch(path, json={"shares_people": True}, headers=env["admin"])
+    assert shared.status_code == 200 and shared.json()["shares_people"] is True, shared.text
+
+    issue_id = _file_in_agnes(env, "Charts blank")
+    assert run_triage(issue_id)["held"] is True
+    links = fake.links()
+    (answer,) = links["answer_requests"]
+    assert _people(answer["data"]["responder"]) == ["member@test.com"]
+    (request,) = links["thread_requests"]
+    ack = {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T9"}
+    acked = fake._call("post", "/acks", json={"acks": [ack]})
+    assert acked.status_code == 200, acked.text
+    (link,) = acked.json()["links"]
+    assert link["responder"] is None and _people(link["answer"]["responder"]) == ["member@test.com"]
+    assert _people(fake.links()["data"][0]["answer"]["responder"]) == ["member@test.com"]
+
+    users_repo().create(id="late1", email="late@test.com", name="Late")
+    user_group_members_repo().add_member("late1", data_team, source="admin", added_by="test")
+    backdate_hold(issue_id, "answer_by")
+    assert time_out({"issue_id": issue_id}) == {"timed_out": True}
+    events = fake._call("get", "/feed", params={"cursor": fake.cursor}).json()["events"]
+    (changed,) = [e for e in events if e["type"] == "responder.changed"]
+    assert changed["data"]["responder"]["people"] == [
+        {"name": "Late", "email": "late@test.com"},
+        {"name": "Member", "email": "member@test.com"},
+    ]
+    assert _people(fake.links()["data"][0]["responder"]) == ["late@test.com", "member@test.com"]
+
+
+def test_shared_people_keep_the_reporter_only_when_alone_and_stop_at_twenty(env, monkeypatch):
+    from src.repositories import issue_connectors_repo, user_group_members_repo, user_groups_repo, users_repo
+    from src.repositories.issue_triage_pg import insert_move
+
+    _responders_on(env, monkeypatch)
+    groups, members = user_groups_repo(), user_group_members_repo()
+    data_team = str(groups.get_by_name("data-team")["id"])
+    solo = str(groups.create(name="solo", description="t", created_by="test")["id"])
+    members.add_member("analyst1", solo, source="admin", added_by="test")
+    members.add_member("analyst1", data_team, source="admin", added_by="test")
+    for n in range(20):
+        users_repo().create(id=f"p{n:02}", email=f"p{n:02}@test.com", name=f"Person {n:02}")
+        members.add_member(f"p{n:02}", data_team, source="admin", added_by="test")
+    rubric = {
+        "responders": [
+            {"id": "data", "name": "Data team", "description": "Numbers.", "kind": "group", "group_id": data_team},
+            {"id": "solo", "name": "Solo", "description": "Alone.", "kind": "group", "group_id": solo},
+            TRACKER,
+        ],
+        "coordinators_group_id": str(groups.get_by_name("coordinators")["id"]),
+        "enabled": True,
+    }
+    client, admin, fake = env["client"], env["admin"], env["fake"]
+    assert client.put("/api/admin/issue-triage/rubric", json=rubric, headers=admin).status_code == 200
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"shares_people": True}, headers=admin).status_code == 200
+    issue_id = _file_in_agnes(env, "Charts blank")
+    (request,) = fake.links()["thread_requests"]
+    ack = {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T9"}
+    assert fake._call("post", "/acks", json={"acks": [ack]}).status_code == 200
+    with issue_connectors_repo().engine.begin() as conn:
+        for to_id, to_kind in (("data", "group"), ("solo", "group"), ("support", "support_tracker")):
+            insert_move(
+                conn,
+                issue_id,
+                move="reassign",
+                from_responder_id=None,
+                to_id=to_id,
+                to_kind=to_kind,
+                confidence=None,
+                reason="moved",
+                actor_id="admin1",
+            )
+    events = fake._call("get", "/feed", params={"cursor": fake.cursor}).json()["events"]
+    data, alone, tracker = [e["data"]["responder"] for e in events if e["type"] == "responder.changed"]
+    assert data["people_more"] is True and len(data["people"]) == 20
+    assert [p["name"] for p in data["people"][:2]] == ["Member", "Person 00"]
+    assert data["people"][-1]["name"] == "Person 18"
+    assert _people(alone) == ["analyst@test.com"]
+    assert tracker == {"id": "support", "name": "Support", "kind": "support_tracker"}

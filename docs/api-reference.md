@@ -6280,7 +6280,7 @@ create|list|show|update|rotate-token|resync`; MCP `issue_connector_list` and
 credentials):
 
 - `POST /api/admin/issue-connectors` — body `{name, opens_threads?,
-  match_email_domains?, filing_cap_per_min?, comment_cap_per_min?,
+  shares_people?, match_email_domains?, filing_cap_per_min?, comment_cap_per_min?,
   token_expires_in_days?}`. Creates the service account (purpose `Issue
   Connector`, owned by Admin), the connector (`icn_<16 hex>`) and a token,
   and answers `201 {connector, token: {id, prefix, token, expires_at}}`; the
@@ -6292,12 +6292,12 @@ credentials):
   `GET /api/admin/issue-connectors/{connector_id}` one connector: `id`, `name`,
   `service_account_id`, `service_account_email`, `service_account_active`,
   `enabled`, `opens_threads`, `match_email_domains`, `filing_cap_per_min`,
-  `comment_cap_per_min`, `answers_first`, `answer_timeout_minutes`,
+  `comment_cap_per_min`, `answers_first`, `answer_timeout_minutes`, `shares_people`,
   `filing_paused_at`, `filing_paused_reason`, `cursor_epoch`, `last_feed_read_at`, `last_feed_position`,
   `unacked_events` (events in its feed it has not acked), `created_at`,
   `created_by`, `updated_at`. `404 connector_not_found`.
 - `PATCH /api/admin/issue-connectors/{connector_id}` — any of `name`,
-  `enabled`, `opens_threads`, `match_email_domains` (replaces the list),
+  `enabled`, `opens_threads`, `shares_people`, `match_email_domains` (replaces the list),
   `filing_cap_per_min`, `comment_cap_per_min` (1 to 10,000), and
   `resume_filing: true`, which clears a filing pause. A field left out stays.
   Domains are lowercased and deduplicated; an empty list matches nobody.
@@ -6439,6 +6439,13 @@ true for an automated answer.
 While a report is held for an automated answer, `responder` is null on
 `/links` and on a `thread.requested` ack, and `answer: {responder}` names the
 responder it is held for; otherwise `answer` is null.
+
+For a connector with `shares_people` on (default off), every responder of kind
+`group` it is served, in events, on `/links` and in acks, also carries
+`people: [{name, email}]` and `people_more`: the group's active people who may
+see the report, read when served, by name, at most 20 (`people_more` true past
+that), without the reporter unless the reporter is the only one there (the
+default responder always leaves the reporter out).
 
 An event is `{event_id, type, occurred_at, report: {id, number, url},
 thread_ref, data}`. A connector ignores a type it does not know.
