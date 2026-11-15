@@ -19,6 +19,7 @@ import {
   StateView,
   StatusMark,
   Timestamp,
+  dayAndClock,
   formatTimestamp,
   type Fact,
 } from '../../patterns'
@@ -399,7 +400,7 @@ function AnswerHoldNote({
   if (staff && !answering && hold.state !== 'solved') return null
   const text = staff
     ? answering
-      ? 'Held for an automated answer until ' + formatTimestamp(hold.answer_by ?? '') + '.'
+      ? 'Held for an automated answer until ' + dayAndClock(hold.answer_by) + '.'
       : 'Waiting on the reporter after an automated answer.'
     : answering
       ? 'An automated answer is on its way.'
