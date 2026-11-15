@@ -124,7 +124,8 @@ def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> b
         r[0]
         for r in conn.execute(
             sa.text(
-                "SELECT source FROM directory_sync_rows WHERE person_id = :p "
+                "SELECT source FROM directory_sync_rows WHERE person_id = :p AND stale_since IS NULL "
+                "AND account_status NOT IN ('disabled', 'deleted') "
                 "UNION SELECT source FROM directory_source_rows WHERE person_id = :p"
             ),
             {"p": person_id},
@@ -378,11 +379,11 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         sa.text(
             """INSERT INTO directory_sync_rows
                  (source, email, user_id, external_id, unit, unit_path, manager_email, title, name, reported_at,
-                  stale_since, person_id, manager_external_id, aliases, account_status)
+                  stale_since, person_id, manager_external_id, aliases, account_status, photo_etag)
                VALUES (:source, :email, (SELECT user_id FROM directory_people WHERE id = :person), :external_id,
                        :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name, now(),
                        CASE WHEN :departed THEN now() END, :person, :manager_external_id,
-                       CAST(:aliases AS text[]), :status)
+                       CAST(:aliases AS text[]), :status, :photo_etag)
                ON CONFLICT (source, email) DO UPDATE SET
                  user_id = EXCLUDED.user_id,
                  external_id = EXCLUDED.external_id,
@@ -397,7 +398,8 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
                  person_id = EXCLUDED.person_id,
                  manager_external_id = EXCLUDED.manager_external_id,
                  aliases = EXCLUDED.aliases,
-                 account_status = EXCLUDED.account_status"""
+                 account_status = EXCLUDED.account_status,
+                 photo_etag = COALESCE(EXCLUDED.photo_etag, directory_sync_rows.photo_etag)"""
         ),
         {
             "source": source,
@@ -411,10 +413,16 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
             "name": cleaned.name,
             "departed": departed,
             "manager_external_id": manager_external,
-            "aliases": _array_literal(merged["aliases"]),
+            "aliases": _array_literal([a for a in merged["aliases"] if a != primary]),
             "status": merged["account_status"],
+            "photo_etag": user.photo_etag,
         },
     )
+    if user.photo_etag and user.photo_etag != (row or {}).get("photo_etag"):
+        conn.execute(
+            sa.text("DELETE FROM directory_photos WHERE person_id = :p AND provider = :provider AND content IS NULL"),
+            {"p": person_id, "provider": provider},
+        )
     conn.execute(
         sa.text("DELETE FROM directory_unmatched WHERE source = :s AND external_id = :e AND person_id IS NULL"),
         {"s": source, "e": external_id},

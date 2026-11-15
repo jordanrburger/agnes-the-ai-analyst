@@ -226,8 +226,9 @@ def get_person_photo(
     user: Any = Depends(get_current_user),
     _people: None = Depends(require_people),
 ) -> Response:
-    """A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. Fetched photos are kept in the database for six hours and a provider that has none is not asked again for ten minutes, so a page of many people does not call the provider for each one; at most four provider calls run at once per server process, each stopping after 5 seconds and 512 KB, and a photo that cannot be fetched just now answers `404` with `Cache-Control: no-store` and is asked for again after a minute. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`."""
+    """A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. Fetched photos are kept in the database for six hours and a provider that has none is not asked again for 24 hours or until the provider reports a different photo, so a page of many people does not call the provider for each one; at most four provider calls run at once per server process, each stopping after 5 seconds and 512 KB, and a photo that cannot be fetched just now answers `404` with `Cache-Control: no-store` and is asked for again after a minute. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`, and while Directory sync is off it answers `404 directory_photo_not_found` without calling a provider."""
     from app.auth.directory_sync import photos
+    from src.directory.sync import directory_sync_enabled
 
     repo = directory_repo()
     found = repo.resolve_person(person.strip())
@@ -238,7 +239,7 @@ def get_person_photo(
     if is_hidden(card, hidden) and not _is_self(card, user):
         raise _person_not_found()
     try:
-        photo = photos.load(found["id"], repo.photo_sources(found["id"]))
+        photo = photos.load(found["id"], repo.photo_sources(found["id"])) if directory_sync_enabled() else None
     except photos.Unavailable:
         raise HTTPException(
             status_code=404,
