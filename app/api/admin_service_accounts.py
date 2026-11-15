@@ -35,7 +35,7 @@ from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
 from app.auth.token_scopes import InvalidTokenScope, normalize_scopes, scopes_of
 from app.resource_types import ResourceType
-from app.switches import get_switch
+from app.switches import get_switch, switch_value
 from src.audit_helpers import log_safe
 from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_EVERYONE_GROUP, SYSTEM_SUPER_ADMIN_GROUP
 from src.grant_sources import describe as describe_grant_source
@@ -264,7 +264,7 @@ def _revoke_job_runs(account_id: str) -> list[str]:
     return slugs
 
 
-def _clean_job_scopes(requested: list[str] | None) -> list[str]:
+def _clean_job_scopes(requested: list[str] | None, *, existing: list[str] | None = None) -> list[str]:
     from app.auth.token_scopes import SERVER_MINTED_SCOPES
     from src.data_apps.jobs import jobs_enabled
 
@@ -278,6 +278,8 @@ def _clean_job_scopes(requested: list[str] | None) -> list[str]:
             },
         )
     scopes = sorted(set(requested or []))
+    if "write:access-policies" in scopes and "write:access-policies" not in (existing or []):
+        _require_policy_writer_switch()
     unknown = [scope for scope in scopes if scope not in SERVER_MINTED_SCOPES]
     if unknown:
         raise HTTPException(
@@ -557,7 +559,11 @@ async def update_service_account(
     profile = {"purpose", "owner_group_id"} & payload.model_fields_set
     if profile and not service_accounts_v2_enabled():
         raise _v2_disabled()
-    job_scopes = _clean_job_scopes(payload.job_scopes) if "job_scopes" in payload.model_fields_set else None
+    job_scopes = (
+        _clean_job_scopes(payload.job_scopes, existing=_stored_job_scopes(account))
+        if "job_scopes" in payload.model_fields_set
+        else None
+    )
     if payload.active is None and not profile and job_scopes is None:
         raise HTTPException(
             status_code=400, detail="Nothing to change: send active, purpose, owner_group_id or job_scopes"
@@ -749,11 +755,20 @@ class PolicyTableList(BaseModel):
     next_cursor: str | None = None
 
 
+def _require_policy_writer_switch() -> None:
+    if not switch_value("synced_row_rules"):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "synced_row_rules_disabled", "message": "Synced row rules are switched off."},
+        )
+
+
 @router.get("/{service_account_id}/policy-tables", response_model=PolicyTableList)
 def list_policy_tables(service_account_id: str, admin: dict = Depends(require_admin)):
     """List the tables whose access policy this service account's jobs may write; this grants no data access."""
     from src.repositories import access_policy_writers_repo
 
+    _require_policy_writer_switch()
     _get_service_account_or_404(service_account_id)
     return PolicyTableList(data=access_policy_writers_repo().list_for_account(service_account_id))
 
@@ -764,6 +779,7 @@ def allow_policy_table(service_account_id: str, table_id: str, admin: dict = Dep
     from app.api.admin import _locked_registry_row
     from src.repositories import access_policy_writers_repo
 
+    _require_policy_writer_switch()
     writers = access_policy_writers_repo()
     with _locked_registry_row(table_id) as table:
         account = _get_service_account_or_404(service_account_id)
@@ -807,6 +823,7 @@ def remove_policy_table(service_account_id: str, table_id: str, admin: dict = De
     from app.api.admin import _locked_registry_row
     from src.repositories import access_policy_writers_repo
 
+    _require_policy_writer_switch()
     writers = access_policy_writers_repo()
     with _locked_registry_row(table_id) as table:
         _get_service_account_or_404(service_account_id)

@@ -445,12 +445,15 @@ The PG-only allowance is separate from group and data-package grants.
 Jobs use `PUT /api/access-policies/{table_id}` with `{sql, note}` and receive
 `{table_id, updated}`. They cannot clear a policy. The operation shares the
 admin validator, table lock, live probe, revision history and audit path.
-Audit provenance uses the job run's immutable deployment, not the app's latest
-revision. A stopped run, revoked allowance, changed app identity or inactive
+Audit provenance stores the deployment and commit on the run itself, so pruning
+deployment history preserves the version responsible for a policy write.
+A stopped run, revoked allowance, changed app identity or inactive
 account is refused. An allowance added after the run was created is refused,
 even when added before its token was minted; revoking and re-adding it never
 revives that run. Revocation takes the same table lock as a policy write.
 An admin remains responsible for configuring one writing job per table.
+The allowance API and the service account's Access policy tables section are
+available only while `synced_row_rules` is on.
 
 The companion `POST /api/access-policies/context` exposes only synchronization
 times for explicitly named mapping tables and existence/ownership of one

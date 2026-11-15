@@ -23,6 +23,7 @@ from src.access_policy import (
     assert_unique_output_columns,
     policied_from_sql,
     policied_relation,
+    policy_mapping_statuses,
     row_scope_payload,
 )
 from src.access_policy_time import has_future_bound
@@ -673,7 +674,15 @@ def build_sample(
 
         if has_access_policy or relation.policied:
             cache_key = _policied_sample_key(table_id, n, relation)
-            cacheable = not (relation.policied and has_future_bound(relation.relation_sql))
+            cacheable = not (
+                relation.policied
+                and (
+                    has_future_bound(relation.relation_sql)
+                    or policy_mapping_statuses(
+                        relation.relation_sql, table_id=relation.table_id, table_name=relation.name
+                    )
+                )
+            )
             cached = _sample_cache.get(cache_key) if cacheable else None
             if cached is not None:
                 return cached

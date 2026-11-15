@@ -2247,6 +2247,7 @@ def build_bootstrap(
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
+        "synced_row_rules": bool(switch_value("synced_row_rules")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches

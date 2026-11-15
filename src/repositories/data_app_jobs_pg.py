@@ -164,6 +164,7 @@ class DataAppJobsPgRepository:
         container_name: str,
         timeout_s: int,
         keep: int,
+        sha: str | None = None,
         before_insert: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         try:
@@ -175,9 +176,9 @@ class DataAppJobsPgRepository:
                         sa.text(
                             f"""
                             INSERT INTO data_app_job_runs
-                              (id, app_id, app_slug, job_name, deployment_id, triggered_by, container_name, timeout_s)
+                              (id, app_id, app_slug, job_name, deployment_id, sha, triggered_by, container_name, timeout_s)
                             VALUES
-                              (:id, :app_id, :app_slug, :job_name, :deployment_id, :triggered_by, :container_name,
+                              (:id, :app_id, :app_slug, :job_name, :deployment_id, :sha, :triggered_by, :container_name,
                                :timeout_s)
                             RETURNING {_RUN_COLUMNS}
                             """
@@ -188,6 +189,7 @@ class DataAppJobsPgRepository:
                             "app_slug": app_slug,
                             "job_name": job_name,
                             "deployment_id": deployment_id,
+                            "sha": sha,
                             "triggered_by": triggered_by,
                             "container_name": container_name,
                             "timeout_s": timeout_s,
@@ -319,11 +321,7 @@ class DataAppJobsPgRepository:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text(
-                        "SELECT r.deployment_id, d.sha FROM data_app_job_runs r "
-                        "LEFT JOIN data_app_deployments d ON d.app_id = r.app_id AND d.id = r.deployment_id "
-                        "WHERE r.id = :id"
-                    ),
+                    sa.text("SELECT deployment_id, sha FROM data_app_job_runs WHERE id = :id"),
                     {"id": run_id},
                 )
                 .mappings()

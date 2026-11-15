@@ -153,14 +153,18 @@ const JOB_RIGHTS: { scope: string; label: string; description: string }[] = [
 function JobRightsField({
   value,
   onChange,
+  policyWritesEnabled,
 }: {
   value: string[]
   onChange: (value: string[]) => void
+  policyWritesEnabled: boolean
 }) {
   return (
     <FormGroup>
       <Label>Job rights</Label>
-      {JOB_RIGHTS.map((right) => (
+      {JOB_RIGHTS.filter(
+        (right) => policyWritesEnabled || right.scope !== 'write:access-policies',
+      ).map((right) => (
         <Checkbox
           key={right.scope}
           checked={value.includes(right.scope)}
@@ -219,6 +223,7 @@ export function CreateServiceAccountDialog({
   error,
   accountsV2,
   jobsEnabled = false,
+  policyWritesEnabled = false,
   groups,
   onCancel,
   onSubmit,
@@ -228,6 +233,7 @@ export function CreateServiceAccountDialog({
   error: string | null
   accountsV2: boolean
   jobsEnabled?: boolean
+  policyWritesEnabled?: boolean
   groups: GroupsState
   onCancel: () => void
   onSubmit: (body: NewServiceAccount) => void
@@ -323,7 +329,13 @@ export function CreateServiceAccountDialog({
           </Checkbox>
         </>
       )}
-      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
+      {jobsEnabled && (
+        <JobRightsField
+          value={jobRights}
+          onChange={setJobRights}
+          policyWritesEnabled={policyWritesEnabled}
+        />
+      )}
       <ErrorLine message={error} />
     </FormDialog>
   )
@@ -333,6 +345,7 @@ export function EditDialog({
   account,
   open,
   jobsEnabled = false,
+  policyWritesEnabled = false,
   groups,
   busy,
   error,
@@ -342,6 +355,7 @@ export function EditDialog({
   account: ServiceAccountDetail
   open: boolean
   jobsEnabled?: boolean
+  policyWritesEnabled?: boolean
   groups: GroupsState
   busy: boolean
   error: string | null
@@ -385,7 +399,13 @@ export function EditDialog({
         unowned={!picked && !account.owner_group_id}
         onChange={(next) => setPicked({ owner: next })}
       />
-      {jobsEnabled && <JobRightsField value={jobRights} onChange={setJobRights} />}
+      {jobsEnabled && (
+        <JobRightsField
+          value={jobRights}
+          onChange={setJobRights}
+          policyWritesEnabled={policyWritesEnabled}
+        />
+      )}
       <ErrorLine message={error} />
     </FormDialog>
   )

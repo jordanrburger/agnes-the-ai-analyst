@@ -43,12 +43,14 @@ export function usePolicyTables({
   api,
   serviceAccountId,
   account,
+  enabled,
   jobsEnabled,
   onEditJobRights,
 }: {
   api: ApiClient
   serviceAccountId: string
   account: ServiceAccountDetail | undefined
+  enabled: boolean
   jobsEnabled: boolean
   onEditJobRights: () => void
 }) {
@@ -63,7 +65,7 @@ export function usePolicyTables({
   const query = useQuery({
     queryKey: key,
     queryFn: () => client.policyTables(serviceAccountId),
-    enabled: account !== undefined,
+    enabled: enabled && account !== undefined,
   })
   const registry = useQuery({
     queryKey: ['admin-tables', 'registry'],
@@ -122,7 +124,14 @@ export function usePolicyTables({
         <Button
           variant="secondary"
           size="small"
-          disabled={!account?.active || query.isPending || query.isError || remove.isPending}
+          disabled={query.isPending || remove.isPending}
+          disabledReason={
+            !account?.active
+              ? 'Activate this account before adding tables.'
+              : query.isError
+                ? 'Reload the table list before adding a table.'
+                : undefined
+          }
           onClick={() => setAdding(true)}
         >
           Add table

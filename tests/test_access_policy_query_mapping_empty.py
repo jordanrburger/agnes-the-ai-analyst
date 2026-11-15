@@ -1058,6 +1058,13 @@ class TestSampleSurfaceGetsTheSameRefusal:
         assert response.status_code == 200, response.text
         rows = response.json()["rows"] if surface == "sample" else parse_ipc_bytes(response.content).to_pylist()
         assert rows == [{"id": "1", "unit": "TeamA", "total": "10"}]
+        if surface == "sample":
+            from app.api.v2_sample import _policied_sample_key, _sample_cache
+            from src.access_policy import policied_relation
+            from src.repositories import users_repo
+
+            relation = policied_relation("tbl_invoices", users_repo().get_by_id("u_team_a"))
+            assert _sample_cache.get(_policied_sample_key("tbl_invoices", 5, relation)) is None
 
     def test_admin_bypass_is_unaffected(self, mapping_workspace):
         c = mapping_workspace["client"]

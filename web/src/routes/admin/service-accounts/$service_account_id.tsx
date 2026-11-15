@@ -42,6 +42,7 @@ function ServiceAccountRoute() {
   const brand = bootstrap.instance.name
   const now = Date.now()
   const showApps = bootstrap.switches?.data_app_service_identity === true
+  const showPolicyTables = bootstrap.switches?.synced_row_rules === true
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [editing, setEditing] = useState(false)
@@ -57,6 +58,7 @@ function ServiceAccountRoute() {
     api,
     serviceAccountId: service_account_id,
     account: query.data,
+    enabled: showPolicyTables,
     jobsEnabled: bootstrap.flags?.guards.data_app_jobs === true,
     onEditJobRights: () => {
       setEditError(null)
@@ -187,17 +189,18 @@ function ServiceAccountRoute() {
           onMint: openMint,
           onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
         }),
-        policyTables.section,
+        ...(showPolicyTables ? [policyTables.section] : []),
       ]}
       loading="Loading service account…"
       notFound={<StateView state="not_found" message="This service account no longer exists." />}
     >
-      {policyTables.dialogs}
+      {showPolicyTables && policyTables.dialogs}
       {query.data && (
         <EditDialog
           account={query.data}
           open={editing}
           jobsEnabled={bootstrap.flags?.guards.data_app_jobs === true}
+          policyWritesEnabled={showPolicyTables}
           groups={groups}
           busy={save.isPending}
           error={editError}

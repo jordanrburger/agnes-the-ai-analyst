@@ -22,8 +22,14 @@ def upgrade() -> None:
     op.add_column("data_app_job_runs", sa.Column("created_at", sa.DateTime(timezone=True), nullable=True))
     op.execute("UPDATE data_app_job_runs SET created_at = started_at")
     op.alter_column("data_app_job_runs", "created_at", nullable=False, server_default=sa.text("clock_timestamp()"))
+    op.add_column("data_app_job_runs", sa.Column("sha", sa.String(), nullable=True))
+    op.execute(
+        "UPDATE data_app_job_runs r SET sha = d.sha FROM data_app_deployments d "
+        "WHERE d.app_id = r.app_id AND d.id = r.deployment_id"
+    )
 
 
 def downgrade() -> None:
+    op.drop_column("data_app_job_runs", "sha")
     op.drop_column("data_app_job_runs", "created_at")
     op.drop_table("access_policy_writers")

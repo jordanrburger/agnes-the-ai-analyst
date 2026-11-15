@@ -78,6 +78,7 @@ def _start(env):
         app_slug="policy-sync",
         job_name=uuid4().hex,
         deployment_id=env["deployment_id"],
+        sha="a" * 40,
         triggered_by="admin1",
         container_name="job-test",
         timeout_s=600,
@@ -107,7 +108,7 @@ def _write(env, headers, sql=None):
 
 
 def test_writer_admin_roundtrip_and_real_job_write(writer_env):
-    from src.repositories import access_policy_revisions_repo, table_registry_repo
+    from src.repositories import access_policy_revisions_repo, data_app_deployments_repo, table_registry_repo
     from src.rbac import can_access_table
 
     env = writer_env
@@ -119,6 +120,18 @@ def test_writer_admin_roundtrip_and_real_job_write(writer_env):
     assert listed.json()["data"] == [added.json()]
     assert not can_access_table(env["account"], env["table"])
     run = _start(env)
+    deployments = data_app_deployments_repo()
+    deployments.begin(
+        app_id=env["app_id"],
+        sha="b" * 40,
+        mode="prod",
+        ref="main",
+        trigger="manual",
+        triggered_by="admin1",
+        rollback_of=None,
+        keep=1,
+    )
+    assert deployments.get(env["app_id"], env["deployment_id"]) is None
     headers = _credentials(env, run)
     saved = _write(env, headers)
     assert saved.status_code == 200, saved.text
@@ -148,6 +161,39 @@ def test_writer_admin_roundtrip_and_real_job_write(writer_env):
     ).json()["id"]
     refused = client.put(env["allow"].rsplit("/", 1)[0] + "/" + distributed, headers=admin)
     assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "access_policy_table_ineligible")
+
+
+def test_writer_admin_surface_obeys_live_rollout_switch(writer_env, tmp_path):
+    from app import instance_config
+
+    env = writer_env
+    assert env["client"].put(env["allow"], headers=env["admin"]).status_code == 200
+    path = tmp_path / "state" / "instance.yaml"
+    config = yaml.safe_load(path.read_text())
+    config["features"]["synced_row_rules"] = False
+    path.write_text(yaml.safe_dump(config))
+    instance_config._instance_config = None
+    for method, path in (
+        ("get", env["allow"].rsplit("/", 1)[0]),
+        ("put", env["allow"]),
+        ("delete", env["allow"]),
+    ):
+        response = getattr(env["client"], method)(path, headers=env["admin"])
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"]["error"] == "synced_row_rules_disabled"
+    response = env["client"].post(
+        "/api/admin/service-accounts",
+        headers=env["admin"],
+        json={"name": "Disabled writer", "slug": "disabled-writer", "job_scopes": ["write:access-policies"]},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["error"] == "synced_row_rules_disabled"
+    response = env["client"].patch(
+        env["allow"].split("/policy-tables")[0],
+        headers=env["admin"],
+        json={"purpose": "Existing rights retained", "job_scopes": ["write:access-policies"]},
+    )
+    assert response.status_code == 200, response.text
 
 
 def test_allowances_only_reach_future_runs_even_during_mint_or_regrant(writer_env):
@@ -282,3 +328,4 @@ def test_writer_migration_roundtrip_and_existing_run_backfill(writer_env):
     command.upgrade(cfg, "head")
     assert snapshot_schema(env["engine"]) == before
     assert data_app_jobs_repo().get_run_by_id(run["id"])["created_at"] == started
+    assert data_app_jobs_repo().run_provenance(run["id"])["sha"] == "a" * 40
