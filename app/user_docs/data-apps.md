@@ -349,7 +349,7 @@ name) is reported when you deploy, and the app then has no jobs until a deploy
 fixes it; the deploy itself still goes ahead. An app with jobs still needs its
 web page, which is also a good place to show what its jobs did.
 
-Each run starts its own container from the app's deployed code, with the
+Each run starts its own container at the commit recorded for its deployed job, with the
 app's secrets and tokens made for that run only, under the same limits as the
 app. The tokens stop working at the run's time limit plus 10 minutes, and
 {{ brand }} deletes them as soon as the run ends. A job of an app an admin

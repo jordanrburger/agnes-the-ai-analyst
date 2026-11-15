@@ -71,6 +71,58 @@ export LOCAL_DEV_GROUPS='[{"id":"engineers@example.com","name":"Engineering"}]'
 LOCAL_DEV_GROUPS= make local-dev   # empty — the banner just omits the groups line
 ```
 
+## Browser smoke test: a synthetic custom group
+
+Use an isolated checkout at the commit you want to verify, not a shared or
+customer database. Follow the [real-app verification guide](../.claude/skills/verify-agnes-app/SKILL.md)
+for the repository Python environment, pinned pnpm/corepack and PostgreSQL
+tools on `PATH`. From the repository root, with the environment activated:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/launch.sh
+```
+
+Keep it running in one terminal. The launcher builds the actual frontend
+(`pnpm install --frozen-lockfile && pnpm build` in `web/`), initializes a
+private PostgreSQL cluster, migrates it to head and starts the real backend
+at `http://127.0.0.1:9100` with the local `dev@localhost` admin persona.
+Do not skip the web build or point this check at an existing database.
+In a second terminal at the same checkout, run:
+
+```bash
+.claude/skills/verify-agnes-app/scripts/doctor.sh
+```
+
+Require `doctor: OK`, schema at head and user `dev@localhost` before driving
+the browser. Use the same `AGNES_VERIFY_PORT` on all helpers if overriding
+the default port; the verification guide explains parallel runs.
+
+1. Open `/admin/access` on that local instance (the Admin rail's **Access**
+   page). In **By group**, click the plus button named **New group** beside
+   **Groups**.
+2. In the **New group** dialog, fill **Name** with a unique synthetic name,
+   for example `teag-1586-smoke`, and **Description** with
+   `Synthetic local group persistence smoke test.` Capture the filled form.
+   This dialog exposes no ownership fields; leave defaults unchanged.
+3. Click **Create group** exactly once. The new group opens at
+   `/admin/access?open=<id>` and the toast says `teag-1586-smoke created`.
+   Its name and description appear with **0 members** and **0 grants**;
+   the members empty state says **Nobody yet. Add people above.** Do not
+   add members or grants.
+4. Reload the page and locate or reopen that same group. Confirm its name,
+   description and zero member/grant counts remain, and capture the result.
+   In the same browser, open `/api/admin/groups` (a read-only GET). Retain
+   the response and match the group's `id` to the `open` URL, its `name` and
+   `description` to the inputs, `origin` to `custom`, `is_system` to `false`,
+   `created_by` to `dev@localhost`, `member_count` and `grant_count` to `0`,
+   and `owner_id` to `null`. Return to the group page for a final screenshot.
+
+Keep screenshots and the API response with the tested commit and browser
+steps; a creation toast alone is not persistence proof. This check uses only
+synthetic local data, no provider sign-in, LLM call or production environment.
+Stop the launcher and run `.claude/skills/verify-agnes-app/scripts/cleanup.sh`
+when finished; the helper deletes disposable state but keeps evidence.
+
 ## What's NOT mocked
 
 `LOCAL_DEV_MODE` is intentionally narrow. These still need real configuration if you exercise them:

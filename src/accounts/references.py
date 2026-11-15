@@ -169,6 +169,7 @@ _ACCESS_REFS: tuple[Ref, ...] = (
     *_moves("mcp_user_secrets", "user_id"),
     *_not_refs("source_user_credentials", "subject"),
     *_labels("access_policy_revisions", "saved_by"),
+    *_keeps("access_policy_writers", "user_id", SERVICE_ACCOUNT_REF, "account_id"),
     *_labels("table_registry", "access_policy_updated_by"),
     *_moves("table_registry", "registered_by"),
     *_not_refs("table_registry", "partition_by", "replaced_by"),

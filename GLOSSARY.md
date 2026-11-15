@@ -769,7 +769,7 @@ One execution of a Job of an App, started by its schedule or by the App's owner,
 _Avoid_: Execution, build, deployment, job (alone)
 
 **Job right**:
-Something an admin lets the Jobs of the Apps bound to a Service account do beyond reading data: manage the groups it owns, or report service problems to every Admin. Agnes puts the Job rights only on the token of one Job run of a Service app, never on the App's web part or on a token an admin mints. They belong to the account, so two Apps bound to the same account get the same Job rights.
+Something an admin lets the Jobs of the Apps bound to a Service account do beyond reading data: manage the groups it owns, report service problems to every Admin, or write access policies for allowed tables. Agnes puts the Job rights only on the token of one Job run of a Service app, never on the App's web part or on a token an admin mints. They belong to the account, so two Apps bound to the same account get the same Job rights.
 _Avoid_: Job permission, job scope, job role
 
 **App usage**:
@@ -1461,6 +1461,10 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 **Operator**:
 Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
 _Avoid_: Vendor, host admin, sysadmin
+
+**Access policy writer**:
+The Service account an Admin allows to write one table's access policy through its Jobs. A table has one allowed writer account; this authority grants no permission to read its data, and a Job right is required as well. New allowances start with the next Job run, while removal stops later writes of existing runs too.
+_Avoid_: Table owner, data writer, policy reader
 
 **Identity-only policy**:
 A table access policy whose row filter reads no column of the table, only who is asking (their groups, email or user ID) and fixed values, and which passes the table's columns through unmasked. Each person therefore sees either every row or none, so a policy preview answers it with a Row verdict rather than sample rows. A policy that compares the person's groups with a column of the table is not one.

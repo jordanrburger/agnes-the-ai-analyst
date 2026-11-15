@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 _JOB_COLUMNS = "app_id, name, command, schedule, timeout_s, position, deployment_id, sha, defined_at, updated_at"
 _RUN_COLUMNS = (
-    "id, app_id, app_slug, job_name, deployment_id, started_at, finished_at, status, exit_code, summary, "
+    "id, app_id, app_slug, job_name, deployment_id, created_at, started_at, finished_at, status, exit_code, summary, "
     "triggered_by, container_name, timeout_s, credential_ids"
 )
 _RUN_DETAIL_COLUMNS = f"{_RUN_COLUMNS}, log_tail"
@@ -164,6 +164,7 @@ class DataAppJobsPgRepository:
         container_name: str,
         timeout_s: int,
         keep: int,
+        sha: str | None = None,
         before_insert: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         try:
@@ -175,9 +176,9 @@ class DataAppJobsPgRepository:
                         sa.text(
                             f"""
                             INSERT INTO data_app_job_runs
-                              (id, app_id, app_slug, job_name, deployment_id, triggered_by, container_name, timeout_s)
+                              (id, app_id, app_slug, job_name, deployment_id, sha, triggered_by, container_name, timeout_s)
                             VALUES
-                              (:id, :app_id, :app_slug, :job_name, :deployment_id, :triggered_by, :container_name,
+                              (:id, :app_id, :app_slug, :job_name, :deployment_id, :sha, :triggered_by, :container_name,
                                :timeout_s)
                             RETURNING {_RUN_COLUMNS}
                             """
@@ -188,6 +189,7 @@ class DataAppJobsPgRepository:
                             "app_slug": app_slug,
                             "job_name": job_name,
                             "deployment_id": deployment_id,
+                            "sha": sha,
                             "triggered_by": triggered_by,
                             "container_name": container_name,
                             "timeout_s": timeout_s,
@@ -305,13 +307,27 @@ class DataAppJobsPgRepository:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text("SELECT id, app_id, app_slug, job_name, status FROM data_app_job_runs WHERE id = :id"),
+                    sa.text(
+                        "SELECT id, app_id, app_slug, job_name, status, created_at FROM data_app_job_runs WHERE id = :id"
+                    ),
                     {"id": run_id},
                 )
                 .mappings()
                 .first()
             )
         return dict(row) if row else None
+
+    def run_provenance(self, run_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT deployment_id, sha FROM data_app_job_runs WHERE id = :id"),
+                    {"id": run_id},
+                )
+                .mappings()
+                .first()
+            )
+        return {"deployment_id": row["deployment_id"], "sha": row["sha"]} if row else {}
 
     def delete_for_app(self, app_id: str) -> int:
         with self._engine.begin() as conn:

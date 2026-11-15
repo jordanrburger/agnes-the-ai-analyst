@@ -731,9 +731,9 @@ def ensure_provenance_rails(claude_md: str) -> str:
 
 
 def _facts_rails_enabled() -> bool:
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_guidance_enabled
 
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_guidance_enabled()
 
 
 def graph_enabled_for(agent_row: dict | None) -> bool:

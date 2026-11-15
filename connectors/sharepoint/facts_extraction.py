@@ -770,9 +770,9 @@ def facts_surface_enabled() -> bool:
     ``app.api.admin_sharepoint``'s standalone-trigger readiness check reads
     it too, before a job is even enqueued.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
+    return graph_enabled()
 
 
 def _standalone_timeout_seconds() -> float:

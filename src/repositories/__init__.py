@@ -303,6 +303,7 @@ __all__ = [
     # Postgres-only
     "data_app_deployments_repo",
     "data_app_jobs_repo",
+    "access_policy_writers_repo",
     "data_app_usage_repo",
     "data_app_collaborators_repo",
     "data_app_files_repo",
@@ -1232,6 +1233,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "access_policy_writers": {
+        PG: ("src.repositories.access_policy_writers_pg", "AccessPolicyWritersPgRepository"),
     },
     "data_app_jobs": {
         PG: ("src.repositories.data_app_jobs_pg", "DataAppJobsPgRepository"),
@@ -2986,3 +2990,7 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def access_policy_writers_repo() -> Any:
+    return _build("access_policy_writers")

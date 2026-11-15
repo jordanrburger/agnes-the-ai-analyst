@@ -157,6 +157,7 @@ def start_run(
         app_slug=slug,
         job_name=job["name"],
         deployment_id=job.get("deployment_id"),
+        sha=job["sha"],
         triggered_by=triggered_by,
         container_name=job_container_name(slug, run_id),
         timeout_s=limit,

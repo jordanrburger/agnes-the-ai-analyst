@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0564_connector_shares_people"
+    "0564_connector_shares_people",
+    "0565_access_policy_writers"
   ],
-  "stamp": "0565_account_merges"
+  "stamp": "0566_account_merges"
 }

@@ -530,7 +530,7 @@ Table-grain checks (can_access_table, get_accessible_tables): restricted princip
 
 *Component · FastAPI*
 
-Groups, members and resource grants admin, /api/users, personal access tokens, service accounts, external SSO configuration, the Okta and Entra group sources and the share-request queue. Membership rows carry a source so sign-in group sync cannot clobber admin-added members; SSO, Okta and Entra secrets are write-only.
+Groups, members and resource grants admin, /api/users, personal access tokens, service accounts and their per-table access-policy writer allowances, external SSO configuration, the Okta and Entra group sources and the share-request queue. Membership rows carry a source so sign-in group sync cannot clobber admin-added members; SSO, Okta and Entra secrets are write-only.
 
 - Uses:
   - → `apiAccess` Access gates — Admin and resource gates [in-process]
@@ -543,6 +543,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
   - → `apiAuthProviders` Sign-in providers — Sends invite setup and password-reset mail [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — Deleting a user erases their repository [in-process]
+  - → `apiPolicies` Table access policies — Administers per-table writer allowances under the policy-write lock [in-process]
 - Used by:
   - ← `cliAuth` Sign-in and tokens — Personal access tokens under /auth/tokens [HTTPS]
   - ← `cliClients` User scope and agent-client adapters — Mints the telemetry token [HTTPS]
@@ -685,13 +686,14 @@ Detects which registered remote rows a statement names per engine (BigQuery and 
 
 *Component · Python, DuckDB*
 
-Binds a table's one admin-authored SQL policy to the caller's $user_email, $user_id and $user_groups; every server-side read substitutes it for the table, filtering rows and masking columns, transpiled per engine dialect. Includes the save-time validator, the no-SQL builder and the agnes_hmac function.
+Binds a table's one admin-authored SQL policy to the caller's $user_email, $user_id and $user_groups; every server-side read substitutes it for the table, filtering rows and masking columns, transpiled per engine dialect. Includes the save-time validator, the no-SQL builder and the agnes_hmac function. Service-app jobs may replace explicitly allowed table policies through the same validated admin write, with live writer revocation and authority bounded by immutable run creation; their context read exposes only named mapping sync times and group existence and ownership.
 
 - Uses:
   - → `apiAccess` Access gates — Resolves the caller principal and grants [in-process]
   - → `wkAnonymize` Anonymization — agnes_hmac keyed by the instance anonymization key [in-process]
   - → `analytics` Analytics plane — Describes policy-wrapped relations [DuckDB]
   - → `appState` App state — table_registry rows, group memberships and sync_state [SQL]
+  - → `apiInstanceAdmin` Instance admin and operations — Runs job policy writes through the shared admin validation and revision path [in-process]
 - Used by:
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Registers the agnes_hmac policy function [in-process]
   - ← `apiQuery` Query API — Substitutes the table's policy [in-process]
@@ -699,6 +701,8 @@ Binds a table's one admin-authored SQL policy to the caller's $user_email, $user
   - ← `apiMcp` MCP server — Substitutes the table's access policy in the per-table SELECT [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — Policy revision a cached viewer result is bound to [in-process]
   - ← `apiInstanceAdmin` Instance admin and operations — Validates, probes and compiles access policies at authoring time [in-process]
+  - ← `apiIdentityApi` Users, groups and tokens API — Administers per-table writer allowances under the policy-write lock [in-process]
+  - ← `dataApp` Hosted data app — Writes allowed policies and reads narrow mapping and group context with a run-scoped token [HTTPS]
 
 ##### BigQuery enforcement modes — `apiSourceAccess`
 
@@ -1653,6 +1657,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - ← `scheduler` Scheduler — run-\* maintenance endpoints [HTTP + bearer]
   - ← `apiWeb` Web pages — Admin dashboard signals [in-process]
   - ← `apiWebAssets` Web UI static assets — Page scripts call the JSON API with the session cookie [HTTPS]
+  - ← `apiPolicies` Table access policies — Runs job policy writes through the shared admin validation and revision path [in-process]
   - ← `wkRuntime` Job runtime — analytics-rebuild materializes the BigQuery extract [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — /api/admin registry, config, jobs, processes and doctor [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Analytics migration and knowledge packaging [HTTPS]
@@ -3349,6 +3354,7 @@ Analyst-authored Flask, Dash or static app next to the data, reached only throug
   - → `api` role: api — Agnes API with a scoped token [HTTP]
   - → `stateDisk` Instance data disk — Reads its config.json (clone URL with token, secrets) from its bind-mounted app directory [File]
   - → `dataAppsEgressProxy` dataapps-egress-proxy — Every other outbound connection [CONNECT]
+  - → `apiPolicies` Table access policies — Writes allowed policies and reads narrow mapping and group context with a run-scoped token [HTTPS]
 - Used by:
   - ← `api` role: api — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
   - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container, and runs and removes the one-off containers of its jobs [Docker socket]
