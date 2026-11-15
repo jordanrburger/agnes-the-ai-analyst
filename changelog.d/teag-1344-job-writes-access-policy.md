@@ -6,3 +6,4 @@
 
 ### Fixed
 - App job containers check out the commit recorded for the deployed job and pass repository credentials through a host-bound Git credential helper instead of clone arguments.
+- Local table samples and scans can evaluate access policies that depend on populated mapping tables.
