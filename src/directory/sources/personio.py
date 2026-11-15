@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -285,6 +285,7 @@ def list_people(
     sleep: Callable[[float], None] = time.sleep,
     http: httpx.Client | None = None,
     limit: int | None = None,
+    known: Iterable[str] = (),
 ) -> HrListing:
     from app.auth.directory_sync import retry
 
@@ -315,11 +316,29 @@ def list_people(
         if limit is not None:
             people = people[:limit]
         units = load_units(client, call, fresh=full)
+        if not full and limit is None and through is not None:
+            seen = {str(p["id"]) for p in people}
+            stamp = through.strftime("%Y-%m-%dT%H:%M:%SZ")
+            for key in sorted(set(known) - seen):
+                retry.check_deadline(deadline, HrError("timeout", "The read used up its time."))
+                if client.requests > settings.request_budget:
+                    break
+                changed = call(
+                    lambda key=key: client.pages(f"/v2/persons/{key}/employments", {"limit": 1, "updated_at.gt": stamp})
+                )
+                if changed:
+                    try:
+                        people.append(call(lambda key=key: client.request("GET", f"/v2/persons/{key}").json()["_data"]))
+                    except HrError as error:
+                        if error.code != "not_found":
+                            raise
         rows = []
         for person in people:
+            retry.check_deadline(deadline, HrError("timeout", "The read used up its time."))
             if client.requests > settings.request_budget:
                 raise HrError(
-                    "budget_exceeded", "The request budget for this source is used up; the next run continues."
+                    "budget_exceeded",
+                    "The request budget of this source is used up for this run; the next run starts again from the first page.",
                 )
             employments = read_employments(client, call, str(person["id"]))
             rows.append(build_row(person, employments, units, today, settings.show_future_hires))

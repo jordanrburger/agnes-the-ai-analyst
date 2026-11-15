@@ -254,3 +254,25 @@ def test_a_workday_and_an_okta_record_that_disagree_on_the_email_do_not_rename_t
         )
         == 1
     )
+
+
+def test_scheduled_sweeps_read_a_delta_after_the_first_full_read_and_remember_future_hires(world):
+    import json
+
+    import sqlalchemy as sa
+
+    from app.auth.directory_sync import hr_sweep
+
+    def age_the_sweep():
+        with world.engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE org_sources SET last_sweep_at = now() - interval '2 days' WHERE source = 'workday'")
+            )
+
+    assert hr_sweep.run_due()["workday"]["full"] is True
+    age_the_sweep()
+    hire = world.mock.scenario("future_hire", params={"days": 10})
+    second = hr_sweep.run_due()["workday"]
+    assert second["full"] is False and second["read"] < 10
+    wid = world.mock.world.hr_people[hire["person"]].wid
+    assert wid in json.loads(world.scalar("SELECT sync_cursor FROM org_sources WHERE source = 'workday'"))["future"]

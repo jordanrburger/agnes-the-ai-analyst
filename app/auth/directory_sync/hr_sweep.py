@@ -66,6 +66,11 @@ def listing(
 ) -> HrListing:
     if settings.base_url_invalid:
         raise HrError("bad_base_url", "base_url must be an https:// address without credentials.")
+    extra: dict[str, Any] = {}
+    if settings.kind == "hris:personio" and not force_full and cursor and limit is None:
+        from src.repositories import directory_hr_repo
+
+        extra["known"] = directory_hr_repo().stored_keys(settings.name)
     return _lister(settings.kind)(
         settings,
         _secret(settings.name),
@@ -74,6 +79,7 @@ def listing(
         deadline=deadline,
         sleep=_sleep,
         limit=limit,
+        **extra,
     )
 
 
@@ -125,7 +131,7 @@ def sweep_source(name: str, *, force_full: bool = False, budget_seconds: float =
             seen=applied["seen"] if found.full and found.complete else None,
         )
     except retry.OutOfTime as exc:
-        tally.update(failed=1, message="Ran out of time waiting for the source; the next run continues.")
+        tally.update(failed=1, message="Ran out of time reading the source; the next run starts again.")
         tally["timed_out"] = True
         _record(name, HrError(getattr(exc.cause, "code", "rate_limited"), getattr(exc.cause, "detail", None)))
         return tally
@@ -188,7 +194,7 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
         remaining = budget_seconds - (time.monotonic() - started)
         if remaining <= 0:
             break
-        results[name] = sweep_source(name, force_full=True, budget_seconds=remaining)
+        results[name] = sweep_source(name, budget_seconds=remaining)
     repo.purge_events()
     return results
 

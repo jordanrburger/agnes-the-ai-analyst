@@ -99,6 +99,18 @@ def test_paging_a_delta_and_a_manager_given_as_an_employment_id(world):
     assert world.visible(person.email)["title"] == "Staff Engineer"
 
 
+def test_a_delta_also_reads_a_person_whose_employment_changed_and_the_person_did_not(world):
+    from datetime import UTC, datetime, timedelta
+
+    world.sweep("personio")
+    person = world.member("platform")
+    person.title = "Principal Engineer"
+    person.employment_updated = datetime.now(UTC) + timedelta(days=1)
+    changed = world.sweep("personio")
+    assert (changed["full"], changed["failed"]) == (False, 0)
+    assert world.visible(person.email)["title"] == "Principal Engineer"
+
+
 def test_units_fall_back_to_flat_departments_when_org_units_are_off(world):
     world.mock.scenario("org_units_off")
     done = world.sweep("personio")
