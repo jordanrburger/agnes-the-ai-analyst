@@ -933,10 +933,12 @@ _EXPECTED_START_REFUSALS: tuple[type[BaseException], ...] = (
 
 
 def _is_expected_start_refusal(exc: BaseException) -> bool:
-    from src.workflows.agent_claims import ManagedSessionRefused
+    from src.workflows.agent_claims import CLAIM_UNAVAILABLE, ManagedSessionRefused, StepClaimRevoked
 
     if isinstance(exc, SessionRuntimeInfrastructureFailure):
         return False
+    if isinstance(exc, StepClaimRevoked):
+        return exc.code != CLAIM_UNAVAILABLE
     return isinstance(exc, (*_EXPECTED_START_REFUSALS, ManagedSessionRefused))
 
 

@@ -1277,9 +1277,10 @@ colour and tracebacks instead.
   a record each time. Refusals that belong to one user or one conversation
   are not logged this way: the per-user concurrency cap, a missing session, a
   conversation the runtime refuses to run (changed plugins, awaiting import,
-  a managed agent outside its workflow step, an invalid action binding), a
-  shutdown in progress, a refused companion. Speculative pre-warming is
-  covered only for native runtimes, and a storage error while verifying a
+  a managed agent outside its workflow step, a revoked workflow step claim,
+  an invalid action binding), a shutdown in progress, a refused companion.
+  Speculative pre-warming is covered only for native runtimes and not when
+  it runs out of its own time limit, and a storage error while verifying a
   conversation's plugin snapshot surfaces as a changed-plugins refusal, so it
   is not counted either. A waiting message that is already past its start
   deadline when the dispatcher first reaches it (a dispatcher backlog) is
