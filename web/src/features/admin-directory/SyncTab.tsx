@@ -4,6 +4,18 @@ import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { settingHref } from './DirectorySettings'
 import {
+  DEPARTURE_GRACE_SETTING,
+  PERSONIO,
+  SCIM,
+  hrSourceHref,
+  intervalOf,
+  isHrKind,
+  kindLabel,
+  lastErrorText,
+  nextStep,
+  type HrSourceConfig,
+} from './hrSources'
+import {
   settingsHref,
   type DirectorySyncProvider,
   type DirectorySyncState,
@@ -106,29 +118,107 @@ function overviewFacts(status: DirectorySyncStatus, graceDays: number | null): F
   const sweep = latest(status)
   if (sweep) overview.push({ label: 'Last sweep', value: when(sweep) })
   if (graceDays !== null)
-    overview.push({ label: 'Departure grace', value: pluralize(graceDays, 'day') })
+    overview.push({
+      label: 'Departure grace',
+      value: (
+        <>
+          {pluralize(graceDays, 'day')} ·{' '}
+          <AppLink href={settingHref(DEPARTURE_GRACE_SETTING)}>Change</AppLink>
+        </>
+      ),
+    })
   return overview
+}
+
+function hrFacts(config: HrSourceConfig): Fact[] {
+  const facts: Fact[] = []
+  if (config.kind === SCIM) {
+    facts.push({
+      label: 'Last push',
+      value: when(config.last_event_at ?? config.last_sweep_at),
+    })
+    facts.push({
+      label: 'Users pushed',
+      value: config.scim_users ? pluralize(config.scim_users, 'user') : 'None yet',
+    })
+  } else {
+    facts.push({ label: 'Last read', value: when(config.last_sweep_at) })
+    const every = intervalOf(config)
+    facts.push({
+      label: 'Schedule',
+      value:
+        every !== null
+          ? intervalText(every)
+          : config.delivery === 'daily'
+            ? 'Once a day'
+            : 'Webhooks, plus a daily check',
+    })
+    if (config.kind === PERSONIO && config.delivery !== 'daily')
+      facts.push({
+        label: 'Webhook',
+        value: config.webhook_id ? 'Registered' : 'Not registered',
+        tone: config.webhook_id ? undefined : 'warn',
+      })
+  }
+  facts.push({ label: 'People', value: pluralize(config.row_count, 'person', 'people') })
+  const said = lastErrorText(config)
+  if (said)
+    facts.push({
+      label: 'Last error',
+      value: (
+        <>
+          <StatusMark quiet tone="failed" /> {said}{' '}
+          {nextStep(config.last_error, config.missing_scope)}
+        </>
+      ),
+    })
+  facts.push({
+    label: 'Details',
+    value: <AppLink href={hrSourceHref(config.name)}>Open the source</AppLink>,
+  })
+  return facts
+}
+
+function HrSourceCards({ sources }: { sources: readonly HrSourceConfig[] }) {
+  return (
+    <>
+      {sources.map((config) => (
+        <SectionCard
+          key={config.name}
+          id={`sync-${config.name}`}
+          title={`${config.name} · ${isHrKind(config.kind) ? kindLabel(config.kind) : config.kind}`}
+        >
+          <FactList layout="properties" facts={hrFacts(config)} />
+        </SectionCard>
+      ))}
+    </>
+  )
 }
 
 export function SyncTab({
   state,
   graceDays = null,
+  hrSources = [],
 }: {
   state: DirectorySyncState
   graceDays?: number | null
+  hrSources?: readonly HrSourceConfig[]
 }) {
   const { status } = state
   if (!status)
     return (
-      <SectionCard id="sync-off" title="Directory sync is off">
-        <p className="tw:m-0 tw:text-sm">
-          Nothing is read from your identity providers. Turn on{' '}
-          <AppLink href={settingHref(SYNC_SETTING)}>
-            <code>{SYNC_SETTING}</code>
-          </AppLink>{' '}
-          to sweep Microsoft Entra ID, Okta or Google Workspace on a schedule.
-        </p>
-      </SectionCard>
+      <div className="tw:flex tw:flex-col tw:gap-4">
+        <SectionCard id="sync-off" title="Directory sync is off">
+          <p className="tw:m-0 tw:text-sm">
+            Nothing is read from your identity providers or HR systems. Turn on{' '}
+            <AppLink href={settingHref(SYNC_SETTING)}>
+              <code>{SYNC_SETTING}</code>
+            </AppLink>{' '}
+            to sweep Microsoft Entra ID, Okta, Google Workspace, Workday and Personio on a schedule.
+          </p>
+        </SectionCard>
+        <HrSourceCards sources={hrSources} />
+      </div>
     )
   const overview = overviewFacts(status, graceDays)
   return (
@@ -138,6 +228,7 @@ export function SyncTab({
           <FactList layout="properties" facts={overview} />
         </SectionCard>
       )}
+      <HrSourceCards sources={hrSources} />
       {status.providers.map((row) => (
         <SectionCard key={row.provider} id={`sync-${row.provider}`} title={row.label}>
           {row.configured ? (

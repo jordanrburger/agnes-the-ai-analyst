@@ -953,6 +953,17 @@ class TestCorrectionsAndOrphans:
         refused = client.post(url, headers=_auth(carol))
         assert (refused.status_code, refused.json()["detail"]["error"]) == (403, "correction_confirm_not_manager")
 
+        own = client.post(
+            "/api/directory/corrections",
+            json={"about_email": "analyst@test.com", "field": "unit", "proposed": "Ops"},
+            headers=_auth(bob),
+        ).json()
+        own_confirm = client.post(f"/api/directory/corrections/{own['id']}/confirm", headers=_auth(bob))
+        assert (own_confirm.status_code, own_confirm.json()["detail"]["error"]) == (
+            403,
+            "correction_confirm_own_report",
+        )
+
         confirmed = client.post(url, headers=_auth(bob))
         assert confirmed.status_code == 200, confirmed.text
         assert confirmed.json()["confirmed_by"]["email"] == "bob@test.com"

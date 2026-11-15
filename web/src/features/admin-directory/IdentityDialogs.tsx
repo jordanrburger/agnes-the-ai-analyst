@@ -1,12 +1,16 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
+import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { placeErrors } from '../../api/errorMessages'
 import { DialogShell } from '../../patterns/DialogShell'
+import type { PersonOption } from '../../patterns/PersonPicker'
+import { AdminPersonPicker } from '../artifact-handover/AdminPersonPicker'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import { ADMIN_DIRECTORY_KEY, identityFailure } from './api'
+import { DirectoryPersonPicker } from './DirectoryPersonPicker'
 import {
   addAlias,
   linkAccount,
@@ -36,13 +40,13 @@ export function LinkRecordDialog({
 }) {
   const refresh = useRefresh()
   const id = useId()
-  const [person, setPerson] = useState('')
+  const [person, setPerson] = useState<PersonOption | null>(null)
   const [error, setError] = useState<string | undefined>()
   const link = useMutation({
-    mutationFn: () => linkRecord(person.trim(), record.id),
+    mutationFn: () => linkRecord(person?.email ?? '', record.id),
     meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: () => {
-      toast.success(`Linked ${record.email} to ${person.trim()}.`)
+      toast.success(`Linked ${record.email} to ${person?.email ?? ''}.`)
       refresh()
       onClose()
     },
@@ -65,11 +69,9 @@ export function LinkRecordDialog({
           </Button>
           <Button
             type="button"
-            disabled={link.isPending || person.trim() === ''}
+            disabled={link.isPending || person === null}
             disabledReason={
-              !link.isPending && person.trim() === ''
-                ? 'Enter the person’s email or id first'
-                : undefined
+              !link.isPending && person === null ? 'Pick the person first' : undefined
             }
             isLoading={link.isPending}
             onClick={() => {
@@ -83,8 +85,14 @@ export function LinkRecordDialog({
       }
     >
       <FormGroup>
-        <Label htmlFor={id}>Person’s email or id</Label>
-        <TextInput id={id} value={person} onValueChange={setPerson} />
+        <Label htmlFor={id}>Person</Label>
+        <DirectoryPersonPicker
+          id={id}
+          label="Person"
+          value={person}
+          onChange={setPerson}
+          disabled={link.isPending}
+        />
       </FormGroup>
     </DialogShell>
   )
@@ -100,10 +108,12 @@ function aliasHelpText(aliases: string[] | null, loading: boolean, failure: unkn
 }
 
 export function PersonDialog({
+  api,
   person,
   userId,
   onClose,
 }: {
+  api: ApiClient
   person: string
   userId?: string | null
   onClose: () => void
@@ -113,7 +123,7 @@ export function PersonDialog({
   const accountId = useId()
   const [current, setCurrent] = useState<DirectoryPersonOut | null>(null)
   const [alias, setAlias] = useState('')
-  const [account, setAccount] = useState('')
+  const [account, setAccount] = useState<PersonOption | null>(null)
   const [failure, setFailure] = useState<unknown>(null)
   const accepted = (answer: DirectoryPersonOut) => {
     setCurrent(answer)
@@ -149,10 +159,10 @@ export function PersonDialog({
     onError: failed,
   })
   const attach = useMutation({
-    mutationFn: () => linkAccount(person, account.trim()),
+    mutationFn: () => linkAccount(person, account?.id ?? ''),
     meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: (answer) => {
-      setAccount('')
+      setAccount(null)
       accepted(answer)
     },
     onError: failed,
@@ -259,19 +269,21 @@ export function PersonDialog({
           </div>
         ) : (
           <div className="tw:flex tw:gap-2">
-            <TextInput
-              id={accountId}
-              value={account}
-              onValueChange={setAccount}
-              placeholder="Account id or email"
-            />
+            <div className="tw:min-w-0 tw:flex-1">
+              <AdminPersonPicker
+                api={api}
+                id={accountId}
+                label="Agnes account"
+                placeholder="Search accounts by name or email"
+                value={account}
+                onChange={setAccount}
+              />
+            </div>
             <Button
               type="button"
               variant="secondary"
-              disabled={busy || account.trim() === ''}
-              disabledReason={
-                !busy && account.trim() === '' ? 'Type the account id or email first' : undefined
-              }
+              disabled={busy || account === null}
+              disabledReason={!busy && account === null ? 'Pick the account first' : undefined}
               isLoading={attach.isPending}
               onClick={() => attach.mutate()}
             >

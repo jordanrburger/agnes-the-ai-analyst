@@ -65,7 +65,7 @@ UPGRADE = (
     f"CHECK (kind NOT IN ({_quoted(VENDOR_IDENTITY_KINDS)}) OR source IS NOT NULL)",
     "DROP INDEX IF EXISTS uq_directory_identities_kind_value",
     "CREATE UNIQUE INDEX uq_directory_identities_kind_value ON directory_identities (kind, lower(value)) "
-    f"WHERE kind NOT IN ({_quoted(VENDOR_IDENTITY_KINDS)})",
+    f"WHERE NOT (kind IN ({_quoted(VENDOR_IDENTITY_KINDS)}))",
     "CREATE UNIQUE INDEX uq_directory_identities_vendor_source_value "
     "ON directory_identities (kind, source, lower(value)) "
     f"WHERE kind IN ({_quoted(VENDOR_IDENTITY_KINDS)})",
@@ -369,3 +369,4 @@ def downgrade() -> None:
     _run(DROP_TEMP)
     for statement in DOWNGRADE:
         op.execute(statement)
+    op.execute(DROP_STASH_IF_EMPTY)

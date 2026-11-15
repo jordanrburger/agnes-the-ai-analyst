@@ -34,6 +34,7 @@ import {
   type UnitNode,
 } from './model'
 import { AgentBadge } from './PeopleTable'
+import { chartFocusHref } from './peopleView'
 import { AgentLedBadge, UnitTitle, unitCounts } from './UnitTreePane'
 
 interface UnitDetailProps {
@@ -45,9 +46,9 @@ interface UnitDetailProps {
 
 function chartLink(email: string | undefined, agentId?: string): ReactNode {
   const href = agentId
-    ? `/people?view=chart&agents=true&focus=${encodeURIComponent(`agent:${agentId}`)}`
+    ? chartFocusHref(`agent:${agentId}`, { agents: true })
     : email
-      ? `/people?view=chart&focus=${encodeURIComponent(email)}`
+      ? chartFocusHref(email)
       : undefined
   if (!href) return undefined
   return (
@@ -334,7 +335,11 @@ function PeopleUnitDetail({ api, param, node, backHref }: UnitDetailProps) {
           agent_count: node?.agent_count ?? 0,
         }),
         back: backHref ? { href: backHref, label: 'Units' } : undefined,
-        secondaryAction: chartLink(found.direct_members[0]?.email),
+        secondaryAction: chartLink(
+          found.direct_members[0]?.email ??
+            rows.data?.items.find((row) => row.kind === 'person')?.email ??
+            undefined,
+        ),
       })}
       sections={listSections}
       loading="Loading this unit…"

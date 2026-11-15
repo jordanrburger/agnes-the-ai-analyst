@@ -1,10 +1,12 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { AppLink, IndexSection, ResourceName, Timestamp, type Column } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import type { PersonOption } from '../../patterns/PersonPicker'
 import { toast } from '../../patterns/toast'
 import { PEOPLE_KEY } from '../people/api'
 import { personHref } from '../people/model'
@@ -15,7 +17,9 @@ import {
   identitySettled,
   sourcesKey,
 } from './api'
+import { DirectoryPersonPicker } from './DirectoryPersonPicker'
 import { StackedName } from './StackedName'
+import { useUrlParam } from './useUrlParam'
 import { LinkRecordDialog, PersonDialog } from './IdentityDialogs'
 import {
   departed,
@@ -124,7 +128,7 @@ const DIFFERENCE_COLUMNS: Column<DirectoryDifference>[] = [
   },
 ]
 
-export function DifferencesSection() {
+export function DifferencesSection({ api }: { api: ApiClient }) {
   const { term, setTerm } = useUrlSearchTerm('differences')
   const [opened, setOpened] = useState<DirectoryDifference | null>(null)
   const found = useQuery({ queryKey: differencesKey, queryFn: differences })
@@ -163,7 +167,7 @@ export function DifferencesSection() {
           },
         }}
       />
-      {opened && <PersonDialog person={opened.email} onClose={() => setOpened(null)} />}
+      {opened && <PersonDialog api={api} person={opened.email} onClose={() => setOpened(null)} />}
     </>
   )
 }
@@ -271,9 +275,15 @@ const UNMATCHED_COLUMNS: Column<UnmatchedRecord>[] = [
   },
 ]
 
-export function UnmatchedSection() {
+export function UnmatchedSection({ shown = true }: { shown?: boolean }) {
   const { term, setTerm } = useUrlSearchTerm('unmatched')
-  const found = useQuery({ queryKey: unmatchedKey, queryFn: unmatched, retry: false })
+  const found = useQuery({
+    queryKey: unmatchedKey,
+    queryFn: unmatched,
+    retry: false,
+    enabled: shown,
+  })
+  if (!shown) return null
   if (found.isSuccess && found.data === null) return null
   const query = { ...found, data: found.data ?? undefined }
   return (
@@ -342,11 +352,12 @@ function departedColumns(): Column<DepartedPerson>[] {
   ]
 }
 
-export function DepartedSection() {
+export function DepartedSection({ api, shown = true }: { api: ApiClient; shown?: boolean }) {
   const { term, setTerm } = useUrlSearchTerm('departed')
   const [opened, setOpened] = useState<DepartedPerson | null>(null)
-  const found = useQuery({ queryKey: departedKey, queryFn: departed, retry: false })
+  const found = useQuery({ queryKey: departedKey, queryFn: departed, retry: false, enabled: shown })
   const failure = found.error
+  if (!shown) return null
   if (failure instanceof ApiError && [404, 405, 409, 501].includes(failure.status)) return null
   return (
     <>
@@ -384,6 +395,7 @@ export function DepartedSection() {
       />
       {opened && (
         <PersonDialog
+          api={api}
           person={opened.email}
           userId={opened.user_id}
           onClose={() => setOpened(null)}
@@ -403,5 +415,40 @@ export function CorrectionReports({ children }: { children: ReactNode }) {
     >
       {children}
     </SectionCard>
+  )
+}
+
+export function PersonLookupSection({ api }: { api: ApiClient }) {
+  const pickerId = useId()
+  const [opened, setOpened] = useUrlParam('person')
+  const [picked, setPicked] = useState<PersonOption | null>(null)
+  return (
+    <>
+      <SectionCard
+        id="person-lookup"
+        title="Look up a person"
+        description="Open any person to add an alias or link an Agnes account, whether or not they are in a list here."
+      >
+        <DirectoryPersonPicker
+          id={pickerId}
+          label="Find a person"
+          value={picked}
+          onChange={(person) => {
+            setPicked(person)
+            if (person) setOpened(person.email)
+          }}
+        />
+      </SectionCard>
+      {opened && (
+        <PersonDialog
+          api={api}
+          person={opened}
+          onClose={() => {
+            setOpened(null)
+            setPicked(null)
+          }}
+        />
+      )}
+    </>
   )
 }

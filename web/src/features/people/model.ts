@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema'
+import { unitsViewHref } from './peopleView'
 
 export interface PersonRef {
   email: string
@@ -338,7 +339,7 @@ export function unitLabel(path: readonly string[] | null | undefined): string {
 }
 
 export function unitHref(path: readonly string[]): string {
-  return `/people?view=units&unit=${encodeURIComponent(unitParam(path))}`
+  return unitsViewHref(unitParam(path))
 }
 
 export function unitPathOf(text: string): string[] {

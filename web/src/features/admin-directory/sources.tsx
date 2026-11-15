@@ -4,6 +4,17 @@ import { AppLink, ResourceName, StatusMark, Timestamp, type Column } from '../..
 import { pluralize } from '../../patterns/pluralize'
 import type { DirectorySource } from './api'
 import { StackedName } from './StackedName'
+import {
+  PERSONIO,
+  SCIM,
+  hrSourceHref,
+  intervalOf,
+  isHrKind,
+  lastErrorText,
+  type HrKind,
+  type HrSourceConfig,
+} from './hrSources'
+import { intervalText } from './SyncTab'
 import { settingsHref, type DirectorySyncProvider, type DirectorySyncStatus } from './syncModel'
 
 export interface SourceRow {
@@ -22,6 +33,7 @@ export interface SourceRow {
   renamedFrom?: string
   stale?: boolean
   history?: boolean
+  hr?: HrKind
   movable?: { position: number; up: boolean; down: boolean }
 }
 
@@ -48,6 +60,49 @@ function importRow(source: DirectorySource): Omit<SourceRow, 'precedence'> {
     renamedFrom: source.renamed_from ?? undefined,
     stale: source.stale,
     history: true,
+  }
+}
+
+function hrWhat(kind: HrKind, config: HrSourceConfig | undefined): string {
+  if (kind === SCIM) return 'a SCIM source, pushed by your identity provider'
+  if (kind === PERSONIO)
+    return config?.delivery === 'daily'
+      ? 'a Personio HR source, read once a day'
+      : 'a Personio HR source, followed by webhooks plus a daily check'
+  const every = config ? intervalOf(config) : null
+  return `a Workday HR source${every ? `, read ${intervalText(every).toLowerCase()}` : ''}`
+}
+
+function hrRow(
+  source: DirectorySource,
+  kind: HrKind,
+  config: HrSourceConfig | undefined,
+): Omit<SourceRow, 'precedence'> {
+  const said = config ? lastErrorText(config) : null
+  const last = config
+    ? kind === SCIM
+      ? (config.last_event_at ?? config.last_sweep_at)
+      : config.last_sweep_at
+    : null
+  return {
+    key: source.source,
+    name: source.source,
+    what: hrWhat(kind, config),
+    knows: pluralize(source.row_count, 'person', 'people'),
+    updated: last ?? null,
+    never: config ? !last && kind !== SCIM : false,
+    problem: said
+      ? {
+          tone: 'failed',
+          reason: said.length > 120 ? `${said.slice(0, 117)}…` : said,
+          href: hrSourceHref(source.source),
+          cta: 'Open',
+        }
+      : undefined,
+    unmatched: source.unmatched_count,
+    removable: true,
+    people: source.row_count,
+    hr: kind,
   }
 }
 
@@ -88,6 +143,7 @@ export function directorySourceRows(
   sources: readonly DirectorySource[],
   sync: DirectorySyncStatus | null | undefined,
   corrections = true,
+  hrConfigs: ReadonlyMap<string, HrSourceConfig> = new Map(),
 ): SourceRow[] {
   const admin = sources.filter((source) => source.kind === 'admin').map(adminRow)
   const imports = sources
@@ -97,7 +153,9 @@ export function directorySourceRows(
         (a.rank ?? Infinity) - (b.rank ?? Infinity) || b.imported_at.localeCompare(a.imported_at),
     )
     .map((source, index, all) => ({
-      ...importRow(source),
+      ...(isHrKind(source.kind)
+        ? hrRow(source, source.kind, hrConfigs.get(source.source))
+        : importRow(source)),
       movable:
         all.length > 1
           ? { position: index + 1, up: index > 0, down: index < all.length - 1 }

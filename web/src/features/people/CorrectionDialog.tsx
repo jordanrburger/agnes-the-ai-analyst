@@ -71,6 +71,10 @@ export function sourcePhrase(source: string): string {
   return `the ${source} import`
 }
 
+function readVerb(source: string): string {
+  return source.startsWith('sync:') ? 'read' : 'imported'
+}
+
 export function fieldOrigin(person: DirectoryPerson, field: CorrectionField): ReactNode {
   const key = SOURCE_KEY[field]
   if (!key || !person.in_directory) return null
@@ -82,7 +86,7 @@ export function fieldOrigin(person: DirectoryPerson, field: CorrectionField): Re
     return `${noun} comes from ${phrase}.`
   return (
     <>
-      {noun} comes from {phrase}, imported <Timestamp value={person.updated_at} />.
+      {noun} comes from {phrase}, {readVerb(source)} <Timestamp value={person.updated_at} />.
     </>
   )
 }
@@ -155,7 +159,9 @@ export function CorrectionDialog({
     <DialogShell
       open={open}
       title="Report a correction"
-      body={`Tell the admins what is wrong on ${personName(person)}’s card. They check it and fix the directory.`}
+      body={`Tell the admins what is wrong on ${personName(person)}’s card. They check it and fix the directory.${
+        person.manager_email ? ' Their manager is told too and can confirm it.' : ''
+      }`}
       initialFocusId={proposedId}
       dirty={trimmed !== '' || note.trim() !== ''}
       error={limited ? CORRECTION_LIMIT_MESSAGE : server.rest}
@@ -213,6 +219,11 @@ export function CorrectionDialog({
           placeholder="Optional: where you know it from"
           onValueChange={setNote}
         />
+        <FormGroup.Help>
+          {person.manager_email
+            ? 'Only the admins read the note. Their manager sees your name and what you propose.'
+            : 'Only the admins read the note.'}
+        </FormGroup.Help>
         {server.at('note') && <FormGroup.Error role="alert">{server.at('note')}</FormGroup.Error>}
       </FormGroup>
     </DialogShell>
