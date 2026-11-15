@@ -29,6 +29,7 @@ from src.issue_triage import (
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
+    REASON_REPORTER_ALONE,
     REASON_RESTRICTED,
     REASON_WITHHELD,
     REFUSED_CHANGED,
@@ -293,18 +294,25 @@ def end_hold(
         return False
     if current is None or current["responder_id"] is None:
         return True
+    from_id, to_id, to_kind = None, current["responder_id"], current["responder_kind"]
+    reason = OUTCOME_REASONS[outcome]
+    redirect = _past_reporter(conn, issue_id, current) if route else None
+    if redirect is not None:
+        _move_to(conn, issue_id, redirect)
+        from_id, to_id, to_kind = to_id, redirect.id, redirect.kind
+        reason = f"{reason}; {REASON_REPORTER_ALONE}"
     move_id = insert_move(
         conn,
         issue_id,
         move=MOVE_ANSWER_ROUTED,
-        from_responder_id=None,
-        to_id=current["responder_id"],
-        to_kind=current["responder_kind"],
+        from_responder_id=from_id,
+        to_id=to_id,
+        to_kind=to_kind,
         confidence=None,
-        reason=OUTCOME_REASONS[outcome],
+        reason=reason,
         actor_id=None,
     )
-    if route:
+    if route and redirect is None:
         conn.execute(
             sa.text(
                 "SELECT issue_connector_event_write(:id, 'responder.changed', jsonb_build_object("
@@ -312,16 +320,42 @@ def end_hold(
                 "'to_responder_kind', CAST(:to_kind AS text))) "
                 "WHERE EXISTS (SELECT 1 FROM issue_connector_links WHERE issue_id = :id)"
             ),
-            {
-                "id": issue_id,
-                "move": move_id,
-                "to_id": current["responder_id"],
-                "to_kind": current["responder_kind"],
-            },
+            {"id": issue_id, "move": move_id, "to_id": to_id, "to_kind": to_kind},
         )
+    if route:
         _enqueue_issue_job(conn, ROUTE_JOB_KIND, issue_id)
         conn.execute(sa.text("NOTIFY agnes_jobs"))
     return True
+
+
+def _past_reporter(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> Responder | None:
+    if current["responder_kind"] != "group":
+        return None
+    report = (
+        conn.execute(
+            sa.text("SELECT created_by, created_by_email, source_surface, page_url FROM issue_reports WHERE id = :id"),
+            {"id": issue_id},
+        )
+        .mappings()
+        .first()
+    )
+    if report is None:
+        return None
+    from app.services.issue_responders import past_reporter
+    from src.issue_triage import load_rubric, resolve_responder
+
+    rubric = load_rubric()
+    return past_reporter(rubric, resolve_responder(rubric, current["responder_id"]), dict(report))
+
+
+def _move_to(conn: Connection, issue_id: str, responder: Responder) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE issue_triage SET responder_id = :responder_id, responder_kind = :responder_kind, "
+            "set_at = current_timestamp, set_by = NULL, version = version + 1 WHERE issue_id = :id"
+        ),
+        {"id": issue_id, "responder_id": responder.id, "responder_kind": responder.kind},
+    )
 
 
 def resolve_held(conn: Connection, issue_id: str, *, outcome: str, note: str) -> bool:
@@ -589,12 +623,15 @@ class IssueTriagePgRepository:
         move: str,
         from_states: tuple[str, ...],
         hold: bool = False,
+        unheld: tuple[Responder, str] | None = None,
     ) -> Assigned | None:
         with self._engine.begin() as conn:
             current = lock_triage(conn, issue_id)
             if current is None or current["state"] not in from_states:
                 return None
             started = _start_hold(conn, issue_id) if hold else None
+            if started is None and unheld is not None:
+                responder, reason = unheld
             version, _ = set_responder(
                 conn,
                 issue_id,
@@ -608,7 +645,7 @@ class IssueTriagePgRepository:
             )
             if started is not None:
                 _request_answer(conn, issue_id, started)
-            return Assigned(version, held=started is not None)
+            return Assigned(version, held=started is not None, responder=responder)
 
     def answer_hold(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

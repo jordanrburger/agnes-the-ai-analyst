@@ -10,6 +10,7 @@ from src.issue_triage import (
     MOVE_FAILED,
     MOVE_TRIAGE,
     REASON_CLASSIFIER_FAILED,
+    REASON_REPORTER_ALONE,
     REASON_RESPONDER_GONE,
     Decision,
     Responder,
@@ -85,6 +86,9 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             else f"{REASON_RESPONDER_GONE}: picked `{decision.responder_id}`: {decision.reason}"
         )
         confidence, move = decision.confidence, decision.move
+    from app.services.issue_responders import past_reporter
+
+    redirect = past_reporter(rubric, responder, report)
     assigned = triage.assign(
         issue_id,
         state=state,
@@ -95,9 +99,11 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
         move=move,
         from_states=("waiting",),
         hold=holds(report, state=state, sensitive=responder.sensitive),
+        unheld=None if redirect is None else (redirect, f"{REASON_REPORTER_ALONE}: picked `{responder.id}`: {reason}"),
     )
     if not assigned:
         return {"skipped": "not_waiting"}
+    responder = assigned.responder
     if assigned.held:
         _refresh_admin_queue()
         return {"state": state, "responder_id": responder.id, "held": True}

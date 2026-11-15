@@ -157,6 +157,27 @@ def test_a_held_report_is_routed_once_when_its_answer_times_out(env, responder):
     assert moves == [("triage", responder), ("answer_routed", responder)]
 
 
+def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_coordinators(env):
+    from src.issue_triage import REASON_REPORTER_ALONE
+    from src.repositories import issue_triage_repo
+
+    fake, client = env["fake"], env["client"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["x.org"]}, headers=env["admin"]).status_code == 200
+    issue_id = fake.file({**ANA, "email": "member@x.org"}, "Numbers are off").report_id
+    assert repo().get(issue_id)["created_by"] == "member1"
+    assert run_triage(issue_id) == {"state": "decided", "responder_id": "data", "held": True}
+
+    _time_out(issue_id)
+
+    moves = issue_triage_repo().list_moves(issue_id)
+    assert [(m["move"], m["to_responder_id"]) for m in moves] == [("triage", "data"), ("answer_routed", "default")]
+    assert moves[-1]["reason"].endswith(REASON_REPORTER_ALONE)
+    assert [e["data"]["responder"]["id"] for e in fake.poll() if e["type"] == "responder.changed"] == ["default"]
+    assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
+    assert needs_you(issue_id) == ["coord1"]
+
+
 def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
     from app.worker.kinds_issue_triage import sweep
     from src.db_pg import get_engine

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import islice
 from typing import Any
 
 from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
@@ -20,6 +21,7 @@ from src.issue_triage import (
     SUPPORT_MOVES,
     Responder,
     Rubric,
+    default_responder,
     load_rubric,
     relink_on,
     resolve_responder,
@@ -92,6 +94,18 @@ def _holders(group_id: str | None, row: Mapping[str, Any]) -> Iterator[str]:
         member_id = str(member["id"])
         if member.get("active") is not False and is_person(member) and may_see(row, member_id):
             yield member_id
+
+
+def _reporter(row: Mapping[str, Any]) -> str | None:
+    return str(row["created_by"]) if row.get("created_by") and row.get("created_by_email") else None
+
+
+def past_reporter(rubric: Rubric, responder: Responder, row: Mapping[str, Any]) -> Responder | None:
+    reporter = _reporter(row)
+    if reporter is None or responder.kind != "group" or responder.id == DEFAULT_RESPONDER_ID:
+        return None
+    alone = list(islice(_holders(responder.group_id, row), 2)) == [reporter]
+    return default_responder(rubric) if alone else None
 
 
 def reassign_choices(
@@ -305,8 +319,8 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
 def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
     from app.notifications import admin_recipients
 
-    admins = {str(r["id"]) for r in admin_recipients()}
-    return [member_id for member_id in _holders(group_id, row) if member_id not in admins]
+    skipped = {str(r["id"]) for r in admin_recipients()} | {_reporter(row)}
+    return [member_id for member_id in _holders(group_id, row) if member_id not in skipped]
 
 
 def _payload(row: Mapping[str, Any], kind: str, key: str, title: str) -> dict[str, Any]:
