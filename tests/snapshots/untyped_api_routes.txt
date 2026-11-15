@@ -221,6 +221,7 @@ POST /api/data-apps/{slug}/drafts
 POST /api/data-apps/{slug}/git-credential
 POST /api/data-apps/{slug}/preview-grant
 POST /api/data-apps/{slug}/tables/{table}/rows
+POST /api/directory/sources/{name}/webhook
 POST /api/graph/edges
 POST /api/graph/ingest
 POST /api/graph/neighbors

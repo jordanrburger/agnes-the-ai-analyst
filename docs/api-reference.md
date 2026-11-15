@@ -5127,9 +5127,22 @@ present are set and a present `null` says the field is empty); `{person}` is an 
 (`404 directory_person_not_found`, `422 directory_manager_invalid`), audited as `directory.person_set`.
 `DELETE /people/{person}/edits/{field}` releases one edit so the field follows the sources again
 (`404 directory_edit_not_found`), audited as `directory.edit_release`. Both answer the person's derived
-`record` and their `edits`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
+`record` and their `edits`. `GET /people/{person}` reads the same person without changing anything, with their `aliases` and `linked` provider records (`404 directory_person_not_found`), audited as `directory.person_record_read`. `GET /differences?limit=&cursor=` lists the admin edits whose value differs
 from what the sources alone would give, with `admin_value`, `source_value` and `source` (`data`,
-`has_more`, `next_cursor`), audited as `directory.differences_read`. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
+`has_more`, `next_cursor`), audited as `directory.differences_read`. `GET /unmatched?limit=&cursor=` lists the identity-provider
+records directory sync could not pair with exactly one person (`id`, `provider`, `external_id`, `email`, `reason`: `duplicate_email`,
+`ambiguous`, `email_taken` or `no_email`, the reported `title`, `unit_path`, `manager_email`, `aliases` and `account_status`, and the
+`candidates` it might be), audited as `directory.unmatched_read`. `POST /people/{person}/link` takes `user_id` (an account id or its email) and/or
+`unmatched_id` and links the account or the provider record to the person (`404 directory_user_not_found`, `404 directory_unmatched_not_found`,
+`409 directory_user_already_linked`, `409 directory_identity_taken`, `422 directory_link_nothing_to_set`), audited as `directory.link`;
+`DELETE /people/{person}/link` undoes it, with `?unmatched_id=` for a provider record (`404 directory_link_not_found`), audited as
+`directory.unlink`. `POST /people/{person}/aliases` takes `{"email"}` and `DELETE /people/{person}/aliases/{email}` removes one
+(`409 directory_alias_taken`, `422 directory_alias_invalid`, `404 directory_alias_not_found`), audited as `directory.alias`; the person
+answers carry `aliases` and the `linked` provider records. `GET /departed?limit=&cursor=` lists the people the providers report as having
+left, newest first, with `departed_at`, `grace_ends_at`, `past_grace` and what each provider says (`providers`), audited as
+`directory.departed_read`. `GET /api/directory/people/{person}/photo` serves a person's photo from the provider that reports them
+(Entra Graph `/users/{id}/photo/$value`, Google `thumbnailPhotoUrl`; Okta has none) with an `ETag` and `304` for `If-None-Match`; `{person}` is an
+email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). A person without a photo is remembered per process for 10 minutes, so the provider is not asked again and the answer is `404` at once. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
@@ -5140,8 +5153,10 @@ from what the sources alone would give, with `admin_value`, `source_value` and `
 source in its precedence, with the sync state of each identity provider; `--order` sets the source order),
 `agnes admin directory person set EMAIL [--title T] [--unit U] [--unit-path A/B/C] [--manager EMAIL] [--name N]
 [--hidden|--visible] [--reason R]`, `agnes admin directory person release EMAIL FIELD`, `agnes admin directory
-differences` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
-`admin_directory_person_release`, `admin_directory_differences`, `admin_directory_source_rank`, `admin_directory_sources`,
+differences`, `agnes admin directory person show EMAIL [--json]`, `agnes admin directory unmatched`, `agnes admin directory link EMAIL [--account USER] [--unmatched ID]`, `agnes admin directory
+unlink EMAIL [--unmatched ID]`, `agnes admin directory alias add|remove EMAIL ALIAS`, `agnes admin directory departed` and `agnes admin directory remove-source <name> [--yes]`. MCP: `admin_directory_person_set`,
+`admin_directory_person_release`, `admin_directory_person_get`, `admin_directory_differences`, `admin_directory_unmatched`, `admin_directory_link`, `admin_directory_unlink`,
+`admin_directory_alias_add`, `admin_directory_alias_remove`, `admin_directory_departed`, `admin_directory_source_rank`, `admin_directory_sources`,
 `admin_directory_import_plan`, `admin_directory_import_apply`, `admin_directory_import_revert`, `admin_directory_import_history`, `admin_directory_import_get`, `admin_directory_source_update` and `admin_directory_source_remove`, hidden while the
 directory is off and refused for anyone who is not an admin.
 
@@ -5156,6 +5171,12 @@ the setting says. The directory describes the organization and never grants acce
 mapping from a customer's own export to these fields is done before the import, outside Agnes.
 
 - /api/admin/directory/sources
+- /api/admin/directory/unmatched
+- /api/admin/directory/departed
+- /api/admin/directory/people/{person}/link
+- /api/admin/directory/people/{person}/aliases
+- /api/admin/directory/people/{person}/aliases/{email}
+- /api/directory/people/{person}/photo
 - /api/admin/directory/sources/{source}
 - /api/admin/directory/sources/{source}/imports
 - /api/admin/directory/sources/{source}/imports/{import_id}
@@ -5195,34 +5216,67 @@ orphaned agents are Needs-you items in the admin queue. An import named `admin` 
 - /api/admin/directory/corrections/{correction_id}/decide
 - /api/admin/directory/orphans
 
-Directory sync (rollout switch `people`; while `people` is off both answer `409 people_disabled`. Reading from an
-identity provider is not released yet: there is no setting for it, both answer `409 directory_sync_unavailable`
-and so do the two MCP tools). Once released, on an instance whose Group Source reads
-people's groups from Microsoft Entra ID, Okta or Google Workspace, the per-user resync also reads each
-signed-in person's name, manager, title and unit from that provider (Entra `displayName`, Okta
-`displayName` or first and last name, Google `name.fullName`, no new permission) and stores it as source
-`sync:entra`, `sync:okta` or `sync:google`. Per field (the unit with its path, the manager, the title, the
+Directory sync (rollout switch `people` plus the setting `directory.sync.enabled`; while `people` is off both
+answer `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`, as do the two
+MCP tools). On an instance whose Group Source reads people's groups from Microsoft Entra ID, Okta or Google
+Workspace, the worker job `directory-sweep` (enqueued every five minutes, each provider swept when its
+`interval_minutes` is up: 60, or 360 for Google) lists everyone the provider has, adds people who never signed
+in, follows renames and departures, pairs people by the provider's own id, then email, then alias, and stores what it reads as source
+`sync:entra`, `sync:okta` or `sync:google`. Nothing is read on a request. Per field (the unit with its path, the manager, the title, the
 name) the order is
 fixed: an admin edit, then an import, then sync; a sync value fills only a field the others leave
-empty, and a provider that stops reporting a person marks the row stale and keeps its values.
+empty. A person the provider reports as having left (`accountEnabled` false or removed in Entra,
+deprovisioned or deleted in Okta, suspended, archived or deleted in Google; an Okta suspension is leave and
+stays) is marked at once and drops out of the chart, counts and search after `directory.sync.departure_grace_days`
+(default 30); the records stay.
 `GET /sync` answers `providers`, always all three in that order, each with `configured`, `scope`
 (`ok`, `missing` or `unknown`), `missing_scope` (the permission to grant: `User.Read.All`,
 `okta.users.read` or `admin.directory.user.readonly` in the domain-wide delegation entry) and a
-`hint`, `last_run_at`, `last_success_at`, `last_error`, `last_error_at` and `counts` (`people`,
-`stale`, `owned`, `filled`, `shadowed`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
-"limit": 1..500}` reads at most `limit` people per provider who are due (never read, last read more
-than fifteen minutes ago, or last read failed) within about 45 seconds and answers per
-provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `not_eligible`, `remaining` (people
-still due, not counting the blocked), `blocked` (people whose read failed on a missing permission; grant
-`missing_scope`), `recently_read` (skipped because read in the last fifteen minutes), `missing_scope` and
-`message` (the next step, such as connecting a provider that is `skipped`), plus `timed_out`. `email`
-re-reads that one person now whatever their last read (`404 directory_sync_person_unknown`). Admin only. Audited as `directory.sync_status_read` and
-`directory.sync_run` (counts only). CLI: `agnes admin directory sync status` and `agnes admin directory
+`hint`, `last_run_at`, `last_success_at`, `last_sweep_at`, `interval_minutes`, `cursor_age_seconds`, `last_error`,
+`last_error_message` (the provider's own words), `last_error_at` and `counts` (`people`, `stale`, `owned`,
+`filled`, `shadowed`, `departures_pending`, `unmatched`). `POST /sync/run` with `{"provider": "entra"|"okta"|"google"|null,
+"limit": 1..500}` sweeps that provider (or every configured one) now and answers per
+provider `skipped`, `read`, `updated`, `unchanged`, `gone`, `failed`, `blocked` (the sweep failed on a missing
+permission; grant `missing_scope`), `missing_scope` and `message` (the provider's words or the next step, such
+as connecting a provider that is `skipped`), plus `timed_out`; `limit`, `not_eligible`, `remaining` and
+`recently_read` remain for older callers and no longer count anything. `email`
+re-reads that one person now (`404 directory_sync_person_unknown`). Admin only. Audited as `directory.sync_status_read` and
+`directory.sync_run` (counts only); the job writes `directory.sweep` and `directory.departure`. CLI: `agnes admin directory sync status` and `agnes admin directory
 sync run [--provider entra|okta|google] [--limit N] [--email ADDRESS]`; MCP `admin_directory_sync_status` and
 `admin_directory_sync_run`.
 
 - /api/admin/directory/sync
 - /api/admin/directory/sync/run
+
+### `/api/admin/directory/sources` — HR and SCIM sources
+
+`POST /api/admin/directory/sources` adds Workday (`hris:workday`), Personio (`hris:personio`) or a SCIM endpoint
+(`scim`) as a directory source; its settings live under `directory.sources.<name>` in the instance configuration
+and its secrets in the vault, never returned. `PUT /sources/{source}/secret` sets or replaces a secret,
+`POST /sources/{source}/test` reads five people without storing anything and `POST /sources/{source}/sweep` reads
+the whole source now. `POST /sources/{source}/scim-token` issues the bearer token a SCIM client pushes users with, shown once.
+For Personio, `POST /sources/{source}/webhook` registers Agnes's receiver
+(`POST /api/directory/sources/{name}/webhook`, HMAC-signed; a repeated delivery is absorbed as a duplicate),
+`DELETE` removes it, `/rotate` replaces the signing secret, `/ping` asks Personio to ping the receiver and
+`/redeliver` asks it to resend the events since `since`; a daily check reads the source either way. While the directory is switched off on the
+instance every admin route answers `409 directory_disabled`. Admin only, except the receiver, which is admitted
+by the signature alone and answers `401` alike for a bad signature and an unknown source. Audited as `directory.source_add`, `directory.source_secret`, `directory.source_test`,
+`directory.sweep`, `directory.scim_token_issue`, `directory.webhook_register`, `directory.webhook_remove`,
+`directory.webhook_rotate`, `directory.webhook_ping`, `directory.webhook_redeliver` and
+`directory.source_event`. CLI: `agnes admin directory source add|show|update|secret|test|sweep|token` and
+`agnes admin directory source webhook register|remove|rotate|ping|redeliver`; MCP
+`admin_directory_source_test`, `admin_directory_source_sweep`, `admin_directory_source_webhook_ping` and
+`admin_directory_source_webhook_redeliver`.
+
+- /api/admin/directory/sources/{source}/secret
+- /api/admin/directory/sources/{source}/test
+- /api/admin/directory/sources/{source}/sweep
+- /api/admin/directory/sources/{source}/scim-token
+- /api/admin/directory/sources/{source}/webhook
+- /api/admin/directory/sources/{source}/webhook/rotate
+- /api/admin/directory/sources/{source}/webhook/ping
+- /api/admin/directory/sources/{source}/webhook/redeliver
+- /api/directory/sources/{name}/webhook
 
 ### `/api/directory` — Where people sit
 
@@ -5361,6 +5415,15 @@ person_credential_required`). Answers `201` with the report, including `current`
 `current_source`. An admin decides it under `/api/admin/directory/corrections`. Audited as
 `directory.correction_report`. CLI: `agnes directory correction EMAIL --field … --proposed …
 [--note …]`; MCP: `directory_correction_report`.
+
+`POST /api/directory/corrections/{correction_id}/confirm`: the manager the directory has for the person a report
+is about confirms it (`403 correction_confirm_not_manager` for anyone else, `409 directory_correction_decided`
+for a decided report, `404 directory_correction_not_found`); confirming twice answers `200` with the same report,
+which then carries `confirmed_by` and `confirmed_at`, and the admin queue item says "Confirmed by ‹manager›".
+The report is offered to the manager first as an Inbox item of kind `directory_correction_confirm`. Confirming
+changes nothing in the directory. Only a person's own credential (`403 person_credential_required`). Audited as
+`directory.correction_confirm`. CLI: `agnes directory correction-confirm REPORT_ID`; MCP:
+`directory_correction_confirm`.
 
 - /api/directory/corrections
 

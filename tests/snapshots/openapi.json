@@ -44144,6 +44144,29 @@
           "about": {
             "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
           },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/app__api__people_models__PersonRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The manager of the person the report is about, once they confirmed it."
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -54866,6 +54889,97 @@
         "title": "DeliveryView",
         "type": "object"
       },
+      "DepartedPerson": {
+        "properties": {
+          "departed_at": {
+            "format": "date-time",
+            "title": "Departed At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "grace_ends_at": {
+            "description": "When the person drops out of the chart, counts and search.",
+            "format": "date-time",
+            "title": "Grace Ends At",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "past_grace": {
+            "description": "True once the grace period is over and the person is out of the chart.",
+            "title": "Past Grace",
+            "type": "boolean"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/DepartedProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "person_id",
+          "email",
+          "departed_at",
+          "grace_ends_at",
+          "past_grace",
+          "providers"
+        ],
+        "title": "DepartedPerson",
+        "type": "object"
+      },
+      "DepartedProvider": {
+        "properties": {
+          "account_status": {
+            "enum": [
+              "active",
+              "suspended",
+              "disabled",
+              "deleted"
+            ],
+            "title": "Account Status",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "account_status"
+        ],
+        "title": "DepartedProvider",
+        "type": "object"
+      },
       "DeployRequest": {
         "properties": {
           "mode": {
@@ -56133,6 +56247,54 @@
         "title": "DigestOut",
         "type": "object"
       },
+      "DirectoryAliasIn": {
+        "properties": {
+          "email": {
+            "description": "An address that should reach this person.",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "DirectoryAliasIn",
+        "type": "object"
+      },
+      "DirectoryDeparted": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/DepartedPerson"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "DirectoryDeparted",
+        "type": "object"
+      },
       "DirectoryDifference": {
         "properties": {
           "admin_value": {
@@ -56852,6 +57014,68 @@
         "title": "DirectoryJobImportResult",
         "type": "object"
       },
+      "DirectoryLinkIn": {
+        "description": "What to link to the person. Send `user_id`, `unmatched_id` or both.",
+        "properties": {
+          "unmatched_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An unmatched provider record (`id` in `GET /unmatched`) that is this person.",
+            "title": "Unmatched Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Agnes account that is this person, by account id or email.",
+            "title": "User Id"
+          }
+        },
+        "title": "DirectoryLinkIn",
+        "type": "object"
+      },
+      "DirectoryLinkedRecord": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "external_id": {
+            "title": "External Id",
+            "type": "string"
+          },
+          "id": {
+            "description": "The `id` the unmatched list gave this record; pass it as `unmatched_id` to unlink.",
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "external_id",
+          "email"
+        ],
+        "title": "DirectoryLinkedRecord",
+        "type": "object"
+      },
       "DirectoryPerson": {
         "properties": {
           "agents": {
@@ -57316,6 +57540,14 @@
       },
       "DirectoryPersonOut": {
         "properties": {
+          "aliases": {
+            "description": "Other addresses that reach this person: a former email, a provider's alias.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
           "edits": {
             "items": {
               "$ref": "#/components/schemas/DirectoryEdit"
@@ -57330,6 +57562,14 @@
           "hidden": {
             "title": "Hidden",
             "type": "boolean"
+          },
+          "linked": {
+            "description": "Provider records an admin linked to this person from the unmatched list.",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryLinkedRecord"
+            },
+            "title": "Linked",
+            "type": "array"
           },
           "person_id": {
             "title": "Person Id",
@@ -57788,9 +58028,511 @@
         "title": "DirectorySource",
         "type": "object"
       },
+      "DirectorySourceConfig": {
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "daily_check_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Check At"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery"
+          },
+          "events_24h": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Webhook deliveries of the last 24 hours: `accepted`, `duplicate` and `ignored`.",
+            "title": "Events 24H",
+            "type": "object"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Minutes"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_check_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Message"
+          },
+          "last_event_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event At"
+          },
+          "last_ping_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ping At"
+          },
+          "last_sweep_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sweep At"
+          },
+          "missing_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Scope"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "request_budget": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Budget"
+          },
+          "row_count": {
+            "default": 0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "scim_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SCIM sources: the base URL to give the identity provider.",
+            "title": "Scim Endpoint"
+          },
+          "scim_users": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SCIM sources: how many users the identity provider pushed.",
+            "title": "Scim Users"
+          },
+          "secret_set": {
+            "description": "Whether the vault holds the client secret or password.",
+            "title": "Secret Set",
+            "type": "boolean"
+          },
+          "show_future_hires": {
+            "default": false,
+            "title": "Show Future Hires",
+            "type": "boolean"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
+          },
+          "unmatched": {
+            "default": 0,
+            "title": "Unmatched",
+            "type": "integer"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "webhook_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Id"
+          },
+          "webhook_registered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Registered At"
+          },
+          "webhook_secret_set": {
+            "description": "Whether the vault holds the webhook signing secret.",
+            "title": "Webhook Secret Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "secret_set",
+          "webhook_secret_set"
+        ],
+        "title": "DirectorySourceConfig",
+        "type": "object"
+      },
+      "DirectorySourceCreate": {
+        "description": "A new HR or SCIM source. `name` is the source's name in the source order (lowercase letters, digits and hyphens). The other fields depend on `kind`: Workday needs `base_url` (the tenant's web services host), `tenant` and `username` (the Integration System User, `name@tenant`); Personio needs `client_id` and may set `company_id`, `delivery` and `daily_check_at`; SCIM needs nothing more. `secret` is the Integration System User's password or Personio's client secret; it is stored in the vault and never returned.",
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HTTPS address of the vendor's API; Workday requires it, Personio defaults to its public API.",
+            "title": "Base Url"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio API client id.",
+            "title": "Client Id"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio company id; when set, a webhook delivery for another company is refused.",
+            "title": "Company Id"
+          },
+          "daily_check_at": {
+            "anyOf": [
+              {
+                "maxLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio only: the UTC time of the daily check, `03:00` when unset.",
+            "title": "Daily Check At"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "daily"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio only: `webhook` (signed webhooks plus a daily check, the default) or `daily` (the daily check only).",
+            "title": "Delivery"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workday only: minutes between reads, 360 when unset.",
+            "title": "Interval Minutes"
+          },
+          "kind": {
+            "enum": [
+              "hris:workday",
+              "hris:personio",
+              "scim"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "request_budget": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 10.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Most requests one read may use.",
+            "title": "Request Budget"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Write-only; see `PUT /sources/{name}/secret`.",
+            "title": "Secret"
+          },
+          "show_future_hires": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Show people before their start date; off when unset.",
+            "title": "Show Future Hires"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workday tenant name.",
+            "title": "Tenant"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workday Integration System User, written `name@tenant`.",
+            "title": "Username"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "DirectorySourceCreate",
+        "type": "object"
+      },
       "DirectorySourcePatch": {
         "description": "Settings of one imported source. Only the fields present in the body are changed; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`.",
         "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HR source: HTTPS address of the vendor's API.",
+            "title": "Base Url"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio source: the API client id.",
+            "title": "Client Id"
+          },
           "columns": {
             "anyOf": [
               {
@@ -57812,6 +58554,62 @@
             ],
             "description": "Map from a file header (any case) to `email`, `unit`, `unit_path`, `manager_email`, `title` or `name`, or `null` to leave the column out.",
             "title": "Columns"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio source: the company id.",
+            "title": "Company Id"
+          },
+          "daily_check_at": {
+            "anyOf": [
+              {
+                "maxLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio source: the UTC time of the daily check.",
+            "title": "Daily Check At"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "daily"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Personio source: `webhook` or `daily`.",
+            "title": "Delivery"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "maximum": 10080.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workday source: minutes between reads.",
+            "title": "Interval Minutes"
           },
           "mass_removal_threshold": {
             "anyOf": [
@@ -57840,6 +58638,32 @@
             "description": "The new 1-based position among the imported sources.",
             "title": "Rank"
           },
+          "request_budget": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 10.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HR source: most requests one read may use.",
+            "title": "Request Budget"
+          },
+          "show_future_hires": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "HR source: show people before their start date.",
+            "title": "Show Future Hires"
+          },
           "stale_after_hours": {
             "anyOf": [
               {
@@ -57852,6 +58676,32 @@
               }
             ],
             "title": "Stale After Hours"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workday source: the tenant name.",
+            "title": "Tenant"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Workday source: the Integration System User, `name@tenant`.",
+            "title": "Username"
           }
         },
         "title": "DirectorySourcePatch",
@@ -57860,9 +58710,16 @@
       "DirectorySourceRemoved": {
         "properties": {
           "plan_id": {
-            "description": "The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`.",
-            "title": "Plan Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The removal plan, applied at once; revert it with `POST /sources/{source}/imports/{id}/revert`. `null` for an HR or SCIM source, which is removed for good.",
+            "title": "Plan Id"
           },
           "removed_count": {
             "title": "Removed Count",
@@ -57887,12 +58744,209 @@
         },
         "required": [
           "source",
-          "plan_id",
           "removed_count",
           "removed_emails",
           "removed_truncated"
         ],
         "title": "DirectorySourceRemoved",
+        "type": "object"
+      },
+      "DirectorySourceSecret": {
+        "properties": {
+          "secret": {
+            "description": "The Integration System User password or the Personio client secret.",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret"
+        ],
+        "title": "DirectorySourceSecret",
+        "type": "object"
+      },
+      "DirectorySourceSecretSet": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "secret_set": {
+            "title": "Secret Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "secret_set"
+        ],
+        "title": "DirectorySourceSecretSet",
+        "type": "object"
+      },
+      "DirectorySourceSweep": {
+        "properties": {
+          "blocked": {
+            "default": 0,
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "created": {
+            "default": 0,
+            "title": "Created",
+            "type": "integer"
+          },
+          "departed": {
+            "default": 0,
+            "title": "Departed",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "full": {
+            "default": false,
+            "title": "Full",
+            "type": "boolean"
+          },
+          "gone": {
+            "default": 0,
+            "title": "Gone",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "missing_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Scope"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "read": {
+            "default": 0,
+            "title": "Read",
+            "type": "integer"
+          },
+          "timed_out": {
+            "default": false,
+            "title": "Timed Out",
+            "type": "boolean"
+          },
+          "unchanged": {
+            "default": 0,
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "unmatched": {
+            "default": 0,
+            "title": "Unmatched",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "DirectorySourceSweep",
+        "type": "object"
+      },
+      "DirectorySourceTest": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When `ok` is false: the vendor's own error text in `message`, and the permission to grant in `missing_scope`."
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "people": {
+            "description": "Up to five people read from the source; nothing is stored.",
+            "items": {
+              "$ref": "#/components/schemas/TestedPerson"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "requests": {
+            "default": 0,
+            "title": "Requests",
+            "type": "integer"
+          },
+          "scim_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scim Endpoint"
+          },
+          "scim_users": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scim Users"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "ok"
+        ],
+        "title": "DirectorySourceTest",
         "type": "object"
       },
       "DirectorySources": {
@@ -57921,6 +58975,12 @@
       },
       "DirectorySyncCounts": {
         "properties": {
+          "departures_pending": {
+            "default": 0,
+            "description": "People this provider reports as having left who are still inside the grace period.",
+            "title": "Departures Pending",
+            "type": "integer"
+          },
           "filled": {
             "description": "People of another source with at least one field filled from this provider.",
             "title": "Filled",
@@ -57945,6 +59005,12 @@
             "description": "People this provider stopped reporting; their values stay.",
             "title": "Stale",
             "type": "integer"
+          },
+          "unmatched": {
+            "default": 0,
+            "description": "People this provider lists that could not be paired with one person and wait for an admin.",
+            "title": "Unmatched",
+            "type": "integer"
           }
         },
         "required": [
@@ -57967,6 +59033,18 @@
           "counts": {
             "$ref": "#/components/schemas/DirectorySyncCounts"
           },
+          "cursor_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Age of the stored change cursor (Entra delta link, Okta last-updated mark); null before the first sweep.",
+            "title": "Cursor Age Seconds"
+          },
           "hint": {
             "anyOf": [
               {
@@ -57977,6 +59055,12 @@
               }
             ],
             "title": "Hint"
+          },
+          "interval_minutes": {
+            "default": 60,
+            "description": "Minutes between sweeps of this provider.",
+            "title": "Interval Minutes",
+            "type": "integer"
           },
           "label": {
             "title": "Label",
@@ -58005,6 +59089,18 @@
             ],
             "title": "Last Error At"
           },
+          "last_error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last error in the provider's own words, when it gave any.",
+            "title": "Last Error Message"
+          },
           "last_run_at": {
             "anyOf": [
               {
@@ -58028,6 +59124,19 @@
               }
             ],
             "title": "Last Success At"
+          },
+          "last_sweep_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a sweep of this provider last finished without an error.",
+            "title": "Last Sweep At"
           },
           "missing_scope": {
             "anyOf": [
@@ -58300,6 +59409,213 @@
           "direct_members"
         ],
         "title": "DirectoryUnit",
+        "type": "object"
+      },
+      "DirectoryUnmatched": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/UnmatchedRecord"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "DirectoryUnmatched",
+        "type": "object"
+      },
+      "DirectoryWebhookPing": {
+        "properties": {
+          "is_delivered": {
+            "title": "Is Delivered",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "webhook_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Id"
+          }
+        },
+        "required": [
+          "name",
+          "is_delivered"
+        ],
+        "title": "DirectoryWebhookPing",
+        "type": "object"
+      },
+      "DirectoryWebhookRedeliverIn": {
+        "properties": {
+          "since": {
+            "description": "Resend events that happened at or after this time; at most 30 days back.",
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since"
+        ],
+        "title": "DirectoryWebhookRedeliverIn",
+        "type": "object"
+      },
+      "DirectoryWebhookRedelivered": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "redelivery_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redelivery Id"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many events Personio resends; duplicates are absorbed.",
+            "title": "Total"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "webhook_id"
+        ],
+        "title": "DirectoryWebhookRedelivered",
+        "type": "object"
+      },
+      "DirectoryWebhookRegistered": {
+        "properties": {
+          "is_delivered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Delivered"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "webhook_id",
+          "url"
+        ],
+        "title": "DirectoryWebhookRegistered",
+        "type": "object"
+      },
+      "DirectoryWebhookRotated": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rotated": {
+            "default": true,
+            "title": "Rotated",
+            "type": "boolean"
+          },
+          "webhook_id": {
+            "title": "Webhook Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "webhook_id"
+        ],
+        "title": "DirectoryWebhookRotated",
         "type": "object"
       },
       "DisablePluginRequest": {
@@ -119220,6 +120536,65 @@
         "title": "ScheduleTermsOut",
         "type": "object"
       },
+      "ScimTokenIn": {
+        "properties": {
+          "expires_in_days": {
+            "default": 365,
+            "maximum": 730.0,
+            "minimum": 1.0,
+            "title": "Expires In Days",
+            "type": "integer"
+          }
+        },
+        "title": "ScimTokenIn",
+        "type": "object"
+      },
+      "ScimTokenOut": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "scim_endpoint": {
+            "description": "Base URL to give the identity provider as the SCIM connector URL.",
+            "title": "Scim Endpoint",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "token": {
+            "description": "The bearer token; shown once and never retrievable again.",
+            "title": "Token",
+            "type": "string"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "token",
+          "token_id",
+          "scope",
+          "expires_at",
+          "scim_endpoint",
+          "note"
+        ],
+        "title": "ScimTokenOut",
+        "type": "object"
+      },
       "ScopeCollectionRef": {
         "description": "The collection a scope maps to \u2014 same trio ``_scope_out`` projects.",
         "properties": {
@@ -141964,6 +143339,41 @@
         "title": "TemplatePutRequest",
         "type": "object"
       },
+      "TestError": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "missing_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Scope"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TestError",
+        "type": "object"
+      },
       "TestResult": {
         "properties": {
           "message": {
@@ -142075,6 +143485,93 @@
           }
         },
         "title": "TestRunStart",
+        "type": "object"
+      },
+      "TestedPerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "key",
+          "status"
+        ],
+        "title": "TestedPerson",
         "type": "object"
       },
       "ThemeRow": {
@@ -146768,6 +148265,173 @@
           "orphaned_links"
         ],
         "title": "UnmappedDatasetsOut",
+        "type": "object"
+      },
+      "UnmatchedCandidate": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "person_id": {
+            "title": "Person Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "person_id",
+          "email"
+        ],
+        "title": "UnmatchedCandidate",
+        "type": "object"
+      },
+      "UnmatchedRecord": {
+        "properties": {
+          "account_status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "suspended",
+              "disabled",
+              "deleted"
+            ],
+            "title": "Account Status",
+            "type": "string"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "candidates": {
+            "description": "The people it could be, empty when none.",
+            "items": {
+              "$ref": "#/components/schemas/UnmatchedCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "external_id": {
+            "description": "The provider's own id for this record.",
+            "title": "External Id",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "format": "date-time",
+            "title": "First Seen At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Pass it as `unmatched_id` to link this record to a person.",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "provider": {
+            "enum": [
+              "entra",
+              "okta",
+              "google"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`) or the record has no email (`no_email`).",
+            "enum": [
+              "duplicate_email",
+              "ambiguous",
+              "email_taken",
+              "no_email"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "source",
+          "external_id",
+          "email",
+          "reason",
+          "candidates",
+          "first_seen_at",
+          "last_seen_at"
+        ],
+        "title": "UnmatchedRecord",
         "type": "object"
       },
       "UnreadCount": {
@@ -167285,6 +168949,92 @@
         ]
       }
     },
+    "/api/admin/directory/departed": {
+      "get": {
+        "description": "The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "list_departed_people_api_admin_directory_departed_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryDeparted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Departed People",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/differences": {
       "get": {
         "description": "The admin edits whose value differs from what the sources alone would give, by email and field, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. Each item has the person, the `field`, the `admin_value`, the `source_value` the sources give without the edit (`null` when no source speaks for the field) and the `source` that gives it. Release an edit with `DELETE /api/admin/directory/people/{person}/edits/{field}` to take the source value. While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -167428,6 +169178,71 @@
       }
     },
     "/api/admin/directory/people/{person}": {
+      "get": {
+        "description": "One person's directory record as an admin sees it: the `record` the directory shows now, all their admin `edits`, their `aliases` and the provider records linked to them (`linked`: `id`, `source`, `external_id`, `email`), in the same shape `PATCH /api/admin/directory/people/{person}` and the link and alias routes answer. `{person}` is an email or a person id; `404 directory_person_not_found` when nobody in the directory has it. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "get_directory_person_record_api_admin_directory_people__person__get",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Directory Person Record",
+        "tags": [
+          "admin-directory"
+        ]
+      },
       "patch": {
         "description": "Set fields of one person directly as admin edits: `unit` and `unit_path` (the path from the top of the company down, whose last level is the unit), `manager_email`, `title`, `name`, and `hidden` (`true` removes the person from the directory, `false` releases that edit). Only the fields present in the body are set; a present `null` is an edit saying the field is empty. `reason` (at most 500 characters) is stored with each edit. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. An admin edit survives every import and sync, and stays until released with `DELETE /api/admin/directory/people/{person}/edits/{field}`. `{person}` is an email or a person id; an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`. `422 directory_manager_invalid`, `422 directory_rows_inconsistent`, `422 directory_person_nothing_to_set`. Answers the person's `record` as the directory shows it now plus all their `edits`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "set_directory_person_api_admin_directory_people__person__patch",
@@ -167499,6 +169314,161 @@
           }
         },
         "summary": "Set Directory Person",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/people/{person}/aliases": {
+      "post": {
+        "description": "Add an address that reaches this person: a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases after the provider id and the primary email, a manager given by an alias resolves to the person, and `GET /api/directory/person` accepts the alias. `{person}` is an email or a person id. `422 directory_alias_invalid` when it is not an email, `409 directory_alias_taken` when the address already belongs to another person; adding an address the person already has is not an error. Answers the person with their `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "add_directory_alias_api_admin_directory_people__person__aliases_post",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryAliasIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Directory Alias",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/people/{person}/aliases/{email}": {
+      "delete": {
+        "description": "Remove one alias of a person. The primary email is not an alias and stays. `404 directory_person_not_found`, `404 directory_alias_not_found` when the person has no such alias. Answers the person with their remaining `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "remove_directory_alias_api_admin_directory_people__person__aliases__email__delete",
+        "parameters": [
+          {
+            "description": "The alias to remove.",
+            "in": "path",
+            "name": "email",
+            "required": true,
+            "schema": {
+              "description": "The alias to remove.",
+              "title": "Email",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Directory Alias",
         "tags": [
           "admin-directory"
         ]
@@ -167587,6 +169557,167 @@
         ]
       }
     },
+    "/api/admin/directory/people/{person}/link": {
+      "delete": {
+        "description": "Undo a link. Without `unmatched_id` the Agnes account is unlinked from the person (an alias that came from it stays; remove it with `DELETE /api/admin/directory/people/{person}/aliases/{email}`). With `unmatched_id` the provider record is unbound from the person, the values it supplied are dropped from them and the record goes back to `GET /unmatched`. `404 directory_person_not_found`, `404 directory_link_not_found` when there is nothing of that kind linked. Answers the person. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "unlink_directory_person_api_admin_directory_people__person__link_delete",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unlink this provider record instead of the account; it returns to the unmatched list.",
+            "in": "query",
+            "name": "unmatched_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Unlink this provider record instead of the account; it returns to the unmatched list.",
+              "title": "Unmatched Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink Directory Person",
+        "tags": [
+          "admin-directory"
+        ]
+      },
+      "post": {
+        "description": "Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "link_directory_person_api_admin_directory_people__person__link_post",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryLinkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPersonOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Link Directory Person",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/sources": {
       "get": {
         "description": "The sources the directory was imported from, one row each, imported sources first in source order (`rank` 1 wins a field first): when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). `admin` counts the people with an admin edit. While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -167638,6 +169769,70 @@
           }
         },
         "summary": "List Directory Sources",
+        "tags": [
+          "admin-directory"
+        ]
+      },
+      "post": {
+        "description": "Add an HR system (`hris:workday`, `hris:personio`) or a SCIM endpoint (`scim`) as a directory source. The settings are written to `directory.sources.<name>` in the instance configuration, read on every call; `secret`, when sent, goes to the vault and is never returned (set or replace it later with `PUT /sources/{name}/secret`). A new HR source goes first in the source order, a SCIM source last; reorder with `PATCH /sources/{source}`. Nothing is read until you `test` or `sweep` it or the schedule runs, which needs `directory.sync.enabled`. `422 directory_source_invalid` names the field to fix; `409 directory_source_exists` for a name that is taken; `409 vault_not_ready` when the instance cannot store secrets. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "add_directory_source_api_admin_directory_sources_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectorySourceCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySourceConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Directory Source",
         "tags": [
           "admin-directory"
         ]
@@ -167721,6 +169916,71 @@
           }
         },
         "summary": "Remove Directory Source",
+        "tags": [
+          "admin-directory"
+        ]
+      },
+      "get": {
+        "description": "One HR or SCIM source: its settings, whether its secrets are set (never the secrets), when it last read and the last error in the vendor's own words, and for Personio the webhook and the deliveries of the last 24 hours (`accepted`, `duplicate`, `ignored`), for SCIM the endpoint and how many users were pushed. `404 directory_source_not_found` for any other source. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "get_directory_source_api_admin_directory_sources__source__get",
+        "parameters": [
+          {
+            "description": "Name of the HR or SCIM source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the HR or SCIM source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySourceConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Directory Source",
         "tags": [
           "admin-directory"
         ]
@@ -168426,9 +170686,640 @@
         ]
       }
     },
+    "/api/admin/directory/sources/{source}/scim-token": {
+      "post": {
+        "description": "Issue the bearer token an identity provider uses at this SCIM source's endpoint (`scim_endpoint`, the SCIM connector URL). The token is shown once and cannot be read again; issuing a new one revokes the earlier one of this source. It belongs to a service account made for the source and works at `/scim/v2` only, for this source only. `expires_in_days` is 365 unless set (1 to 730). `404 directory_source_not_found` for a source that is not a SCIM source. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "issue_scim_token_api_admin_directory_sources__source__scim_token_post",
+        "parameters": [
+          {
+            "description": "Name of the SCIM source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the SCIM source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ScimTokenIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScimTokenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Scim Token",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/secret": {
+      "put": {
+        "description": "Set or replace the secret of a Workday or Personio source: the Integration System User's password or Personio's client secret. Write-only: it goes to the vault, no route returns it. `404 directory_source_not_found` for a source that is not an HR source; `409 vault_not_ready` when the instance cannot store secrets. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "set_directory_source_secret_api_admin_directory_sources__source__secret_put",
+        "parameters": [
+          {
+            "description": "Name of the Workday or Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Workday or Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectorySourceSecret"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySourceSecretSet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Directory Source Secret",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/sweep": {
+      "post": {
+        "description": "Read an HR source in full now, outside the schedule (Personio: the daily check): everyone is read, new people are added, renames, leavers, leave and future hires are followed, people no longer listed become leavers, and people are paired by employee id, then work email, then alias; ambiguous ones wait under Review > Unmatched. Answers how many people were read, created, updated, left unchanged, no longer found (`gone`) and failed; a failure carries the vendor's words in `message`, and a missing permission is `blocked` with `missing_scope`. `404 directory_source_not_found` for a source that is not an HR source. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.",
+        "operationId": "sweep_directory_source_api_admin_directory_sources__source__sweep_post",
+        "parameters": [
+          {
+            "description": "Name of the HR source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the HR source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySourceSweep"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sweep Directory Source",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/test": {
+      "post": {
+        "description": "Try a source without storing anything: read five people from the HR system and answer them with their status and dates, or on failure answer `ok: false` with the vendor's own error text (`error.message`), the error code and the permission to grant (`error.missing_scope`). A SCIM source answers its endpoint and how many users were pushed. Answers `200` either way; `404 directory_source_not_found` for an unknown source. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "test_directory_source_api_admin_directory_sources__source__test_post",
+        "parameters": [
+          {
+            "description": "Name of the HR or SCIM source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the HR or SCIM source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySourceTest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Directory Source",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/webhook": {
+      "delete": {
+        "description": "Delete the webhook Agnes registered with Personio for this source and the stored signing secret; later deliveries get `401`. The daily check keeps working. Answers `204` whether or not one was registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "remove_directory_webhook_api_admin_directory_sources__source__webhook_delete",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      },
+      "post": {
+        "description": "Register Agnes's receiver with Personio for this source (needs the client credentials to carry `personio:webhooks:write`): Personio is given `server.public_url` plus `/api/directory/sources/{name}/webhook` and the eight person and employment events, and returns the signing secret once, which goes straight to the vault. Then Personio is asked to ping the receiver and the answer (`is_delivered`, `status_code`) is returned. `422 webhook_unreachable` when Personio refuses the address (not HTTPS, or a private host): set `delivery` to `daily` instead. `409 webhook_exists` when one is registered, `409 public_url_missing` without `server.public_url`, `409 secret_missing` without the client secret. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "register_directory_webhook_api_admin_directory_sources__source__webhook_post",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryWebhookRegistered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/webhook/ping": {
+      "post": {
+        "description": "Ask Personio to send a ping to this source's receiver and answer whether it was delivered (`is_delivered`, `status_code`); the time of the ping is kept as `last_ping_at`. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "ping_directory_webhook_api_admin_directory_sources__source__webhook_ping_post",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryWebhookPing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ping Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/webhook/redeliver": {
+      "post": {
+        "description": "Ask Personio to resend the events since `since` (at most 30 days back; Personio resends up to 100 per request and 500 an hour). Events already applied are absorbed as duplicates, so nothing changes twice. `422 since_too_old` beyond 30 days; `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "redeliver_directory_webhook_api_admin_directory_sources__source__webhook_redeliver_post",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryWebhookRedeliverIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryWebhookRedelivered"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Redeliver Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}/webhook/rotate": {
+      "post": {
+        "description": "Rotate the webhook signing secret of a Personio source: Personio makes a new secret, which is stored in the vault at once and never returned. For 7 days Personio signs with both the old and the new secret (two entries in the signature header), so no delivery is refused during the switch. `409 webhook_missing` when no webhook is registered. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "rotate_directory_webhook_api_admin_directory_sources__source__webhook_rotate_post",
+        "parameters": [
+          {
+            "description": "Name of the Personio source.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the Personio source.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryWebhookRotated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Directory Webhook",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
     "/api/admin/directory/sync": {
       "get": {
-        "description": "The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and last read successfully (`last_success_at`), the last error code, and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), and people whose provider value differs from what an admin edit or an import holds (shadowed). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and until reading from an identity provider is released `409 directory_sync_unavailable`, whatever the instance configures.",
+        "description": "The state of directory sync per identity provider, always Microsoft Entra ID, Okta and Google Workspace in that order: whether its Group Source is configured, whether the read permission is granted (`scope`) and, when not, which one to grant (`missing_scope`, with a `hint`), when it last read (`last_run_at`, every attempt) and when a sweep last finished without an error (`last_sweep_at`, with `interval_minutes` between sweeps and the age of the change cursor in `cursor_age_seconds`), the last error code and the provider's own words for it (`last_error`, `last_error_message`), and the counts: people it reported, people it stopped reporting (stale, values kept), people only it knows (owned), people of an import or admin edit it filled an empty field of (filled), people whose provider value differs from what an admin edit or an import holds (shadowed), people it reports as having left who are still inside the grace period (`departures_pending`) and people it lists that could not be paired with one person (`unmatched`). Sync fills only what an admin edit or an import leaves empty. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.",
         "operationId": "directory_sync_status_api_admin_directory_sync_get",
         "parameters": [
           {
@@ -168484,7 +171375,7 @@
     },
     "/api/admin/directory/sync/run": {
       "post": {
-        "description": "Read signed-in people's name, manager, title and unit from one identity provider (`provider`) or from every configured one now, at most `limit` people per provider (1 to 500, default 100) within about 45 seconds, only people who are due: never read, last read more than fifteen minutes ago, or whose last read failed. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone), failed on and would not sync (not eligible), and `remaining`, how many are still due (not counting the blocked); run it again to continue. `timed_out` is true when the time ran out first. A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A person whose read failed on a missing permission is `blocked`, not `remaining`; `missing_scope` names the permission to grant. `recently_read` counts people skipped because they were read in the last fifteen minutes. `email` re-reads that one person now whatever their last read (`404 directory_sync_person_unknown` for an email no active account has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While the People section is off it answers `409 people_disabled`, and until reading from an identity provider is released `409 directory_sync_unavailable`, whatever the instance configures.",
+        "description": "Sweep one identity provider (`provider`) or every configured one now, outside the schedule: every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's own id, then email, then alias. `limit` is accepted for older callers and no longer limits anything. Each provider answers how many people it read, updated, left unchanged, no longer finds (gone) and failed on (`failed` is 1 when the sweep ended on an error, and `message` carries the provider's words). A provider that is not configured is `skipped`, and its `message` says to connect its group source and where. A sweep that failed on a missing permission is `blocked`; `missing_scope` names the permission to grant. `timed_out` is true when the time ran out first. `email` re-reads that one person now (`404 directory_sync_person_unknown` for an email that no active account and no directory person has); `message` says the next step. A read never overwrites what an admin edit or an import holds; it fills only empty fields. While the People section is off it answers `409 people_disabled`, and while `directory.sync.enabled` is off `409 directory_sync_off`.",
         "operationId": "run_directory_sync_api_admin_directory_sync_run_post",
         "parameters": [
           {
@@ -168550,6 +171441,92 @@
           }
         },
         "summary": "Run Directory Sync",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/unmatched": {
+      "get": {
+        "description": "The provider records directory sync could not pair with exactly one person, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "list_unmatched_people_api_admin_directory_unmatched_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryUnmatched"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unmatched People",
         "tags": [
           "admin-directory"
         ]
@@ -230864,6 +233841,72 @@
         ]
       }
     },
+    "/api/directory/corrections/{correction_id}/confirm": {
+      "post": {
+        "description": "Confirm a correction report about someone on your team: the report was offered to you first as their manager, and your confirmation shows on it as \"Confirmed by\" when the admins decide. Only the manager the directory has for the person the report is about can confirm (`403 correction_confirm_not_manager`), and only a report still open (`409 directory_correction_decided`); confirming twice answers `200` with the same report. Confirming changes nothing in the directory: an admin still applies or declines the report. `404 directory_correction_not_found`. Only a person can confirm, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`.",
+        "operationId": "confirm_directory_correction_api_directory_corrections__correction_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "correction_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Correction Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Directory Correction",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
     "/api/directory/me/capabilities": {
       "get": {
         "description": "Your own Capabilities and your agents', in every state (proposals to accept or dismiss, retired and dismissed ones included), newest first. `agent_id` keeps one of your agents; `state` keeps one state. An agent session lists its person's own and its own agent's; an agent shared with you answers `403 person_credential_required`. While the People section is switched off it answers `409 people_disabled`.",
@@ -231453,6 +234496,74 @@
         ]
       }
     },
+    "/api/directory/people/{person}/photo": {
+      "get": {
+        "description": "A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`.",
+        "operationId": "get_person_photo_api_directory_people__person__photo_get",
+        "parameters": [
+          {
+            "description": "The person's email or directory person id.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "description": "The person's email or directory person id.",
+              "maxLength": 320,
+              "minLength": 1,
+              "title": "Person",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The photo has not changed."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Person Photo",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
     "/api/directory/person": {
       "get": {
         "description": "Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. With the People section on, a card with an account also carries their Job Description and Responsibilities, the agents of theirs you may run (another person's drafts and private agents are not shown, nor counted for anyone but them and an admin with admin rights active, who see `private_agent_count`), how many people confirmed their help in the last 90 days unless they hid it, their backup, whom to escalate to and what else they own; with it off those fields are absent from the answer, not empty. With it on, a member of a group the admin keeps out of the People listing (`people.hidden_groups`) answers 404 to everyone else, agents included, and their own card says `hidden_from_listing: true`; the `reports` list leaves hidden members out, while `manager` is always shown so a report's own card names whom they report to; the helped count is null while Capabilities or `capabilities.help_counts` are off. With Capabilities on, a card with an account lists their declared, confirmed and stale Capabilities, confirmed first; their own card also lists the proposed ones they may accept or dismiss. With the People section on, Every person (a card, its manager and reports, a search row, a unit member, a reporting-lines node) carries `status`: `active`, `deactivated` (an account that is deactivated: No longer active, no Responsibilities) or `not_reported` (the directory sync provider stopped reporting them and no import or admin edit supplies them), the latter with `not_reported_by` (the provider's name) and `not_reported_since`; nobody is hidden or deleted for it. While the directory is switched off on the instance it answers `409 directory_disabled`.",
@@ -231646,6 +234757,47 @@
         "summary": "Get Reporting Lines",
         "tags": [
           "directory"
+        ]
+      }
+    },
+    "/api/directory/sources/{name}/webhook": {
+      "post": {
+        "description": "Receive a signed Personio webhook delivery for the HR source `name`. The caller is Personio, not a person: admission is the `X-Personio-Webhook-Signature` header, an HMAC-SHA256 of `{X-Personio-Webhook-Timestamp}.{raw body}` under the source's webhook signing secret (two comma-separated entries while the secret is rotating), with a timestamp no more than 5 minutes old. The body is read to at most 256 KiB (`413` beyond), and is parsed only after the signature passed. A source that does not exist, is not a Personio source in `webhook` delivery mode or has no signing secret answers `401` like a bad signature. A malformed body after a valid signature answers `400`. An accepted delivery answers `202` and re-reads the one person in the background; the same body twice is answered `202` and counted as a duplicate; `ping` and unknown event names are accepted and not acted on. A failure on our side answers `503`, which Personio retries.",
+        "operationId": "receive_directory_webhook_api_directory_sources__name__webhook_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive Directory Webhook",
+        "tags": [
+          "directory-webhooks"
         ]
       }
     },
