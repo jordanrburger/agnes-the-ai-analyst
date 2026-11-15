@@ -13,9 +13,9 @@ from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_curso
 from src.audit_helpers import log_safe
 from src.directory.derive import HIDDEN_FIELD
 from src.directory.import_parse import ImportParseError, validate_columns
-from src.directory.unmatched import KINDS as UNMATCHED_KINDS
-from src.directory.unmatched import PROVIDERS as UNMATCHED_PROVIDERS
-from src.directory.unmatched import REASONS as UNMATCHED_REASONS
+from src.directory.unmatched import Kind as UnmatchedKind
+from src.directory.unmatched import Provider as UnmatchedProvider
+from src.directory.unmatched import Reason as UnmatchedReason
 from src.people.corrections import is_email_address
 from src.repositories import directory_imports_repo, directory_repo, users_repo
 from src.repositories.directory_pg import reserved_source_error
@@ -496,15 +496,15 @@ class UnmatchedCandidate(BaseModel):
 
 class UnmatchedRecord(BaseModel):
     id: str = Field(description="Pass it as `unmatched_id` to link this record to a person.")
-    provider: Literal[*UNMATCHED_PROVIDERS]
-    kind: Literal[*UNMATCHED_KINDS] = Field(
+    provider: UnmatchedProvider
+    kind: UnmatchedKind = Field(
         description="What the record comes from: an identity provider (`sync`), an HR system (`hris:workday`, `hris:personio`) or a SCIM push (`scim`)."
     )
     source: str
     external_id: str = Field(description="The provider's own id for this record.")
     email: str
     name: str | None = None
-    reason: Literal[*UNMATCHED_REASONS] = Field(
+    reason: UnmatchedReason = Field(
         description="Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`), the record has no email (`no_email`) or an HR record carries an employee number that another record of the same source already holds (`duplicate_employee_id`)."
     )
     title: str | None = None

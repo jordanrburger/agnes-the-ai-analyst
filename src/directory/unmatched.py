@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+from typing import Literal, get_args
+
 DUPLICATE_EMAIL = "duplicate_email"
 AMBIGUOUS = "ambiguous"
 EMAIL_TAKEN = "email_taken"
 NO_EMAIL = "no_email"
 DUPLICATE_EMPLOYEE_ID = "duplicate_employee_id"
 
-REASONS = (DUPLICATE_EMAIL, AMBIGUOUS, EMAIL_TAKEN, NO_EMAIL, DUPLICATE_EMPLOYEE_ID)
+Reason = Literal["duplicate_email", "ambiguous", "email_taken", "no_email", "duplicate_employee_id"]
+Provider = Literal["entra", "okta", "google", "workday", "personio", "scim"]
+Kind = Literal["sync", "idp:entra", "idp:okta", "idp:google", "hris:workday", "hris:personio", "scim"]
 
-IDP_PROVIDERS = ("entra", "okta", "google")
-HR_PROVIDERS = ("workday", "personio", "scim")
-PROVIDERS = (*IDP_PROVIDERS, *HR_PROVIDERS)
-
-KINDS = ("sync", "idp:entra", "idp:okta", "idp:google", "hris:workday", "hris:personio", "scim")
+REASONS: tuple[str, ...] = get_args(Reason)
+PROVIDERS: tuple[str, ...] = get_args(Provider)
+KINDS: tuple[str, ...] = get_args(Kind)
 
 
 def checked_reason(reason: str) -> str:
