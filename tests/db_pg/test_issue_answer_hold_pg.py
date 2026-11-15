@@ -177,6 +177,14 @@ def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_co
     assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
     assert needs_you(issue_id) == ["coord1"]
 
+    env["flags"]["issue_awaiting_reporter"] = True
+    awaited = fake.file({**ANA, "email": "member@x.org"}, "Totals are off").report_id
+    run_triage(awaited)
+    version = client.get(f"/api/issues/{awaited}", headers=env["admin"]).json()["triage"]["version"]
+    path = f"/api/issues/{awaited}/awaiting-reporter"
+    assert client.post(path, json={"version": version}, headers=env["admin"]).status_code == 200
+    assert issue_triage_repo().get(awaited)["responder_id"] == "default"
+
 
 def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
     from app.worker.kinds_issue_triage import sweep
