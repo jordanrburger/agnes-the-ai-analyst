@@ -127,20 +127,23 @@ def pair_person(
             created = True
     if merged["email"]:
         current = primary_email(conn, person_id)
-        if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
-            add_identity(conn, person_id, "alias", merged["email"], source)
-        elif merged["email"] != current:
+        if merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
-            if others:
+            if others and not linked:
                 flag_row(conn, source, row, merged, EMAIL_TAKEN, sorted(others | {person_id}))
                 return Applied("unmatched", reason=EMAIL_TAKEN)
-            renamed_from = rename_email(conn, person_id, merged["email"])
+            if linked or not may_set_primary_email(conn, person_id, source):
+                if not others:
+                    add_identity(conn, person_id, "alias", merged["email"], source)
+            else:
+                renamed_from = rename_email(conn, person_id, merged["email"])
     add_identity(conn, person_id, identity, row.key, source)
     if row.employee_id:
         add_identity(conn, person_id, "employee_id", row.employee_id, source)
     primary = primary_email(conn, person_id)
+    taken = email_holders(conn, [a for a in merged["aliases"] if a and "@" in a and a != primary])
     for alias in merged["aliases"]:
-        if alias and "@" in alias and alias != primary:
+        if alias and "@" in alias and alias != primary and not (taken.get(alias, set()) - {person_id}):
             add_identity(conn, person_id, "alias", alias, source)
     touched = {person_id}
     if renamed_from:
