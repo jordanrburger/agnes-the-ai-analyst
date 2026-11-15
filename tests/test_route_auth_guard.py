@@ -231,6 +231,13 @@ _EXEMPT: dict[str, str] = {
         "require. Admission is the delivery's signature under this workflow's own secret, compared with "
         "hmac.compare_digest on bytes in src/agent_triggers.py, plus the agent_workflows switch (404 when off)"
     ),
+    "/api/directory/sources/{name}/webhook": (
+        "Personio webhook receiver — Personio is the caller, so there is no session or PAT to require. "
+        "Admission is the delivery's HMAC-SHA256 signature over the timestamp and the exact raw body, compared "
+        "with hmac.compare_digest on bytes in src/directory/sources/personio_events.py before the body is parsed, "
+        "with a 5 minute timestamp tolerance; every refusal for an unknown, non-Personio or secret-less source "
+        "answers the same 401 as a bad signature. See app/api/directory_webhooks.py"
+    ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver — Graph is the caller, so "
         "there is no session/PAT to require. Admission control is the router-level "

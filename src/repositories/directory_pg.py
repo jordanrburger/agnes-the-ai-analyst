@@ -52,6 +52,7 @@ _SOURCE_COLUMNS = (
 _SYNC_SOURCE_COLUMNS = _SOURCE_COLUMNS + ", sync_cursor, last_sweep_at, last_error_detail"
 _ATTRIBUTE_COLUMNS = "email, source, unit, unit_path, manager_email, title, name, updated_at"
 _PERSON_COLUMNS = "p.id, p.primary_email, p.user_id, p.status"
+_RANKED_KINDS_SQL = "'import', 'hris:workday', 'hris:personio', 'scim'"
 _EDIT_BATCH = 500
 _ACCOUNT_MATCH = "EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = {email})"
 
@@ -291,7 +292,7 @@ def _display_row(name: str, row: dict[str, Any]) -> Any:
 def _renumber_imports(conn: sa.Connection, ordered: list[str]) -> None:
     if ordered:
         conn.execute(
-            sa.text("UPDATE org_sources SET rank = :rank WHERE source = :source AND kind = 'import'"),
+            sa.text(f"UPDATE org_sources SET rank = :rank WHERE source = :source AND kind IN ({_RANKED_KINDS_SQL})"),
             [{"source": s, "rank": i} for i, s in enumerate(ordered, 1)],
         )
 
@@ -300,7 +301,9 @@ def _ranked_imports(conn: sa.Connection) -> list[str]:
     return [
         r[0]
         for r in conn.execute(
-            sa.text("SELECT source FROM org_sources WHERE kind = 'import' ORDER BY rank NULLS LAST, source")
+            sa.text(
+                f"SELECT source FROM org_sources WHERE kind IN ({_RANKED_KINDS_SQL}) ORDER BY rank NULLS LAST, source"
+            )
         ).all()
     ]
 

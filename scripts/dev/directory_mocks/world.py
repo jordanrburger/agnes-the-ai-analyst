@@ -78,6 +78,11 @@ class Person:
     updated: datetime = BASE_TIME
     created: datetime = BASE_TIME
     deleted_at: datetime | None = None
+    hr_end_date: str | None = None
+    leave: bool = False
+    wid_gen: int = 0
+    hr_only: bool = False
+    supervisor_by_employment: bool = False
 
     @property
     def name(self) -> str:
@@ -104,6 +109,18 @@ class Person:
     def google_id(self) -> str:
         digest = hashlib.sha256(f"google:{self.key}".encode()).hexdigest()
         return "1" + str(int(digest[:16], 16))[:20].zfill(20)
+
+    @property
+    def wid(self) -> str:
+        return uuid.uuid5(_NAMESPACE, f"wid:{self.key}:{self.wid_gen}").hex
+
+    @property
+    def personio_id(self) -> str:
+        return str(int(hashlib.sha256(f"personio:{self.key}".encode()).hexdigest()[:8], 16) % 9_000_000 + 1_000_000)
+
+    @property
+    def employment_id(self) -> str:
+        return "e" + self.personio_id
 
     @property
     def alias_email(self) -> str:
@@ -147,7 +164,32 @@ class World:
         self.agents: list[Agent] = []
         self.changes: list[tuple[int, str, str]] = []
         self.seq = 0
+        self.hr_people: dict[str, Person] = {}
+        self.listeners: list[Callable[[Person, str], None]] = []
         self._build()
+
+    def today(self) -> str:
+        return self._clock().astimezone(timezone.utc).strftime("%Y-%m-%d")
+
+    def hr_workers(self) -> list[Person]:
+        return [*self.people.values(), *self.hr_people.values()]
+
+    def hr_find(self, ref: str) -> Person | None:
+        found = self.find(ref)
+        if found is not None:
+            return found
+        for person in self.hr_people.values():
+            if ref in (person.key, person.employee_id, person.email, person.personio_id, person.wid):
+                return person
+        return None
+
+    def hr_terminated(self, person: Person) -> bool:
+        if person.status in ("disabled", "soft_deleted", "hard_deleted"):
+            return True
+        return bool(person.hr_end_date and person.hr_end_date <= self.today())
+
+    def hr_future(self, person: Person) -> bool:
+        return person.hire_date > self.today()
 
     def _tick(self) -> datetime:
         now = self._clock()
@@ -251,6 +293,8 @@ class World:
             person.deleted_at = now
         self.seq += 1
         self.changes.append((self.seq, person.key, kind))
+        for listener in list(self.listeners):
+            listener(person, kind)
 
     def set_title(self, person: Person, title: str) -> None:
         person.title = title
@@ -291,3 +335,47 @@ class World:
     def duplicate_email(self, person: Person, other: Person) -> None:
         person.mail_override = other.email
         self.touch(person)
+
+    def hr_terminate(self, person: Person, date: str | None = None) -> None:
+        person.hr_end_date = date or self.today()
+        self.touch(person, "hr")
+
+    def set_leave(self, person: Person, on: bool = True) -> None:
+        person.leave = on
+        self.touch(person, "hr")
+
+    def rehire(self, person: Person) -> None:
+        person.status = "active"
+        person.hr_end_date = None
+        person.deleted_at = None
+        person.wid_gen += 1
+        person.hire_date = self.today()
+        self.touch(person, "hr")
+
+    def add_future_hire(self, days: int = 30, manager: Person | None = None) -> Person:
+        index = len(self.people) + len(self.hr_people)
+        key = f"lumen-{index + 1:03d}"
+        first, last = "Nova", "Ashgrove"
+        boss = manager or next(iter(self.people.values()))
+        hire = (self._clock() + timedelta(days=days)).strftime("%Y-%m-%d")
+        person = Person(
+            key=key,
+            employee_id=f"LL-{index + 1:04d}",
+            first=first,
+            last=last,
+            title="Specialist, Platform",
+            unit="platform",
+            manager=boss.key,
+            email=f"{first}.{last}@{DOMAIN}".lower(),
+            hire_date=hire,
+            created=BASE_TIME,
+            updated=BASE_TIME,
+            hr_only=True,
+        )
+        self.hr_people[key] = person
+        self.touch(person, "create")
+        return person
+
+    def start_future_hire(self, person: Person) -> None:
+        person.hire_date = self.today()
+        self.touch(person, "hr")

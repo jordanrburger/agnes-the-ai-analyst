@@ -653,6 +653,196 @@ The admin MCP tools are `admin_directory_sync_status` and
 Review here and `agnes admin directory decide`: only an admin can do it, and it
 is recorded in the audit log the same way.
 
+## HR systems and SCIM
+
+The best source for who reports to whom is usually the HR system, and an
+identity provider can also push people to {{ brand }}. Both are sources like
+an import: they rank in the [source order](#source-order), the first source
+that speaks for a field decides it, an admin edit always wins, and directory
+sync only fills what is left. A new HR source goes **first** in the order, a
+SCIM source **last**. Add one under Admin > Directory, or from the CLI:
+
+```bash
+agnes admin directory source add workday --kind workday \
+  --base-url https://services1.example-workday.com --tenant acme --username isu_agnes@acme --secret-stdin
+agnes admin directory source add personio --kind personio --client-id <client id> --secret-stdin
+agnes admin directory source add idp-scim --kind scim
+agnes admin directory source test workday
+agnes admin directory source sweep workday
+agnes admin directory source token idp-scim
+```
+
+`--secret-stdin` reads the password or client secret from standard input, so it
+never lands in your shell history; it goes to the secret vault and no call ever
+returns it. `source test` reads five people **without storing anything** and, if
+it fails, shows the vendor's own error text and the permission to grant.
+`source sweep` reads the whole source now. Reading a source needs **Directory
+sync** (`directory.sync.enabled`); a SCIM source does not, because the identity
+provider pushes. Adding a source, setting its secret, issuing a SCIM token and
+registering a webhook are not MCP tools, because they handle secrets; the MCP
+tools are `admin_directory_source_test` and `admin_directory_source_sweep`.
+
+### Workday
+
+Add Workday with the **Integration System User** of your tenant. OAuth is not offered yet.
+
+#### What to set up in Workday
+
+1. Create an Integration System User and an Integration System Security Group
+   with web-services access, and give the group **view** access to the domains
+   that hold the worker data: Worker Data: Public Worker Reports, Worker Data:
+   Current Staffing Information, Worker Data: Organization Information and
+   Worker Data: Personal Data Reports if you want work emails.
+2. Activate the pending security policy changes, and allow the IP addresses
+   {{ brand }} reads from if your tenant restricts them.
+3. In {{ brand }} enter the web-services host as **base_url** (the host of your
+   tenant's data center, with `https://`), the **tenant** name, the **username**
+   as `name@tenant`, and set the **password** with `source secret` (or the form).
+
+#### What is read
+
+The `Get_Workers` operation of the Human_Resources web service, 100 workers a
+page, in the groups personal data, employment, organizations and management
+chain.
+
+| Workday | Shown as |
+|---|---|
+| `Worker_ID` (employee id) | the worker's key; never the internal id, which changes on a rehire |
+| work email | the person's email |
+| formatted name | name |
+| business title | title |
+| supervisory organizations, top first | unit path |
+| the last manager in the management chain | manager |
+| `Worker_Status_Data` | active, on leave, future hire or leaver |
+
+After the first read, only workers changed since the last read are fetched
+(entered changes and changes taking effect), and everyone is read again every
+24 hours. `interval_minutes` (360 by default) sets how often a read runs.
+
+#### Status
+
+- **Terminated** with a date in the future: stays until that day, then a leaver.
+- **On leave**: stays in the chart.
+- **Not active with a hire date in the future**: a future hire, hidden until the
+  start date.
+- **Rehire**: new internal id, same worker id, so the same person.
+
+#### Errors
+
+A failed read shows Workday's own message on the source and in `source test`.
+Rate limits answer HTTP 500 or 429 without a wait time, so {{ brand }} waits
+longer and longer and stops when the read's time budget is used. A message
+about authorization means the security group lacks a domain: grant it, activate
+the policy changes and test again.
+
+### Personio
+
+#### What to set up in Personio
+
+Create an API client (Settings > Integrations > API credentials) with these
+scopes:
+
+- `personio:persons:read` and `personio:employments:read` for people,
+- `personio:org-units:read` for units (without org units {{ brand }} falls back
+  to the flat department),
+- `personio:webhooks:read` and `personio:webhooks:write` if {{ brand }} should
+  register the webhook itself.
+
+Enter the **client id**, set the **client secret** with `source secret`, and
+optionally the **company id**; with a company id set, a delivery for another
+company is refused. The token lasts 24 hours and is renewed when it expires.
+
+#### Two ways to follow Personio
+
+- **`delivery: webhook`** (default): Personio sends a signed message for each
+  change, and {{ brand }} re-reads that one person. A **daily check** at
+  `daily_check_at` (UTC, `03:00` by default) reads everyone, so a missed message
+  or a deleted person is caught within a day.
+- **`delivery: daily`**: only the daily check. Use it when Personio cannot reach
+  the instance from the internet, for example an on-prem instance without
+  inbound access.
+
+Personio asks that data is not polled, so there is no interval setting.
+
+#### Register the webhook
+
+Set `server.public_url`, then `agnes admin directory source webhook register
+personio` (or the form). {{ brand }} registers
+`<public url>/api/directory/sources/personio/webhook` for the person and
+employment events, stores the signing secret in the vault at once and asks
+Personio to ping it. If Personio refuses the address (not HTTPS, or a private
+address) the call answers `422 webhook_unreachable`: use `delivery: daily`.
+`webhook remove` deletes it again at Personio and in the vault; later
+deliveries get `401`.
+
+Every delivery is checked before it is read: the signature is an HMAC-SHA256 of
+the timestamp and the exact body under the signing secret, compared in constant
+time, and the timestamp must be within 5 minutes. A refused delivery answers
+`401`, a malformed one `400`, and none of them is retried by Personio. The same
+message twice is applied once. A source shows its deliveries of the last 24
+hours (`accepted`, `duplicate`, `ignored`) in `source show`.
+
+#### What is read
+
+| Personio | Shown as |
+|---|---|
+| person `id` | the person's key |
+| `email` | the person's email |
+| first and last name | name |
+| employment position title | title |
+| employment department and its parent chain | unit path |
+| employment supervisor (a person id or an employment id) | manager |
+| `ACTIVE`, `LEAVE`, `ONBOARDING`, `INACTIVE`, termination date | active, on leave, future hire, leaver |
+
+A person Personio no longer finds is a leaver.
+
+#### Errors
+
+A failed read shows Personio's message and its trace id on the source. A
+`403` names the scope the client lacks; add it in Personio and test again.
+
+### SCIM
+
+A SCIM source gives you a connector URL (`<your address>/scim/v2`) and a bearer
+token (`source token`, shown once; a new token replaces the old one). In
+Microsoft Entra choose a non-gallery app with automatic provisioning and enter
+the URL and token; in Okta create an app integration with SCIM 2.0 and the
+bearer-token option. Provision **users only**: groups answer an empty list and
+cannot be created.
+
+- Users are created, found by `userName` or `externalId`, replaced (PUT, as Okta
+  does), patched (operation names in any case, `manager` as an object or as the
+  manager's id) and deleted.
+- A user needs an email, either in `emails` or as `userName`. `employeeNumber`
+  pairs the person with the same employee id from an HR system or identity
+  provider; `department` is the unit; `manager` points at another SCIM user.
+- `active: false` marks the person as leaving, and the user still answers a
+  read. DELETE removes the person from this source only; other sources keep them.
+- A second user with the same `userName` answers `409` with `scimType
+  uniqueness`; a user whose email belongs to more than one person also answers
+  `409` and waits under Review.
+- Errors use the SCIM error format. A token is limited to 600 requests a
+  minute (`directory.sources.<name>.rate_limit_per_minute`) and then gets `429`.
+
+### Leave, future hires and rehires
+
+- A worker **on leave** stays in the chart. A worker with a termination date in
+  the future stays until that day. A **future hire** is hidden until the start
+  date (set `show_future_hires` on the source to show them earlier).
+- A **rehire** is the same person: Workday keeps the worker id when the internal
+  id changes, and Personio keeps the person id.
+- A worker an HR system reports as terminated is a leaver at once, even while
+  the identity provider still lists an account, and drops out after the grace
+  period like any [departure](#departures).
+
+### Matching HR workers
+
+A worker is paired with an existing person by the HR system's own id, then by
+the **employee id** the identity provider holds (Entra `employeeId`, Okta
+`employeeNumber`, Google's organization external id), then by work email, then
+by alias. Two workers with one work email are **never** merged: both wait under
+Review > Unmatched until an admin links them.
+
 ## Technical details
 
 The REST calls behind the commands, documented in the
@@ -669,6 +859,15 @@ The REST calls behind the commands, documented in the
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted |
 | `GET /api/admin/directory/sources` | admins | The sources, imports first in source order, and their counts |
+| `POST /api/admin/directory/sources` | admins | Add an HR or SCIM source: `name`, `kind` (`hris:workday`, `hris:personio`, `scim`) and the kind's settings; `secret` is write-only |
+| `GET /api/admin/directory/sources/{source}` | admins | One HR or SCIM source: settings, whether secrets are set, last read and error, webhook state and deliveries of the last 24 hours |
+| `PUT /api/admin/directory/sources/{source}/secret` | admins | Set the password or client secret; never returned |
+| `POST /api/admin/directory/sources/{source}/test` | admins | Read five people without storing them, or the vendor's error |
+| `POST /api/admin/directory/sources/{source}/sweep` | admins | Read an HR source in full now |
+| `POST /api/admin/directory/sources/{source}/scim-token` | admins | Issue the SCIM bearer token, shown once |
+| `POST` and `DELETE /api/admin/directory/sources/{source}/webhook` | admins | Register or remove the Personio webhook |
+| `POST /api/directory/sources/{name}/webhook` | Personio | The signed webhook receiver |
+| `/scim/v2/Users`, `/ServiceProviderConfig`, `/Schemas`, `/ResourceTypes`, `/Groups` | an identity provider with a SCIM token | SCIM 2.0 (RFC 7644) |
 | `PATCH /api/admin/directory/sources/{source}` | admins | Move an imported source in the source order (`rank`), save its `columns` map, set `stale_after_hours` and `mass_removal_threshold` |
 | `GET /api/admin/directory/people/{person}` | admins | Read one person's record, edits, aliases and linked records |
 | `PATCH /api/admin/directory/people/{person}` | admins | Set admin edits for a person by email or id |
