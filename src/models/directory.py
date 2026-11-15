@@ -68,7 +68,8 @@ class DirectorySyncRow(Base):
     __tablename__ = "directory_sync_rows"
     __table_args__ = (
         CheckConstraint(
-            "account_status IN ('active','suspended','disabled','deleted')", name="ck_directory_sync_rows_account_status"
+            "account_status IN ('active','suspended','disabled','deleted')",
+            name="ck_directory_sync_rows_account_status",
         ),
         Index("ix_directory_sync_rows_email", "email"),
         Index("ix_directory_sync_rows_source_stale", "source", "stale_since"),
@@ -96,6 +97,20 @@ class DirectorySyncRow(Base):
     photo_etag: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
+class DirectoryPhoto(Base):
+    __tablename__ = "directory_photos"
+    __table_args__ = (CheckConstraint("provider IN ('entra','google')", name="ck_directory_photos_provider"),)
+
+    person_id: Mapped[str] = mapped_column(
+        String, ForeignKey("directory_people.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[str] = mapped_column(String, primary_key=True)
+    etag: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class DirectoryUnmatched(Base):
     __tablename__ = "directory_unmatched"
     __table_args__ = (
@@ -114,8 +129,12 @@ class DirectoryUnmatched(Base):
     person_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("directory_people.id", ondelete="SET NULL"), nullable=True
     )
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 class DirectoryPerson(Base):

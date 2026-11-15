@@ -74,9 +74,7 @@ def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) ->
 
 def _write_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
     success = (
-        ", last_error = NULL, last_error_detail = NULL, missing_scope = NULL, generated_at = now()"
-        if succeeded
-        else ""
+        ", last_error = NULL, last_error_detail = NULL, missing_scope = NULL, generated_at = now()" if succeeded else ""
     )
     conn.execute(
         sa.text(
@@ -1031,9 +1029,7 @@ class DirectoryPgRepository:
             derive(conn, people, locked=True)
         return bool(marked)
 
-    def unmatched(
-        self, limit: int, after: tuple[str, str] | None = None
-    ) -> tuple[list[dict[str, Any]], bool]:
+    def unmatched(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -1089,9 +1085,7 @@ class DirectoryPgRepository:
     def link_account(self, person_id: str, user_id: str) -> str:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            account = conn.execute(
-                sa.text("SELECT lower(email) FROM users WHERE id = :id"), {"id": user_id}
-            ).first()
+            account = conn.execute(sa.text("SELECT lower(email) FROM users WHERE id = :id"), {"id": user_id}).first()
             if account is None:
                 return "user_not_found"
             taken = conn.execute(
@@ -1100,7 +1094,9 @@ class DirectoryPgRepository:
             ).first()
             if taken:
                 return "user_already_linked"
-            conn.execute(sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id})
+            conn.execute(
+                sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id}
+            )
             email = account[0]
             if email and email not in email_holders(conn, [email]):
                 add_identity(conn, person_id, "alias", email, "account")
@@ -1136,9 +1132,7 @@ class DirectoryPgRepository:
                 return "unmatched_not_found"
             provider = provider_of(held["source"])
             bound = conn.execute(
-                sa.text(
-                    "SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"
-                ),
+                sa.text("SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"),
                 {"k": provider, "v": held["external_id"]},
             ).first()
             if bound and bound[0] != person_id:
@@ -1149,9 +1143,7 @@ class DirectoryPgRepository:
                 {"p": person_id, "id": unmatched_id},
             )
             profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
-            applied = apply_user(
-                conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True
-            )
+            applied = apply_user(conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True)
             touched = applied.touched | {person_id}
             recompute_departure(conn, touched)
             derive(conn, touched, locked=True)
@@ -1174,14 +1166,18 @@ class DirectoryPgRepository:
             if held is None:
                 return False
             conn.execute(
-                sa.text("DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) = lower(:v)"),
+                sa.text(
+                    "DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) = lower(:v)"
+                ),
                 {"p": person_id, "k": provider_of(held["source"]), "v": held["external_id"]},
             )
             conn.execute(
                 sa.text("DELETE FROM directory_sync_rows WHERE source = :s AND external_id = :e AND person_id = :p"),
                 {"s": held["source"], "e": held["external_id"], "p": person_id},
             )
-            conn.execute(sa.text("UPDATE directory_unmatched SET person_id = NULL WHERE id = :id"), {"id": unmatched_id})
+            conn.execute(
+                sa.text("UPDATE directory_unmatched SET person_id = NULL WHERE id = :id"), {"id": unmatched_id}
+            )
             recompute_departure(conn, {person_id})
             derive(conn, {person_id}, locked=True)
         return True
@@ -1233,8 +1229,7 @@ class DirectoryPgRepository:
             removed = (
                 conn.execute(
                     sa.text(
-                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = 'alias' "
-                        "AND lower(value) = :v"
+                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = 'alias' AND lower(value) = :v"
                     ),
                     {"p": person_id, "v": address},
                 ).rowcount
@@ -1244,9 +1239,7 @@ class DirectoryPgRepository:
                 derive(conn, {person_id} | people_referring_to(conn, address), locked=True)
         return removed
 
-    def departed(
-        self, limit: int, after: tuple[str, str] | None = None
-    ) -> tuple[list[dict[str, Any]], bool]:
+    def departed(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
         grace = departure_grace_days()
         with self._engine.connect() as conn:
             rows = (
@@ -1281,7 +1274,9 @@ class DirectoryPgRepository:
             )
         items = [dict(r) for r in rows[:limit]]
         for item in items:
-            item["providers"] = item["providers"] if isinstance(item["providers"], list) else json.loads(item["providers"])
+            item["providers"] = (
+                item["providers"] if isinstance(item["providers"], list) else json.loads(item["providers"])
+            )
         return items, len(rows) > limit
 
     def photo_sources(self, person_id: str) -> list[dict[str, Any]]:
@@ -1306,6 +1301,65 @@ class DirectoryPgRepository:
                 sa.text("UPDATE directory_sync_rows SET photo_etag = :e WHERE source = :s AND external_id = :x"),
                 {"e": etag, "s": source, "x": external_id},
             )
+
+    def photo_cache(self, person_id: str) -> dict[str, dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT provider, etag, content_type, content, fetched_at FROM directory_photos "
+                        "WHERE person_id = :p"
+                    ),
+                    {"p": person_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            r["provider"]: {**r, "content": bytes(r["content"]) if r["content"] is not None else None} for r in rows
+        }
+
+    def photo_store(
+        self, person_id: str, provider: str, *, etag: str | None, content_type: str | None, content: bytes | None
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO directory_photos (person_id, provider, etag, content_type, content, fetched_at)
+                       SELECT CAST(:p AS varchar), CAST(:provider AS varchar), CAST(:etag AS varchar), CAST(:ctype AS varchar),
+                              CAST(:content AS bytea), now()
+                       WHERE EXISTS (SELECT 1 FROM directory_people WHERE id = :p)
+                       ON CONFLICT (person_id, provider) DO UPDATE SET
+                         etag = EXCLUDED.etag, content_type = EXCLUDED.content_type,
+                         content = EXCLUDED.content, fetched_at = now()"""
+                ),
+                {"p": person_id, "provider": provider, "etag": etag, "ctype": content_type, "content": content},
+            )
+
+    def photo_possible(self, emails: list[str], missing_seconds: int) -> set[str]:
+        wanted = sorted({e.lower() for e in emails if e})
+        if not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT DISTINCT lower(r.email) FROM directory_sync_rows r
+                       WHERE lower(r.email) = ANY(:emails)
+                         AND r.source IN ('sync:entra', 'sync:google')
+                         AND r.stale_since IS NULL
+                         AND NOT EXISTS (
+                           SELECT 1 FROM directory_photos ph
+                           WHERE ph.person_id = r.person_id AND ph.provider = substr(r.source, 6)
+                             AND ph.content IS NULL
+                             AND ph.fetched_at > now() - make_interval(secs => :missing))"""
+                ),
+                {"emails": wanted, "missing": missing_seconds},
+            ).all()
+        return {r[0] for r in rows}
+
+    def photo_cache_clear(self) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM directory_photos"))
 
     def record_sync_profile(self, source: str, *, email: str, user_id: str, profile: OrgProfile) -> list[str]:
         if source not in SYNC_SOURCES:

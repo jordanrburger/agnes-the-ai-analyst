@@ -108,6 +108,32 @@ def rename_email(conn: sa.Connection, person_id: str, new_email: str) -> str:
     return old
 
 
+def source_order(conn: sa.Connection, source: str) -> tuple[int, int, int, str]:
+    from src.directory.derive import SYNC_SOURCES, sync_rank
+
+    if source.startswith(SYNC_PREFIX):
+        rank = sync_rank(source)
+    else:
+        rank = conn.execute(sa.text("SELECT rank FROM org_sources WHERE source = :s"), {"s": source}).scalar()
+    index = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
+    return (0 if rank is not None else 1, rank or 0, index, source)
+
+
+def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> bool:
+    holders = {
+        r[0]
+        for r in conn.execute(
+            sa.text(
+                "SELECT source FROM directory_sync_rows WHERE person_id = :p "
+                "UNION SELECT source FROM directory_source_rows WHERE person_id = :p"
+            ),
+            {"p": person_id},
+        ).all()
+    }
+    holders.add(source)
+    return source_order(conn, source) == min(source_order(conn, h) for h in holders)
+
+
 def people_referring_to(conn: sa.Connection, email: str) -> set[str]:
     found: set[str] = set()
     queries = (
@@ -152,6 +178,8 @@ def _merged(user: ListedUser, row: dict[str, Any] | None) -> dict[str, Any]:
         unit_path = held.get("unit_path")
     if "aliases" in present:
         aliases = [normalize_email(a) for a in user.aliases if a]
+    elif "aliases_add" in present:
+        aliases = list(dict.fromkeys([*(held.get("aliases") or []), *(normalize_email(a) for a in user.aliases if a)]))
     else:
         aliases = list(held.get("aliases") or [])
     return {
@@ -287,9 +315,9 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     provider = provider_of(source)
     external_id = user.external_id
     row = _existing_row(conn, source, external_id)
-    if user.removed or (user.email is None and "email" not in user.present):
-        if row is None:
-            return Applied("skipped")
+    if row is None and (user.removed or (user.email is None and "email" not in user.present)):
+        return Applied("skipped")
+    if user.removed:
         conn.execute(
             sa.text(
                 "UPDATE directory_sync_rows SET account_status = 'deleted', "
@@ -320,7 +348,7 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         add_identity(conn, person_id, provider, external_id, source)
     else:
         current = primary_email(conn, person_id)
-        if merged["email"] != current and linked:
+        if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
             add_identity(conn, person_id, "alias", merged["email"], source)
             merged["email"] = current
         if merged["email"] != current:

@@ -5142,7 +5142,7 @@ answers carry `aliases` and the `linked` provider records. `GET /departed?limit=
 left, newest first, with `departed_at`, `grace_ends_at`, `past_grace` and what each provider says (`providers`), audited as
 `directory.departed_read`. `GET /api/directory/people/{person}/photo` serves a person's photo from the provider that reports them
 (Entra Graph `/users/{id}/photo/$value`, Google `thumbnailPhotoUrl`; Okta has none) with an `ETag` and `304` for `If-None-Match`; `{person}` is an
-email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). A person without a photo is remembered per process for 10 minutes, so the provider is not asked again and the answer is `404` at once. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
+email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). Fetched photos are stored in Postgres (`directory_photos`, at most 512 KB each) and reused by every server process for six hours; a person a provider has no photo for is not asked about again for 10 minutes. At most four provider calls run at once per process, each stopping after 5 seconds, and a `429`, server error or full queue answers `404 directory_photo_not_found` with `Cache-Control: no-store` and is retried after a minute, never remembered as missing. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
@@ -5341,7 +5341,7 @@ people in the directory: someone with an account but no directory row is not a n
 `directory_empty: true` with no nodes. `viewer_outside_directory` says the caller is not in the tree; a
 `focus` on the caller is then ignored and the answer starts at the top instead of answering 404. `nodes` lists the nodes of this answer, each after its parent and
 siblings in name order: `{id, kind: "person"|"agent", name, email, user_id, title, unit, unit_path,
-parent_id, root_reason, level, children_count, descendants_count, children_included, agent}`. `id` is
+parent_id, root_reason, level, children_count, descendants_count, children_included, has_photo, agent}`. `id` is
 `person:<email>` or `agent:<id>`, stable across calls; `name` is the display name (account, else
 directory) and `null` when neither has one, as on the other directory endpoints, so a client shows the
 email; an agent's `title` is its role and `agent` carries `{status, needs, accountable, leads_unit}`.

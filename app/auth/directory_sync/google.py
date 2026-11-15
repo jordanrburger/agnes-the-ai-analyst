@@ -8,7 +8,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-import httpx
 
 from app.auth.directory_sync import retry
 from app.auth.group_sources.google_client import GoogleDirectoryClient, GoogleNotFound, GoogleUnavailable
@@ -30,7 +29,6 @@ SCOPE = MISSING_SCOPE["google"]
 _FIELDS = "primaryEmail,name(fullName),orgUnitPath,organizations(title,department,primary),relations(value,type)"
 
 _factory: Callable[[str], Any] | None = None
-_http_factory: Callable[[], httpx.Client] | None = None
 MAX_PAGES = 5000
 PAGE_SIZE = 500
 
@@ -40,9 +38,8 @@ def set_service_factory(factory: Callable[[str], Any] | None) -> None:
     _factory = factory
 
 
-def set_http_factory(factory: Callable[[], httpx.Client] | None) -> None:
-    global _http_factory
-    _http_factory = factory
+def _build_client(subject: str, key: dict[str, Any], base_url: str | None) -> GoogleDirectoryClient:
+    return GoogleDirectoryClient(subject, key, base_url=base_url)
 
 
 def _service() -> Any | None:
@@ -190,8 +187,7 @@ def _client() -> GoogleDirectoryClient:
     key = google_config.service_account_key() if cfg.managed and cfg.enabled else None
     if not cfg.subject or key is None:
         raise ListingError("not_configured")
-    http = _http_factory() if _http_factory else None
-    return GoogleDirectoryClient(cfg.subject, key, http=http, base_url=source_settings("google").base_url)
+    return _build_client(cfg.subject, key, source_settings("google").base_url)
 
 
 def _read_pages(
@@ -256,15 +252,16 @@ def read_person(email: str) -> ListedUser | ProfileGone:
 
 
 def read_photo(external_id: str, email: str):
+    from app.auth.directory_sync import photos
     from app.auth.directory_sync.photos import _checked
 
     client = _client()
     try:
-        raw = client.get_user(email)
+        raw = client.get_user(email, timeout=photos.VENDOR_TIMEOUT)
         url = _text(raw.get("thumbnailPhotoUrl"))
         if not url or not url.startswith("https://"):
             return None
-        return _checked(*client.download(url))
+        return _checked(*client.download(url, photos.MAX_BYTES, photos.VENDOR_TIMEOUT))
     except GoogleNotFound:
         return None
     except GoogleUnavailable as exc:
