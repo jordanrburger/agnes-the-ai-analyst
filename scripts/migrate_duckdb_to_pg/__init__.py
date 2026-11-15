@@ -74,6 +74,7 @@ MigrationTask = GenericCopyTask
 _PK_COLUMNS: dict[str, list[str]] = {
     "directory_admin_edits": ["person_id", "field"],
     "directory_identities": ["person_id", "kind", "value"],
+    "directory_photos": ["person_id", "provider"],
     "directory_source_rows": ["source", "person_id"],
     "data_app_jobs": ["app_id", "name"],
     "agent_channels": ["channel_id"],
