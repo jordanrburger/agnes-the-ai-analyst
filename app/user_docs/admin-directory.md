@@ -468,8 +468,11 @@ What is read, per provider:
 - **Entra**: `displayName`, the manager, `jobTitle`, `department` as the unit,
   the addresses in `proxyAddresses` and `otherMails` as aliases, and
   `accountEnabled`. Only changes are read after the first sweep (a delta
-  query); when Microsoft expires the stored position, which it does after
-  seven days, the next sweep reads everyone again and loses nothing.
+  query), and everyone once a day; when Microsoft expires the stored position,
+  which it does after seven days, the next sweep reads everyone again and loses
+  nothing. The daily full read is how a change of the sign-in name of a user
+  without a `mail` address is followed, because a change-only item does not say
+  which address is the person's.
 - **Okta**: `displayName` (else the first and last name), the manager by id,
   `title`, `department` as the unit, `secondEmail` as an alias and the status.
   Only people changed since the last sweep are read, and everyone once a day,
@@ -577,7 +580,8 @@ Directory sync is on or an HR or SCIM source exists):
 - `ambiguous`: two people could be meant.
 - `email_taken`: a known person's new email belongs to someone else.
 - `no_email`: the provider gave no email.
-- `duplicate_employee_id`: another record of the same source has the same employee number.
+- `duplicate_employee_id`: an HR or SCIM record carries an employee number that
+  another record of the same source already holds. Link it to the person it is.
 
 ```bash
 agnes admin directory unmatched
@@ -628,7 +632,9 @@ or Google (`thumbnailPhotoUrl`) and serves it through {{ brand }} with an
 `ETag`, so a browser never contacts the provider. Okta has no photo. A person
 without one shows their initials. {{ brand }} keeps a fetched photo in the
 database for six hours, shared by every server process, and does not ask the
-provider again about a person it has no photo for for ten minutes. At most four
+provider again about a person it has no photo for for 24 hours (Google reports
+when a photo changes, and the wait ends then). While Directory sync is off the
+photo route answers that there is no photo and does not call a provider. At most four
 provider calls run at once per server process, each stops after 5 seconds or
 512 KB, and a photo the provider cannot give just now (a `429` or a server error)
 answers `404` with `Cache-Control: no-store` and is tried again after a minute

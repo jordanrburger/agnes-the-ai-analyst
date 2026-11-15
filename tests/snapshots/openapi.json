@@ -114467,7 +114467,7 @@
           },
           "has_photo": {
             "default": false,
-            "description": "Whether a photo can exist for this person: directory sync is on, an identity provider that holds photos (Microsoft Entra ID or Google Workspace) reports them, and no check in the last ten minutes found none. False on an agent node and on anyone only an import or an admin edit knows, so ask for `/api/directory/people/{person}/photo` only when it is true.",
+            "description": "Whether a photo can exist for this person: directory sync is on, an identity provider that holds photos (Microsoft Entra ID or Google Workspace) reports them, and no check in the last 24 hours found none. False on an agent node and on anyone only an import or an admin edit knows, so ask for `/api/directory/people/{person}/photo` only when it is true.",
             "title": "Has Photo",
             "type": "boolean"
           },
@@ -148403,12 +148403,13 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`) or the record has no email (`no_email`).",
+            "description": "Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`), the record has no email (`no_email`) or an HR record carries an employee number that another record of the same source already holds (`duplicate_employee_id`).",
             "enum": [
               "duplicate_email",
               "ambiguous",
               "email_taken",
-              "no_email"
+              "no_email",
+              "duplicate_employee_id"
             ],
             "title": "Reason",
             "type": "string"
@@ -170010,7 +170011,7 @@
         ]
       },
       "patch": {
-        "description": "Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`; the settings and rank of an HR or SCIM source (Workday, Personio, SCIM) also need the People section on (`409 people_disabled` otherwise).",
         "operationId": "rank_directory_source_api_admin_directory_sources__source__patch",
         "parameters": [
           {
@@ -234522,7 +234523,7 @@
     },
     "/api/directory/people/{person}/photo": {
       "get": {
-        "description": "A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. Fetched photos are kept in the database for six hours and a provider that has none is not asked again for ten minutes, so a page of many people does not call the provider for each one; at most four provider calls run at once per server process, each stopping after 5 seconds and 512 KB, and a photo that cannot be fetched just now answers `404` with `Cache-Control: no-store` and is asked for again after a minute. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`.",
+        "description": "A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. Fetched photos are kept in the database for six hours and a provider that has none is not asked again for 24 hours or until the provider reports a different photo, so a page of many people does not call the provider for each one; at most four provider calls run at once per server process, each stopping after 5 seconds and 512 KB, and a photo that cannot be fetched just now answers `404` with `Cache-Control: no-store` and is asked for again after a minute. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`, and while Directory sync is off it answers `404 directory_photo_not_found` without calling a provider.",
         "operationId": "get_person_photo_api_directory_people__person__photo_get",
         "parameters": [
           {

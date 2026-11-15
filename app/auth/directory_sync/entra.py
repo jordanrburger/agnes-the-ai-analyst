@@ -6,7 +6,7 @@ import threading
 import time
 from functools import partial
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.auth.directory_sync import retry
@@ -222,6 +222,7 @@ def _client() -> GraphClient:
 
 
 MAX_PAGES = 5000
+FULL_EVERY = timedelta(hours=24)
 
 
 def _read_all(
@@ -250,7 +251,15 @@ def list_users(
 ) -> Listing:
     client = _client()
     state = json.loads(cursor) if cursor else {}
+    now = datetime.now(UTC)
+    full_at = state.get("full_at")
     link = None if force_full else state.get("delta")
+    if link is not None:
+        try:
+            if not full_at or now - datetime.fromisoformat(full_at) >= FULL_EVERY:
+                link = None
+        except ValueError:
+            link = None
     if link is not None:
         try:
             client.check_delta_link(link)
@@ -271,7 +280,8 @@ def list_users(
         raise
     except GraphUnavailable as exc:
         raise _listing_error(exc) from exc
-    return Listing(users=users, full=full, cursor=json.dumps({"delta": new_link, "at": datetime.now(UTC).isoformat()}))
+    next_state = {"delta": new_link, "full_at": now.isoformat() if full else full_at, "at": now.isoformat()}
+    return Listing(users=users, full=full, cursor=json.dumps(next_state))
 
 
 def read_person(email: str) -> ListedUser | ProfileGone:

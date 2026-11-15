@@ -46,7 +46,7 @@ def missing_scope_outcomes() -> list[str]:
 
 
 DEFAULT_GRACE_DAYS = 30
-PHOTO_MISSING_SECONDS = 600
+PHOTO_MISSING_SECONDS = 24 * 3600
 INTERVAL_MINUTES = {"entra": 60, "okta": 60, "google": 360}
 INTERVAL_MIN = 5
 INTERVAL_MAX = 10080

@@ -176,7 +176,7 @@ function NothingToReview({ text }: { text: string }) {
   return <p className="tw:m-0 tw:py-4 tw:text-sm">{text}</p>
 }
 
-const REASON_WORDS: Record<UnmatchedRecord['reason'] | 'duplicate_employee_id', string> = {
+const REASON_WORDS: Record<UnmatchedRecord['reason'], string> = {
   duplicate_email:
     'Another person already holds this email under a different id from the same provider.',
   ambiguous: 'More than one person could be this record.',
