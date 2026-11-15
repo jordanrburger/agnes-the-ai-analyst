@@ -1284,7 +1284,10 @@ colour and tracebacks instead.
   conversation's plugin snapshot surfaces as a changed-plugins refusal, so it
   is not counted either. A waiting message that is already past its start
   deadline when the dispatcher first reaches it (a dispatcher backlog) is
-  settled without a record. Alert on a count of these records over a short window to learn
+  settled without a record. When a running conversation's runner is
+  replaced (after a crash, a profile or collaboration change), a failed spawn
+  is recorded, but a failure while installing the new runner or handing it
+  its credentials is not. Alert on a count of these records over a short window to learn
   that users cannot start chats.
 
 ### Splitting traffic by environment
