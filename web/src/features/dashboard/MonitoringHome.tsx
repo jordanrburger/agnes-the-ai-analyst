@@ -81,6 +81,22 @@ function observationFor(entry: Entry) {
   )
 }
 
+function observationTime(entry: Entry) {
+  const observation = observationFor(entry)
+  if (!observation) return -Infinity
+  const evaluation = entry.set.evaluation
+  for (const value of [
+    observation.refreshed_at,
+    evaluation?.result?.evaluated_at,
+    evaluation?.finished_at,
+    evaluation?.created_at,
+  ]) {
+    const time = Date.parse(value ?? '')
+    if (Number.isFinite(time)) return time
+  }
+  return -Infinity
+}
+
 function assessmentFor(entry: Entry) {
   return entry.set.evaluation?.result?.assessments.find(
     (row) => row.indicator_id === entry.indicator.id,
@@ -504,7 +520,9 @@ export function MonitoringHome({
             ),
         )
         .map(([key, entries]) => {
-          const entry = entries[0]!
+          const entry = entries.reduce((latest, candidate) =>
+            observationTime(candidate) > observationTime(latest) ? candidate : latest,
+          )
           const observation = observationFor(entry)
           const { target, previous } = comparisons(observation)
           return {

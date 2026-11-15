@@ -511,6 +511,69 @@ describe('Monitoring review regressions', () => {
     has_more: false,
   })
 
+  it('uses the freshest source snapshot when followed sets share a number', async () => {
+    const source = { kind: 'artifact', artifact_id: 'margin-report', query_name: 'gross_margin' }
+    const makeSet = (id: string, value: number, refreshedAt: string, evaluatedAt: string) => ({
+      id,
+      name: id,
+      scope: 'personal',
+      capabilities: { evaluate: true },
+      indicators: [{ id: `i-${id}`, name: 'Gross margin', source }],
+      evaluation: {
+        id: `e-${id}`,
+        status: 'succeeded',
+        outdated: false,
+        data_stale: false,
+        result: {
+          evaluated_at: evaluatedAt,
+          observations: [
+            {
+              indicator_id: `i-${id}`,
+              source,
+              status: 'ready',
+              value,
+              unit: '%',
+              refreshed_at: refreshedAt,
+            },
+          ],
+          assessments: [],
+          evidence: [],
+        },
+      },
+    })
+    const older = makeSet('campaign', 38.4, '2026-11-15T20:42:00Z', '2026-11-15T20:51:00Z')
+    const newer = makeSet('costs', 30, '2026-11-15T20:49:00Z', '2026-11-15T20:50:00Z')
+    const opened: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/brief') return json(brief([older, newer]))
+      if (path === '/api/me/home/pins') return json({ pins: [], limit: 8 })
+      if (path === '/api/me/home/tile-candidates')
+        return json({ candidates: [], usage: [], metrics: [] })
+      if (path === '/api/v1/monitoring/sets/costs') {
+        opened.push('costs')
+        return json(newer)
+      }
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['campaign', 'costs'], indicator_ids: [] })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled query={{}} onQuery={() => undefined}>
+          <Tiles client={homeDashboardApi(api)} />
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('30%')).toBeInTheDocument()
+    expect(screen.queryByText('38.4%')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /costs.*Personal assessment/ }))
+    await screen.findByRole('dialog', { name: 'Gross margin' })
+    expect(opened).toEqual(['costs'])
+  })
+
   it('keeps the suggested report actionable without an empty-result action', async () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(new Request(input, init).url).pathname
