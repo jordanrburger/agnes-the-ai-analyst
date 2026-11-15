@@ -1267,6 +1267,14 @@ colour and tracebacks instead.
   data, and a log pipeline is the wrong place to hold it. Their sizes are,
   because a size is the part that explains a cost or a latency. For per-turn
   cost as a measurement rather than a sample, use *Chat cost* above.
+- **Chat start failures** — when a chat cannot be made live (spawn, resume or
+  takeover of its sandbox fails), `app.chat.manager` logs one ERROR record
+  with `event: chat_start_failed`, `chat_id` and `error_type` (for example
+  `SandboxCapacityError`), whichever surface asked: the web chat, a channel,
+  an agent job. Refusals that belong to one user or one conversation are not
+  logged this way: the per-user concurrency cap, a missing session, a
+  shutdown in progress, a refused companion. Alert on a count of these
+  records over a short window to learn that users cannot start chats.
 
 ### Splitting traffic by environment
 

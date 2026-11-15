@@ -915,6 +915,18 @@ class ChatShuttingDown(Exception):
     """
 
 
+_EXPECTED_START_REFUSALS: tuple[type[BaseException], ...] = (
+    ConcurrencyCapHit,
+    SessionNotFound,
+    SessionRuntimeUnavailable,
+    ChatShuttingDown,
+    CompanionRefused,
+    ChatTurnQuiescing,
+    ChatOwnedElsewhere,
+    agent_job_turns.TakeoverDeferred,
+)
+
+
 #: Track C7 (@delegation MVP) — depth-1 only. A session already at this
 #: ``LiveSession.delegation_depth`` (i.e. itself a delegate target) may not
 #: delegate further.
@@ -4454,6 +4466,22 @@ class ChatManager:
             await self._seat_sink(live, ws, is_primary=is_primary)
 
     async def _ensure_live_locked(self, chat_id: str) -> LiveSession:
+        try:
+            return await self._make_live_locked(chat_id)
+        except _EXPECTED_START_REFUSALS:
+            raise
+        except Exception as exc:
+            error_type = type(exc).__name__
+            logger.error(
+                "chat_start_failed chat_id=%s error_type=%s error=%s",
+                chat_id,
+                error_type,
+                " ".join(str(exc).split())[:300],
+                extra={"event": "chat_start_failed", "chat_id": chat_id, "error_type": error_type},
+            )
+            raise
+
+    async def _make_live_locked(self, chat_id: str) -> LiveSession:
         """Return a usable, running ``LiveSession`` for ``chat_id`` —
         resuming, taking over, or spawning one if none exists yet.
 
