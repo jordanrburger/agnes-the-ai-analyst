@@ -398,8 +398,42 @@ describe('HR and SCIM sources', () => {
     expect(await screen.findByText(/The token is shown once/)).toBeInTheDocument()
     expect(screen.getByText(SCIM_CONFIG.scim_endpoint)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Issue a new token and copy it' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Issue new token' }))
     await waitFor(() =>
       expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(true),
     )
+  })
+
+  it('asks before issuing a new token and issues nothing when the admin cancels', async () => {
+    handlers.set('GET /api/admin/directory/sources', () =>
+      json({ sources: [{ ...SOURCE, source: 'idp', kind: 'scim', rank: 1 }] }),
+    )
+    handlers.set('GET /api/admin/directory/sources/idp', () =>
+      json({ ...SCIM_CONFIG, scim_users: 3 }),
+    )
+    handlers.set('POST /api/admin/directory/sources/idp/scim-token', () =>
+      json(
+        {
+          source: 'idp',
+          token: 'tok-456',
+          token_id: 't2',
+          scope: 'directory-scim:idp',
+          expires_at: '2027-11-14T08:00:00Z',
+          scim_endpoint: SCIM_CONFIG.scim_endpoint,
+          note: 'Shown once.',
+        },
+        201,
+      ),
+    )
+    mount(`${PATH}?tab=sources&source=idp`)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Issue a new token and copy it' }),
+    )
+    expect(await screen.findByText('Issue a new token?')).toBeInTheDocument()
+    expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(false)
+    await screen.findByRole('button', { name: 'Issue a new token and copy it' })
+    expect(screen.queryByText(/No new token was issued/)).not.toBeInTheDocument()
   })
 })

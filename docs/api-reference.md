@@ -5119,7 +5119,7 @@ key sent as `null` is a column with an empty cell and clears the field; a key le
 new import goes last in the source order, and an import never overwrites another source's data or an
 admin edit. `GET /sources` lists the sources (generated and imported times, `rank` and `version`, `stale` and `stale_after_hours`,
 the saved `columns` map, and how many people each holds and how many of them have an account, counted at read time), imports first
-in source order. `PATCH /sources/{source}` takes `rank` (moves an imported source to position N, 1 first, the others close up),
+in source order. `PATCH /sources/{source}` (for a Workday, Personio or SCIM source it needs the People section on, `409 people_disabled`) takes `rank` (moves an imported source to position N, 1 first, the others close up),
 `columns`, `stale_after_hours` (1 to 2160) and `mass_removal_threshold` (a percent, 1 to 100); `404 directory_source_not_found`,
 `422 directory_source_reserved`, `422 import_columns_invalid`, audited as `directory.source_rank` for a move and as `directory.source_settings` (with the changed fields) for settings, both rows when a request does both. `PATCH /people/{person}` sets admin edits for one person (`unit` with
 `unit_path`, `manager_email`, `title`, `name`, `hidden`, `reason` up to 500 characters; only the fields
@@ -5131,7 +5131,7 @@ present are set and a present `null` says the field is empty); `{person}` is an 
 from what the sources alone would give, with `admin_value`, `source_value` and `source` (`data`,
 `has_more`, `next_cursor`), audited as `directory.differences_read`. `GET /unmatched?limit=&cursor=` lists the identity-provider
 records directory sync could not pair with exactly one person (`id`, `provider`, `external_id`, `email`, `reason`: `duplicate_email`,
-`ambiguous`, `email_taken` or `no_email`, the reported `title`, `unit_path`, `manager_email`, `aliases` and `account_status`, and the
+`ambiguous`, `email_taken`, `no_email` or `duplicate_employee_id` (an HR or SCIM record whose employee number another record of the same source already holds), the reported `title`, `unit_path`, `manager_email`, `aliases` and `account_status`, and the
 `candidates` it might be), audited as `directory.unmatched_read`. `POST /people/{person}/link` takes `user_id` (an account id or its email) and/or
 `unmatched_id` and links the account or the provider record to the person (`404 directory_user_not_found`, `404 directory_unmatched_not_found`,
 `409 directory_user_already_linked`, `409 directory_identity_taken`, `422 directory_link_nothing_to_set`), audited as `directory.link`;
@@ -5142,7 +5142,7 @@ answers carry `aliases` and the `linked` provider records. `GET /departed?limit=
 left, newest first, with `departed_at`, `grace_ends_at`, `past_grace` and what each provider says (`providers`), audited as
 `directory.departed_read`. `GET /api/directory/people/{person}/photo` serves a person's photo from the provider that reports them
 (Entra Graph `/users/{id}/photo/$value`, Google `thumbnailPhotoUrl`; Okta has none) with an `ETag` and `304` for `If-None-Match`; `{person}` is an
-email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). Fetched photos are stored in Postgres (`directory_photos`, at most 512 KB each) and reused by every server process for six hours; a person a provider has no photo for is not asked about again for 10 minutes. At most four provider calls run at once per process, each stopping after 5 seconds, and a `429`, server error or full queue answers `404 directory_photo_not_found` with `Cache-Control: no-store` and is retried after a minute, never remembered as missing. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
+email or a person id, `404 directory_photo_not_found`, and it is behind the People switch (`409 people_disabled`). Fetched photos are stored in Postgres (`directory_photos`, at most 512 KB each) and reused by every server process for six hours; a person a provider has no photo for is not asked about again for 24 hours (or until Google reports a different photo). While `directory.sync.enabled` is off the route answers `404 directory_photo_not_found` without calling a provider. At most four provider calls run at once per process, each stopping after 5 seconds, and a `429`, server error or full queue answers `404 directory_photo_not_found` with `Cache-Control: no-store` and is retried after a minute, never remembered as missing. The listing is audited (`directory.sources_read`), counts only. Admin only; Postgres app-state only
 (`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
 (`features.directory`, off by default): while it is off every route here and under
 `/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and

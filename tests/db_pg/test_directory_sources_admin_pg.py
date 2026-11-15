@@ -246,6 +246,7 @@ def test_every_source_route_refuses_while_the_people_switch_is_off_even_with_the
         ("POST", f"{named}/webhook/rotate", None),
         ("POST", f"{named}/webhook/ping", None),
         ("POST", f"{named}/webhook/redeliver", {}),
+        ("PATCH", named, {"interval_minutes": 120}),
     )
     seen = [
         (method, path, r.status_code, r.json()["detail"]["error"])

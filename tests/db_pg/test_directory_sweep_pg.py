@@ -813,3 +813,90 @@ def test_an_import_only_person_has_no_photo_on_the_reporting_lines(world):
         "nodes"
     ]
     assert nodes and not any(n["has_photo"] for n in nodes)
+
+
+def test_a_deleted_top_source_no_longer_pins_the_primary_email(world):
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    repo = directory_repo()
+    repo.apply_listed("sync:entra", [ListedUser(external_id="oid-1", email="ada@lumen-labs.example", name="Ada")])
+    repo.apply_listed("sync:okta", [ListedUser(external_id="00uOne", email="ada@lumen-labs.example", name="Ada")])
+    repo.apply_listed(
+        "sync:entra",
+        [ListedUser(external_id="oid-1", present=frozenset({"status"}), account_status="deleted", removed="deleted")],
+    )
+    repo.apply_listed("sync:okta", [ListedUser(external_id="00uOne", email="ada.new@lumen-labs.example", name="Ada")])
+    assert world.scalar("SELECT primary_email FROM directory_people") == "ada.new@lumen-labs.example"
+
+
+def test_entra_reads_everyone_once_a_day_and_a_partial_items_aliases_leave_out_the_primary_address(world):
+    world.sweep("entra")
+    assert world.sweep("entra")["full"] is False
+    with world.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE org_sources SET sync_cursor = (jsonb_set(sync_cursor::jsonb, '{full_at}', "
+                "to_jsonb((now() - interval '25 hours')::text)))::text WHERE source = 'sync:entra'"
+            )
+        )
+    assert world.sweep("entra")["full"] is True
+
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    person = world.member("platform")
+    directory_repo().apply_listed(
+        "sync:entra",
+        [
+            ListedUser(
+                external_id=world.scalar(
+                    "SELECT external_id FROM directory_sync_rows WHERE source = 'sync:entra' AND email = :e",
+                    e=person.email.lower(),
+                ),
+                present=frozenset({"aliases_add"}),
+                aliases=(person.email.lower(), "other.name@lumen-labs.example"),
+            )
+        ],
+    )
+    aliases = world.scalar(
+        "SELECT aliases FROM directory_sync_rows WHERE source = 'sync:entra' AND email = :e", e=person.email.lower()
+    )
+    assert "other.name@lumen-labs.example" in aliases and person.email.lower() not in aliases
+
+
+def test_the_photo_route_calls_no_provider_while_directory_sync_is_off(world, monkeypatch):
+    from app.auth.directory_sync import photos
+
+    world.sweep("entra")
+    person = world.member("platform")
+    _write_settings(world.tmp_path, sync=False)
+
+    def never(*args):
+        raise AssertionError("a provider was called")
+
+    monkeypatch.setattr(photos, "fetch", never)
+    photos.forget_all()
+    got = world.client.get(f"/api/directory/people/{person.email}/photo", headers=_auth(world.token))
+    assert (got.status_code, got.json()["detail"]["error"]) == (404, "directory_photo_not_found")
+
+
+def test_a_no_photo_mark_lasts_a_day_and_ends_when_google_reports_a_different_photo(world):
+    from src.directory.sync import PHOTO_MISSING_SECONDS, ListedUser
+    from src.repositories import directory_repo
+
+    repo = directory_repo()
+    email = "ada@lumen-labs.example"
+    repo.apply_listed("sync:google", [ListedUser(external_id="g-1", email=email, name="Ada", photo_etag="one")])
+    person = world.scalar("SELECT person_id FROM directory_sync_rows WHERE source = 'sync:google'")
+    repo.photo_store(person, "google", etag=None, content_type=None, content=None)
+    with world.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE directory_photos SET fetched_at = now() - interval '5 hours' WHERE person_id = :p"),
+            {"p": person},
+        )
+    assert repo.photo_possible([email], PHOTO_MISSING_SECONDS) == set()
+    repo.apply_listed("sync:google", [ListedUser(external_id="g-1", email=email, name="Ada", photo_etag="one")])
+    assert repo.photo_possible([email], PHOTO_MISSING_SECONDS) == set()
+    repo.apply_listed("sync:google", [ListedUser(external_id="g-1", email=email, name="Ada", photo_etag="two")])
+    assert repo.photo_possible([email], PHOTO_MISSING_SECONDS) == {email}

@@ -144,6 +144,7 @@ export function AddHrSourcePanel({
           ...(secret !== '' && { secret }),
         })
         setCreated(name.trim())
+        setSecret('')
         refresh()
       } else {
         await hrApi.update(created, fields())

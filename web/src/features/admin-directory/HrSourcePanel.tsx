@@ -5,6 +5,7 @@ import {
   AppLink,
   ConfirmAction,
   CopyValue,
+  obtainCancelled,
   DialogShell,
   FactList,
   SidePanel,
@@ -68,8 +69,10 @@ function eventsText(counts: Record<string, number> | undefined): string {
   const accepted = counts?.accepted ?? 0
   const duplicate = counts?.duplicate ?? 0
   const ignored = counts?.ignored ?? 0
-  if (accepted + duplicate + ignored === 0) return 'None in the last 24 hours'
-  return `${accepted} read, ${duplicate} repeated, ${ignored} ignored`
+  const rejected = counts?.rejected ?? 0
+  if (accepted + duplicate + ignored + rejected === 0) return 'None in the last 24 hours'
+  const text = `${accepted} read, ${duplicate} repeated, ${ignored} ignored`
+  return rejected > 0 ? `${text}, ${rejected} refused` : text
 }
 
 function sweepText(result: HrSourceSweep): string {
@@ -525,7 +528,11 @@ export function HrSourcePanel({
                       },
                       { label: 'Last event', value: when(data.last_event_at) },
                       { label: 'Last ping', value: when(data.last_ping_at) },
-                      { label: 'Last 24 hours', value: eventsText(data.events_24h) },
+                      {
+                        label: 'Last 24 hours',
+                        value: eventsText(data.events_24h),
+                        tone: (data.events_24h?.rejected ?? 0) > 0 ? 'warn' : undefined,
+                      },
                     ]}
                   />
                   <div className="tw:flex tw:flex-wrap tw:gap-2">
@@ -776,8 +783,35 @@ function ScimSections({
   issueToken: () => Promise<string>
 }) {
   const pushed = data.last_event_at ?? data.last_sweep_at
+  const [confirming, setConfirming] = useState<{
+    proceed: () => void
+    cancel: () => void
+  } | null>(null)
+  const obtain = () =>
+    new Promise<string>((resolve, reject) => {
+      setConfirming({
+        proceed: () => {
+          setConfirming(null)
+          issueToken().then(resolve, reject)
+        },
+        cancel: () => {
+          setConfirming(null)
+          reject(obtainCancelled())
+        },
+      })
+    })
   return (
     <>
+      <ConfirmAction
+        open={confirming !== null}
+        tone="primary"
+        title="Issue a new token?"
+        body="Any earlier token stops working at once. Your identity provider cannot provision people until you paste the new token into it."
+        confirmLabel="Issue new token"
+        busy={false}
+        onCancel={() => confirming?.cancel()}
+        onConfirm={() => confirming?.proceed()}
+      />
       <SidePanelSection
         title="Connection"
         description="Your identity provider pushes people to this address."
@@ -816,8 +850,8 @@ function ScimSections({
             revealLabel="Show it once"
             revealTitle="Copy the token now"
             revealHint="Select it and copy it. It will not be shown again."
-            obtainFailedText="The token could not be issued. Try again."
-            obtain={issueToken}
+            obtainFailedText="No new token was issued. Try again if you still want one."
+            obtain={obtain}
           />
           <p className="tw:m-0 tw:text-sm">
             {issuedUntil ? (

@@ -21,6 +21,7 @@ from src.directory.pairing import (
     rename_email,
 )
 from src.directory.sources.hr import HrRow
+from src.directory.unmatched import DUPLICATE_EMPLOYEE_ID, EMAIL_TAKEN, NO_EMAIL
 
 IDENTITY_KIND = {"hris:workday": "workday", "hris:personio": "personio", "scim": "scim"}
 
@@ -109,12 +110,12 @@ def pair_person(
         person_id = _holder(conn, "employee_id", row.employee_id)
         if person_id:
             if has_other_identity(conn, person_id, identity, row.key, source):
-                flag_row(conn, source, row, merged, "duplicate_employee_id", [person_id])
-                return Applied("unmatched", reason="duplicate_employee_id")
+                flag_row(conn, source, row, merged, DUPLICATE_EMPLOYEE_ID, [person_id])
+                return Applied("unmatched", reason=DUPLICATE_EMPLOYEE_ID)
     if person_id is None:
         if not merged["email"]:
-            flag_row(conn, source, row, {**merged, "email": ""}, "no_email", [])
-            return Applied("unmatched", reason="no_email")
+            flag_row(conn, source, row, {**merged, "email": ""}, NO_EMAIL, [])
+            return Applied("unmatched", reason=NO_EMAIL)
         person_id, reason, candidates = _candidate(conn, identity, row.key, merged, source)
         if reason:
             flag_row(conn, source, row, merged, reason, candidates)
@@ -131,8 +132,8 @@ def pair_person(
         elif merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
             if others:
-                flag_row(conn, source, row, merged, "email_taken", sorted(others | {person_id}))
-                return Applied("unmatched", reason="email_taken")
+                flag_row(conn, source, row, merged, EMAIL_TAKEN, sorted(others | {person_id}))
+                return Applied("unmatched", reason=EMAIL_TAKEN)
             renamed_from = rename_email(conn, person_id, merged["email"])
     add_identity(conn, person_id, identity, row.key, source)
     if row.employee_id:

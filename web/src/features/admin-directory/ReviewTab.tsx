@@ -182,6 +182,7 @@ const REASON_WORDS: Record<UnmatchedRecord['reason'], string> = {
   ambiguous: 'More than one person could be this record.',
   email_taken: 'Its new email belongs to someone else.',
   no_email: 'The record has no email, so nobody could be picked for it.',
+  duplicate_employee_id: 'Another record of this source has the same employee number.',
 }
 
 function LinkActions({ row }: { row: UnmatchedRecord }) {
@@ -290,7 +291,7 @@ export function UnmatchedSection({ shown = true }: { shown?: boolean }) {
     <IndexSection
       anchorId="unmatched"
       title="Unmatched"
-      meta="Records from your identity providers that could not be tied to exactly one person. Link one yourself; nothing is merged for you."
+      meta="Records from your identity providers, HR systems and SCIM pushes that could not be tied to exactly one person. Link one yourself; nothing is merged for you."
       query={query}
       toolbarLabel="Search unmatched records"
       search={{
@@ -301,7 +302,7 @@ export function UnmatchedSection({ shown = true }: { shown?: boolean }) {
         searchText: (row) => [row.email, row.name ?? '', row.source],
       }}
       count={{ noun: 'record' }}
-      empty={<NothingToReview text="Every record from your identity providers is matched." />}
+      empty={<NothingToReview text="Every record is matched." />}
       nothingFound="No unmatched record matches this search."
       body={{
         columns: UNMATCHED_COLUMNS,
