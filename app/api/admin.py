@@ -50,7 +50,7 @@ from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
-from app.switches import SWITCHES, switch_value
+from app.switches import SWITCHES, get_switch, switch_value
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -9539,7 +9539,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "graph": {
         "enabled": {
             "kind": "bool",
-            "default": bool(_renamed_knob_default(("graph", "enabled"), False)),
+            "default": bool(_renamed_knob_default(("graph", "enabled"), get_switch("graph").default)),
             "hint": (
                 "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
@@ -9549,7 +9549,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "surface (search/neighbors/claims — any authenticated caller, over "
                 "REST, `agnes graph` and the MCP foundation tools) and the write "
                 "surface (ingest + corrections, scheduler-token-or-admin, REST only "
-                "by design). New feature — off by default."
+                "by design). On by default."
             ),
         },
         "visibility_mode": {
@@ -13890,7 +13890,9 @@ def _known_fields_resolved() -> dict:
     # boot-time value under the preferred key and outranked the live one.
     # Exactly the failure mode the preset-coupled leaves above describe, so
     # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
-    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
+    fields["graph"]["enabled"]["default"] = bool(
+        _renamed_knob_default(("graph", "enabled"), get_switch("graph").default)
+    )
     fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(("graph", "visibility_mode"), "any_evidence")
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no

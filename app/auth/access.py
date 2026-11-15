@@ -835,9 +835,9 @@ def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     operator deliberately switched off — a caller with no route to have
     ever discovered should see "not found", not "forbidden".
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_enabled
 
-    if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
+    if not graph_enabled():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."},

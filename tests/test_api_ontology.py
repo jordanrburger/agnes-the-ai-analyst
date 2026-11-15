@@ -48,7 +48,8 @@ def _seed_document(seeded_app, *, text="Acme Corp is owned by Litware Capital.")
 # ---------------------------------------------------------------------------
 
 
-def test_drafts_list_404s_when_flag_off(seeded_app):
+def test_drafts_list_404s_when_flag_off(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     r = seeded_app["client"].get("/api/admin/ontology/drafts", headers=_auth(seeded_app))
     assert r.status_code == 404
 
