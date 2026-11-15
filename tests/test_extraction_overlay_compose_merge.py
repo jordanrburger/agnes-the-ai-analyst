@@ -397,7 +397,11 @@ def _tolerant_block() -> str:
     body = TPL.read_text()
     start = body.index("# Now the extraction lane, tolerantly")
     end = body.index("%{ endif ~}", start)
-    return body[start:end].replace("$${", "${")
+    block = body[start:end].replace("$${", "${")
+    assert "${" not in block.replace("${COMPOSE_PROFILES_ARG", "").replace(
+        "${EXTRACTION_FULL_COMPOSE_FILE", ""
+    ).replace("${COMPOSE_FILE", ""), "tolerant block must carry no Terraform interpolation beyond shell vars"
+    return block
 
 
 def _early_redis_block() -> str:
@@ -450,18 +454,19 @@ FULL = "COMPOSE_FILE=docker-compose.yml:docker-compose.extraction.yml"
 
 def test_redis_starts_before_the_strict_base_stack(tmp_path: Path):
     body = TPL.read_text()
-    assert body.index("pull redis") < body.index("docker compose $COMPOSE_PROFILES_ARG up -d; then")
+    strict_up = body.index("docker compose $COMPOSE_PROFILES_ARG up -d; then")
+    assert body.index("pull redis") < strict_up < body.index("pull extraction-worker")
     transcript, stderr = _run_block(tmp_path, _early_redis_block(), failing_pulls="")
     assert transcript.splitlines() == [
         f"{FULL} docker compose pull redis",
-        f"{FULL} docker compose up -d redis",
+        f"{FULL} docker compose up -d --wait --wait-timeout 60 redis",
     ]
     assert stderr == ""
 
 
 def test_early_redis_failure_warns_but_continues(tmp_path: Path):
     transcript, stderr = _run_block(tmp_path, _early_redis_block(), failing_pulls="redis")
-    assert "up -d redis" not in transcript
+    assert "redis" not in transcript.replace("pull redis", "")
     assert "redis coordination backend failed" in stderr
 
 

@@ -2489,8 +2489,8 @@ fi
 %{ endif ~}
 %{ if extraction_worker_enabled ~}
 if ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFILES_ARG pull redis \
-    || ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFILES_ARG up -d redis; then
-    echo "WARN: redis coordination backend failed to pull or start; the app runs with degraded coordination until it appears — re-run docker compose up -d redis (or wait for the auto-upgrade tick)" >&2
+    || ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFILES_ARG up -d --wait --wait-timeout 60 redis; then
+    echo "WARN: redis coordination backend failed to pull or become healthy; the app starts without its coordination subscriptions — bring redis up with docker compose up -d redis, then restart the app container" >&2
 fi
 %{ endif ~}
 # Retry `up`: on a first boot the app can exceed its healthcheck start window
@@ -2621,7 +2621,7 @@ fi
 %{ endif ~}
 %{ if extraction_worker_enabled ~}
 # Now the extraction lane, tolerantly (same posture as the kai engine
-# above). Redis is already up from before the strict phase. The worker's own
+# above). The worker's own
 # pull is where a private-registry failure would land; on failure the .env
 # keeps the FULL list, so the next auto-upgrade tick (and any operator
 # `docker compose up -d`) retries with no state to repair.
