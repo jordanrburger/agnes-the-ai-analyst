@@ -2,7 +2,8 @@
   "apply": [
     "0563_issue_answer_holds",
     "0564_connector_shares_people",
-    "0565_access_policy_writers"
+    "0565_access_policy_writers",
+    "0566_monitored_indicators"
   ],
-  "stamp": "0566_computer_held_profile"
+  "stamp": "0567_computer_held_profile"
 }

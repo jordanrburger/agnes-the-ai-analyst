@@ -1327,12 +1327,30 @@ A person's own start page: what needs them, what their agents reported, recent c
 _Avoid_: Dashboard (on its own), overview, landing page
 
 **Home pin**:
-One live-data query of an Artifact, or one Usage number, that a person put on their Home, shown as a number tile with its last value. For an Artifact it never runs the query on its own: the value is the one the Artifact last stored for that person. A pin made from a chat answer creates a private Artifact that only its owner sees.
+One Artifact number, Metric or Usage number a person selects for their Home. When indicator monitoring is available, pinning also starts personal monitoring and unpinning ends it; existing pins participate too. The live number and its dated assessment remain distinct. A pin made from a chat answer has a private Artifact that only its owner sees.
 _Avoid_: Widget, KPI, favourite, tile (on its own)
 
 **Usage number**:
 A count Agnes already measures about its own use — questions asked, agent runs finished, active people — that a person can pin to Home without an Artifact. It counts a fixed window against the one before it and says whether it counts only the viewer or the whole instance; the instance-wide ones are offered only to people who may see the admin usage figures. It is a counted fact, never an estimate such as time saved.
 _Avoid_: KPI, usage metric, stat, built-in number
+
+## Monitored indicators
+
+**Monitored indicator**:
+A business number a person or group asks Agnes to follow over time, linked to its metric definition or published report number. Its observations keep their source, period, freshness and verification; an agent's assessment explains what the number means in context. In Czech, Sledovaný ukazatel.
+_Avoid_: Metric definition (an indicator references one), alert rule
+
+**Indicator set**:
+A collection of Monitored indicators with shared context, an evaluator and a cadence. A personal set belongs to one person; a shared set has a group audience and one assessment based on a common value and context available to that whole audience. Following a set grants no access to its sources. In Czech, Sada ukazatelů.
+_Avoid_: Dashboard, data package, agent schedule
+
+**Indicator assessment**:
+An agent's saved judgment of a Monitored indicator using its observations and relevant context, with its evaluation time, explanation and evidence. It can require attention, find no concern or be inconclusive. It does not approve the metric or verify the number. In Czech, Hodnocení ukazatele.
+_Avoid_: Verified assessment, threshold verdict, health check
+
+**Indicator finding**:
+A continuing business concern identified in an Indicator assessment. A person can acknowledge its current material revision or snooze it without resolving the concern or changing another person's attention state. A material change can bring it to their attention again; a failed evaluation cannot resolve it. In Czech, Zjištění u ukazatele.
+_Avoid_: Failed run, notification (a delivery about the finding), task
 
 ## Notifications
 
@@ -1417,6 +1435,14 @@ _Avoid_: Protected group (super admin mode's protected groups are a different th
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
+
+**Group Key**:
+The stored name that identifies a Group to access policies, Grants, settings and the CLI. A Group that a Group Source mirrors from Okta or Microsoft Entra ID gets a key built from the directory's own ID for the group, so renaming the group in the directory never breaks what refers to it. People are shown its Directory Name instead; a policy's own text still names the key.
+_Avoid_: Group ID (the internal id is a different value), group slug, group handle
+
+**Directory Name**:
+The name a group carries in the directory a Group Source mirrors it from. Agnes shows a mirrored Group by it, with the Group Source's prefix left off as for Google groups, and picks it from lists by it, while everything that refers to the Group keeps its Group Key.
+_Avoid_: Display name, label, group description
 
 **Admin Group**:
 The one directory group per Group Source, chosen by its own ID (for Google Workspace, its group email) and never by its display name, whose members that source also gives the Content admin role for as long as the directory keeps them in it. Leaving it empty, the default, means no directory group confers it, and admins added by hand are never affected. A directory group never confers Super admin.

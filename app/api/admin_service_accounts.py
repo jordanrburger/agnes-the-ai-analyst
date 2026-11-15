@@ -30,6 +30,7 @@ from app.api.data_apps_identity import revoke_account_credentials
 from app.api.server_config_layout import setting_path
 from app.api.tokens import DEFAULT_PAT_TTL_DAYS, SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
 from app.auth.access import require_admin
+from app.auth.group_sources import group_labels
 from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.super_admin import guard_protected_account
@@ -241,7 +242,7 @@ def _to_response(row: dict) -> ServiceAccountResponse:
         soonest_expiry=str(row["soonest_expiry"]) if row.get("soonest_expiry") else None,
         purpose=row.get("purpose") if profile else None,
         owner_group_id=row.get("owner_group_id") if profile else None,
-        owner_group_name=row.get("owner_group_name") if profile else None,
+        owner_group_name=group_labels.group_label(row.get("owner_group_name")) or None if profile else None,
         group_id=row.get("group_id") if profile else None,
         job_scopes=_stored_job_scopes(row),
     )
@@ -620,7 +621,7 @@ def service_account_detail(
     groups = [
         ServiceAccountGroup(
             id=g["id"],
-            name=g["name"],
+            name=group_labels.group_label(g),
             is_own_group=g["id"] == account.get("own_group_id"),
             source=g.get("source"),
             added_at=_text(g.get("added_at")),

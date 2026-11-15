@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0565_access_policy_writers"
+    "0565_access_policy_writers",
+    "0566_monitored_indicators"
   ],
-  "stamp": "0566_computer_held_profile"
+  "stamp": "0567_computer_held_profile"
 }

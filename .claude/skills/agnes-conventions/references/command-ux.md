@@ -38,6 +38,7 @@ work — that is worse than not having the flag.
 
 | command | why no `--scope` |
 |---|---|
+| `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
 | `agnes admin service-account policy-tables list` | Writer allowances are server app-state, never pulled locally; text output labels `source: server`. |
 | `agnes artifact page list\|show\|read\|versions\|links\|outline\|section\|section-update` | Pages, version history and stored page links live on the server; output labels server origin. |
 | `agnes artifact guests list` | Guest invitations are per-artifact server app-state, never pulled locally; text output ends with `source: server`. |

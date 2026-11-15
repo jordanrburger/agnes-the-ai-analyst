@@ -272,6 +272,11 @@ apiAgentAuthority -> apiWalletAccess "Classifies wallet-access MCP sources" "in-
 apiAgentAuthority -> appState "agent_scope, data packages, collections, grants, agent_runs and credentials" "SQL"
 apiAgentAuthority -> apiAccess "Each granter's current grants and admin status" "in-process"
 
+apiMonitoring -> apiRepoFactory "Indicator sets, selections, evaluation fences and personal finding state" "in-process"
+apiMonitoring -> apiAgentAuthority "Current profile and audience reach" "in-process"
+apiMonitoring -> wkMonitoring "Admits durable manual evaluations" "job queue"
+apiMonitoring -> apiNotify "Projects followed findings into the existing Inbox without private assessment text" "in-process"
+apiMcp -> apiMonitoring "Monitoring tools and bounded initial priority digest with the caller's bearer" "HTTP"
 apiMcp -> apiAppFactory "Foundation tools call the REST API over loopback with the caller's bearer" "HTTP"
 apiMcp -> apiAuthProviders "OAuth 2.1 access tokens" "in-process"
 apiMcp -> apiPatResolver "PAT authentication" "in-process"

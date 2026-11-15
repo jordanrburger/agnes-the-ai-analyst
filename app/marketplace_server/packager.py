@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 from cachetools import TTLCache
 
+from app.auth.group_sources import group_labels
 from src import marketplace_filter, plugin_component_paths
 
 MARKETPLACE_NAME = "agnes"
@@ -166,10 +167,13 @@ def build_info(conn: duckdb.DuckDBPyConnection, user: dict) -> Dict[str, Any]:
         }
 
     diag_user_id, diag_email = _diag_identity(user)
+    groups = marketplace_filter.resolve_user_groups(conn, user)
+    labels = group_labels.labels_for(groups)
     return {
         "user_id": diag_user_id,
         "email": diag_email,
-        "groups": marketplace_filter.resolve_user_groups(conn, user),
+        "groups": groups,
+        "group_labels": [labels.get(g, g) for g in groups],
         "marketplace_name": MARKETPLACE_NAME,
         "etag": etag,
         "plugin_count": len(plugins),
@@ -466,10 +470,13 @@ def _build_zip_locked(
     members = _collect_members(plugins, etag)
 
     diag_user_id, diag_email = _diag_identity(user)
+    groups = marketplace_filter.resolve_user_groups(conn, user)
+    labels = group_labels.labels_for(groups)
     version_payload = {
         "user_id": diag_user_id,
         "email": diag_email,
-        "groups": marketplace_filter.resolve_user_groups(conn, user),
+        "groups": groups,
+        "group_labels": [labels.get(g, g) for g in groups],
         "marketplace_name": MARKETPLACE_NAME,
         "etag": etag,
         "plugin_count": len(plugins),

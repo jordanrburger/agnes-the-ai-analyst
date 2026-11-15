@@ -10,6 +10,7 @@ from app.auth.group_sources import entra_config
 from app.auth.group_sources.apply import admin_report_from_member_groups
 from app.auth.group_sources.entra_client import EntraGroup, GraphClient, GraphNotFound, GraphUnavailable
 from app.auth.group_sources.entra_config import EntraConfig
+from app.auth.group_sources.group_labels import entra_description
 from app.auth.group_sources.types import AdminGroupReport, ExternalGroup, FetchResult, Groups, Unavailable, UserGone
 from app.auth.microsoft_group_sync import MICROSOFT_SYNC_SENTINEL
 from src.entra_identity import entra_group_name
@@ -87,7 +88,7 @@ def _mirrored(cfg: EntraConfig, group: EntraGroup) -> bool:
 
 
 def _description(group: EntraGroup) -> str:
-    return f"Mirrored from Microsoft Entra group {_label(group)} ({group.id})"
+    return entra_description(_label(group), group.id)
 
 
 def _external_group(group: EntraGroup) -> ExternalGroup:
