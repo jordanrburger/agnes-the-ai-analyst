@@ -15,6 +15,7 @@ from app.auth.dependencies import _get_db
 from app.auth.super_admin import can_read_transcripts, require_super_admin, require_transcript_access, super_admin_mode
 from app.chat.readiness import (
     ENV_ANTHROPIC,
+    PROVIDER_KEYS,
     get_llm_runtime_diagnostic,
     secret_status,
     test_anthropic_key,
@@ -157,6 +158,7 @@ class ChatReadinessResponse(BaseModel):
     provider: str
     llm_provider: str
     follows_main: bool = False
+    runs_without_claude: bool = False
     secrets: dict[str, ChatSecretState]
     missing: list[str]
     ready: bool
@@ -306,7 +308,15 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     chat_config = getattr(request.app.state, "chat_config", None)
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic")
-    if getattr(chat_config, "follows_main", False) and llm_provider != "vertex":
+    status = secret_status(chat_config)
+    if status["runs_without_claude"] and PROVIDER_KEYS in status["missing"]:
+        anthropic_probe = {"ok": False, "detail": "the provider chat's models come from has no key"}
+    elif status["runs_without_claude"]:
+        anthropic_probe = {
+            "ok": True,
+            "detail": "chat runs only on models from named providers and needs no Claude key",
+        }
+    elif getattr(chat_config, "follows_main", False) and llm_provider != "vertex":
         anthropic_probe = await _test_main_key(chat_config)
     elif llm_provider == "vertex":
         anthropic_probe = await test_vertex_credentials(

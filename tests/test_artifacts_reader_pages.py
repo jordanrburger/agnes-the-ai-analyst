@@ -698,7 +698,7 @@ def test_present_toolbar_auto_hides_and_reappears_on_activity():
     assert idle["chromeHidden"] is True
     assert moved["chromeHidden"] is False
     assert list_idle["chromeHidden"] is False
-    assert tabbed["focused"] == "Prev"
+    assert tabbed["focused"] == "\u2039"
     assert focus_idle["chromeHidden"] is False
 
 
@@ -706,7 +706,7 @@ def test_present_keydown_shows_toolbar_before_the_tab_trap_runs():
     _, idle, tabbed = _present(_slides("s1", "s2"), steps=[("timers",), ("key", "Tab")], hash="#present")
     assert idle["chromeHidden"] is True
     assert tabbed["chromeHidden"] is False
-    assert tabbed["focused"] == "Prev"
+    assert tabbed["focused"] == "\u2039"
 
 
 def test_status_bar_static_file_registered():
@@ -1354,7 +1354,7 @@ def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
         artifact=pub, actor={"id": "owner", "level": "manage"}, level="manage", user={"id": "owner"}
     )
     tag = artifacts_reader._menu_tail(manager, _chat_request()).decode()
-    assert f'data-manage="{origin}/artifacts/pub_1"' in tag
+    assert f'data-manage="{origin}/artifacts/pub_1#pd-sheet"' in tag
 
     reader_only = ReaderContext(artifact=pub, actor={"id": "r", "level": "read"}, level="read", user={"id": "r"})
     assert "data-manage" not in artifacts_reader._menu_tail(reader_only, _chat_request()).decode()

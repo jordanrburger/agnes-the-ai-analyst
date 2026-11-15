@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.artifacts import editor_assistant_firewall as firewall
+from src.artifacts.comment_images import plain as plain_comment
 from src.artifacts import editor_assistant_spend as spend
 from src.artifacts.errors import (
     ArtifactError,
@@ -299,7 +300,7 @@ def _open_comment(row: dict, user_id: str, comment_id: str) -> dict:
 
 
 def _comment_texts(thread: dict) -> tuple[str, bool, str | None]:
-    body = str(thread.get("body") or "")
+    body = plain_comment(str(thread.get("body") or ""))
     selector = thread.get("selector")
     exact = selector.get("exact") if isinstance(selector, dict) else None
     quote = exact[:MAX_QUOTE_CHARS] if isinstance(exact, str) and exact.strip() else None

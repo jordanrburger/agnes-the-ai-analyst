@@ -184,7 +184,7 @@ def _system_db_template() -> Path | None:
     try:
         import tempfile
 
-        from src.db import _apply_memory_caps, _ensure_schema  # noqa: PLC0415
+        from src.db import _apply_memory_caps, _ensure_schema, _seed_system_groups  # noqa: PLC0415
 
         template_dir = Path(tempfile.mkdtemp(prefix="agnes-system-template-"))
         # ~7 MB per pytest PROCESS, and `-n auto` means six of them per run.
@@ -196,6 +196,7 @@ def _system_db_template() -> Path | None:
         try:
             _apply_memory_caps(conn, _SYSTEM_DB_TEMPLATE_MEMORY_LIMIT, label="system_db_template")
             _ensure_schema(conn)
+            _seed_system_groups(conn)
             conn.execute("CHECKPOINT")
         finally:
             conn.close()  # clean close → WAL flushed, safe to copy
@@ -229,7 +230,7 @@ if _TEMPLATE_ENABLED:
           cleanly, so both would only re-check what the copy already is.
         """
         target = Path(db_path)
-        if not target.exists():
+        if not target.exists() and not _src_db._state_backend_is_pg():
             template = _system_db_template()
             if template is not None and template.exists():
                 try:

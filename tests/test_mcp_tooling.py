@@ -1089,3 +1089,21 @@ def test_passthrough_result_preserves_structured_data(data, structured):
     assert result.content[0].text == "Found records"
     assert result.structured_content == structured
     assert result.is_error is False
+
+
+def test_passthrough_result_appends_images_and_an_error_beside_an_image_stays_an_error():
+    from mcp.types import ImageContent
+
+    from src.mcp_tooling import passthrough_tool_result, tool_result_is_error
+
+    result = passthrough_tool_result(
+        "chart",
+        None,
+        images=[{"mime_type": "image/png", "data": "QUFB"}, {"mime_type": "image/png"}, "junk"],
+    )
+    assert result.content[0].text == "chart"
+    assert result.content[1:] == [ImageContent(type="image", data="QUFB", mime_type="image/png")]
+    assert tool_result_is_error(result) is False
+
+    error = passthrough_tool_result('{"error": "view not found"}', None, [{"mime_type": "image/png", "data": "QUFB"}])
+    assert tool_result_is_error(error) is True

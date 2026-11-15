@@ -180,6 +180,8 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      sheets: z.boolean().optional(),
+      sheet_engine_version: z.string().nullish(),
       space_reader_enabled: z.boolean().optional(),
       confluence_import_enabled: z.boolean().optional(),
       editor_assistant: z
@@ -196,6 +198,7 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      viewer: z.boolean().optional(),
       metric_governance: z.boolean().optional(),
     })
     .optional(),
@@ -271,6 +274,7 @@ export const BootstrapSchema = z.object({
       data_app_service_identity: z.boolean().optional(),
       claude_enterprise_analytics: z.boolean().optional(),
       owned_groups: z.boolean().optional(),
+      synced_row_rules: z.boolean().optional(),
     })
     .optional(),
   chat_pin_to_home: z.boolean().optional(),

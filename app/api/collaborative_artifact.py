@@ -134,6 +134,7 @@ def seat_session_artifact(seat: tuple[Any, dict] = Depends(_collab_seat)) -> dic
     """For the session's agent only (a seat token): the Collaborative Session's artifact as the member whose message started this turn may read it: its id, title, head version, link, the head version's summary and the first 4000 characters of its text (the author's Markdown, else a conversion), fenced as untrusted author content. `404 collaborative_session_has_no_artifact`, `403 artifact_access_denied` when that member cannot read it, `409 channel_not_collaborative`."""
     from app.api.artifacts import _service
     from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted, read_content
+    from src.artifacts.code_review import as_seen_at
 
     principal, channel = seat
     artifact = cs.session_artifact(channel)
@@ -160,7 +161,7 @@ def seat_session_artifact(seat: tuple[Any, dict] = Depends(_collab_seat)) -> dic
         "title": page["title"],
         "version": page["version"],
         "url": page["url"],
-        "summary": svc.head_summary(artifact)["head_summary"],
+        "summary": svc.head_summary(as_seen_at(artifact, level))["head_summary"],
         "representation": page["representation"],
         "total_chars": page["total_chars"],
         "truncated": page["truncated"],

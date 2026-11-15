@@ -22,9 +22,9 @@ agnes knowledge-repo shared search "memory rollout"
 agnes knowledge-repo shared read jordan@example.com knowledge-base/projects/agnes/plan.md
 ```
 
-`shared` lists who shares notes with you and the folders and counts. `shared search` finds notes by their words (and by meaning, when your organization has turned that on); `--owner` limits it to one person. `shared read` shows one note. Your agent has the same three tools: `shared_with_me`, `shared_knowledge_search` and `shared_knowledge_read`. It is offered them only when something is shared with you.
+`shared` lists who shares notes with you and the folders and counts. `shared search` finds notes by their words (and by meaning, when your organization has turned that on); `--owner` limits it to one person. `shared read` shows one note. `--json` and `--owner` work before or after `search`. Your agent has the same three tools: `shared_with_me`, `shared_knowledge_search` and `shared_knowledge_read`. It is offered them only when something is shared with you.
 
-A link in a note to something you cannot see shows its text only, never where it points. `[[people/sam|Sam Novak]]` reads as `Sam Novak`.
+A link in a note that is still a link points to a note shared with you, and `shared read` opens it as the link names it: `[[design]]` opens with `shared read jordan@example.com design`, and the answer shows the note's full path. When a name fits more than one note shared with you, such as `design` with both `projects/agnes/design.md` and `projects/scout/design.md` shared, the answer lists their full paths to choose from instead of opening one. A link to something you cannot see shows its text only, never where it points. `[[people/sam|Sam Novak]]` reads as `Sam Novak`. Asking for a note that is not shared with you answers the same way whether or not it exists.
 
 ## Where you can read them
 
@@ -39,7 +39,8 @@ Shared notes stay with you:
 
 ## When a note stops being shared
 
-- The owner removes you from a share, or marks a note private, on their laptop: it stops at their next sync.
+- The owner stops the share in {{ brand }}, or with `scoutctl kb unshare`: it stops at once, at your next read.
+- The owner removes you from a share, or marks a note private, by editing their vault on their laptop: it stops at their next sync.
 - You leave a group the note is shared with, your account is deactivated, or the owner leaves it: it stops at once.
 
 What you have already read stays with you, and the owner knows this.

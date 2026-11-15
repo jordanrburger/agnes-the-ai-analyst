@@ -72,9 +72,18 @@ def _shape(event: dict, artifact: dict) -> dict[str, Any]:
         "actor_agent_id": event["actor_agent_id"],
         "thread_id": event["thread_id"],
         "comment_id": event["comment_id"],
-        "detail": event["detail"],
+        "detail": _with_guest_name(event["detail"]),
         "created_at": event["created_at"],
     }
+
+
+def _with_guest_name(detail: Any) -> Any:
+    guest_id = detail.get("author_guest_id") if isinstance(detail, dict) else None
+    if not guest_id:
+        return detail
+    from src.artifacts.guests import guest_labels
+
+    return {**detail, "author_guest_name": guest_labels([guest_id]).get(str(guest_id), "A guest")}
 
 
 def authorized_feed(user: dict, *, after: int, limit: int) -> dict[str, Any]:

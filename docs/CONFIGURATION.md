@@ -186,6 +186,14 @@ seconds by every process that shares the state disk, because
 (mtime and size) changes. A vault row is read from the database, so every
 replica sees a rotation on its next call.
 
+A secret Agnes generates itself, with no value an operator supplies, is still a
+vault row read on every call, created on first use, and gets a write-only admin
+action that replaces it with a new server-generated value instead of a `PUT`.
+Example: `artifact_guests/challenge_key`, the key artifact guest sign-in codes
+are checked with, rotated by `POST /api/admin/artifact-guests/challenge-key/rotate`
+or `agnes admin artifact-guests rotate-key` (it then ends every guest session
+and unused code and link; the value is never shown).
+
 A new value does not use any of these, whatever an existing neighbour does:
 
 - a new environment variable, whether read as `os.environ.get(...)` or as an
@@ -215,8 +223,10 @@ or its encrypted rows read. They are `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`,
 value is rare, and its PR description says why it cannot live in the store.
 
 **Worked example: mirroring issue reports to an external tracker.** The
-settings (`intake_url`, `cutover_at`, `retry_interval`) are keys of the
-`support:` section, editable in `/admin/server-config`. The two shared secrets
+settings (`intake_url`, `cutover_at`, `retry_interval`, and `inbound` and
+`pull_interval` for an instance that fetches its changes) are keys of the
+`support:` section, editable in `/admin/server-config`. The last two have no
+environment source. The two shared secrets
 are the vault rows `support/intake_secret` and `support/push_secret`, set
 through the write-only `/api/admin/support-secrets` endpoint
 (`agnes admin support-secret`). All of them are read on every call, so turning
@@ -350,6 +360,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show Knowledge in the menu, with definitions, decisions and company memory in one place and the Library slimmed to data and files; old Decisions, Memory and Semantic layer links open the matching tab. Off: `/knowledge` is not reachable. See [`feature-flags.md`](feature-flags.md) | — | `features.knowledge_enabled` | `false` | `get_knowledge_enabled()` |
 | Resolve Inbox items in place with Undo and keyboard keys, show a Today digest of agent runs (`GET /api/v1/agent-runs/recent`) and offer one-click fixes on a failed run card. Off: Inbox and Agents behave as before and the recent-runs endpoint answers 404. See [`feature-flags.md`](feature-flags.md) | — | `features.agents_inbox_next_enabled` | `false` | `get_agents_inbox_next_enabled()` |
 | Show the "Discuss in Agnes" header menu item on a hosted data app's detail page and gate the matching `data-app-discuss` chat profile. Off: the menu item is hidden and the profile 404s. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_discuss_chat_enabled` | `false` | `get_data_app_discuss_chat_enabled()` |
+| Open artifacts in the in-app viewer (a slim bar, the page on a full canvas, Comments and Details beside it, a settings sheet) and offer the web editor's entry from it. Off: an artifact opens on the classic detail page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifact_viewer` | `false` | `get_artifact_viewer_enabled()` |
 | Store the git access token of a private-repository semantic source in the vault, on the source or with `agnes admin semantic source set-secret`, instead of naming a server environment variable. Off: only `config.token_env` gives a source a credential. See [`feature-flags.md`](feature-flags.md) | — | `features.semantic_source_vault_token_enabled` | `false` | `app.instance_config.get_semantic_source_vault_token_enabled()` |
 | Ask before a dialog or side panel with typed input is dismissed (Escape, a click outside, its close button) or the browser tab closes. Off: they close at once. See [`feature-flags.md`](feature-flags.md) | — | `features.unsaved_changes_guard` | `false` | `get_unsaved_changes_guard_enabled()` |
 | Confirm an action whose success the page declares (`meta.success` on a mutation) with a short success message. Off: no message, as before. See [`feature-flags.md`](feature-flags.md) | — | `features.mutation_success_toast` | `false` | `get_mutation_success_toast_enabled()` |

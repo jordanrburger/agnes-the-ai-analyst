@@ -377,6 +377,12 @@ def _gate_artifact_knowledge_spaces() -> bool:
     return enabled()
 
 
+def _gate_artifact_sheets() -> bool:
+    from app.switches import switch_value
+
+    return _gate_artifacts() and bool(switch_value("artifact_sheets"))
+
+
 def _gate_home_dashboard() -> bool:
     from app.instance_config import get_home_dashboard_enabled
 
@@ -464,6 +470,12 @@ def _gate_artifact_live_cursors() -> bool:
     return switch_on()
 
 
+def _gate_artifact_guests() -> bool:
+    from src.artifacts.guests import guests_enabled
+
+    return _gate_artifacts() and guests_enabled()
+
+
 def _gate_artifact_recently_opened() -> bool:
     from src.artifacts.recent_opens import enabled
 
@@ -494,6 +506,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "artifact_live_cursors": _gate_artifact_live_cursors,
     "artifact_recently_opened": _gate_artifact_recently_opened,
+    "artifact_guests": _gate_artifact_guests,
+    "artifact_sheets": _gate_artifact_sheets,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "claude_enterprise_analytics": _gate_claude_enterprise_analytics,

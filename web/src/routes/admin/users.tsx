@@ -633,6 +633,7 @@ function AdminUsersRoute() {
         error={createError}
         accountsV2={accountsV2}
         jobsEnabled={jobsEnabled}
+        policyWritesEnabled={bootstrap.switches?.synced_row_rules === true}
         groups={groups}
         onCancel={() => setCreatingAccount(false)}
         onSubmit={(body) => createAccount.mutate(body)}

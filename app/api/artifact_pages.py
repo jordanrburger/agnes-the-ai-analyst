@@ -22,7 +22,7 @@ router = APIRouter(
 
 class PageItem(BaseModel):
     reader_url: str | None = None
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     id: str
     canonical_id: str | None = None
     kind: Literal["home", "page"] | None = None
@@ -92,7 +92,7 @@ class PagePublished(PageItem):
 
 
 class PageContent(BaseModel):
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     reader_url: str | None = None
     artifact_id: str
     page_id: str
@@ -254,7 +254,7 @@ def restore_page(
 
 class PageVersion(BaseModel):
     reader_url: str | None = None
-    source_type: Literal["markdown", "html"] = "markdown"
+    source_type: Literal["markdown", "html", "sheet"] = "markdown"
     number: int
     title: str
     note: str | None = None

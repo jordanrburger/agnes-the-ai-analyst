@@ -84,7 +84,10 @@ def _make_rest_passthrough_callable(
         resp = api_post_json(f"/api/mcp/passthrough/tools/{tool_id}/call", payload)
         if resp.get("is_error"):
             raise RuntimeError(f"upstream error: {str(resp.get('text', ''))[:300]}")
-        return passthrough_tool_result(resp.get("text", ""), resp.get("data"))
+        images = resp.get("images")
+        return passthrough_tool_result(
+            resp.get("text", ""), resp.get("data"), images if isinstance(images, list) else ()
+        )
 
     # Empty schema (no props) must fall through to the synthesized
     # parameterless ``def _passthrough():`` below — only genuine

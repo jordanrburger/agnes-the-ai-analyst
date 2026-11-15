@@ -1,6 +1,6 @@
 import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { Tooltip, TooltipProvider } from '@keboola/design'
+import { Tooltip, TooltipProvider, Truncated } from '@keboola/design'
 import { Pencil, X } from '@keboola/design/icons'
 import { AppLink, StatusMark, type Column } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
@@ -128,6 +128,14 @@ function tableCell(
   )
 }
 
+function sourceCell(source: string) {
+  return (
+    <span className="tw:block tw:min-w-40" style={{ maxWidth: '16rem' }}>
+      <Truncated text={source} className="tw:font-mono tw:text-xs" />
+    </span>
+  )
+}
+
 function dataset(
   slug: string,
   name: string,
@@ -153,7 +161,7 @@ export function overviewRows(
         key: d.name,
         cells: {
           name: <AppLink href={objectHref(slug, 'dataset', d.name, modelId)}>{d.name}</AppLink>,
-          source: d.source ?? dash,
+          source: d.source ? sourceCell(d.source) : dash,
           table: tableCell(d.name, d.table, linkActions),
           fields: d.field_count,
           description: d.description ?? '',

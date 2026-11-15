@@ -36,7 +36,7 @@ The Knowledge Graph's representation of one Relationship. Structural counterpart
 _Avoid_: Link, fact
 
 **Node Merge**:
-Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id.
+Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id. An admin applies one from a reviewed list; with automatic reconcile on, extraction applies one itself when an Identifying Attribute or the strict name shows two Nodes are one Entity, across collections only under the default `any_evidence` visibility mode. An undone merge or a Node Separation keeps its names apart from then on.
 _Avoid_: Dedupe, entity resolution (the wider discipline of deciding two names are one Entity), split (for its undo)
 
 **Node Separation**:
@@ -46,6 +46,10 @@ _Avoid_: Split, unmerge
 **Attribute**:
 A named value an Entity or a Relationship carries, such as a company's revenue or the role in an engagement. Its value always comes from Claims; which Attributes each type carries is defined by the Ontology.
 _Avoid_: Attrs, property, field
+
+**Identifying Attribute**:
+An Attribute the Ontology marks with `identity`, so it can show that two names are one Entity: an identifier unique to one Entity of the type (a SKU, a project code), another name a Document states (a former name), or a person's name. Never an Attribute that points at another Entity, such as a customer id.
+_Avoid_: Key, unique field, match key
 
 **Attribute Conflict**:
 Claims a caller may read, dated the same and most recent, that give different values for one Attribute. Seen per caller: a caller who can read only one side sees a single value.
@@ -518,6 +522,10 @@ _Avoid_: Macro, automation, webhook (a Report action opens a chat, it does not c
 A signed-in person's request to an Artifact's owner for access, sent from a link they cannot open. The person only asks to read it and never picks a role. The owner, or an Admin, shares it as Reader, Commenter or Editor (Reader only while quick sharing is not rolled out), or declines it.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Guest**:
+A person outside the organization invited by email to one Artifact, as a Reader or a Commenter, until a set date. A Guest signs in on the Artifact's reader with a code or link sent to that email and is never an Agnes account, a member or a Group member; the invitation covers that one Artifact only. Removing a Guest ends their access at once and keeps their name on what they wrote.
+_Avoid_: External user, visitor (an anonymous public-link reader), external member, collaborator
+
 **Artifact handover**:
 An admin moving the Artifacts a person owns, usually a deactivated person, to another active owner, one Artifact at a time, with the result listed per Artifact. Sharing stays, except the new owner's own direct share, which ownership replaces. The data identity and the versions do not move or change, so live data is never switched and nothing is republished; the expiry reminder agent is cleared, agent content grants the old owner gave stop applying, and a Workflow is paused as in a Workflow Handover. Watches stay with the person who set them up. Not a ZIP export and import, and not a Workflow Handover.
 _Avoid_: Artifact migration, leaver transfer, offboarding transfer, reassignment (the command is `reassign`, the concept is the handover)
@@ -638,6 +646,14 @@ _Avoid_: Agent artifacts, bot artifacts
 An opt-in alternative version of a page that an admin can switch on, which people try beside the current page and rate with a thumbs up or down and an optional comment. The Artifacts list preview is the first one; the current page stays available throughout.
 _Avoid_: Beta, experiment, feature switch (a UI preview is one page, and the rating is part of it)
 
+**Artifact viewer**:
+The page in Agnes where an Artifact is read and managed: the document on the whole screen with a slim bar of actions, one notice area and a side panel of Comments, Versions, Decisions and Details. It frames the Artifact's own reading session, so live data works and the open counts as a read. Not the reader host, which serves the document at its own link.
+_Avoid_: Details page (the classic page it replaces), reading page, preview
+
+**Quick look**:
+A look at an Artifact from the Artifacts list without leaving it, opened with Space or a row's expand button, stepping through the list with the arrow keys. It shows the current version as a preview, without live data, and does not count as a read.
+_Avoid_: Peek, preview pane, popup
+
 **Mention**:
 A named person in an artifact comment or reply, or in a Channel Thread message, stored as data so they can be notified; only someone who can read that thread can be mentioned. Naming a Chat Channel's agent is not a Mention: it asks the agent and notifies nobody.
 _Avoid_: Tag, ping
@@ -686,6 +702,30 @@ _Avoid_: Prompt version, system prompt change, prompt history
 A person's private draft of a Markdown Artifact, or of one Markdown Artifact Page, in the web editor: new, or taken from the Markdown source of an Artifact or page they can edit. A person holds at most one per page. Only its owner can read it; it is saved as they type with a revision count and becomes a version of that Artifact or page only when they publish it. A new document that is not published yet can hold **draft pages**, each its own working copy; publishing the document publishes the document and its pages together, and discarding the document discards the pages that were not published. When the page is trashed or Pages are switched off, it stays readable and deletable but cannot be saved or published. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
 _Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
 
+**Sheet**:
+An Artifact whose content is a Workbook rather than a document: a spreadsheet with formulas that its Editors change in the browser, through the CLI or through an assistant, and that readers open as a read-only table with the Workbook to download. An Artifact is a Sheet or a document from the moment it is created and never turns into the other. Not a sheet tab, and not a table from a data source.
+_Avoid_: Spreadsheet artifact, xlsx artifact, grid
+
+**Workbook**:
+The spreadsheet a Sheet holds: one or more Sheet tabs of cells, values and formulas, exchanged as an `.xlsx` file. A published version of a Sheet keeps the Workbook of that moment, which readers can download.
+_Avoid_: Excel file, spreadsheet (for the content of a Sheet)
+
+**Sheet tab**:
+One grid of cells inside a Workbook, with its own name, shown as a tab under the grid. Not a Sheet, which is the whole Artifact.
+_Avoid_: Worksheet, sheet (alone, for one tab), page
+
+**Sheet draft**:
+The one unpublished state of a Sheet, shared by everyone who can edit it: each saved change is visible to all of them at once, and any of them may publish it as a version. Readers never see it. Unlike a Working copy it is not private and not per person.
+_Avoid_: Working copy (for a Sheet), personal draft
+
+**Revision (of a Sheet draft)**:
+The count of saved changes to a Sheet draft, raised by one with each change. A change is accepted only against the current revision, so a change made against an older one is refused and nothing of it is kept. Not a version, which is what publishing makes.
+_Avoid_: Version (for an unpublished change), save number
+
+**Generation (of a Sheet draft)**:
+The count of times a Sheet draft was replaced as a whole: by importing an xlsx file over it, resetting it to a published version, basing it on the latest version, or an engine upgrade. A new generation means everyone editing reloads the Sheet. Not a Revision, which counts single changes.
+_Avoid_: Epoch, reset count
+
 **Editor assistant**:
 Agnes inside the web editor: a person selects text in a Working copy, asks it to rewrite, shorten or make it formal (or types a request), and gets a proposal shown beside the text, which they accept as one undoable change or reject. It also revises a passage to address an open comment, splits a whole document into slides by proposing **page breaks** without rewriting any text, and adds a one-paragraph summary at the top of a document. It writes nothing by itself and has no tools; each person has a daily spend limit. Shown as the **Agnes** tab and the **Ask Agnes** button. Not the Agnes chat, an agent profile or a Personal artifact agent.
 _Avoid_: Copilot, AI writer, autocomplete
@@ -717,7 +757,7 @@ A person or a group an App's owner lets change the App too: deploy it, edit its 
 _Avoid_: Editor (that is the Artifact role), co-owner, contributor, member
 
 **Trash (Apps)**:
-Where an App goes when its owner or an admin moves it there instead of deleting it. A trashed App is stopped, its drafts are deleted, and its source code, settings, collaborators and sharing are kept but confer nothing: only its owner and admins can see it, in the Trash view of the Apps list, and the only things they can do are Restore and Delete permanently. Its slug stays reserved, so no other App can take it, and its App tables stay in the catalog and readable. An App left in trash is deleted permanently after `data_apps.trash_retention_days` (default 30, 0 keeps it); that cleanup never deletes the App's tables. Moving to trash is offered only while its rollout switch is on.
+Where an App goes when its owner or an admin moves it there instead of deleting it. A trashed hosted App is stopped (a linked App is only hidden, and the app it points to is not touched), its drafts are deleted, and its source code, settings, collaborators and sharing are kept but confer nothing: only its owner and admins can see it, in the Trash view of the Apps list, and the only things they can do are Restore and Delete permanently. Its slug stays reserved, so no other App can take it, and its App tables stay in the catalog and readable. An App left in trash is deleted permanently after `data_apps.trash_retention_days` (default 30, 0 keeps it); that cleanup never deletes the App's tables. Moving to trash is offered only while its rollout switch is on.
 _Avoid_: Bin, recycle bin, archive, soft delete
 
 **App table**:
@@ -733,7 +773,7 @@ One execution of a Job of an App, started by its schedule or by the App's owner,
 _Avoid_: Execution, build, deployment, job (alone)
 
 **Job right**:
-Something an admin lets the Jobs of the Apps bound to a Service account do beyond reading data: manage the groups it owns, or report service problems to every Admin. Agnes puts the Job rights only on the token of one Job run of a Service app, never on the App's web part or on a token an admin mints. They belong to the account, so two Apps bound to the same account get the same Job rights.
+Something an admin lets the Jobs of the Apps bound to a Service account do beyond reading data: manage the groups it owns, report service problems to every Admin, or write access policies for allowed tables. Agnes puts the Job rights only on the token of one Job run of a Service app, never on the App's web part or on a token an admin mints. They belong to the account, so two Apps bound to the same account get the same Job rights.
 _Avoid_: Job permission, job scope, job role
 
 **App usage**:
@@ -1182,6 +1222,10 @@ _Avoid_: status code, result, response kind
 The worker job that rebuilds a telemetry session's usage rows (its turns, usage events and session summary) from the events received for it. With the `session_projection_incremental` switch on it re-reads only the events after the session's projection checkpoint, 15 minutes of event time behind the newest event it projected, and projects the whole session when it cannot prove the result equal; each job result names the path it took.
 _Avoid_: reprocess (the admin action that re-runs every projection), sync, rebuild
 
+**Usage Attribution**:
+Which marketplace item an invocation recorded in a session's usage events belongs to: a curated plugin, a Store Item, or built-in. It follows from the invoked name and what the marketplace holds when the Session Projection runs, so a marketplace change can move it; the marketplace usage reports derive it again from the invoked names every time they are rebuilt.
+_Avoid_: attribute (a value in the Knowledge Graph)
+
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
@@ -1421,6 +1465,10 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 **Operator**:
 Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
 _Avoid_: Vendor, host admin, sysadmin
+
+**Access policy writer**:
+The Service account an Admin allows to write one table's access policy through its Jobs. A table has one allowed writer account; this authority grants no permission to read its data, and a Job right is required as well. New allowances start with the next Job run, while removal stops later writes of existing runs too.
+_Avoid_: Table owner, data writer, policy reader
 
 **Identity-only policy**:
 A table access policy whose row filter reads no column of the table, only who is asking (their groups, email or user ID) and fixed values, and which passes the table's columns through unmasked. Each person therefore sees either every row or none, so a policy preview answers it with a Row verdict rather than sample rows. A policy that compares the person's groups with a column of the table is not one.
@@ -2084,6 +2132,10 @@ _Avoid_: cost forecast, cost simulation, projection
 The instance's own AI provider (`ai.provider` with its address, project and key), which Agnes's own AI calls use: summaries, analysis and checks. A Model Route or Model Tier whose model no Named Provider lists runs here too. Chat uses it only when an admin chooses **Use the main provider** (`chat.llm.provider: main`, an Anthropic or Vertex main provider only): chat's Claude calls then go here with the same key or Google Cloud project. Otherwise they go to chat's own provider, with the chat key.
 _Avoid_: default provider, primary provider
 
+**Chat's Claude Provider**:
+Where chat sends its Claude calls: chat's own Anthropic key, the server's workload identity, Google Cloud (Vertex AI), an LLM gateway, or the Main Provider when it is Anthropic or Vertex. On the Copilot chat engine chat can run without one when every model it picks by itself comes from a Named Provider; Claude models are then unavailable to chat.
+_Avoid_: Claude credential, Anthropic provider
+
 **Named Provider**:
 An AI provider an admin adds by name next to the Main Provider, listing the models it serves; a Model Route or Model Tier that names one of those models runs there, with that provider's own key, and so do the conversations of an agent on the Copilot chat engine that pins one of them. Saving one whose company or endpoint the instance does not already use is acknowledged as a new subprocessor for customer data.
 _Avoid_: secondary provider, extra provider, provider profile
@@ -2182,15 +2234,51 @@ _Avoid_: Macro, recording (the saved steps before they become a skill), record a
 
 ## Support Mirror
 
-An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back.
+An instance can mirror its issue reports to an external support tracker, which pushes each ticket's status and public replies back, or, for an instance it cannot reach, hands them over when the instance pulls.
 
 **Follow-up Ticket**:
 The ticket an issue report moves to when someone replies after support closed its ticket for good. The same report keeps its number and thread; the closed ticket stays linked to the new one, and the report shows the keys it moved through ("follows AGNES-17"). A ticket that is only resolved, not closed, takes the reply itself.
 _Avoid_: Reopened ticket (the closed ticket stays closed), new report (the report is the same), rebind (the contract operation's name, not a word for users)
 
+**Support Pull**:
+How an instance the support tracker cannot reach gets its tickets' changes: it asks the tracker for them every few minutes with its own outbound credentials, and applies them exactly as a push. The alternative to the tracker pushing them, which stays the default.
+_Avoid_: Pull alone (`agnes pull` syncs data), poll (the mechanism, not the mode), sync (the outbound retry job is support-sync)
+
 **Ignored Change**:
 A change the support tracker pushes that the issue report accepts and applies nothing of, because the report will not take that ticket: the report is linked to a different ticket, or it was resolved here before any ticket was linked to it. The push still succeeds, and the tracker is told which changes were ignored and why, so a person can act; sending the same change again changes nothing.
 _Avoid_: Stale change (a stale change is merely older than what the report holds), skipped change, rejected change (a rejected change failed validation)
+
+**Issue Connector**:
+A program an admin registers to carry issue reports between this instance and a chat or ticketing tool, such as a help channel. Each one is its own service account with one token that reaches only the connector API.
+_Avoid_: Connector alone (that is a data source), bot, integration, bridge
+
+**External reporter**:
+Someone who filed a report through an Issue Connector without matching a user of this instance. The report is filed under the connector's service account with no email, and staff see the name the connector sent.
+_Avoid_: Outside reporter, unmatched poster, guest
+
+**Connector thread**:
+The conversation in a chat or ticketing tool that an Issue Connector links to one report, named by the connector's own `thread_ref`. The report was filed from it, or the connector opened it when asked by a thread request for a report filed in Agnes.
+_Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside a Chat Channel), channel, ticket
+
+**Issue Connector feed**:
+The ordered events an Issue Connector reads about the reports linked to its connector threads: new comments, status changes, responder changes and thread requests. The connector acks each event it posted, with the id of the message it posted; an expired cursor means it catches up from its links (a resync).
+_Avoid_: Webhook, stream, notifications (those are a person's)
+
+**Answer-first connector**:
+The one Issue Connector on an instance that answers each triaged report before it is routed to its responder.
+_Avoid_: Bot, auto-reply connector, deflection
+
+**Answer hold**:
+The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers and, after a solved answer, while the report waits on its reporter. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
+_Avoid_: Parked, deflection, pending (unqualified)
+
+**Ask for a person**:
+The reporter's or a participant's request to send a held report to its responder at once; `escalate` in the API, the CLI and the MCP tool, the same word as the automated answer's verdict that passes a report on.
+_Avoid_: Escalate (in the web label), hand off, talk to a human
+
+**Automated answer**:
+The answer-first connector's one answer to a held report, stored as a staff comment named after the connector and marked automated, with a verdict: solved (the report waits on its reporter) or escalate (the report is routed).
+_Avoid_: Bot answer, auto-reply, deflection
 
 ## Issue Triage
 
@@ -2205,7 +2293,7 @@ The instance's list of issue responders, each with a description of what it take
 _Avoid_: Routing rules, triage config
 
 **Default Responder**:
-The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
+The responder that takes every issue report nobody else does: when triage is unsure or fails, when the chosen responder's group is gone, when the reporter is the only member of the chosen group, or when the report is withheld from outside services. Staffed by the coordinators group, or by the `Admin` group when none is named.
 _Avoid_: Fallback queue, catch-all
 
 **Released Key**:
