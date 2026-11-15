@@ -72,7 +72,7 @@ export function sourcePhrase(source: string): string {
 }
 
 function readVerb(source: string): string {
-  return source.startsWith('sync:') ? 'read' : 'imported'
+  return source.startsWith('sync:') ? 'read' : 'updated'
 }
 
 export function fieldOrigin(person: DirectoryPerson, field: CorrectionField): ReactNode {

@@ -210,7 +210,8 @@ export function SyncTab({
       <div className="tw:flex tw:flex-col tw:gap-4">
         <SectionCard id="sync-off" title="Directory sync is off">
           <p className="tw:m-0 tw:text-sm">
-            Nothing is read from your identity providers or HR systems. Turn on{' '}
+            Nothing is read from your identity providers, and Workday and Personio are not read.
+            People pushed by SCIM are still accepted. Turn on{' '}
             <AppLink href={settingHref(SYNC_SETTING)}>
               <code>{SYNC_SETTING}</code>
             </AppLink>{' '}

@@ -453,8 +453,8 @@ and when it was imported, so an admin can tell how old the directory is.
 When your instance already reads people's groups from Microsoft Entra, Okta or
 Google Workspace, it can also read the people themselves from the same place,
 without an import. Turn on **Directory sync** (`directory.sync.enabled`, under
-Admin > Settings, next to the People section). While it is off nothing is read,
-and the sync routes, commands and tools answer `409 directory_sync_off`.
+Admin > Settings, next to the People section). While it is off no identity provider, Workday or Personio source is read,
+SCIM pushes are still accepted, and the sync routes, commands and tools answer `409 directory_sync_off`.
 
 A scheduled sweep lists **everyone** the provider has, not only people who
 signed in. People who never signed in appear in the chart with their manager,
@@ -577,6 +577,7 @@ Directory sync is on or an HR or SCIM source exists):
 - `ambiguous`: two people could be meant.
 - `email_taken`: a known person's new email belongs to someone else.
 - `no_email`: the provider gave no email.
+- `duplicate_employee_id`: another record of the same source has the same employee number.
 
 ```bash
 agnes admin directory unmatched
@@ -685,16 +686,17 @@ SCIM source **last**.
 ### In the web
 
 Under Admin > Directory, **Add a source** offers **File import**, **Workday**,
-**Personio** and **SCIM**. Workday and Personio take you through three short
-steps: the connection (the secret goes to the vault and is never shown again),
-for Personio how {{ brand }} follows it (webhooks plus a daily check, or only the
-daily check, and the UTC time of the check), and **Test connection**. The test
+**Personio** and **SCIM**; while **People** is off only **File import** is
+offered. Workday takes you through two short steps: the connection (the secret
+goes to the vault and is never shown again) and **Test connection**. Personio
+adds a step between them for how {{ brand }} follows it (webhooks plus a daily
+check, or only the daily check, and the UTC time of the check). The test
 reads five people and shows their names, or shows the vendor's own message and
 what to do next, such as checking the password or granting a scope. The source
 is saved when you leave the first step, so a failed test can be fixed with
 **Back**; remove a source you do not want from its row. A SCIM source takes a
-name, then shows its address and **Issue token**: the token is shown once, so
-copy it before you close the panel.
+name, then shows its address and **Issue a token and copy it**: the token is
+shown once, so copy it before you close the panel.
 
 A source row shows its own description, when it last read and its last error in
 the vendor's words; it has no import History, because nothing was uploaded.
@@ -707,10 +709,12 @@ Click the row, or choose **Open** in its menu, for the source's panel:
   source in full (it needs Directory sync).
 - **Webhook** (Personio): the delivery mode, whether the webhook is registered,
   the last event and ping and the events of the last 24 hours (read, repeated,
-  ignored), with **Register webhook**, **Ping**, **Rotate secret**, **Resend
+  ignored, and refused when a delivery was turned away), with **Register webhook**, **Ping**, **Rotate secret**, **Resend
   events since…** and **Remove webhook**.
-- **Token** (SCIM): the address to copy and **Issue new token**. Issuing a new
-  token revokes the earlier one. {{ brand }} does not show when a token was last
+- **Token** (SCIM): the address to copy and **Issue a new token and copy it**.
+  Issuing a new token revokes the earlier one, so it asks first when the source
+  already has a token or pushed users; the provider cannot provision people until
+  you paste the new token into it. {{ brand }} does not show when a token was last
   used.
 - **Departure policy:** the grace period, with a link to
   `directory.sync.departure_grace_days`.

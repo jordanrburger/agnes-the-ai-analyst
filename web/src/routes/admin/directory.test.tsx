@@ -402,4 +402,37 @@ describe('HR and SCIM sources', () => {
       expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(true),
     )
   })
+
+  it('asks before replacing the token of a source that already has pushed users', async () => {
+    handlers.set('GET /api/admin/directory/sources', () =>
+      json({ sources: [{ ...SOURCE, source: 'idp', kind: 'scim', rank: 1 }] }),
+    )
+    handlers.set('GET /api/admin/directory/sources/idp', () =>
+      json({ ...SCIM_CONFIG, scim_users: 3 }),
+    )
+    handlers.set('POST /api/admin/directory/sources/idp/scim-token', () =>
+      json(
+        {
+          source: 'idp',
+          token: 'tok-456',
+          token_id: 't2',
+          scope: 'directory-scim:idp',
+          expires_at: '2027-11-14T08:00:00Z',
+          scim_endpoint: SCIM_CONFIG.scim_endpoint,
+          note: 'Shown once.',
+        },
+        201,
+      ),
+    )
+    mount(`${PATH}?tab=sources&source=idp`)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Issue a new token and copy it' }),
+    )
+    expect(await screen.findByText('Issue a new token?')).toBeInTheDocument()
+    expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Issue new token' }))
+    await waitFor(() =>
+      expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(true),
+    )
+  })
 })
