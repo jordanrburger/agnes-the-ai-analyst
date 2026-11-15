@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import re
-import threading
 import time
 import uuid
-from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
@@ -261,24 +259,40 @@ def apply_patch(raw: dict[str, Any], body: Any) -> dict[str, Any]:
     return held
 
 
-_EQ = re.compile(r'^\s*(?P<attr>[A-Za-z]+)\s+eq\s+"(?P<value>(?:[^"\\]|\\.)*)"\s*$', re.IGNORECASE)
+FILTER_MAX = 500
+_CLAUSE = re.compile(r'[ \t]*(?P<attr>[A-Za-z]+)[ \t]+eq[ \t]+"(?P<value>(?:[^"\\]|\\.)*)"[ \t]*', re.IGNORECASE)
+_AND = re.compile(r"and[ \t]+", re.IGNORECASE)
+
+
+def _unsupported(expression: str) -> ScimError:
+    return ScimError(
+        400, f"The filter {expression[:100]!r} is not supported; use userName eq or externalId eq.", "invalidFilter"
+    )
 
 
 def parse_filter(expression: str | None) -> dict[str, str]:
     if not expression:
         return {}
+    if len(expression) > FILTER_MAX:
+        raise ScimError(400, f"The filter is longer than {FILTER_MAX} characters.", "invalidFilter")
+    text = expression.strip()
     clauses: dict[str, str] = {}
-    for part in re.split(r"\s+and\s+", expression.strip(), flags=re.IGNORECASE):
-        match = _EQ.match(part)
+    position = 0
+    while True:
+        match = _CLAUSE.match(text, position)
         if match is None:
-            raise ScimError(
-                400, f"The filter {expression!r} is not supported; use userName eq or externalId eq.", "invalidFilter"
-            )
+            raise _unsupported(expression)
         attr = match.group("attr").lower()
         if attr not in ("username", "externalid", "id"):
             raise ScimError(400, f"Filtering on {match.group('attr')!r} is not supported.", "invalidFilter")
         clauses[attr] = match.group("value").replace('\\"', '"').replace("\\\\", "\\")
-    return clauses
+        position = match.end()
+        if position >= len(text):
+            return clauses
+        joined = _AND.match(text, position)
+        if joined is None:
+            raise _unsupported(expression)
+        position = joined.end()
 
 
 def primary_email(raw: dict[str, Any]) -> str | None:
@@ -480,28 +494,23 @@ def resource_types(base: str) -> list[dict[str, Any]]:
     ]
 
 
-_buckets: dict[str, deque[float]] = {}
-_bucket_lock = threading.Lock()
+PRE_AUTH_LIMIT = 600
 
 
-def charge(token_id: str, limit: int, now: float | None = None) -> None:
-    moment = now if now is not None else time.monotonic()
-    with _bucket_lock:
-        window = _buckets.setdefault(token_id, deque())
-        while window and moment - window[0] >= 60.0:
-            window.popleft()
-        if len(window) >= limit:
-            retry = max(int(60.0 - (moment - window[0])) + 1, 1)
-            raise ScimError(429, "Too many requests; slow down.", None, retry_after=retry)
-        window.append(moment)
-        if len(_buckets) > 5000:
-            for key in [k for k, v in _buckets.items() if not v]:
-                del _buckets[key]
+def charge(bucket: str, limit: int, now: float | None = None) -> None:
+    from app.coordination import coordination
+
+    moment = now if now is not None else time.time()
+    window = int(moment // 60)
+    used = coordination().incr(f"directory-scim-rate:{bucket}:{window}", ttl_s=120)
+    if used > limit:
+        raise ScimError(429, "Too many requests; slow down.", None, retry_after=max(int(60 - moment % 60), 1))
 
 
 def reset_limits() -> None:
-    with _bucket_lock:
-        _buckets.clear()
+    from app.coordination import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
 
 
 def new_id() -> str:

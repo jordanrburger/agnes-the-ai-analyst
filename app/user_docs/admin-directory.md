@@ -537,7 +537,11 @@ directory:
   goes through the same outbound check as every other address {{ brand }}
   calls, so a private network address is refused. Entra's sign-in host differs
   in a sovereign cloud: set `login_url` too. Without `login_url`, Entra signs
-  in at `base_url`.
+  in at the public Microsoft sign-in host, so the client secret never goes to a
+  host that was not named for it. `base_url` and `login_url` apply to directory
+  sync only; the Group Source that decides sign-in access keeps using the
+  provider's public addresses. A saved change link for another address is
+  dropped and the next sweep reads everyone again.
 - `rank` orders the providers when more than one reports the same person.
 
 ### Departures
@@ -562,7 +566,10 @@ period and those past it.
 The sweep pairs each person the provider lists with one person in the
 directory: first by the provider's own id (it never changes, even when the email
 does), then by the primary email, then by an alias. When it cannot decide, it
-merges nothing. The record waits in **Unmatched**:
+merges nothing. Only the source highest in the source order that knows a person
+sets their primary email; a lower source adds its address as an alias instead, so
+two sources that disagree never rename the person back and forth. The record
+waits in **Unmatched**:
 
 - `duplicate_email`: another person already holds this email under a different
   id of the same provider, for example two accounts that share a mailbox.
@@ -583,6 +590,8 @@ and the record returns to the list. `link EMAIL --account USER` links an
 {{ brand }} account (its id or its email) to a person whose email differs
 from the account's. The admin MCP tools are `admin_directory_unmatched`,
 `admin_directory_link` and `admin_directory_unlink`.
+
+The list holds records from HR systems and SCIM pushes as well as from the identity providers; each item has a `kind` (`sync`, `hris:workday`, `hris:personio` or `scim`). Linking an HR or SCIM record binds the HR system's id to the person within that source and stores the record in that source, not in an identity provider's rows; unlinking removes both. A Workday or Personio id means something only inside its own source, so two tenants may reuse the same worker number without merging two people. A source's request budget is per run: a read that uses it up stops with an error and the next run starts again from the first page.
 
 A person whose email changes in the provider stays the same person: their
 admin edits, Job Description and place in the chart stay, the old address
@@ -611,8 +620,14 @@ When the provider has a photo, People shows it: `GET
 /api/directory/people/{person}/photo` fetches it from Entra (`ProfilePhoto.Read.All`)
 or Google (`thumbnailPhotoUrl`) and serves it through {{ brand }} with an
 `ETag`, so a browser never contacts the provider. Okta has no photo. A person
-without one shows their initials, and {{ brand }} does not ask the provider again
-for ten minutes.
+without one shows their initials. {{ brand }} keeps a fetched photo in the
+database for six hours, shared by every server process, and does not ask the
+provider again about a person it has no photo for for ten minutes. At most four
+provider calls run at once per server process, each stops after 5 seconds or
+512 KB, and a photo the provider cannot give just now (a `429` or a server error)
+answers `404` with `Cache-Control: no-store` and is tried again after a minute
+instead of being remembered as missing. Reporting Lines marks each person with
+`has_photo`, so a page asks only for people who can have one.
 
 [Admin → Directory](/admin/directory) lists each provider among the sources,
 after the imports: how many people it reported, when its last sweep finished and

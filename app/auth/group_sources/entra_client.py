@@ -173,7 +173,7 @@ class GraphClient:
         self._graph = f"{root}/v1.0" if root else GRAPH_BASE
         self._host = parts.hostname or GRAPH_HOST
         self._prefix = parts.path.rstrip("/") if root else ""
-        self._login = (login_url or "").rstrip("/") or root or LOGIN_BASE
+        self._login = (login_url or "").rstrip("/") or LOGIN_BASE
 
     def endpoints(self) -> tuple[str, str]:
         return self._graph, self._login
@@ -205,7 +205,7 @@ class GraphClient:
         if response.status_code >= 500:
             raise GraphUnavailable("server_error", _retry_after(response), _vendor_message(response))
 
-    def _token(self) -> str:
+    def _token(self, timeout: float | None = None) -> str:
         with self._lock:
             if self._access and time.time() < self._expires - 60:
                 return self._access
@@ -220,6 +220,7 @@ class GraphClient:
                     "scope": SCOPE,
                 },
                 headers={"Accept": "application/json"},
+                **({"timeout": timeout} if timeout is not None else {}),
             )
             self._raise_for_transport(response)
             if response.status_code != 200:
@@ -294,13 +295,37 @@ class GraphClient:
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
 
-    def get_photo(self, object_id: str) -> tuple[bytes, str] | None:
+    def get_photo(self, object_id: str, max_bytes: int = 512_000, timeout: float = 5.0) -> tuple[bytes, str] | None:
+        access = self._token(timeout)
+        url = f"{self._graph}/users/{quote(object_id, safe='')}/photo/$value"
         try:
-            response = self._get(f"{self._graph}/users/{quote(object_id, safe='')}/photo/$value")
-        except GraphNotFound:
-            return None
-        content_type = response.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
-        return response.content, content_type
+            with self._client().stream(
+                "GET", url, headers={"Authorization": f"Bearer {access}"}, timeout=timeout
+            ) as response:
+                self._raise_for_transport(response)
+                status = response.status_code
+                if status == 404:
+                    return None
+                if status == 401:
+                    with self._lock:
+                        self._access = None
+                    raise GraphUnavailable("unauthorized")
+                if status == 403:
+                    raise GraphUnavailable("permission_missing")
+                if status != 200:
+                    raise GraphUnavailable("bad_response")
+                declared = response.headers.get("Content-Length", "")
+                if declared.isdigit() and int(declared) > max_bytes:
+                    return None
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > max_bytes:
+                        return None
+                content_type = response.headers.get("Content-Type", "image/jpeg").split(";")[0].strip()
+                return bytes(body), content_type
+        except httpx.HTTPError as exc:
+            raise GraphUnavailable("network") from exc
 
     def get_listing_record(self, object_id: str) -> dict:
         response = self._get(

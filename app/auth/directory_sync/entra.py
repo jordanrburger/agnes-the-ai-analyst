@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import json
-from functools import partial
+import threading
 import time
+from functools import partial
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from app.auth.directory_sync import retry
 from app.auth.group_sources import entra, entra_config
+from app.auth.group_sources.entra_config import EntraConfig
 from app.auth.group_sources.entra_client import (
     LIST_FIELDS,
     GraphClient,
@@ -26,6 +29,49 @@ from src.directory.sync import (
     ReadResult,
     clean_profile,
 )
+
+
+_lock = threading.Lock()
+_clients: dict[tuple, GraphClient] = {}
+_built_with: list[object] = [None]
+
+
+def _close_clients() -> None:
+    for client in _clients.values():
+        client.close()
+    _clients.clear()
+
+
+def reset_clients() -> None:
+    with _lock:
+        _close_clients()
+
+
+def _directory_client(cfg: EntraConfig, secret: str) -> GraphClient:
+    from src.directory.sync import source_settings
+
+    endpoints = source_settings("entra")
+    key = (
+        cfg.tenant_id,
+        cfg.client_id,
+        hashlib.sha256(secret.encode()).hexdigest()[:16],
+        endpoints.base_url,
+        endpoints.login_url,
+    )
+    factory = entra._factory
+    with _lock:
+        if factory is not _built_with[0]:
+            _close_clients()
+            _built_with[0] = factory
+        client = _clients.get(key)
+        if client is None:
+            _close_clients()
+            build = factory or GraphClient
+            client = build(cfg.tenant_id, cfg.client_id, secret)
+            if endpoints.base_url or endpoints.login_url:
+                client.set_endpoints(endpoints.base_url, endpoints.login_url)
+            _clients[key] = client
+        return client
 
 
 def _object_id(client: GraphClient, user_id: str, email: str, tenant_id: str) -> str | ReadResult:
@@ -51,7 +97,7 @@ def read(user_id: str, email: str) -> ReadResult:
     if not secret:
         return ProfileUnavailable("not_configured")
     try:
-        client = entra._client(cfg, secret)
+        client = _directory_client(cfg, secret)
         object_id = _object_id(client, user_id, email, cfg.tenant_id)
         if not isinstance(object_id, str):
             return object_id
@@ -81,13 +127,22 @@ def _manager_ref(item: dict) -> tuple[bool, str | None, str | None]:
         if key not in item:
             continue
         ref = item[key]
+        if isinstance(ref, list):
+            ref = next((e for e in ref if isinstance(e, dict) and "@removed" not in e), None)
+            if ref is None:
+                return True, None, None
         if isinstance(ref, dict):
+            if "@removed" in ref:
+                return True, None, None
             mail = _text(ref.get("mail")) or _text(ref.get("userPrincipalName"))
             return True, _text(ref.get("id")), mail.lower() if mail else None
         if isinstance(ref, str):
             return True, ref, None
         return True, None, None
     return False, None, None
+
+
+ALIAS_ATTRIBUTES = ("proxyAddresses", "otherMails", "userPrincipalName")
 
 
 def _aliases(item: dict, primary: str | None) -> tuple[str, ...]:
@@ -104,7 +159,7 @@ def _aliases(item: dict, primary: str | None) -> tuple[str, ...]:
     return tuple(a for a in found if a and a != primary and "@" in a)
 
 
-def listed_from(item: dict) -> ListedUser:
+def listed_from(item: dict, *, full: bool = False) -> ListedUser:
     external_id = str(item["id"])
     removed = item.get("@removed")
     if isinstance(removed, dict):
@@ -115,9 +170,11 @@ def listed_from(item: dict) -> ListedUser:
             removed=str(removed.get("reason") or "deleted"),
         )
     present: set[str] = set()
-    mail = _text(item.get("mail")) or _text(item.get("userPrincipalName"))
+    mail = _text(item.get("mail"))
+    if mail is None and full:
+        mail = _text(item.get("userPrincipalName"))
     primary = mail.lower() if mail else None
-    if "mail" in item or "userPrincipalName" in item:
+    if primary:
         present.add("email")
     if "displayName" in item:
         present.add("name")
@@ -125,8 +182,9 @@ def listed_from(item: dict) -> ListedUser:
         present.add("title")
     if "department" in item:
         present.add("unit")
-    if "proxyAddresses" in item or "otherMails" in item or "userPrincipalName" in item:
-        present.add("aliases")
+    held_attributes = [a for a in ALIAS_ATTRIBUTES if a in item]
+    if held_attributes:
+        present.add("aliases" if full or len(held_attributes) == len(ALIAS_ATTRIBUTES) else "aliases_add")
     if "employeeId" in item:
         present.add("employee_id")
     if "accountEnabled" in item:
@@ -160,7 +218,7 @@ def _client() -> GraphClient:
     secret = entra_config.client_secret() if cfg.enabled and cfg.complete else None
     if not secret:
         raise ListingError("not_configured")
-    return entra._client(cfg, secret)
+    return _directory_client(cfg, secret)
 
 
 MAX_PAGES = 5000
@@ -173,7 +231,7 @@ def _read_all(
     url, params = (link, None) if link else (client.delta_url(), {"$select": LIST_FIELDS})
     for _ in range(MAX_PAGES):
         page = retry.call(partial(client.delta_page, url, params), deadline=deadline, sleep=sleep)
-        users.extend(listed_from(item) for item in page.items)
+        users.extend(listed_from(item, full=link is None) for item in page.items)
         if page.next_link:
             url, params = page.next_link, None
             continue
@@ -193,6 +251,11 @@ def list_users(
     client = _client()
     state = json.loads(cursor) if cursor else {}
     link = None if force_full else state.get("delta")
+    if link is not None:
+        try:
+            client.check_delta_link(link)
+        except GraphUnavailable:
+            link = None
     full = link is None
     try:
         try:
@@ -224,15 +287,16 @@ def read_person(email: str) -> ListedUser | ProfileGone:
         return ProfileGone()
     except GraphUnavailable as exc:
         raise _listing_error(exc) from exc
-    return listed_from(item)
+    return listed_from(item, full=True)
 
 
 def read_photo(external_id: str, email: str):
+    from app.auth.directory_sync import photos
     from app.auth.directory_sync.photos import _checked
 
     client = _client()
     try:
-        found = client.get_photo(external_id)
+        found = client.get_photo(external_id, photos.MAX_BYTES, photos.VENDOR_TIMEOUT)
     except GraphUnavailable as exc:
         raise _listing_error(exc) from exc
     return _checked(*found) if found else None

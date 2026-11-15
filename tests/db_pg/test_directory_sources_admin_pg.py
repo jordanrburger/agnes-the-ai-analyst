@@ -221,3 +221,36 @@ def test_a_registered_webhook_is_adopted_rotated_pinged_and_redelivered(world):
     assert _admin(world, "POST", f"{SOURCES}/personio/webhook/redeliver", json={"since": too_old}).status_code == 422
     actions = [r["action"] for r in world.rows("SELECT action FROM audit_log")]
     assert "directory.webhook_rotate" in actions and "directory.webhook_redeliver" in actions
+
+
+def test_every_source_route_refuses_while_the_people_switch_is_off_even_with_the_directory_on(world):
+    import yaml
+
+    from app import instance_config
+
+    _workday(world)
+    (world.tmp_path / "state" / "instance.yaml").write_text(
+        yaml.dump({"features": {"people": False, "directory": True}})
+    )
+    instance_config._instance_config = None
+    named = f"{SOURCES}/workday"
+    calls = (
+        ("POST", SOURCES, {"name": "other", "kind": "scim"}),
+        ("GET", named, None),
+        ("PUT", f"{named}/secret", {"secret": "x"}),
+        ("POST", f"{named}/test", None),
+        ("POST", f"{named}/sweep", None),
+        ("POST", f"{named}/scim-token", {}),
+        ("POST", f"{named}/webhook", {}),
+        ("DELETE", f"{named}/webhook", None),
+        ("POST", f"{named}/webhook/rotate", None),
+        ("POST", f"{named}/webhook/ping", None),
+        ("POST", f"{named}/webhook/redeliver", {}),
+    )
+    seen = [
+        (method, path, r.status_code, r.json()["detail"]["error"])
+        for method, path, body in calls
+        for r in [_admin(world, method, path, **({"json": body} if body is not None else {}))]
+    ]
+    assert [(m, p, c, e) for m, p, c, e in seen if (c, e) != (409, "people_disabled")] == []
+    assert world.scalar("SELECT count(*) FROM org_sources WHERE source = 'other'") == 0

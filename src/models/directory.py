@@ -105,6 +105,20 @@ class DirectorySyncRow(Base):
     photo_etag: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
+class DirectoryPhoto(Base):
+    __tablename__ = "directory_photos"
+    __table_args__ = (CheckConstraint("provider IN ('entra','google')", name="ck_directory_photos_provider"),)
+
+    person_id: Mapped[str] = mapped_column(
+        String, ForeignKey("directory_people.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[str] = mapped_column(String, primary_key=True)
+    etag: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class DirectoryUnmatched(Base):
     __tablename__ = "directory_unmatched"
     __table_args__ = (
@@ -150,10 +164,28 @@ class DirectoryIdentity(Base):
     __tablename__ = "directory_identities"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('email','alias','entra','okta','google','employee_id','external')",
+            "kind IN ('email','alias','entra','okta','google','employee_id','external','workday','personio','scim')",
             name="ck_directory_identities_kind",
         ),
-        Index("uq_directory_identities_kind_value", "kind", text("lower(value)"), unique=True),
+        CheckConstraint(
+            "kind NOT IN ('workday','personio','scim') OR source IS NOT NULL",
+            name="ck_directory_identities_vendor_source",
+        ),
+        Index(
+            "uq_directory_identities_kind_value",
+            "kind",
+            text("lower(value)"),
+            unique=True,
+            postgresql_where=text("kind NOT IN ('workday','personio','scim')"),
+        ),
+        Index(
+            "uq_directory_identities_vendor_source_value",
+            "kind",
+            "source",
+            text("lower(value)"),
+            unique=True,
+            postgresql_where=text("kind IN ('workday','personio','scim')"),
+        ),
         Index("ix_directory_identities_person_id", "person_id"),
     )
 

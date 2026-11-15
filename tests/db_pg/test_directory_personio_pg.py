@@ -99,6 +99,18 @@ def test_paging_a_delta_and_a_manager_given_as_an_employment_id(world):
     assert world.visible(person.email)["title"] == "Staff Engineer"
 
 
+def test_a_delta_also_reads_a_person_whose_employment_changed_and_the_person_did_not(world):
+    from datetime import UTC, datetime, timedelta
+
+    world.sweep("personio")
+    person = world.member("platform")
+    person.title = "Principal Engineer"
+    person.employment_updated = datetime.now(UTC) + timedelta(days=1)
+    changed = world.sweep("personio")
+    assert (changed["full"], changed["failed"]) == (False, 0)
+    assert world.visible(person.email)["title"] == "Principal Engineer"
+
+
 def test_units_fall_back_to_flat_departments_when_org_units_are_off(world):
     world.mock.scenario("org_units_off")
     done = world.sweep("personio")
@@ -155,6 +167,34 @@ def test_a_signed_webhook_re_reads_one_person_and_a_replay_counts_once(world):
     assert [(r["outcome"], r["duplicate_count"]) for r in counts] == [("accepted", 1)]
 
 
+def test_an_event_that_arrives_while_the_person_is_being_read_is_read_again_afterwards(world):
+    import sqlalchemy as sa
+
+    world.sweep("personio")
+    _subscribe(world)
+    person = world.member("platform", 1)
+    world.mock.scenario("delta", params={"person": person.key, "title": "Principal Engineer"})
+    assert _queued(world) == [{"source": "personio", "person": person.personio_id}]
+    with world.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE jobs SET status = 'running' WHERE kind = 'directory-source-event'"))
+    for title in ("Distinguished Engineer", "Fellow"):
+        world.mock.scenario("delta", params={"person": person.key, "title": title})
+    assert [d[2] for d in world.deliveries] == [202, 202, 202]
+    live = world.rows(
+        "SELECT idempotency_key, status, run_after FROM jobs WHERE kind = 'directory-source-event' ORDER BY created_at"
+    )
+    assert [(r["idempotency_key"], r["status"]) for r in live] == [
+        (f"directory-person:personio:{person.personio_id}", "running"),
+        (f"directory-person-next:personio:{person.personio_id}", "queued"),
+    ]
+    assert (
+        world.scalar("SELECT count(*) FROM directory_source_events WHERE source = 'personio' AND outcome = 'accepted'")
+        == 3
+    )
+    _run_jobs(world)
+    assert world.visible(person.email)["title"] == "Fellow"
+
+
 def test_a_bad_signature_a_stale_timestamp_and_an_unknown_source_get_401_and_change_nothing(world):
     world.sweep("personio")
     _subscribe(world)
@@ -170,6 +210,30 @@ def test_a_bad_signature_a_stale_timestamp_and_an_unknown_source_get_401_and_cha
     assert other.status_code == 401 and other.json() == {"error": "invalid_signature"}
     actions = [r["action"] for r in world.rows("SELECT action FROM audit_log")]
     assert actions.count("directory.source_event_rejected") == 1
+
+
+def test_a_burst_of_rejected_deliveries_is_counted_exactly_and_shown_with_the_deliveries(world):
+    from app.coordination import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    world.sweep("personio")
+    _subscribe(world)
+    person = world.member("platform", 2)
+    for _ in range(12):
+        world.mock.scenario("pe_webhook_bad_signature", params={"person": person.key})
+    assert [d[2] for d in world.deliveries] == [401] * 12
+    counts = world.client.get(
+        "/api/admin/directory/sources/personio", headers={"Authorization": f"Bearer {world.token}"}
+    ).json()["events_24h"]
+    assert counts["rejected"] == 12
+    audited = world.rows(
+        "SELECT params FROM audit_log WHERE action = 'directory.source_event_rejected' ORDER BY timestamp"
+    )
+    seen = [
+        (json.loads(r["params"]) if isinstance(r["params"], str) else r["params"])["rejected_this_minute"]
+        for r in audited
+    ]
+    assert seen[0] == 1 and 2 <= len(seen) <= 4
 
 
 def test_a_valid_signature_over_a_malformed_body_is_400_and_a_secret_rotation_is_accepted(world):
@@ -205,3 +269,15 @@ def test_a_deleted_person_is_a_leaver_and_the_daily_check_catches_a_missed_chang
     daily = world.sweep("personio", force_full=True)
     assert daily["failed"] == 0
     assert world.visible(missed.email)["title"] == "Staff Engineer"
+
+
+def test_the_access_token_is_reused_by_later_jobs_within_its_lifetime(world):
+    from app.auth.directory_sync import hr_sweep
+    from app.coordination import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    world.sweep("personio")
+    person = world.member("platform")
+    hr_sweep.refresh_person("personio", person.personio_id)
+    hr_sweep.refresh_person("personio", person.personio_id)
+    assert len(world.mock.tokens["personio"]) == 1

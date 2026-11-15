@@ -186,6 +186,10 @@ def _get_workers(mock: Mock, request) -> Response:
     world = mock.world
     criteria = _find(request, "Request_Criteria", "Transaction_Log_Criteria_Data", "Transaction_Date_Range_Data")
     people = _select(world, criteria)
+    references = _find(request, "Request_References")
+    if references is not None:
+        wanted = {(i.text or "").strip() for i in references.iter() if _local(i.tag) == "ID"}
+        people = [p for p in world.hr_workers() if p.wid in wanted]
     response_filter = _find(request, "Response_Filter")
     page = 1
     requested = None

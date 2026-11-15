@@ -18,7 +18,17 @@ SOURCES = (
     "https://learn.microsoft.com/en-us/graph/delta-query-users",
     "https://learn.microsoft.com/en-us/graph/throttling",
     "https://learn.microsoft.com/en-us/graph/errors",
+    "https://learn.microsoft.com/en-us/graph/delta-query-overview",
 )
+CHANGE_ATTRIBUTES = {
+    "title": ("jobTitle",),
+    "status": ("accountEnabled",),
+    "email": ("userPrincipalName", "proxyAddresses", "mail"),
+    "manager": ("manager",),
+    "unit": ("department",),
+    "mail": ("mail",),
+    "upn": ("userPrincipalName", "proxyAddresses"),
+}
 DELTA_PATH = "/v1.0/users/delta"
 DEFAULT_FIELDS = (
     "id",
@@ -87,8 +97,18 @@ def render(world: World, person: Person, select: list[str] | None = None) -> dic
     names = DEFAULT_FIELDS if not select else ("id", *[s for s in select if s in values and s != "id"])
     out = {name: values[name] for name in names}
     if select and "manager" in select:
-        out["manager@delta"] = {"id": manager.entra_id} if manager else None
+        out["manager@delta"] = [{"@odata.type": "#microsoft.graph.user", "id": manager.entra_id}] if manager else []
     return out
+
+
+def render_change(world: World, person: Person, select: list[str], fields: set[str] | None) -> dict[str, Any] | None:
+    full = render(world, person, select)
+    if fields is None:
+        return full
+    attributes = {a for f in fields for a in CHANGE_ATTRIBUTES.get(f, ())}
+    wanted = {"id"} | {a for a in attributes if a in full or (a == "manager" and "manager@delta" in full)}
+    item = {k: v for k, v in full.items() if k in wanted or (k == "manager@delta" and "manager" in attributes)}
+    return item if len(item) > 1 else None
 
 
 def _authorise(mock: Mock, headers: dict[str, str]) -> Response | None:
@@ -152,9 +172,15 @@ def _page_response(
 
 def _changes(world: World, since: int, select: list[str]) -> list[dict]:
     latest: dict[str, tuple[int, str]] = {}
+    touched: dict[str, set[str] | None] = {}
     for seq, key, kind in world.changes:
         if seq > since:
             latest[key] = (seq, kind)
+            fields = world.change_fields.get(seq)
+            if kind != "update" or fields is None or touched.get(key, set()) is None:
+                touched[key] = None
+            else:
+                touched[key] = touched.get(key, set()) | fields
     entries = []
     for key, (_, kind) in sorted(latest.items(), key=lambda item: item[1][0]):
         person = world.people[key]
@@ -163,7 +189,9 @@ def _changes(world: World, since: int, select: list[str]) -> list[dict]:
         elif kind == "hard":
             entries.append({"id": person.entra_id, "@removed": {"reason": "deleted"}})
         else:
-            entries.append(render(world, person, select))
+            item = render_change(world, person, select, touched[key])
+            if item is not None:
+                entries.append(item)
     return entries
 
 

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
+
 from src.directory import scim
 from src.directory.scim import ScimError
-from src.repositories.directory_scim_pg import DuplicateUserName
 
 
 def _repos():
@@ -32,28 +33,25 @@ def _store(source: str, scim_id: str, raw: dict[str, Any], *, existing: dict[str
     if any(r["scim_id"] != scim_id for r in clash):
         raise ScimError(409, f"A user named {raw['userName']!r} already exists.", "uniqueness")
     row = scim.to_row(scim_id, raw)
-    applied = hr.apply_rows(source, "scim", [row])
-    person_id = applied["people"].get(row.key)
-    if person_id is None:
+    try:
+        stored = hr.scim_write(
+            source,
+            row,
+            existing=existing is not None,
+            external_id=raw.get("externalId"),
+            user_name=raw["userName"],
+            active=bool(raw.get("active", True)),
+            raw=raw,
+        )
+    except IntegrityError as exc:
+        raise ScimError(409, f"A user named {raw['userName']!r} already exists.", "uniqueness") from exc
+    if stored is None:
         raise ScimError(
             409,
             "The email of this user belongs to more than one person; an admin resolves it under Review > Unmatched.",
             "uniqueness",
         )
-    fields = {
-        "external_id": raw.get("externalId"),
-        "user_name": raw["userName"],
-        "active": bool(raw.get("active", True)),
-        "raw": raw,
-    }
-    try:
-        if existing is None:
-            return repo.insert(source, scim_id, person_id, **fields)
-        return repo.update(source, scim_id, person_id, **fields)
-    except DuplicateUserName as exc:
-        if existing is None:
-            hr.remove_person_row(source, person_id, scim_id)
-        raise ScimError(409, f"A user named {raw['userName']!r} already exists.", "uniqueness") from exc
+    return stored
 
 
 def get_user(source: str, scim_id: str) -> dict[str, Any]:
@@ -92,7 +90,6 @@ def patch_user(source: str, scim_id: str, body: Any) -> dict[str, Any]:
 
 
 def delete_user(source: str, scim_id: str) -> None:
-    hr, repo = _repos()
-    existing = get_user(source, scim_id)
-    repo.delete(source, scim_id)
-    hr.remove_person_row(source, existing["person_id"], scim_id)
+    hr, _ = _repos()
+    get_user(source, scim_id)
+    hr.scim_remove(source, scim_id)

@@ -10,7 +10,7 @@ T = TypeVar("T")
 RETRY_CODES = frozenset({"rate_limited", "server_error", "network"})
 MAX_ATTEMPTS = 6
 BACKOFF_CAP_SECONDS = 60.0
-WAIT_CAP_SECONDS = 600.0
+WAIT_CAP_SECONDS = 120.0
 
 
 class OutOfTime(Exception):
@@ -22,8 +22,13 @@ class OutOfTime(Exception):
 def wait_seconds(error: Exception, attempt: int, jitter: Callable[[], float]) -> float:
     advised = getattr(error, "retry_after", None)
     if advised is not None:
-        return min(float(advised), WAIT_CAP_SECONDS)
+        return float(advised)
     return min(2.0**attempt, BACKOFF_CAP_SECONDS) + jitter()
+
+
+def check_deadline(deadline: float, cause: Exception, clock: Callable[[], float] = time.monotonic) -> None:
+    if clock() >= deadline:
+        raise OutOfTime(cause)
 
 
 def call(
@@ -47,7 +52,7 @@ def call(
             if code not in RETRY_CODES or attempt + 1 >= MAX_ATTEMPTS:
                 raise
             delay = wait_seconds(exc, attempt, jitter)
-            if clock() + delay > deadline:
+            if delay > WAIT_CAP_SECONDS or clock() + delay > deadline:
                 raise OutOfTime(exc) from exc
             sleep(delay)
             attempt += 1

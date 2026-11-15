@@ -88,7 +88,13 @@ def _limit(caller: Caller) -> None:
     scim.charge(caller.token_id, limit)
 
 
+def _pre_limit(request: Request) -> None:
+    host = request.client.host if request.client else "unknown"
+    scim.charge(f"ip:{host}", scim.PRE_AUTH_LIMIT)
+
+
 async def caller_of(request: Request) -> Caller:
+    await run_in_threadpool(_pre_limit, request)
     caller = await run_in_threadpool(_authenticate, request)
     await run_in_threadpool(_limit, caller)
     return caller

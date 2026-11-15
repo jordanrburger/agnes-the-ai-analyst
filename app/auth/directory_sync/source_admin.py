@@ -265,17 +265,20 @@ def register_webhook(name: str) -> dict[str, Any]:
         raise invalid("webhook_exists", "A webhook is already registered; remove it first.", status=409)
     created = personio.register_webhook(settings, secret, url)
     signing = ((created.get("signing") or {}).get("active_secret") or {}).get("value")
+    webhook_id = created["id"]
     try:
         if not signing:
-            raise HrError("bad_response", "Personio returned no signing secret.")
+            raise HrError("bad_response", "Personio returned no signing secret; the webhook was left as it is.")
         store_secret(name, signing, webhook=True)
-        repo.set_webhook(name, str(created["id"]))
+        repo.set_webhook(name, webhook_id)
     except Exception:
-        try:
-            personio.delete_webhook(settings, secret, str(created["id"]))
-        finally:
-            raise
-    return {"webhook_id": str(created["id"]), "url": url}
+        if not created["adopted"]:
+            try:
+                personio.delete_webhook(settings, secret, webhook_id)
+            finally:
+                raise
+        raise
+    return {"webhook_id": webhook_id, "url": url}
 
 
 def ping_webhook(name: str) -> dict[str, Any]:

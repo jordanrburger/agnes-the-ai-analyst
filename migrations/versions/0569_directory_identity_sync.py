@@ -51,7 +51,56 @@ UPGRADE = (
        ON CONFLICT DO NOTHING""",
 )
 
+PHOTOS = """CREATE TABLE directory_photos (
+        person_id varchar NOT NULL REFERENCES directory_people (id) ON DELETE CASCADE,
+        provider varchar NOT NULL,
+        etag varchar,
+        content_type varchar,
+        content bytea,
+        fetched_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (person_id, provider),
+        CONSTRAINT ck_directory_photos_provider CHECK (provider IN ('entra','google'))
+    )"""
+
+STASH_DOWNGRADE = """
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM directory_unmatched WHERE person_id IS NOT NULL) THEN
+        CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
+            field varchar NOT NULL, key varchar NOT NULL, value jsonb, PRIMARY KEY (field, key)
+        );
+        INSERT INTO directory_downgrade_stash (field, key, value)
+        SELECT 'unmatched', u.id, to_jsonb(u) FROM directory_unmatched u WHERE u.person_id IS NOT NULL
+        ON CONFLICT DO NOTHING;
+    END IF;
+END $$
+"""
+
+RESTORE_FROM_STASH = """
+DO $$
+BEGIN
+    IF to_regclass('directory_downgrade_stash') IS NOT NULL THEN
+        INSERT INTO directory_unmatched
+            (id, source, external_id, email, name, reason, candidates, profile, person_id, first_seen_at, last_seen_at)
+        SELECT s.value ->> 'id', s.value ->> 'source', s.value ->> 'external_id', s.value ->> 'email',
+               s.value ->> 'name', s.value ->> 'reason', COALESCE(s.value -> 'candidates', '[]'::jsonb),
+               COALESCE(s.value -> 'profile', '{}'::jsonb), s.value ->> 'person_id',
+               (s.value ->> 'first_seen_at')::timestamptz, (s.value ->> 'last_seen_at')::timestamptz
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'unmatched'
+          AND EXISTS (SELECT 1 FROM org_sources o WHERE o.source = s.value ->> 'source')
+          AND EXISTS (SELECT 1 FROM directory_people p WHERE p.id = s.value ->> 'person_id')
+        ON CONFLICT (source, external_id) DO UPDATE SET person_id = EXCLUDED.person_id;
+        DELETE FROM directory_downgrade_stash WHERE field = 'unmatched';
+        IF NOT EXISTS (SELECT 1 FROM directory_downgrade_stash) THEN
+            DROP TABLE directory_downgrade_stash;
+        END IF;
+    END IF;
+END $$
+"""
+
 DOWNGRADE = (
+    "DROP TABLE IF EXISTS directory_photos",
     "DROP TABLE IF EXISTS directory_unmatched",
     "DROP INDEX IF EXISTS ix_directory_sync_rows_external_id",
     "ALTER TABLE directory_sync_rows DROP CONSTRAINT IF EXISTS ck_directory_sync_rows_account_status",
@@ -68,8 +117,11 @@ DOWNGRADE = (
 def upgrade() -> None:
     for statement in UPGRADE:
         op.execute(statement)
+    op.execute(PHOTOS)
+    op.execute(RESTORE_FROM_STASH)
 
 
 def downgrade() -> None:
+    op.execute(STASH_DOWNGRADE)
     for statement in DOWNGRADE:
         op.execute(statement)

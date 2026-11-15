@@ -117,6 +117,7 @@ def world(tmp_path, monkeypatch, pg_engine):
     from app.auth.directory_sync import sweep
     from app.auth.group_sources import entra, entra_config, google_config, okta, okta_config, okta_keys
     from app.auth.group_sources.entra_client import GraphClient
+    from app.auth.group_sources.google_client import GoogleDirectoryClient
     from app.auth.group_sources.okta_client import OktaClient
     from src.repositories import system_secrets_repo
 
@@ -131,14 +132,17 @@ def world(tmp_path, monkeypatch, pg_engine):
     secrets_repo.upsert(google_config.VAULT_KEY, _google_key())
     entra.set_client_factory(lambda t, c, s: GraphClient(t, c, s, http=http))
     okta.set_client_factory(lambda d, c, k: OktaClient(d, c, k, http=http))
-    directory_google.set_http_factory(lambda: http)
+    monkeypatch.setattr(
+        directory_google,
+        "_build_client",
+        lambda subject, key, base_url: GoogleDirectoryClient(subject, key, http=http, base_url=base_url),
+    )
     directory_okta.reset_clients()
     sleeps: list[float] = []
     monkeypatch.setattr(sweep, "SLEEP", sleeps.append)
     yield World(client, token, mock, pg_engine, tmp_path, sleeps)
     entra.set_client_factory(None)
     okta.set_client_factory(None)
-    directory_google.set_http_factory(None)
     directory_okta.reset_clients()
     group_resync._reset_for_tests()
 
@@ -537,9 +541,10 @@ def test_accounts_link_aliases_change_and_departed_people_are_listed(world):
     assert world.client.post(f"{base}/aliases", json={"email": "not-an-address"}, headers=auth).status_code == 422
     read = world.client.get(base, headers=auth)
     assert read.status_code == 200 and "old.name@lumen-labs.example" in read.json()["aliases"]
-    assert read.json()["person_id"] == world.client.get(
-        f"/api/admin/directory/people/{read.json()['person_id']}", headers=auth
-    ).json()["person_id"]
+    assert (
+        read.json()["person_id"]
+        == world.client.get(f"/api/admin/directory/people/{read.json()['person_id']}", headers=auth).json()["person_id"]
+    )
     unknown = world.client.get("/api/admin/directory/people/nobody@nowhere.example", headers=auth)
     assert (unknown.status_code, unknown.json()["detail"]["error"]) == (404, "directory_person_not_found")
     removed = world.client.delete(f"{base}/aliases/old.name@lumen-labs.example", headers=auth)
@@ -610,13 +615,14 @@ def test_a_photo_is_served_through_the_proxy_with_an_etag_and_okta_has_none(worl
     assert (missing.status_code, missing.json()["detail"]["error"]) == (404, "directory_photo_not_found")
 
 
-def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_host_is_refused(world):
+def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_host_is_refused(world, monkeypatch):
     import httpx
 
     from app.auth.directory_sync import google as directory_google
     from app.auth.directory_sync import okta as directory_okta
     from app.auth.group_sources import entra, okta
     from app.auth.group_sources.entra_client import GraphClient
+    from app.auth.group_sources.google_client import GoogleDirectoryClient
     from app.auth.group_sources.okta_client import OktaClient
 
     mock = world.mock
@@ -632,12 +638,23 @@ def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_h
     http = httpx.Client(transport=httpx.MockTransport(route))
     entra.set_client_factory(lambda t, c, s: GraphClient(t, c, s, http=http))
     okta.set_client_factory(lambda d, c, k: OktaClient(d, c, k, http=http))
-    directory_google.set_http_factory(lambda: http)
+    monkeypatch.setattr(
+        directory_google,
+        "_build_client",
+        lambda subject, key, base_url: GoogleDirectoryClient(subject, key, http=http, base_url=base_url),
+    )
     directory_okta.reset_clients()
     base = "https://mocks.lumen-labs.example"
     _write_settings(
         world.tmp_path,
-        sources={name: {"kind": f"idp:{name}", "base_url": f"{base}/{name}"} for name in ("entra", "okta", "google")},
+        sources={
+            name: {
+                "kind": f"idp:{name}",
+                "base_url": f"{base}/{name}",
+                **({"login_url": f"{base}/entra"} if name == "entra" else {}),
+            }
+            for name in ("entra", "okta", "google")
+        },
     )
     world.mock.scenario("paging")
     results = {name: world.sweep(name) for name in ("entra", "okta", "google")}
@@ -661,3 +678,138 @@ def test_path_prefixed_base_urls_work_for_every_provider_and_a_link_to_another_h
         "http://mocks.lumen-labs.example/okta/api/v1/users",
     ):
         assert not client._same_endpoint(urlparse(foreign), "/api/v1/users")
+
+
+def test_an_entra_delta_item_that_carries_only_the_upn_keeps_the_email_and_an_array_manager_sets_the_manager(world):
+    world.sweep("entra")
+    person = world.member("platform", 1)
+    boss = world.mock.world.members("people")[0]
+    held = person.email
+    person.mail_override = person.email
+    person.email = f"{person.local}.renamed@onmicrosoft.lumen-labs.example"
+    world.mock.world.touch(person, fields=("upn",))
+    world.mock.world.move_manager(person, boss)
+    assert world.sweep("entra")["failed"] == 0
+    assert world.scalar("SELECT count(*) FROM directory_people WHERE lower(primary_email) = :e", e=held) == 1
+    assert (
+        world.scalar("SELECT count(*) FROM directory_people WHERE lower(primary_email) = :e", e=person.email.lower())
+        == 0
+    )
+    assert (
+        world.scalar("SELECT manager_email FROM directory_sync_rows WHERE source = 'sync:entra' AND email = :e", e=held)
+        == boss.email.lower()
+    )
+    assert world.scalar(
+        "SELECT :a = ANY(aliases) FROM directory_sync_rows WHERE source = 'sync:entra' AND email = :e",
+        a=person.email.lower(),
+        e=held,
+    )
+
+
+def test_directory_settings_never_steer_the_sign_in_clients_and_a_delta_link_for_another_host_is_dropped(world):
+    from app.auth.group_sources import entra, entra_config
+    from app.auth.group_sources.entra_client import GRAPH_BASE, LOGIN_BASE, GraphClient
+
+    assert GraphClient("t", "c", "s", http=None).endpoints() == (GRAPH_BASE, LOGIN_BASE)
+    client = GraphClient("t", "c", "s", http=None)
+    client.set_endpoints("https://graph.sovereign.example/x")
+    assert client.endpoints() == ("https://graph.sovereign.example/x/v1.0", LOGIN_BASE)
+
+    world.sweep("entra")
+    _write_settings(world.tmp_path, sources={"entra": {"kind": "idp:entra", "base_url": "https://graph.other.example"}})
+    cfg = entra_config.load()
+    assert entra._client(cfg, "fake-entra-secret").endpoints() == (GRAPH_BASE, LOGIN_BASE)
+    _write_settings(world.tmp_path)
+    with world.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE org_sources SET sync_cursor = :c WHERE source = 'sync:entra'"),
+            {"c": json.dumps({"delta": "https://evil.example/v1.0/users/delta?$deltatoken=x", "at": "2026-01-01"})},
+        )
+    result = world.sweep("entra")
+    assert (result["read"], result["failed"]) == (65, 0)
+
+
+def test_the_people_switch_gates_the_w3_admin_routes_even_while_the_directory_is_on(world):
+    from app import instance_config
+
+    (world.tmp_path / "state" / "instance.yaml").write_text(
+        yaml.dump({"features": {"people": False, "directory": True}})
+    )
+    instance_config._instance_config = None
+    auth = _auth(world.token)
+    refused = [
+        world.client.get("/api/admin/directory/unmatched", headers=auth),
+        world.client.get("/api/admin/directory/departed", headers=auth),
+        world.client.get("/api/admin/directory/people/ada@lumen-labs.example", headers=auth),
+        world.client.post(
+            "/api/admin/directory/people/ada@lumen-labs.example/aliases", headers=auth, json={"email": "a@b.example"}
+        ),
+    ]
+    assert [(r.status_code, r.json()["detail"]["error"]) for r in refused] == [(409, "people_disabled")] * 4
+
+
+def test_a_photo_the_vendor_refuses_with_429_is_not_remembered_as_no_photo(world, monkeypatch):
+    from app.auth.directory_sync import photos
+
+    photos.forget_all()
+    world.sweep("entra")
+    person = world.member("platform")
+    url = f"/api/directory/people/{person.email}/photo"
+
+    def throttled(provider, external_id, email):
+        raise photos.Unavailable("rate_limited")
+
+    monkeypatch.setattr(photos, "fetch", throttled)
+    refused = world.client.get(url, headers=_auth(world.token))
+    assert (refused.status_code, refused.headers["cache-control"]) == (404, "no-store")
+    assert world.scalar("SELECT count(*) FROM directory_photos") == 0
+
+    photos.forget_all()
+    image = b"\x89PNG\r\n\x1a\n" + b"y" * 40
+    monkeypatch.setattr(photos, "fetch", lambda *a: photos._checked(image, "image/png"))
+    assert world.client.get(url, headers=_auth(world.token)).content == image
+    monkeypatch.setattr(photos, "fetch", throttled)
+    assert world.client.get(url, headers=_auth(world.token)).content == image
+
+    photos.forget_all()
+    taken = [photos._slots.acquire(blocking=False) for _ in range(photos.MAX_FETCHES)]
+    try:
+        busy = world.client.get(url, headers=_auth(world.token))
+        assert (busy.status_code, busy.headers["cache-control"]) == (404, "no-store")
+    finally:
+        for _ in filter(None, taken):
+            photos._slots.release()
+
+
+def test_two_sources_that_disagree_on_a_paired_persons_email_never_rename_them(world):
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    repo = directory_repo()
+    entra = ListedUser(external_id="oid-1", email="ada.high@lumen-labs.example", name="Ada")
+    okta = ListedUser(
+        external_id="00uOne",
+        email="ada.low@lumen-labs.example",
+        name="Ada",
+        aliases=("ada.high@lumen-labs.example",),
+    )
+    for _ in range(2):
+        repo.apply_listed("sync:entra", [entra])
+        repo.apply_listed("sync:okta", [okta])
+        assert world.scalar("SELECT count(*) FROM directory_people") == 1
+        assert world.scalar("SELECT primary_email FROM directory_people") == "ada.high@lumen-labs.example"
+    assert world.scalar("SELECT count(*) FROM directory_identities WHERE value = 'ada.low@lumen-labs.example'") == 1
+
+
+def test_an_import_only_person_has_no_photo_on_the_reporting_lines(world):
+    world.sweep("entra")
+    nodes = world.client.get("/api/directory/reporting-lines", headers=_auth(world.token), params={"depth": 1}).json()[
+        "nodes"
+    ]
+    assert nodes and all(n["has_photo"] is True for n in nodes if n["kind"] == "person" and n["email"])
+    with world.engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM directory_sync_rows"))
+    nodes = world.client.get("/api/directory/reporting-lines", headers=_auth(world.token), params={"depth": 1}).json()[
+        "nodes"
+    ]
+    assert nodes and not any(n["has_photo"] for n in nodes)

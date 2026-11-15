@@ -66,6 +66,11 @@ def listing(
 ) -> HrListing:
     if settings.base_url_invalid:
         raise HrError("bad_base_url", "base_url must be an https:// address without credentials.")
+    extra: dict[str, Any] = {}
+    if settings.kind == "hris:personio" and not force_full and cursor and limit is None:
+        from src.repositories import directory_hr_repo
+
+        extra["known"] = directory_hr_repo().stored_keys(settings.name)
     return _lister(settings.kind)(
         settings,
         _secret(settings.name),
@@ -74,6 +79,7 @@ def listing(
         deadline=deadline,
         sleep=_sleep,
         limit=limit,
+        **extra,
     )
 
 
@@ -85,9 +91,10 @@ def due(settings: HrSettings, header: dict[str, Any] | None, now: datetime) -> b
         slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if slot > now:
             slot -= timedelta(days=1)
-        marks = [header.get("last_check_at"), header.get("last_error_at")]
-        anchors = [m for m in marks if m is not None]
-        return not anchors or max(anchors) < slot
+        checked, failed = header.get("last_check_at"), header.get("last_error_at")
+        if failed is not None and (checked is None or failed > checked):
+            return now - failed >= timedelta(minutes=settings.interval_minutes)
+        return checked is None or checked < slot
     marks = [header.get("last_sweep_at"), header.get("last_error_at")]
     anchors = [m for m in marks if m is not None]
     return not anchors or now - max(anchors) >= timedelta(minutes=settings.interval_minutes)
@@ -124,7 +131,7 @@ def sweep_source(name: str, *, force_full: bool = False, budget_seconds: float =
             seen=applied["seen"] if found.full and found.complete else None,
         )
     except retry.OutOfTime as exc:
-        tally.update(failed=1, message="Ran out of time waiting for the source; the next run continues.")
+        tally.update(failed=1, message="Ran out of time reading the source; the next run starts again.")
         tally["timed_out"] = True
         _record(name, HrError(getattr(exc.cause, "code", "rate_limited"), getattr(exc.cause, "detail", None)))
         return tally
@@ -187,7 +194,7 @@ def run_due(*, budget_seconds: float = RUN_BUDGET_SECONDS) -> dict[str, Any]:
         remaining = budget_seconds - (time.monotonic() - started)
         if remaining <= 0:
             break
-        results[name] = sweep_source(name, force_full=True, budget_seconds=remaining)
+        results[name] = sweep_source(name, budget_seconds=remaining)
     repo.purge_events()
     return results
 

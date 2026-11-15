@@ -66,6 +66,7 @@ class _Graph:
         accounts = accounts_by_email([u for u in rows if _is_active(u)])
         known = {**accounts_by_email(rows), **accounts}
         stale = not_reported_by_email(emails)
+        photo_possible = _photo_possible(emails)
         for nid, email in zip(missing, emails, strict=True):
             directory_name = self.edges[email][1]
             account = known.get(email)
@@ -76,12 +77,21 @@ class _Graph:
                 "email": email,
                 "user_id": account.get("id") if account else None,
                 **status_fields(account, stale.get(email)),
+                "has_photo": email in photo_possible,
                 "title": None,
                 "unit": None,
                 "unit_path": None,
                 "agent": None,
                 "root_reason": self.reason.get(nid) if self.parent[nid] is None else None,
             }
+
+
+def _photo_possible(emails: list[str]) -> set[str]:
+    from src.directory.sync import PHOTO_MISSING_SECONDS, directory_sync_enabled
+
+    if not directory_sync_enabled():
+        return set()
+    return directory_repo().photo_possible(emails, PHOTO_MISSING_SECONDS)
 
 
 def node_id(value: str | None) -> str | None:
