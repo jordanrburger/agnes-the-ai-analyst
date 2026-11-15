@@ -199,6 +199,8 @@ ID or an email), attach an access policy to the table.
   with a fixed instant that has a zone offset, for example
   `CURRENT_TIMESTAMP < TIMESTAMPTZ '2026-11-12 18:00:00+00:00'`. After that
   instant the condition is false, so the rule grants nothing through it.
+  An instant without a zone offset is rejected; the editor explains the
+  required timestamp type and offset instead of showing a generic error.
   Cached previews, data-app answers and artifact results computed before the
   instant are not served after it. Copies people already downloaded with
   `agnes pull` keep their rows until they expire or are refreshed.
