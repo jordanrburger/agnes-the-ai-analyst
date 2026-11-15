@@ -2436,6 +2436,36 @@ def _skill_part(skill: dict, body: str, offset: int) -> dict:
     return part
 
 
+def _documentation_page_part(page: dict, offset: int) -> dict:
+    from src.mcp_tooling import SEARCH_MAX_CHARS_ENV, search_max_chars
+
+    markdown = page["markdown"]
+    start = min(max(0, offset), len(markdown))
+    budget = search_max_chars()
+
+    def assemble(text: str, next_offset: int | None) -> dict:
+        return {
+            **page,
+            "markdown": text,
+            "offset": start,
+            "next_offset": next_offset,
+            "total_chars": len(markdown),
+            "truncated": next_offset is not None,
+        }
+
+    part = fit_text_part(markdown, start, assemble, budget=budget)
+    if part is None:
+        return {
+            "error": "budget_too_small",
+            "message": (
+                f"The {budget:,}-character tool output budget ({SEARCH_MAX_CHARS_ENV}) is too small for one "
+                f"character of the page with its fields; raise it, or give the user the page's link: "
+                f"{page.get('url', '')}"
+            ),
+        }
+    return part
+
+
 def _run_filter_pairs(
     before: str | None, since: str | None, until: str | None, status: list[str] | None, mode: str | None
 ) -> list[tuple[str, str]]:
@@ -8916,19 +8946,32 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def documentation_get(slug: str) -> dict:
+    async def documentation_get(slug: str, offset: int = 0) -> dict:
         """Read one page of the product's user documentation as Markdown.
 
         Returns ``{"slug", "title", "summary", "section", "url",
-        "markdown", "headings"}``. Answer from ``markdown`` and give the user
-        ``url`` so they can read the page themselves. Links inside the page
-        are paths on this same server (``/library``), which is also where
-        the user should go — they work whatever this instance's navigation
-        looks like.
+        "markdown", "headings", "offset", "next_offset", "total_chars",
+        "truncated"}``. Answer from ``markdown`` and give the user ``url`` so
+        they can read the page themselves. Links inside the page are paths on
+        this same server (``/library``), which is also where the user should
+        go — they work whatever this instance's navigation looks like.
+
+        Pages are paged like ``documentation_api``: a short page comes whole
+        in one call, a longer one in consecutive parts of at most ~20k
+        characters, cut after the last line end that fits (mid-line only for
+        a line longer than a part). ``markdown`` holds the part,
+        ``truncated`` is true and ``next_offset`` says where the next part
+        starts; call again with ``offset=next_offset`` until
+        ``next_offset`` is ``null``. The parts concatenate to the whole page,
+        and ``total_chars`` says up front how long it is. ``headings`` always
+        lists every heading of the whole page.
 
         Args:
             slug: The page's slug as ``documentation_search`` reports it
                 (e.g. ``getting-started``).
+            offset: Character offset in the page's Markdown to read from —
+                ``0`` (the default) for the start, the previous response's
+                ``next_offset`` to continue.
 
         Mirrors ``GET /api/documentation/{slug}`` and ``agnes docs show
         <slug>``. Raises for an unknown slug or a page whose feature is off
@@ -8938,13 +8981,9 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/documentation/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             payload = r.json()
-        if not isinstance(payload, dict):
+        if not isinstance(payload, dict) or not isinstance(payload.get("markdown"), str):
             return payload
-        # Pages are short (a few KB), so this only bites on an instance whose
-        # admin set a very small output cap.
-        return ensure_output_size(
-            payload, "documentation_get", hint=f"give the user the page's link instead: {payload.get('url', '')}"
-        )
+        return _documentation_page_part(payload, offset)
 
     @tool(read_only=True)
     async def directory_person(email: str = "") -> dict:
