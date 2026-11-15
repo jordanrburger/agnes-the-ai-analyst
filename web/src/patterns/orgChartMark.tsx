@@ -1,17 +1,24 @@
 import { useState, type ReactNode } from 'react'
 
+type Load = { url: string; state: 'loaded' | 'failed' }
+
 export function OrgChartMark({ avatar, photoUrl }: { avatar?: ReactNode; photoUrl?: string }) {
-  const [failed, setFailed] = useState<string | undefined>(undefined)
-  if (photoUrl && failed !== photoUrl)
-    return (
+  const [load, setLoad] = useState<Load | undefined>(undefined)
+  const current = load && load.url === photoUrl ? load.state : undefined
+  if (!photoUrl || current === 'failed') return <>{avatar}</>
+  return (
+    <span className="org-chart__mark">
+      {avatar}
       <img
         className="org-chart__photo"
+        data-loaded={current === 'loaded' ? '' : undefined}
         src={photoUrl}
         alt=""
         loading="lazy"
         draggable={false}
-        onError={() => setFailed(photoUrl)}
+        onLoad={() => setLoad({ url: photoUrl, state: 'loaded' })}
+        onError={() => setLoad({ url: photoUrl, state: 'failed' })}
       />
-    )
-  return <>{avatar}</>
+    </span>
+  )
 }

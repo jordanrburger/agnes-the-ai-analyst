@@ -46,6 +46,7 @@ def missing_scope_outcomes() -> list[str]:
 
 
 DEFAULT_GRACE_DAYS = 30
+PHOTO_MISSING_SECONDS = 600
 INTERVAL_MINUTES = {"entra": 60, "okta": 60, "google": 360}
 INTERVAL_MIN = 5
 INTERVAL_MAX = 10080
@@ -149,9 +150,7 @@ def source_settings(provider: str) -> SourceSettings:
         kind=SOURCE_KINDS[provider],
         base_url=urls["base_url"],
         login_url=urls["login_url"],
-        interval_minutes=_int_in(
-            block.get("interval_minutes"), INTERVAL_MIN, INTERVAL_MAX, INTERVAL_MINUTES[provider]
-        ),
+        interval_minutes=_int_in(block.get("interval_minutes"), INTERVAL_MIN, INTERVAL_MAX, INTERVAL_MINUTES[provider]),
         rank=rank if isinstance(rank, int) and not isinstance(rank, bool) and rank >= 1 else None,
         base_url_invalid=invalid,
     )

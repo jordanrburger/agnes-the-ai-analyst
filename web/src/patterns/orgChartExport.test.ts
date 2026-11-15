@@ -45,8 +45,13 @@ describe('export', () => {
     const huge = exportSize({ width: 40000, height: 3000 })
     expect(huge.pixelWidth).toBeLessThanOrEqual(EXPORT_MAX_SIDE)
     expect(huge.width).toBe(40000)
+    expect(huge.readable).toBe(false)
+    expect(exportSize({ width: 1000, height: 600 }).readable).toBe(true)
     const tall = exportSize({ width: 30000, height: 30000 })
     expect(tall.pixelWidth * tall.pixelHeight).toBeLessThanOrEqual(48_000_000)
+    const wide = exportSize({ width: 400000, height: 3000 })
+    expect(wide.pixelWidth).toBeLessThanOrEqual(EXPORT_MAX_SIDE)
+    expect(wide.readable).toBe(false)
   })
 
   it('writes one rect per card at the size of the layout, with the inked path', () => {

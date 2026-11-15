@@ -176,6 +176,10 @@ class ReportingLinesNode(BaseModel):
     status: PersonStatus | None = Field(default=None, description=STATUS_DESCRIPTION + " Null on an agent node.")
     not_reported_by: str | None = Field(default=None, description=NOT_REPORTED_BY_DESCRIPTION)
     not_reported_since: datetime | None = Field(default=None, description=NOT_REPORTED_SINCE_DESCRIPTION)
+    has_photo: bool = Field(
+        default=False,
+        description="Whether a photo can exist for this person: directory sync is on, an identity provider that holds photos (Microsoft Entra ID or Google Workspace) reports them, and no check in the last ten minutes found none. False on an agent node and on anyone only an import or an admin edit knows, so ask for `/api/directory/people/{person}/photo` only when it is true.",
+    )
     title: str | None = Field(default=None, description="A person's title; an agent's role.")
     unit: str | None = None
     unit_path: list[str] | None = None

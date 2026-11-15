@@ -19,9 +19,7 @@ answers ``401``, ``400`` or ``413``, which Personio does not retry.
 from __future__ import annotations
 
 import logging
-import threading
 import time
-from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -36,9 +34,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/directory", tags=["directory-webhooks"])
 
 _READ_CHUNK = 32 * 1024
-_REJECTION_SOURCES_MAX = 200
-_rejections: dict[str, tuple[int, Counter]] = {}
-_rejection_lock = threading.Lock()
+_REJECTION_TTL_SECONDS = 26 * 3600
+_AUDIT_AT = frozenset({1, 10, 100, 1000, 10000, 100000})
 _unauthorised = {"error": "invalid_signature"}
 
 
@@ -54,25 +51,40 @@ async def _bounded_body(request: Request) -> bytes:
 
 
 def _note_rejection(source: str, reason: str) -> None:
-    minute = int(time.time() // 60)
-    with _rejection_lock:
-        if len(_rejections) >= _REJECTION_SOURCES_MAX and source not in _rejections:
-            return
-        last, counts = _rejections.get(source, (-1, Counter()))
-        counts[reason] += 1
-        if last == minute:
-            _rejections[source] = (last, counts)
-            return
-        _rejections[source] = (minute, Counter())
-        snapshot = dict(counts)
+    from app.coordination import coordination
+
+    now = int(time.time())
+    try:
+        backend = coordination()
+        backend.incr(f"directory-rejected:{source}:{now // 3600}", ttl_s=_REJECTION_TTL_SECONDS)
+        in_minute = backend.incr(f"directory-rejected-minute:{source}:{now // 60}", ttl_s=120)
+    except Exception:
+        logger.exception("directory webhook rejection of %s could not be counted", source)
+        in_minute = 1
+    if in_minute not in _AUDIT_AT:
+        return
     log_safe(
         user_id=None,
         action="directory.source_event_rejected",
         resource=f"directory:{source}",
-        params={"source": source, "reasons": snapshot},
+        params={"source": source, "reason": reason, "rejected_this_minute": in_minute},
         result="denied",
         client_kind="system",
     )
+
+
+def rejection_count(source: str, hours: int = 24) -> int:
+    from app.coordination import coordination
+
+    now = int(time.time()) // 3600
+    try:
+        backend = coordination()
+        return sum(
+            backend.incr(f"directory-rejected:{source}:{now - h}", amount=0, ttl_s=_REJECTION_TTL_SECONDS)
+            for h in range(hours + 1)
+        )
+    except Exception:
+        return 0
 
 
 def _secret_for(name: str):
@@ -89,7 +101,7 @@ def _secret_for(name: str):
 
 def _accept(name: str, raw: bytes, headers: dict[str, str], secret: str, settings) -> dict:
     from app.worker.registry import job_max_attempts
-    from src.repositories import directory_hr_repo, jobs_repo
+    from src.repositories import directory_hr_repo
 
     key_ids = events.verify(secret, headers, raw)
     event = events.parse(raw, settings.company_id, key_ids)
@@ -97,7 +109,7 @@ def _accept(name: str, raw: bytes, headers: dict[str, str], secret: str, setting
     repo.ensure_source(name, settings.kind)
     refresh = event.event_name in events.REFRESH_EVENTS and event.person_ref is not None
     outcome = "accepted" if (refresh or event.event_name == "ping") else "ignored"
-    inserted = repo.record_event(
+    queued = repo.accept_event(
         name,
         body_sha256=event.body_sha256,
         event_name=event.event_name,
@@ -105,20 +117,11 @@ def _accept(name: str, raw: bytes, headers: dict[str, str], secret: str, setting
         person_ref=event.person_ref,
         key_ids=event.key_ids,
         outcome=outcome,
+        refresh=refresh,
+        max_attempts=job_max_attempts("directory-source-event"),
     )
-    if not inserted:
+    if queued is None:
         return {"status": "duplicate"}
-    if refresh:
-        try:
-            jobs_repo().enqueue(
-                "directory-source-event",
-                {"source": name, "person": event.person_ref},
-                idempotency_key=f"directory-person:{name}:{event.person_ref}",
-                max_attempts=job_max_attempts("directory-source-event"),
-            )
-        except Exception:
-            repo.forget_event(name, event.body_sha256)
-            raise
     log_safe(
         user_id=None,
         action="directory.source_event",

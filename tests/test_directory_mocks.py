@@ -161,7 +161,8 @@ def test_delta_reads_return_only_the_change(mock, client):
     by_id = {e["id"]: e for e in entries}
     assert set(by_id) == {moved.entra_id, gone.entra_id}
     assert by_id[gone.entra_id]["@removed"] == {"reason": "changed"}
-    assert by_id[moved.entra_id]["manager@delta"]["id"] == mock.world.manager_of(moved).entra_id
+    assert by_id[moved.entra_id]["manager@delta"][0]["id"] == mock.world.manager_of(moved).entra_id
+    assert set(by_id[moved.entra_id]) == {"id", "manager@delta"}
     changed, _ = _okta_read(client, okta_headers, f"{OKTA}/api/v1/users", {"search": f'lastUpdated gt "{checkpoint}"'})
     assert {u["id"] for u in changed} == {moved.okta_id, gone.okta_id}
     assert {u["id"]: u["status"] for u in changed}[gone.okta_id] == "DEPROVISIONED"

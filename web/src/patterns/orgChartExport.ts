@@ -3,6 +3,7 @@ import { linkPath, METRICS, type OrgChartDensity, type OrgChartLayout } from './
 export const EXPORT_SCALE = 2
 export const EXPORT_MAX_SIDE = 8192
 export const EXPORT_MAX_PIXELS = 48_000_000
+export const EXPORT_MIN_SCALE = 0.3
 
 export interface ExportPalette {
   background: string
@@ -50,6 +51,7 @@ export interface ExportSize {
   scale: number
   pixelWidth: number
   pixelHeight: number
+  readable: boolean
 }
 
 export function exportSize(
@@ -62,13 +64,13 @@ export function exportSize(
     EXPORT_MAX_SIDE / side,
     Math.sqrt(EXPORT_MAX_PIXELS / (content.width * content.height)),
   )
-  const used = Math.max(0.05, fits)
   return {
     width: content.width,
     height: content.height,
-    scale: used,
-    pixelWidth: Math.max(1, Math.floor(content.width * used)),
-    pixelHeight: Math.max(1, Math.floor(content.height * used)),
+    scale: fits,
+    pixelWidth: Math.max(1, Math.floor(content.width * fits)),
+    pixelHeight: Math.max(1, Math.floor(content.height * fits)),
+    readable: fits >= EXPORT_MIN_SCALE,
   }
 }
 

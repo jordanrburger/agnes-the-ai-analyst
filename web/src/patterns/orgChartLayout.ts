@@ -63,11 +63,6 @@ export const METRICS: Record<OrgChartDensity, ChartMetrics> = {
   detailed: { cardW: 224, cardH: 88, moreH: 56, gapX: 20, gapY: 48, rowGap: 12, indent: 28 },
   compact: { cardW: 176, cardH: 52, moreH: 40, gapX: 14, gapY: 36, rowGap: 8, indent: 24 },
 }
-export const CARD_W = METRICS.detailed.cardW
-export const CARD_H = METRICS.detailed.cardH
-export const MORE_H = METRICS.detailed.moreH
-export const GAP_X = METRICS.detailed.gapX
-export const GAP_Y = METRICS.detailed.gapY
 export const STACK_FROM = 4
 export const TWO_COLUMNS_FROM = 7
 export const FRAME_PAD = 14

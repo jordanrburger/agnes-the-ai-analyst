@@ -33,16 +33,40 @@ class Applied:
     touched: set[str] = field(default_factory=set)
 
 
+VENDOR_IDENTITY_KINDS = frozenset({"workday", "personio", "scim"})
+
+
 def provider_of(source: str) -> str:
     return source[len(SYNC_PREFIX) :] if source.startswith(SYNC_PREFIX) else source
 
 
-def _holder(conn: sa.Connection, kind: str, value: str) -> str | None:
+def scope_sql(kind: str) -> str:
+    return " AND source = :scope" if kind in VENDOR_IDENTITY_KINDS else ""
+
+
+def _holder(conn: sa.Connection, kind: str, value: str, source: str | None = None) -> str | None:
+    if kind in VENDOR_IDENTITY_KINDS and source is None:
+        raise ValueError(f"A {kind} identity is looked up within its source.")
     found = conn.execute(
-        sa.text("SELECT person_id FROM directory_identities WHERE kind = :kind AND lower(value) = lower(:value)"),
-        {"kind": kind, "value": value},
+        sa.text(
+            f"SELECT person_id FROM directory_identities WHERE kind = :kind AND lower(value) = lower(:value){scope_sql(kind)}"
+        ),
+        {"kind": kind, "value": value, "scope": source},
     ).first()
     return found[0] if found else None
+
+
+def has_other_identity(conn: sa.Connection, person_id: str, kind: str, value: str, source: str | None) -> bool:
+    return (
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM directory_identities "
+                f"WHERE person_id = :p AND kind = :kind AND lower(value) <> lower(:v){scope_sql(kind)}"
+            ),
+            {"p": person_id, "kind": kind, "v": value, "scope": source},
+        ).first()
+        is not None
+    )
 
 
 def email_holders(conn: sa.Connection, emails: list[str]) -> dict[str, set[str]]:
@@ -62,6 +86,8 @@ def email_holders(conn: sa.Connection, emails: list[str]) -> dict[str, set[str]]
 
 
 def add_identity(conn: sa.Connection, person_id: str, kind: str, value: str, source: str | None = None) -> bool:
+    if kind in VENDOR_IDENTITY_KINDS and source is None:
+        raise ValueError(f"A {kind} identity belongs to a source.")
     result = conn.execute(
         sa.text(
             "INSERT INTO directory_identities (person_id, kind, value, source) "
@@ -108,6 +134,32 @@ def rename_email(conn: sa.Connection, person_id: str, new_email: str) -> str:
     return old
 
 
+def source_order(conn: sa.Connection, source: str) -> tuple[int, int, int, str]:
+    from src.directory.derive import SYNC_SOURCES, sync_rank
+
+    if source.startswith(SYNC_PREFIX):
+        rank = sync_rank(source)
+    else:
+        rank = conn.execute(sa.text("SELECT rank FROM org_sources WHERE source = :s"), {"s": source}).scalar()
+    index = SYNC_SOURCES.index(source) if source in SYNC_SOURCES else len(SYNC_SOURCES)
+    return (0 if rank is not None else 1, rank or 0, index, source)
+
+
+def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> bool:
+    holders = {
+        r[0]
+        for r in conn.execute(
+            sa.text(
+                "SELECT source FROM directory_sync_rows WHERE person_id = :p "
+                "UNION SELECT source FROM directory_source_rows WHERE person_id = :p"
+            ),
+            {"p": person_id},
+        ).all()
+    }
+    holders.add(source)
+    return source_order(conn, source) == min(source_order(conn, h) for h in holders)
+
+
 def people_referring_to(conn: sa.Connection, email: str) -> set[str]:
     found: set[str] = set()
     queries = (
@@ -152,6 +204,8 @@ def _merged(user: ListedUser, row: dict[str, Any] | None) -> dict[str, Any]:
         unit_path = held.get("unit_path")
     if "aliases" in present:
         aliases = [normalize_email(a) for a in user.aliases if a]
+    elif "aliases_add" in present:
+        aliases = list(dict.fromkeys([*(held.get("aliases") or []), *(normalize_email(a) for a in user.aliases if a)]))
     else:
         aliases = list(held.get("aliases") or [])
     return {
@@ -207,6 +261,7 @@ def flag_unmatched(
     merged: dict[str, Any],
     reason: str,
     candidates: list[str],
+    extra: dict[str, Any] | None = None,
 ) -> None:
     cards = [{"person_id": c, "email": primary_email(conn, c)} for c in sorted(candidates)]
     conn.execute(
@@ -227,7 +282,7 @@ def flag_unmatched(
             "name": merged.get("name"),
             "reason": reason,
             "candidates": json.dumps(cards),
-            "profile": json.dumps(profile_json(merged)),
+            "profile": json.dumps({**profile_json(merged), **(extra or {})}),
         },
     )
 
@@ -253,7 +308,7 @@ def _resolve_manager(
 
 
 def _candidate(
-    conn: sa.Connection, provider: str, external_id: str, merged: dict[str, Any]
+    conn: sa.Connection, provider: str, external_id: str, merged: dict[str, Any], source: str | None = None
 ) -> tuple[str | None, str | None, list[str]]:
     by_email = email_holders(conn, [merged["email"]]).get(merged["email"], set())
     if len(by_email) > 1:
@@ -268,13 +323,7 @@ def _candidate(
         chosen = next(iter(by_alias)) if by_alias else None
     if chosen is None:
         return None, None, []
-    bound = conn.execute(
-        sa.text(
-            "SELECT 1 FROM directory_identities WHERE person_id = :p AND kind = :kind AND lower(value) <> lower(:v)"
-        ),
-        {"p": chosen, "kind": provider, "v": external_id},
-    ).first()
-    if bound:
+    if has_other_identity(conn, chosen, provider, external_id, source):
         return None, "duplicate_email", [chosen]
     return chosen, None, [chosen]
 
@@ -287,9 +336,9 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     provider = provider_of(source)
     external_id = user.external_id
     row = _existing_row(conn, source, external_id)
-    if user.removed or (user.email is None and "email" not in user.present):
-        if row is None:
-            return Applied("skipped")
+    if row is None and (user.removed or (user.email is None and "email" not in user.present)):
+        return Applied("skipped")
+    if user.removed:
         conn.execute(
             sa.text(
                 "UPDATE directory_sync_rows SET account_status = 'deleted', "
@@ -310,13 +359,7 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     if person_id is None and merged["employee_id"]:
         person_id = _holder(conn, "employee_id", str(merged["employee_id"]))
         if person_id is not None:
-            bound = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM directory_identities WHERE person_id = :p AND kind = :kind AND lower(value) <> lower(:v)"
-                ),
-                {"p": person_id, "kind": provider, "v": external_id},
-            ).first()
-            if bound:
+            if has_other_identity(conn, person_id, provider, external_id, source):
                 person_id = None
             else:
                 add_identity(conn, person_id, provider, external_id, source)
@@ -333,7 +376,7 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         add_identity(conn, person_id, provider, external_id, source)
     else:
         current = primary_email(conn, person_id)
-        if merged["email"] != current and linked:
+        if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
             add_identity(conn, person_id, "alias", merged["email"], source)
             merged["email"] = current
         if merged["email"] != current:
@@ -425,8 +468,9 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
                  WHERE r.person_id = ANY(:ids) AND r.employment_status IS NOT NULL),
                s AS (
                  SELECT person_id,
-                        COALESCE(bool_or(gone) FILTER (WHERE grp = 'hr'), false)
-                        OR COALESCE(bool_and(gone) FILTER (WHERE grp = 'sync'), false) AS gone
+                        CASE WHEN bool_or(grp = 'hr')
+                             THEN COALESCE(bool_or(gone) FILTER (WHERE grp = 'hr'), false)
+                             ELSE COALESCE(bool_and(gone) FILTER (WHERE grp = 'sync'), false) END AS gone
                  FROM held GROUP BY person_id)
                UPDATE directory_people p SET
                  status = CASE WHEN s.gone THEN 'departed' ELSE 'active' END,

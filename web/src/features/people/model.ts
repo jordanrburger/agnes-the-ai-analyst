@@ -518,18 +518,6 @@ export function linesChain(tree: LinesTree, id: string | null | undefined): stri
   return chain
 }
 
-export function linesVisible(tree: LinesTree, open: (id: string) => boolean): string[] {
-  const out: string[] = []
-  const walk = (ids: readonly string[]) => {
-    for (const id of ids) {
-      out.push(id)
-      if (open(id)) walk(tree.children.get(id) ?? [])
-    }
-  }
-  walk(tree.roots)
-  return out
-}
-
 export function lineCounts(node: LinesNode): { reports: number; agents: number | null } {
   if (node.kind === 'agent') return { reports: 0, agents: null }
   return { reports: node.reports_count ?? node.children_count, agents: node.agent_count ?? null }

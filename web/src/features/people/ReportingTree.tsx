@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { AppLink, ListRow, Note, StateView } from '../../patterns'
@@ -123,7 +123,14 @@ export function ReportingTree({
       ?.focus({ preventScroll: true })
   }, [focus, focusId])
 
-  const chartTree = toChartTree(tree, you, isOpen)
+  const chartTree = useMemo(() => toChartTree(tree, you, isOpen), [tree, you, isOpen])
+  const stubs = useMemo(
+    () =>
+      chart && !full && path.size > 1
+        ? stubPlan(chartTree, [...path], new Set(siblings))
+        : undefined,
+    [chart, full, path, chartTree, siblings],
+  )
   const expansion = expandLimit > 0 ? expandAllState(chartTree, expandLimit) : undefined
   const advance = useRef<() => void>(() => undefined)
   advance.current = () => {
@@ -218,8 +225,6 @@ export function ReportingTree({
         {expandNotice(expansion.shown, first.data?.total ?? expansion.shown, includeAgents)}
       </Note>
     ) : null
-  const stubs =
-    chart && !full && path.size > 1 ? stubPlan(chartTree, [...path], new Set(siblings)) : undefined
   const openStub = (node: LinesNode) => {
     setSiblings((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]))
     if (linesMissing(node, tree) > 0) request(node)
@@ -347,6 +352,7 @@ export function ReportingTree({
             focusId={focusId}
             you={you}
             show={show}
+            levels={levels}
             loading={loading}
             failed={failed}
             onLoadAll={request}

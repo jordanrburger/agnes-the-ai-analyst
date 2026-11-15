@@ -9145,7 +9145,9 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/test", headers=headers_fn(), timeout=90
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/test",
+                headers=headers_fn(),
+                timeout=90,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -9161,7 +9163,9 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep", headers=headers_fn(), timeout=120
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep",
+                headers=headers_fn(),
+                timeout=120,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -9403,13 +9407,15 @@ def register_foundation_tools(
             limit: Items per page, 1 to 200.
             cursor: ``next_cursor`` of the previous page.
 
-        Each item has ``id``, ``provider``, ``email``, ``reason`` (``duplicate_email``, ``ambiguous``, ``email_taken`` or ``no_email``), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider, ``hris:workday``, ``hris:personio`` or ``scim``), ``email``, ``reason`` (``duplicate_email``, ``ambiguous``, ``email_taken`` or ``no_email``), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
         """
         params: dict[str, str | int] = {"limit": limit}
         if cursor.strip():
             params["cursor"] = cursor.strip()
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30)
+            r = await c.get(
+                f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -9785,7 +9791,7 @@ def register_foundation_tools(
         include_agents: bool = False,
         roots_offset: int = 0,
     ) -> dict:
-        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
+        """Who reports to whom, as one tree from the top of the company, a branch at a time. Use it to answer "where does this person sit", "who is in this person's line" or "who is above them"; it describes the organization and grants nothing. Every node has an ``id`` (``person:<email>`` or ``agent:<id>``), ``name`` (null when neither the account nor the directory names the person; use the email), ``title``, ``parent_id``, ``children_count``, ``descendants_count`` and ``children_included``, and a person node has ``status`` (``active``, ``deactivated`` or ``not_reported``, with ``not_reported_by`` and ``not_reported_since``) and ``has_photo`` (true when a photo can exist for them); ``root_reason`` says why a node is at the top (no manager, a manager the directory does not list, a manager loop including a person who is their own manager, an agent whose accountable person is not in the directory). The tree holds only people in the directory: ``outside_directory_count`` is how many people have an account but no directory row. ``directory_empty`` is true, with no nodes, when the directory has no rows; ``viewer_outside_directory`` is true when the person you work for is not in the tree, and a ``focus`` on them then starts at the top. The top of the company comes 50 at a time, largest branch first; ``roots_total`` says how many there are.
 
         Args:
             focus: A person's email (or a node id): adds the chain from the top down to them, their peers and their direct reports. Empty for none.

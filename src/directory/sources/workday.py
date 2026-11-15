@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 import httpx
 from defusedxml import ElementTree
 
-from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings, http_client
+from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings
+from src.directory.sources import hr as _hr
 
 VERSION = "v45.0"
 PAGE_SIZE = 100
@@ -114,8 +116,21 @@ def get_workers_request(
     *,
     updated: tuple[datetime, datetime] | None = None,
     effective: tuple[date, date] | None = None,
+    references: Sequence[str] = (),
+    as_of: date | None = None,
 ) -> str:
     criteria = ""
+    refs = ""
+    if references:
+        refs = (
+            '<bsvc:Request_References bsvc:Skip_Non_Existing_Instances="true">'
+            + "".join(
+                f'<bsvc:Worker_Reference><bsvc:ID bsvc:type="WID">{escape(wid)}</bsvc:ID></bsvc:Worker_Reference>'
+                for wid in references
+            )
+            + "</bsvc:Request_References>"
+        )
+    as_of_xml = f"<bsvc:As_Of_Effective_Date>{as_of.isoformat()}</bsvc:As_Of_Effective_Date>" if as_of else ""
     if updated is not None:
         criteria = (
             "<bsvc:Transaction_Log_Criteria_Data><bsvc:Transaction_Date_Range_Data>"
@@ -132,8 +147,8 @@ def get_workers_request(
         )
     return (
         f'<bsvc:Get_Workers_Request bsvc:version="{VERSION}">'
-        f"<bsvc:Request_Criteria>{criteria}</bsvc:Request_Criteria>"
-        f"<bsvc:Response_Filter><bsvc:Page>{page}</bsvc:Page><bsvc:Count>{count}</bsvc:Count></bsvc:Response_Filter>"
+        f"{refs}<bsvc:Request_Criteria>{criteria}</bsvc:Request_Criteria>"
+        f"<bsvc:Response_Filter>{as_of_xml}<bsvc:Page>{page}</bsvc:Page><bsvc:Count>{count}</bsvc:Count></bsvc:Response_Filter>"
         "<bsvc:Response_Group><bsvc:Include_Reference>1</bsvc:Include_Reference>"
         "<bsvc:Include_Personal_Information>1</bsvc:Include_Personal_Information>"
         "<bsvc:Include_Employment_Information>1</bsvc:Include_Employment_Information>"
@@ -245,7 +260,7 @@ class WorkdayClient:
 
     def _client(self) -> httpx.Client:
         if self._http is None:
-            self._http, self._owns = http_client()
+            self._http, self._owns = _hr.http_client()
         return self._http
 
     def close(self) -> None:
@@ -255,7 +270,7 @@ class WorkdayClient:
 
     @property
     def url(self) -> str:
-        return f"{self.settings.base_url}/ccx/service/{self.settings.tenant}/Human_Resources/{VERSION}"
+        return f"{self.settings.base_url}/ccx/service/{quote(self.settings.tenant or '', safe='')}/Human_Resources/{VERSION}"
 
     def post(self, operation: str) -> bytes:
         self.requests += 1
@@ -281,18 +296,34 @@ class WorkdayClient:
         return self.post(get_workers_request(number, count, **criteria))
 
 
-def _read_all(client: WorkdayClient, today: date, show_future: bool, call: Callable, **criteria) -> list[HrRow]:
+def _read_all(
+    client: WorkdayClient, today: date, show_future: bool, call: Callable, deadline: float, **criteria
+) -> list[HrRow]:
+    from app.auth.directory_sync import retry
+
     rows: list[HrRow] = []
     number = 1
     while True:
+        retry.check_deadline(deadline, HrError("timeout", "The read used up its time."))
         body = call(lambda n=number: client.page(n, **criteria))
         page_rows, pages = parse_page(body, today, show_future)
         rows.extend(page_rows)
         if number >= pages or number >= MAX_PAGES:
             return rows
         if client.requests > client.settings.request_budget:
-            raise HrError("budget_exceeded", "The request budget for this source is used up; the next run continues.")
+            raise HrError(
+                "budget_exceeded",
+                "The request budget of this source is used up for this run; the next run starts again from the first page.",
+            )
         number += 1
+
+
+def _future_of(rows: list[HrRow]) -> dict[str, str]:
+    return {
+        r.external_ids["wid"]: r.start_date.isoformat()
+        for r in rows
+        if r.status == "future" and r.start_date and r.external_ids.get("wid")
+    }
 
 
 def list_workers(
@@ -331,16 +362,24 @@ def list_workers(
             rows, _ = parse_page(body, today, settings.show_future_hires)
             return HrListing(rows=rows[:limit], full=False, cursor=None, complete=False, requests=client.requests)
         if full:
-            rows = _read_all(client, today, settings.show_future_hires, call)
-            cursor_out = {"through": now.isoformat(), "full_at": now.isoformat()}
+            rows = _read_all(client, today, settings.show_future_hires, call, deadline)
+            cursor_out = {"through": now.isoformat(), "full_at": now.isoformat(), "future": _future_of(rows)}
         else:
             assert through is not None and full_at is not None
             merged: dict[str, HrRow] = {}
-            for criteria in ({"updated": (through, now)}, {"effective": (through.date(), today)}):
-                for row in _read_all(client, today, settings.show_future_hires, call, **criteria):
+            pending = {w: d for w, d in (state.get("future") or {}).items() if isinstance(w, str)}
+            arrived = sorted(w for w, d in pending.items() if _date(d) is not None and _date(d) <= today)
+            passes: list[dict] = [{"updated": (through, now)}, {"effective": (through.date(), today)}]
+            passes += [
+                {"references": arrived[i : i + PAGE_SIZE], "as_of": today} for i in range(0, len(arrived), PAGE_SIZE)
+            ]
+            for criteria in passes:
+                for row in _read_all(client, today, settings.show_future_hires, call, deadline, **criteria):
                     merged[row.key] = row
             rows = list(merged.values())
-            cursor_out = {"through": now.isoformat(), "full_at": full_at.isoformat()}
+            future = {w: d for w, d in pending.items() if w not in arrived}
+            future.update(_future_of(rows))
+            cursor_out = {"through": now.isoformat(), "full_at": full_at.isoformat(), "future": future}
         return HrListing(rows=rows, full=full, cursor=json.dumps(cursor_out), complete=full, requests=client.requests)
     finally:
         client.close()

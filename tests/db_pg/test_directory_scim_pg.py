@@ -202,3 +202,44 @@ def test_issuing_a_new_token_revokes_the_old_one_and_audits_each_write(scim):
     actions = [r["action"] for r in scim.rows("SELECT action FROM audit_log")]
     assert actions.count("directory.scim_write") == 1
     assert "directory.scim_token_issue" in actions and "directory.source_add" in actions
+
+
+def test_a_scim_user_with_a_taken_email_waits_for_an_admin_and_links_with_its_resource(scim):
+    scim.add_source("okta-scim")
+
+    def body(name, email):
+        return {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": name,
+            "emails": [{"value": email, "primary": True}],
+            "active": True,
+        }
+
+    for name in ("ada@x.example", "cleo@x.example"):
+        assert scim.call("POST", "/Users", body(name, name)).status_code == 201
+    clash = scim.call("POST", "/Users", body("ada.second@x.example", "ada@x.example"))
+    assert clash.status_code == 409
+
+    auth = {"Authorization": f"Bearer {scim.admin_token}"}
+    listed = scim.admin("GET", "/api/admin/directory/unmatched")
+    assert listed.status_code == 200, listed.text
+    item = listed.json()["data"][0]
+    assert (item["kind"], item["provider"], item["reason"]) == ("scim", "scim", "duplicate_email")
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 2
+
+    holder = scim.scalar("SELECT id FROM directory_people WHERE lower(primary_email) = 'cleo@x.example'")
+    linked = scim.client.post(
+        f"/api/admin/directory/people/{holder}/link", json={"unmatched_id": item["id"]}, headers=auth
+    )
+    assert linked.status_code == 200, linked.text
+    assert scim.call("GET", f"/Users/{item['external_id']}").json()["userName"] == "ada.second@x.example"
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 3
+    assert scim.scalar("SELECT count(*) FROM directory_sync_rows WHERE source = 'okta-scim'") == 0
+
+    gone = scim.client.delete(
+        f"/api/admin/directory/people/{holder}/link", params={"unmatched_id": item["id"]}, headers=auth
+    )
+    assert gone.status_code == 200, gone.text
+    assert scim.call("GET", f"/Users/{item['external_id']}").status_code == 404
+    assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 2
+    assert [i["id"] for i in scim.admin("GET", "/api/admin/directory/unmatched").json()["data"]] == [item["id"]]

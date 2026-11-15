@@ -89,7 +89,7 @@ class GoogleDirectoryClient:
         except Exception as exc:
             raise GoogleUnavailable("network") from exc
 
-    def _token(self) -> str:
+    def _token(self, timeout: float | None = None) -> str:
         with self._lock:
             if self._access and time.time() < self._expires - 60:
                 return self._access
@@ -110,6 +110,7 @@ class GoogleDirectoryClient:
                 "POST",
                 self._token_url,
                 data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
+                **({"timeout": timeout} if timeout is not None else {}),
             )
             if response.status_code >= 500:
                 raise GoogleUnavailable("server_error", detail=_reason(response)[1])
@@ -125,13 +126,14 @@ class GoogleDirectoryClient:
                 raise GoogleUnavailable("bad_response") from exc
             return self._access
 
-    def _get(self, path: str, params: dict | None = None) -> httpx.Response:
-        access = self._token()
+    def _get(self, path: str, params: dict | None = None, timeout: float | None = None) -> httpx.Response:
+        access = self._token(timeout)
         response = self._send(
             "GET",
             f"{self._api}{path}",
             params=params,
             headers={"Accept": "application/json", "Authorization": f"Bearer {access}"},
+            **({"timeout": timeout} if timeout is not None else {}),
         )
         status = response.status_code
         if status == 200:
@@ -170,8 +172,8 @@ class GoogleDirectoryClient:
         token = body.get("nextPageToken")
         return users, (str(token) if token else None)
 
-    def get_user(self, user_key: str, projection: str = "full") -> dict:
-        response = self._get(f"{USERS_PATH}/{quote(user_key, safe='')}", {"projection": projection})
+    def get_user(self, user_key: str, projection: str = "full", timeout: float | None = None) -> dict:
+        response = self._get(f"{USERS_PATH}/{quote(user_key, safe='')}", {"projection": projection}, timeout)
         try:
             body = response.json()
         except ValueError as exc:
@@ -180,8 +182,24 @@ class GoogleDirectoryClient:
             raise GoogleUnavailable("bad_response")
         return body
 
-    def download(self, url: str) -> tuple[bytes, str]:
-        response = self._send("GET", url)
-        if response.status_code != 200:
-            raise GoogleNotFound(url)
-        return response.content, response.headers.get("Content-Type", "")
+    def download(self, url: str, max_bytes: int = 512_000, timeout: float = 5.0) -> tuple[bytes, str]:
+        try:
+            with self._client().stream("GET", url, timeout=timeout) as response:
+                status = response.status_code
+                if status == 429:
+                    raise GoogleUnavailable("rate_limited")
+                if status >= 500:
+                    raise GoogleUnavailable("server_error")
+                if status != 200:
+                    raise GoogleNotFound(url)
+                declared = response.headers.get("Content-Length", "")
+                if declared.isdigit() and int(declared) > max_bytes:
+                    return b"", ""
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > max_bytes:
+                        return b"", ""
+                return bytes(body), response.headers.get("Content-Type", "")
+        except httpx.HTTPError as exc:
+            raise GoogleUnavailable("network") from exc

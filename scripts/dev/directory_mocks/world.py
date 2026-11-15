@@ -163,6 +163,7 @@ class World:
         self.people: dict[str, Person] = {}
         self.agents: list[Agent] = []
         self.changes: list[tuple[int, str, str]] = []
+        self.change_fields: dict[int, frozenset[str] | None] = {}
         self.seq = 0
         self.hr_people: dict[str, Person] = {}
         self.listeners: list[Callable[[Person, str], None]] = []
@@ -286,7 +287,7 @@ class World:
     def members(self, unit_id: str) -> list[Person]:
         return [p for p in self.people.values() if p.unit == unit_id]
 
-    def touch(self, person: Person, kind: str = "update") -> None:
+    def touch(self, person: Person, kind: str = "update", fields: tuple[str, ...] | None = None) -> None:
         now = self._tick()
         person.updated = now
         if kind in ("soft", "hard"):
@@ -295,18 +296,19 @@ class World:
         self.changes.append((self.seq, person.key, kind))
         for listener in list(self.listeners):
             listener(person, kind)
+        self.change_fields[self.seq] = frozenset(fields) if fields else None
 
     def set_title(self, person: Person, title: str) -> None:
         person.title = title
-        self.touch(person)
+        self.touch(person, fields=("title",))
 
     def disable(self, person: Person) -> None:
         person.status = "disabled"
-        self.touch(person)
+        self.touch(person, fields=("status",))
 
     def suspend(self, person: Person) -> None:
         person.status = "suspended"
-        self.touch(person)
+        self.touch(person, fields=("status",))
 
     def soft_delete(self, person: Person) -> None:
         person.status = "soft_deleted"
@@ -320,21 +322,21 @@ class World:
         old = person.email
         person.aliases.append(old)
         person.email = f"{person.first}.{person.last}-ng@{DOMAIN}".lower()
-        self.touch(person)
+        self.touch(person, fields=("email",))
         return old
 
     def move_manager(self, person: Person, manager: Person) -> None:
         person.manager = manager.key
-        self.touch(person)
+        self.touch(person, fields=("manager",))
 
     def rename_unit(self, unit_id: str, name: str) -> None:
         self.units[unit_id].name = name
         for person in self.members(unit_id):
-            self.touch(person)
+            self.touch(person, fields=("unit",))
 
     def duplicate_email(self, person: Person, other: Person) -> None:
         person.mail_override = other.email
-        self.touch(person)
+        self.touch(person, fields=("mail",))
 
     def hr_terminate(self, person: Person, date: str | None = None) -> None:
         person.hr_end_date = date or self.today()

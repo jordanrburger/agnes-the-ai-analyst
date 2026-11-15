@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
 
-from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings, http_client
+from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings
+from src.directory.sources import hr as _hr
 
 DEFAULT_BASE_URL = "https://api.personio.de"
 PERSONS_LIMIT = 50
@@ -17,6 +19,7 @@ ORG_UNITS_LIMIT = 100
 MAX_PAGES = 5000
 FULL_EVERY = timedelta(hours=24)
 UNIT_TTL_SECONDS = 600.0
+TOKEN_CACHE_MAX_SECONDS = 3600
 WEBHOOK_EVENTS = (
     "person.created",
     "person.updated",
@@ -75,7 +78,7 @@ class PersonioClient:
 
     def _client(self) -> httpx.Client:
         if self._http is None:
-            self._http, self._owns = http_client()
+            self._http, self._owns = _hr.http_client()
         return self._http
 
     def close(self) -> None:
@@ -90,10 +93,45 @@ class PersonioClient:
         except Exception as exc:
             raise HrError("network", "The Personio host could not be reached.") from exc
 
+    @property
+    def _cache_key(self) -> str:
+        digest = hashlib.sha256(f"{self.base}|{self.settings.client_id}|{self._secret}".encode()).hexdigest()[:32]
+        return f"directory-personio-token:{digest}"
+
+    def _cached_token(self) -> str | None:
+        try:
+            from app.coordination import coordination
+
+            return coordination().kv_get(self._cache_key)
+        except Exception:
+            return None
+
+    def _remember_token(self, token: str, expires_in: object) -> None:
+        lifetime = int(expires_in) if isinstance(expires_in, (int, float)) and expires_in > 0 else 3600
+        try:
+            from app.coordination import coordination
+
+            coordination().kv_set(self._cache_key, token, ttl_s=max(min(lifetime - 120, TOKEN_CACHE_MAX_SECONDS), 30))
+        except Exception:
+            pass
+
+    def _forget_token(self) -> None:
+        self._token = None
+        try:
+            from app.coordination import coordination
+
+            coordination().kv_delete(self._cache_key)
+        except Exception:
+            pass
+
     def _authorise(self) -> str:
         with self._lock:
             if self._token:
                 return self._token
+            cached = self._cached_token()
+            if cached:
+                self._token = cached
+                return cached
             response = self._send(
                 "POST",
                 f"{self.base}/v2/auth/token",
@@ -108,16 +146,20 @@ class PersonioClient:
                 if response.status_code == 429:
                     raise HrError("rate_limited", detail)
                 raise HrError("credentials_rejected", detail or "Personio rejected the client credentials.")
-            token = response.json().get("access_token")
+            issued = response.json()
+            token = issued.get("access_token")
             if not token:
                 raise HrError("bad_response", "Personio returned no access token.")
             self._token = token
+            self._remember_token(token, issued.get("expires_in"))
             return token
 
     def request(
-        self, method: str, path: str, *, params: dict | None = None, body: dict | None = None
+        self, method: str, path: str, *, params: dict | None = None, body: dict | None = None, _retried: bool = False
     ) -> httpx.Response:
         url = path if path.startswith("https://") else f"{self.base}{path}"
+        if not url.startswith(f"{self.base.rstrip('/')}/"):
+            raise HrError("bad_response", "Personio pointed to another host; the request was not sent.")
         response = self._send(
             method,
             url,
@@ -130,7 +172,9 @@ class PersonioClient:
             return response
         detail = problem_detail(response)
         if status == 401:
-            self._token = None
+            self._forget_token()
+            if not _retried:
+                return self.request(method, path, params=params, body=body, _retried=True)
             raise HrError("unauthorized", detail)
         if status == 403:
             raise HrError("permission_missing", detail, missing_scope=SCOPES[403])
@@ -282,6 +326,7 @@ def list_people(
     sleep: Callable[[float], None] = time.sleep,
     http: httpx.Client | None = None,
     limit: int | None = None,
+    known: Iterable[str] = (),
 ) -> HrListing:
     from app.auth.directory_sync import retry
 
@@ -312,11 +357,29 @@ def list_people(
         if limit is not None:
             people = people[:limit]
         units = load_units(client, call, fresh=full)
+        if not full and limit is None and through is not None:
+            seen = {str(p["id"]) for p in people}
+            stamp = through.strftime("%Y-%m-%dT%H:%M:%SZ")
+            for key in sorted(set(known) - seen):
+                retry.check_deadline(deadline, HrError("timeout", "The read used up its time."))
+                if client.requests > settings.request_budget:
+                    break
+                changed = call(
+                    lambda key=key: client.pages(f"/v2/persons/{key}/employments", {"limit": 1, "updated_at.gt": stamp})
+                )
+                if changed:
+                    try:
+                        people.append(call(lambda key=key: client.request("GET", f"/v2/persons/{key}").json()["_data"]))
+                    except HrError as error:
+                        if error.code != "not_found":
+                            raise
         rows = []
         for person in people:
+            retry.check_deadline(deadline, HrError("timeout", "The read used up its time."))
             if client.requests > settings.request_budget:
                 raise HrError(
-                    "budget_exceeded", "The request budget for this source is used up; the next run continues."
+                    "budget_exceeded",
+                    "The request budget of this source is used up for this run; the next run starts again from the first page.",
                 )
             employments = read_employments(client, call, str(person["id"]))
             rows.append(build_row(person, employments, units, today, settings.show_future_hires))
@@ -347,19 +410,20 @@ def register_webhook(settings: HrSettings, secret: str, url: str, *, http=None) 
             "auth_type": "NONE",
         }
         try:
-            return client.request("POST", "/v2/webhooks", body=body).json()["_data"]
+            created = client.request("POST", "/v2/webhooks", body=body).json()["_data"]
+            return {"id": str(created["id"]), "signing": created.get("signing"), "adopted": False}
         except HrError as error:
             if error.code != "conflict":
                 raise
-        existing = next((w for w in client.pages("/v2/webhooks", {}) if w.get("url") == url), None)
+        existing = next((w for w in client.pages("/v2/webhooks", {}) if w.get("url") == url and w.get("id")), None)
         if existing is None:
             raise HrError("conflict", "Personio reports a webhook with this address but does not list it.")
+        webhook_id = str(existing["id"])
         client.request(
-            "PATCH",
-            f"/v2/webhooks/{existing['id']}",
-            body={"enabled_events": list(WEBHOOK_EVENTS), "status": "ENABLED"},
+            "PATCH", f"/v2/webhooks/{webhook_id}", body={"enabled_events": list(WEBHOOK_EVENTS), "status": "ENABLED"}
         )
-        return client.request("POST", f"/v2/webhooks/{existing['id']}/signing-secret").json()["_data"]
+        rotated = client.request("POST", f"/v2/webhooks/{webhook_id}/signing-secret").json().get("_data") or {}
+        return {"id": webhook_id, "signing": rotated.get("signing"), "adopted": True}
     finally:
         client.close()
 

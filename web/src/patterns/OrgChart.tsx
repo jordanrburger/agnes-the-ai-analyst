@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -465,6 +466,8 @@ function download(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+const TOO_LARGE_FOR_PNG = 'This chart is too large for a PNG. Export it as SVG instead.'
+
 async function svgToPng(svg: string, size: ReturnType<typeof exportSize>): Promise<Blob> {
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
   try {
@@ -527,16 +530,21 @@ export function OrgChart(props: OrgChartProps) {
   const { tree, active, resetKey, top } = props
   const [density, setDensity] = useState<OrgChartDensity>(props.density ?? 'detailed')
   const [colour, setColour] = useState(false)
-  const [percentage, setPercentage] = useState(100)
   const [exporting, setExporting] = useState<string | undefined>(undefined)
   const [exportError, setExportError] = useState<string | undefined>(undefined)
-  const layout = layoutOrgChart({
-    tree,
-    isOpen: props.isOpen,
-    hasMoreAtTop: top !== undefined,
-    stubs: props.stubs,
-    density,
-  })
+  const hasMoreAtTop = top !== undefined
+  const layout = useMemo(
+    () =>
+      layoutOrgChart({
+        tree,
+        isOpen: props.isOpen,
+        hasMoreAtTop,
+        stubs: props.stubs,
+        density,
+      }),
+    [tree, props.isOpen, hasMoreAtTop, props.stubs, density],
+  )
+  const zoomLabel = useRef<HTMLSpanElement>(null)
   const shown: OrgChartProps = { ...props, density }
   const parts: Parts = { props: shown, layout, colour }
   const size = tree.roots.length + (top ? 1 : 0)
@@ -595,7 +603,7 @@ export function OrgChart(props: OrgChartProps) {
       el.style.transition =
         animate && !reducedMotion() ? 'transform 340ms cubic-bezier(0.2, 0.7, 0.2, 1)' : 'none'
       el.style.transform = `translate(${inside.x}px, ${inside.y}px) scale(${inside.k})`
-      setPercentage(percent(inside))
+      if (zoomLabel.current) zoomLabel.current.textContent = `${percent(inside)}%`
       paintMini(inside)
     },
     [bounds, paintMini],
@@ -776,7 +784,11 @@ export function OrgChart(props: OrgChartProps) {
       })
       const name = props.exportName ?? 'org-chart'
       if (format === 'svg') download(new Blob([svg], { type: 'image/svg+xml' }), `${name}.svg`)
-      else download(await svgToPng(svg, exportSize(layout)), `${name}.png`)
+      else {
+        const size = exportSize(layout)
+        if (!size.readable) throw new Error(TOO_LARGE_FOR_PNG)
+        download(await svgToPng(svg, size), `${name}.png`)
+      }
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'The chart could not be exported.')
     } finally {
@@ -806,8 +818,8 @@ export function OrgChart(props: OrgChartProps) {
           >
             <Minus aria-hidden size={14} />
           </IconButton>
-          <span className="org-chart__zoom" aria-live="polite">
-            {percentage}%
+          <span className="org-chart__zoom" aria-live="polite" ref={zoomLabel}>
+            100%
           </span>
           <IconButton
             variant="secondary"
