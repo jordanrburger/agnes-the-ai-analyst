@@ -465,6 +465,8 @@ def check_support_mirror() -> dict:
     gap = support_config.outbound_gap()
     status = support_config.outbound_status(gap)
     inbound = "inbound changes ARE accepted" if support_config.configured() else "inbound changes are not accepted"
+    if support_config.pull_can_run():
+        inbound = "inbound changes are pulled from the tracker"
     if status == "ok":
         return _row("support-mirror", "ok", f"the outbound issue-report mirror is fully configured; {inbound}")
     if status == "info":

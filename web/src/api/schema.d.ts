@@ -1279,6 +1279,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/artifact-guests/challenge-key/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Guest Challenge Key
+         * @description Replace the secret that guest sign-in codes and links are checked with, then end every guest session and unused code and link. The new value is never returned.
+         */
+        post: operations["rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifact-guests/end-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End Guest Sessions
+         * @description End every artifact guest session and every unused guest sign-in code on this instance at once.
+         */
+        post: operations["end_guest_sessions_api_admin_artifact_guests_end_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/artifacts/code-review/models": {
         parameters: {
             query?: never;
@@ -4170,6 +4210,101 @@ export interface paths {
          *     routes.
          */
         post: operations["admin_sync_if_configured_api_admin_initial_workspace_sync_if_configured_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/issue-connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Issue Connectors
+         * @description Every Issue Connector, with its settings and health: enabled, filing paused, last feed read, unacked events.
+         *     One page holds them all, so `has_more` is false and `next_cursor` null.
+         */
+        get: operations["list_issue_connectors_api_admin_issue_connectors_get"];
+        put?: never;
+        /**
+         * Create Issue Connector
+         * @description Register an Issue Connector: its own service account, the connector row and a token scoped to the
+         *     connector API (`write:issue-connector`), returned once. Needs an interactive session, like every route
+         *     that mints a durable token.
+         */
+        post: operations["create_issue_connector_api_admin_issue_connectors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/issue-connectors/{connector_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Issue Connector
+         * @description One Issue Connector: its settings, its service account and its health.
+         */
+        get: operations["get_issue_connector_api_admin_issue_connectors__connector_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Issue Connector
+         * @description Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or
+         *     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
+         *     `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning
+         *     answers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.
+         */
+        patch: operations["update_issue_connector_api_admin_issue_connectors__connector_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/issue-connectors/{connector_id}/resync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resync Issue Connector
+         * @description Expire every feed cursor the connector holds, so its next feed read answers `410 cursor_expired` and the
+         *     connector catches up from its links.
+         */
+        post: operations["resync_issue_connector_api_admin_issue_connectors__connector_id__resync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/issue-connectors/{connector_id}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Issue Connector Token
+         * @description Revoke every token the connector holds, then mint a new one, returned once.
+         */
+        post: operations["rotate_issue_connector_token_api_admin_issue_connectors__connector_id__token_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15049,6 +15184,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/sheets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Sheet
+         * @description Create a private Sheet, empty or from an uploaded xlsx file, with its first version and its draft.
+         */
+        post: operations["create_sheet_api_artifacts_sheets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/tags": {
         parameters: {
             query?: never;
@@ -15719,6 +15874,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/comment-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Comment Image
+         * @description Upload one image to attach to a comment or reply on this artifact.
+         *
+         *     The body is the raw image sent as `application/octet-stream` (a type a cross-site form cannot send, which is
+         *     what stands in for a CSRF token). The type is decided from the bytes: PNG, JPEG, GIF or WebP, anything else
+         *     answers `415 not_an_image`; an image over `artifacts.limits.max_comment_image_bytes` (default 10 MiB) answers
+         *     `413 image_too_large` while it streams. Whoever may comment on the artifact may upload, never an anonymous
+         *     caller. Answers the `marker` to write into the comment as `![alt](agnes-asset:<sha256>)`; the image shows once
+         *     the comment or reply is posted by the same person within a day, and only to people who can see that comment.
+         *     `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+         */
+        post: operations["upload_comment_image_api_artifacts__artifact_id__comment_images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/comments": {
         parameters: {
             query?: never;
@@ -15785,6 +15968,29 @@ export interface paths {
          *     on their own OPEN comment — a withdrawal.
          */
         patch: operations["set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Comment Image
+         * @description Stream an image attached to a comment thread to someone who can see that thread.
+         *
+         *     Same visibility as `GET .../comments/{thread_id}`; the image must be linked to the thread or one of its
+         *     replies. Every refusal is the same empty `404`. Served inline with the locked-down asset headers.
+         */
+        get: operations["comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
@@ -15920,6 +16126,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/data-progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Progress
+         * @description How far the caller's own fetch run for this artifact has got.
+         *
+         *     ``{state: "idle"}`` unless the caller is a person in their own browser
+         *     session, the artifact is in ``viewer`` mode with fetches, the version's
+         *     data is not held and the fetch gates pass; then the reader host's own
+         *     progress record. Behind the ``artifact_viewer`` switch.
+         */
+        get: operations["get_data_progress_api_artifacts__artifact_id__data_progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/data-settings": {
         parameters: {
             query?: never;
@@ -15931,6 +16162,34 @@ export interface paths {
         get: operations["get_data_settings_api_artifacts__artifact_id__data_settings_get"];
         /** Set Data Settings */
         put: operations["set_data_settings_api_artifacts__artifact_id__data_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Status
+         * @description Live-data state of one version for the caller, for the artifact viewer's chrome.
+         *
+         *     Answers what the reader host would answer this caller's frame for the
+         *     version: freshness, refusals, a held version, whether a refresh may run
+         *     and whether a refresh is under way. Per-reader state goes only to a
+         *     person in their own browser session; view-as, personal access tokens and
+         *     principals get the shared state or nothing. ``frame`` tells whether the
+         *     frame opened with that view code still has live data. Never rows, SQL or
+         *     error text. Behind the ``artifact_viewer`` switch.
+         */
+        get: operations["get_data_status_api_artifacts__artifact_id__data_status_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -16170,18 +16429,78 @@ export interface paths {
          *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
          *     be the current share id (``_embed_read_ctx``).
          *
-         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page):
-         *     each number must be a live version of that live Page, the code is bound
-         *     to the Page as well, and only ``purpose="embed"`` is allowed
-         *     (``422 page_embed_plain_only``). The home Page is the artifact itself, so
+         *     ``page_id`` mints for one Page instead (the viewer's compare on a Page,
+         *     or its canvas reading a Page): each number must be a live version of
+         *     that live Page, the code is bound to the Page as well, and ``purpose``
+         *     is ``embed`` or ``view`` (a ``view`` code needs the same switch as a
+         *     home one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so
          *     it is minted without ``page_id``; an unknown, moved or trashed Page, or
          *     Pages switched off, is ``404 page_not_found``.
+         *
+         *     A ``view`` code also comes with a frame ticket per version (``frames``):
+         *     signed, bound to the caller, the version and the same credential binding
+         *     as the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether
+         *     the frame opened with that code still has live data.
          */
         post: operations["mint_embed_codes_api_artifacts__artifact_id__embed_codes_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/guests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Guests
+         * @description List the guests invited to this artifact, with their role, status and expiry. Editor or above.
+         */
+        get: operations["list_guests_api_artifacts__artifact_id__guests_get"];
+        put?: never;
+        /**
+         * Invite Guest
+         * @description Invite a person outside the organization to this artifact by email. Editor or above; a person, not an agent.
+         *
+         *     The guest gets an email naming who invited them, the artifact and until when, with a link to the guest
+         *     sign-in page. Inviting an address again renews its invitation and ends its open sessions.
+         */
+        post: operations["invite_guest_api_artifacts__artifact_id__guests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/guests/{guest_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Guest
+         * @description Remove a guest: their sessions and unused sign-in codes end at once. Their comments stay, labelled as theirs.
+         *     Editor or above.
+         */
+        delete: operations["remove_guest_api_artifacts__artifact_id__guests__guest_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Guest
+         * @description Change a guest's role or extend their invitation. Editor or above; a person, not an agent.
+         *
+         *     A role change, or an end date that shortens or revives the invitation, ends the guest's open sessions.
+         */
+        patch: operations["update_guest_api_artifacts__artifact_id__guests__guest_id__patch"];
         trace?: never;
     };
     "/api/artifacts/{artifact_id}/head": {
@@ -16555,6 +16874,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Presence
+         * @description Who is reading this version (or Page) now, for the artifact viewer.
+         *
+         *     Only people who chose to be shown are listed, at most 50, with the name
+         *     and colour the live-cursor socket uses. ``enabled`` is false, with nobody
+         *     listed, unless the caller is a person in their own browser session and
+         *     live cursors are on for the instance and the artifact. ``visibility`` is
+         *     the caller's own choice. Behind the ``artifact_viewer`` switch.
+         */
+        get: operations["get_presence_api_artifacts__artifact_id__presence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/purge": {
         parameters: {
             query?: never;
@@ -16663,6 +17008,186 @@ export interface paths {
         put?: never;
         /** Rotate Link */
         post: operations["rotate_link_api_artifacts__artifact_id__rotate_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Draft
+         * @description The shared Sheet draft: revision, generation, base version, engine version and tabs. Editors only.
+         */
+        get: operations["get_sheet_draft_api_artifacts__artifact_id__sheet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Sheet Change
+         * @description Write cells or an editor diff to the draft, only against its exact current revision and generation.
+         */
+        post: operations["apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Changes
+         * @description The draft changes after revision `since`, read in one snapshot; `reload` tells the editor to reload instead.
+         */
+        get: operations["get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Sheet Workbook
+         * @description Replace the draft workbook with an uploaded xlsx file; starts a new generation.
+         */
+        post: operations["import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Sheet Draft
+         * @description Publish the draft at exactly this revision and generation as a version; a retry returns the same version.
+         */
+        post: operations["publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/range": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Range
+         * @description Values, formatted text and formulas of up to 10,000 cells of the draft. Editors only.
+         */
+        get: operations["get_sheet_range_api_artifacts__artifact_id__sheet_range_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/rebase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebase Sheet Draft
+         * @description Keep the draft workbook and base it on the latest live version, so it can be published on top.
+         */
+        post: operations["rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Sheet Draft
+         * @description Replace the draft with a live version's workbook, based on the latest live version. People with manage access only.
+         */
+        post: operations["reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/sheet/workbook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Sheet Workbook
+         * @description The draft workbook as engine bytes (native) or xlsx, with X-Sheet-Revision, X-Sheet-Generation and X-Sheet-Engine-Version from the same row.
+         */
+        get: operations["get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -22631,6 +23156,191 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-connector/v1/acks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ack Connector Events
+         * @description Tell Agnes what the connector posted, up to 100 a call: each entry names an `event_id` or a pending
+         *     `comment_id`, with the id of the message it posted, which then counts as delivered and is answered as an echo. A
+         *     `thread.requested` ack carries the `thread_ref` of the thread opened, creates that link, and answers the report's
+         *     status, responder and comments not yet delivered to it. Re-acking with the same message id is a no-op; per-entry
+         *     errors: `invalid_ack`, `unknown_event`, `unknown_comment`, `thread_ref_required`, `message_id_taken`,
+         *     `thread_ref_taken`, `already_acked_differently`.
+         */
+        post: operations["ack_connector_events_api_issue_connector_v1_acks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Connector Report
+         * @description Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves
+         *     the report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff
+         *     comment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the
+         *     `issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),
+         *     `409 already_answered`, `409 message_id_taken`.
+         */
+        post: operations["answer_connector_report_api_issue_connector_v1_answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Connector Comment
+         * @description Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat
+         *     answers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with
+         *     `echo: true` and stores nothing. `verdict` says what a reporter's or participant's reply to an automated answer
+         *     means, and `verdict_applied` what it did. `404 unknown_thread`, `409 message_id_taken` (the id is on another report,
+         *     or is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `403 verdict_not_allowed` (the poster
+         *     is not the reporter or a participant), `409 verdict_not_expected` (the report is not waiting after an automated
+         *     answer or resolved by one), `429 rate_limited`.
+         */
+        post: operations["add_connector_comment_api_issue_connector_v1_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Connector Feed
+         * @description The events of the connector's linked reports after `cursor`, oldest first. No cursor, or `from=now`, answers
+         *     an empty page with the head cursor. `400 invalid_cursor`; `410 cursor_expired` after an admin resync or once the
+         *     events past the cursor were purged (7 days): catch up from `GET /links` and read on from a new head cursor.
+         */
+        get: operations["read_connector_feed_api_issue_connector_v1_feed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Connector Links
+         * @description The connector's links whose report is open or was resolved in the last 7 days, by link id: the answer to a
+         *     resync. Each carries the report, its responder and up to 50 comments not yet delivered to that link. The first
+         *     page also lists the thread requests the connector has not acked yet.
+         */
+        get: operations["list_connector_links_api_issue_connector_v1_links_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Issue Connector Me
+         * @description The calling connector's own settings and caps.
+         */
+        get: operations["issue_connector_me_api_issue_connector_v1_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * File Connector Report
+         * @description File a report from a new thread, in the poster's name when they match a user of this instance and as an
+         *     external reporter otherwise. `thread_ref` is the idempotency key: a repeat answers 200 with the first report and
+         *     `replayed: true`. `409 filing_paused` while the filing breaker holds; `429 rate_limited` over the filing cap.
+         */
+        post: operations["file_connector_report_api_issue_connector_v1_reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issue-connector/v1/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Connector Report
+         * @description Resolve the report linked to a thread in a person's name. The actor must match a user of this instance who
+         *     responds to the report and did not file it (`403 actor_cannot_resolve`); the move and the audit row name them.
+         *     `404 unknown_thread`, `409 externally_managed` while the support tracker holds the report, `409 already_resolved`
+         *     for a report resolved before, which a retry treats as done, `409 changed_meanwhile` for a report that moved to
+         *     another responder while it was being resolved.
+         */
+        post: operations["resolve_connector_report_api_issue_connector_v1_resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": {
         parameters: {
             query?: never;
@@ -23001,6 +23711,30 @@ export interface paths {
          *     duplicates on (`404 not_found`).
          */
         post: operations["mark_duplicate_api_issues__issue_id__duplicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/escalate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Escalate Issue
+         * @description Ask for a person: send a report held for an automated answer to its responder at once.
+         *
+         *     For the reporter or a participant, while the report waits for an automated answer or on its reporter after one;
+         *     a report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is
+         *     with a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.
+         */
+        post: operations["escalate_issue_api_issues__issue_id__escalate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24990,6 +25724,33 @@ export interface paths {
          * @description Unfollow an artifact. Events not yet delivered for it are cancelled and automatic following stays off for it.
          */
         delete: operations["remove_follow_api_me_artifact_follows__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-live-cursors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Live Cursors Choice
+         * @description Show or hide the caller's cursor and name to others reading the same artifact page.
+         *
+         *     The caller's own choice, the same for every artifact. Only a person in
+         *     their own browser session may make it: a personal access token, an agent,
+         *     a shared session or an admin's view-as get ``403
+         *     interactive_session_required``. The person's open live-cursor sockets
+         *     apply it at once. ``404`` while live cursors or the ``artifact_viewer``
+         *     switch is off.
+         */
+        put: operations["put_live_cursors_choice_api_me_artifact_live_cursors_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -36093,6 +36854,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/knowledge-repository/share-reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Share Reads
+         * @description Who was shown which of your shared notes, when, and through which surface.
+         *
+         *     Each row is one note: `read` when it was opened, `shown_in_search` when its snippet was in a search
+         *     result. What the reader searched for is never shown. `joined_after_share` marks a read admitted through
+         *     a group the reader joined after you shared with that group. Only you, as for `GET /shares`.
+         */
+        get: operations["my_share_reads_api_v1_me_knowledge_repository_share_reads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/knowledge-repository/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Shares
+         * @description What you share from your own Personal Knowledge Repository, and with whom.
+         *
+         *     Only you: on your own token or browser session, or in a conversation that is yours alone, which this
+         *     makes private. Read from the privacy policy and labels of your repository's latest commit. Each share
+         *     lists its stops; a stop made in Agnes stays in force, even though your vault still lists the share,
+         *     until you share it again with `scoutctl kb share` at your keyboard. `pending_server_commits` counts
+         *     the commits Agnes made on top of your latest push, which your Scout pulls before it writes.
+         */
+        get: operations["my_shares_api_v1_me_knowledge_repository_shares_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/knowledge-repository/shares/clear-stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear Share Stop
+         * @description Clear one stop, so what your vault shares applies again from the next read.
+         *
+         *     This widens what is shared, so Agnes never offers it: `scoutctl kb share` calls it when you share
+         *     again at your keyboard. Only your own personal access token sent as a bearer, outside any
+         *     conversation; a browser session, an agent's token, a chat session, a connector and an admin viewing as
+         *     you get `404`.
+         */
+        post: operations["clear_share_stop_api_v1_me_knowledge_repository_shares_clear_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/knowledge-repository/shares/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * My Share Stop
+         * @description Stop a share, or stop it for one person or group, from the next read on, before any sync.
+         *
+         *     `glob` is a share exactly as `GET /shares` lists it; `person` is an email the share admits (directly or through a group it names) or a `group:<id>` it names.
+         *     Without `person` nobody reads the share any more. Agnes only narrows: a body that would add a folder,
+         *     a person or a wider scope answers `422 share_widen_in_vault_only`, and anything `GET /shares` does not
+         *     list answers `404 share_not_found`. When your vault carries `scout-config.yaml`, Agnes also writes the
+         *     narrowing into its `privacy:` block in a commit of its own (`write_back: false` leaves the vault to you).
+         *     Only you, as for `GET /shares`.
+         */
+        post: operations["my_share_stop_api_v1_me_knowledge_repository_shares_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/push-devices": {
         parameters: {
             query?: never;
@@ -36205,8 +37068,11 @@ export interface paths {
          * Read Shared With Me
          * @description Read one note another person shares with you, 20,000 characters at a time.
          *
-         *     `owner` is their email or user id, `path` the note's path as search returns it. A note that is not
-         *     shared with you answers `404 file_not_found`, whether or not it exists. Your read is recorded for the owner.
+         *     `owner` is their email or user id, `path` the note's path as search returns it, or a link to it as a note
+         *     shows it (`design`, `design.md`, `sub/notes.md`), which opens the one note shared with you that it names.
+         *     A name that matches more than one note shared with you answers `409 ambiguous_name`, its `candidates`
+         *     the full paths of those notes. A note that is not shared with you answers `404 file_not_found`, whether or not it exists. Your read
+         *     is recorded for the owner.
          */
         get: operations["read_shared_with_me_api_v1_me_shared_knowledge__owner__files__path__get"];
         put?: never;
@@ -45082,8 +45948,11 @@ export interface components {
         };
         /** ArtifactBackingAccount */
         ArtifactBackingAccount: {
-            /** Audience Names */
-            audience_names?: string[];
+            /**
+             * Audience Names
+             * @default []
+             */
+            audience_names: string[];
             /** Id */
             id: string;
             /** Label */
@@ -45357,10 +46226,20 @@ export interface components {
             counts: components["schemas"]["ArtifactCommentCounts"];
             /** Data */
             data: components["schemas"]["ArtifactCommentThread"][];
+            /**
+             * Guest Visibility
+             * @description Set while invited guests can sign in to this artifact (switch `artifact_guests`): `all` when they see every thread, `own` when they see only the threads they start. Null without live guests.
+             */
+            guest_visibility?: ("all" | "own") | null;
             /** May Comment */
             may_comment: boolean;
             /** May Moderate */
             may_moderate: boolean;
+            /**
+             * Page Passages
+             * @description Passage comments can be made on the artifact's Pages, not only on its home document.
+             */
+            page_passages?: boolean | null;
             /** Scope */
             scope: string;
         };
@@ -45566,6 +46445,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /** Created At */
@@ -45713,6 +46598,43 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactDataAttempt */
+        ArtifactDataAttempt: {
+            /** At */
+            at: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "succeeded" | "failed";
+        };
+        /** ArtifactDataContact */
+        ArtifactDataContact: {
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /**
+             * Support
+             * @default false
+             */
+            support: boolean;
+        };
+        /** ArtifactDataError */
+        ArtifactDataError: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "access_policy" | "refresh_failed";
+            /**
+             * Message
+             * @description An approved reader-facing sentence; never the error text of the query.
+             */
+            message: string;
+            /** Query */
+            query?: string | null;
+        };
         /** ArtifactDataFetch */
         ArtifactDataFetch: {
             /** Columns */
@@ -45739,6 +46661,13 @@ export interface components {
             /** Tool */
             tool: string;
         };
+        /** ArtifactDataHeld */
+        ArtifactDataHeld: {
+            /** Message */
+            message: string;
+            /** State */
+            state: string;
+        };
         /** ArtifactDataPanel */
         ArtifactDataPanel: {
             /** Backing Accounts */
@@ -45757,6 +46686,39 @@ export interface components {
             remote_tables_available: boolean;
             settings?: components["schemas"]["ArtifactDataSettings"] | null;
             viewer_authors: components["schemas"]["ArtifactViewerAuthors"];
+        };
+        /** ArtifactDataProgress */
+        ArtifactDataProgress: {
+            /**
+             * Fetches
+             * @default []
+             */
+            fetches: components["schemas"]["ArtifactDataProgressFetch"][];
+            /** Phase */
+            phase?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "idle" | "running";
+        };
+        /** ArtifactDataProgressFetch */
+        ArtifactDataProgressFetch: {
+            /** Name */
+            name: string;
+            /** Pages Expected */
+            pages_expected?: number | null;
+            /**
+             * Pages Received
+             * @default 0
+             */
+            pages_received: number;
+            /** Source */
+            source?: string | null;
+            /** State */
+            state: string;
         };
         /** ArtifactDataQuery */
         ArtifactDataQuery: {
@@ -45825,6 +46787,31 @@ export interface components {
             /** Truncated */
             truncated?: boolean | null;
         };
+        /** ArtifactDataRefreshState */
+        ArtifactDataRefreshState: {
+            /**
+             * State
+             * @description shared: the worker job is queued or running; viewer with fetches: this reader's fetch run is running; unobservable: a viewer refresh runs inside the reader's own request and cannot be seen from here.
+             * @enum {string}
+             */
+            state: "idle" | "queued" | "running" | "unobservable";
+        };
+        /** ArtifactDataRefusal */
+        ArtifactDataRefusal: {
+            /** Kind */
+            kind: string;
+            /** Query */
+            query?: string | null;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Source */
+            source?: string | null;
+            /**
+             * Source Id
+             * @description The source to connect, when it is a valid id.
+             */
+            source_id?: string | null;
+        };
         /** ArtifactDataResponse */
         ArtifactDataResponse: {
             /** Can Refresh */
@@ -45887,6 +46874,78 @@ export interface components {
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
+         * ArtifactDataStatus
+         * @description Live-data state of one version for the caller, as the reader host would answer that caller's frame.
+         */
+        ArtifactDataStatus: {
+            /**
+             * Can Refresh
+             * @default false
+             */
+            can_refresh: boolean;
+            contact?: components["schemas"]["ArtifactDataContact"] | null;
+            frame: components["schemas"]["ArtifactFrameState"];
+            /**
+             * Has Fetches
+             * @default false
+             */
+            has_fetches: boolean;
+            held?: components["schemas"]["ArtifactDataHeld"] | null;
+            /**
+             * Incomplete
+             * @default false
+             */
+            incomplete: boolean;
+            last_attempt?: components["schemas"]["ArtifactDataAttempt"] | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            last_error?: components["schemas"]["ArtifactDataError"] | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "none" | "shared" | "viewer";
+            /** Next Allowed At */
+            next_allowed_at?: string | null;
+            /** Oldest Refreshed At */
+            oldest_refreshed_at?: string | null;
+            /**
+             * Reader
+             * @description self: the person in their own browser session; anyone else gets no per-reader state.
+             * @enum {string}
+             */
+            reader: "self" | "view_as" | "non_interactive";
+            /**
+             * Readers Note
+             * @description Managers only: which version readers see.
+             */
+            readers_note?: string | null;
+            refresh?: components["schemas"]["ArtifactDataRefreshState"] | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /**
+             * Refusals
+             * @default []
+             */
+            refusals: components["schemas"]["ArtifactDataRefusal"][];
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /** Version */
+            version: number;
+        };
+        /**
          * ArtifactDetail
          * @description ``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover.
          */
@@ -45905,6 +46964,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /**
@@ -46042,6 +47107,8 @@ export interface components {
             remote_allowed?: boolean | null;
             /** Review Url */
             review_url?: string | null;
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -46063,6 +47130,8 @@ export interface components {
             url?: string | null;
             /** Versions Url */
             versions_url?: string | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Writing Style Ref */
@@ -46093,20 +47162,34 @@ export interface components {
         };
         /** ArtifactEditEntry */
         ArtifactEditEntry: {
-            /** Agnes Url */
+            /**
+             * Agnes Url
+             * @description Where editing with Agnes starts, when route is agnes.
+             */
             agnes_url?: string | null;
-            /** Reason */
+            /**
+             * Draft Saved At
+             * @description When the caller last saved a working copy of this artifact that is not published yet; null when there is none.
+             */
+            draft_saved_at?: string | null;
+            /**
+             * Reason
+             * @description Why the web editor cannot keep this page, when route is agnes.
+             */
             reason?: string | null;
             /**
              * Route
-             * @description editor: the in-app editor; agnes: edited through a chat with the assistant.
+             * @description editor: open the web editor (POST /api/artifacts/working-copies); sheet: open the Sheet editor; agnes: open agnes_url instead.
+             * @default editor
+             * @enum {string}
              */
-            route: string;
+            route: "editor" | "sheet" | "agnes";
             /**
              * State
-             * @description edit: the caller may open an editor; final: the artifact is final.
+             * @description edit: the caller can start editing; final: the artifact is Final, so it is reopened as a draft first.
+             * @enum {string}
              */
-            state: string;
+            state: "edit" | "final";
         };
         /** ArtifactEmbedCodesResponse */
         ArtifactEmbedCodesResponse: {
@@ -46119,6 +47202,13 @@ export interface components {
             };
             /** Expires In */
             expires_in: number;
+            /**
+             * Frames
+             * @description purpose=view only: version number -> frame ticket. Pass it as `frame` to GET /api/artifacts/{artifact_id}/data-status to learn whether the frame opened with that code still has live data.
+             */
+            frames?: {
+                [key: string]: string;
+            } | null;
         };
         /** ArtifactErrorConnection */
         ArtifactErrorConnection: {
@@ -46310,6 +47400,127 @@ export interface components {
             time_range?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ArtifactFrameState */
+        ArtifactFrameState: {
+            /** Reason */
+            reason?: ("session_ended" | "sharing_changed" | "queries_changed" | "password_changed") | null;
+            /**
+             * State
+             * @description Whether the frame opened with the given frame ticket still has live data: unknown when no valid ticket for this caller and version was given.
+             * @enum {string}
+             */
+            state: "connected" | "disconnected" | "unknown";
+        };
+        /** ArtifactGuest */
+        ArtifactGuest: {
+            /** Created At */
+            created_at?: string | null;
+            /** Email */
+            email: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            invited_by: components["schemas"]["ArtifactGuestInviter"];
+            /** Last Sign In At */
+            last_sign_in_at?: string | null;
+            /** Name */
+            name: string;
+            /** Removed At */
+            removed_at?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "read" | "contribute";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "live" | "expired" | "removed";
+        };
+        /** ArtifactGuestInvite */
+        ArtifactGuestInvite: {
+            /**
+             * Days
+             * @description How many days from now the invitation lasts, counted on the server's clock.
+             * @default 30
+             */
+            days: number;
+            /** Email */
+            email: string;
+            /** Name */
+            name: string;
+            /**
+             * Role
+             * @default read
+             * @enum {string}
+             */
+            role: "read" | "contribute";
+        };
+        /** ArtifactGuestInviter */
+        ArtifactGuestInviter: {
+            /** Id */
+            id?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** ArtifactGuestRefusal */
+        ArtifactGuestRefusal: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
+        /** ArtifactGuestUpdate */
+        ArtifactGuestUpdate: {
+            /**
+             * Days
+             * @description A new end: this many days from now, counted on the server's clock.
+             */
+            days?: number | null;
+            /**
+             * Extend Days
+             * @description Add this many days to the current end (to now when it has passed), at most 365 days from now. Not together with days.
+             */
+            extend_days?: number | null;
+            /** Role */
+            role?: ("read" | "contribute") | null;
+        };
+        /** ArtifactGuestsResponse */
+        ArtifactGuestsResponse: {
+            /**
+             * Comments Visible
+             * @description Whether guests see every comment thread (true) or only their own (false), per the artifact's comment visibility setting.
+             */
+            comments_visible: boolean;
+            /** Data */
+            data: components["schemas"]["ArtifactGuest"][];
+            /**
+             * Default Days
+             * @default 30
+             */
+            default_days: number;
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** @description Why no guest can be invited right now; null when inviting is possible. */
+            invite_unavailable?: components["schemas"]["ArtifactGuestRefusal"] | null;
+            /**
+             * Max Days
+             * @default 365
+             */
+            max_days: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** @description Why no guest's role or end date can be changed right now; null when it can. Removing a guest is always possible. */
+            update_unavailable?: components["schemas"]["ArtifactGuestRefusal"] | null;
         };
         /** ArtifactHeadSystem */
         ArtifactHeadSystem: {
@@ -46556,7 +47767,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -46678,6 +47889,13 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ArtifactLastRead */
+        ArtifactLastRead: {
+            /** At */
+            at?: string | null;
+            /** Version */
+            version: number;
+        };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
             /** Created At */
@@ -46742,6 +47960,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /**
@@ -46917,6 +48141,8 @@ export interface components {
              * @description With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.
              */
             search_snippet?: string | null;
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -46956,6 +48182,8 @@ export interface components {
             versions_url?: string | null;
             /** Via Group Ids */
             via_group_ids?: string[] | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Webhook Count */
@@ -46991,6 +48219,14 @@ export interface components {
             /** View */
             view: string;
         };
+        /** ArtifactLiveCursorsChoice */
+        ArtifactLiveCursorsChoice: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "unset" | "visible" | "hidden";
+        };
         /** ArtifactMentionablePeopleResponse */
         ArtifactMentionablePeopleResponse: {
             /** Data */
@@ -47011,6 +48247,13 @@ export interface components {
             code: string;
             /** Message */
             message: string;
+        };
+        /** ArtifactOption */
+        ArtifactOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
         };
         /**
          * ArtifactOut
@@ -47033,6 +48276,12 @@ export interface components {
             comments_open?: boolean | null;
             /** Comments Visible */
             comments_visible?: boolean | null;
+            /**
+             * Content Kind
+             * @default document
+             * @enum {string}
+             */
+            content_kind: "document" | "sheet";
             /** Content System Ref */
             content_system_ref?: string | null;
             /** Created At */
@@ -47221,6 +48470,12 @@ export interface components {
              */
             fold_url?: string | null;
             /**
+             * Guests Enabled
+             * @description Artifact guests are rolled out on this instance (switch `artifact_guests`, Postgres only), so Editors see the Guests section.
+             * @default false
+             */
+            guests_enabled: boolean;
+            /**
              * Has Pages
              * @default false
              */
@@ -47335,6 +48590,38 @@ export interface components {
             name?: string | null;
             /** User Id */
             user_id: string;
+        };
+        /** ArtifactPresencePerson */
+        ArtifactPresencePerson: {
+            /** Colour */
+            colour: string;
+            /** Name */
+            name: string;
+            /**
+             * U
+             * @description Stable for one person in one room, without exposing their id.
+             */
+            u: string;
+        };
+        /** ArtifactPresenceRoster */
+        ArtifactPresenceRoster: {
+            /**
+             * Count
+             * @default 0
+             */
+            count: number;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * People
+             * @default []
+             */
+            people: components["schemas"]["ArtifactPresencePerson"][];
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "unset" | "visible" | "hidden";
         };
         /** ArtifactQueriesChange */
         ArtifactQueriesChange: {
@@ -47459,6 +48746,17 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ArtifactReachText */
+        ArtifactReachText: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Text */
+            text: string;
+        };
         /** ArtifactReachWho */
         ArtifactReachWho: {
             /** Detail */
@@ -47475,6 +48773,8 @@ export interface components {
             anonymous?: boolean | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /** Guest Id */
+            guest_id?: string | null;
             /** Id */
             id?: string | null;
             /** Read At */
@@ -47494,6 +48794,8 @@ export interface components {
             anonymous: boolean;
             /** Email */
             email?: string | null;
+            /** Guest Id */
+            guest_id?: string | null;
             /** Kind */
             kind: string;
             /** Last Read At */
@@ -47562,6 +48864,82 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /**
+         * ArtifactSettingsContext
+         * @description What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only.
+         */
+        ArtifactSettingsContext: {
+            /**
+             * Author Slides
+             * @description Slides the author marked in the current version.
+             */
+            author_slides?: number | null;
+            /**
+             * Backing Accounts
+             * @default []
+             */
+            backing_accounts: components["schemas"]["ArtifactBackingAccount"][];
+            /**
+             * Cadence Choices
+             * @default []
+             */
+            cadence_choices: components["schemas"]["ArtifactOption"][];
+            /**
+             * Chat Agent Options
+             * @default []
+             */
+            chat_agent_options: components["schemas"]["ArtifactOption"][];
+            /** Chat Question Max Chars */
+            chat_question_max_chars: number;
+            /** Chat Questions Max */
+            chat_questions_max: number;
+            /**
+             * Chat Switch
+             * @description The instance lets artifacts offer Ask Agnes at all.
+             */
+            chat_switch: boolean;
+            /**
+             * Other Service Accounts
+             * @default 0
+             */
+            other_service_accounts: number;
+            /** Public Links */
+            public_links: boolean;
+            reach: components["schemas"]["ArtifactSettingsReach"];
+            /**
+             * Reader Menu Items
+             * @default []
+             */
+            reader_menu_items: components["schemas"]["ArtifactReaderMenuItem"][];
+            /**
+             * Remind Agent Ref
+             * @description The reminder agent's slug, else its id.
+             */
+            remind_agent_ref?: string | null;
+            /**
+             * Remote Tables Available
+             * @default false
+             */
+            remote_tables_available: boolean;
+            viewer_authors?: components["schemas"]["ArtifactViewerAuthors"] | null;
+        };
+        /**
+         * ArtifactSettingsReach
+         * @description The "Who sees what" card, every sentence computed server-side.
+         */
+        ArtifactSettingsReach: {
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachText"];
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachText"];
         };
         /** ArtifactSharedGroup */
         ArtifactSharedGroup: {
@@ -47841,6 +49219,102 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactVersionListed */
+        ArtifactVersionListed: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /**
+             * Author Name
+             * @description The person's name, or the agent's, who published it.
+             */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Properties */
+            properties?: {
+                [key: string]: unknown;
+            };
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
         /**
          * ArtifactVersionPublished
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
@@ -47960,7 +49434,7 @@ export interface components {
         /** ArtifactVersionsResponse */
         ArtifactVersionsResponse: {
             /** Data */
-            data: components["schemas"]["ArtifactVersion"][];
+            data: components["schemas"]["ArtifactVersionListed"][];
             /** Head Version */
             head_version?: number | null;
             /** May Publish */
@@ -47979,6 +49453,98 @@ export interface components {
             group: string;
             /** Group Id */
             group_id?: string | null;
+        };
+        /**
+         * ArtifactViewerContext
+         * @description What the artifact viewer needs about the caller (``include=viewer``).
+         */
+        ArtifactViewerContext: {
+            /**
+             * Ai Available
+             * @description A server-side model is configured, so summary and decision suggestions work.
+             * @default false
+             */
+            ai_available: boolean;
+            /**
+             * Ask Url
+             * @description Ask Agnes on this artifact, when the caller may start one.
+             */
+            ask_url?: string | null;
+            /**
+             * Can Edit Summary
+             * @description The caller may edit the current version's summary (an Editor or its author).
+             * @default false
+             */
+            can_edit_summary: boolean;
+            /** @description The content system the current version was written with, when it names one. */
+            content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description The design system the current version was styled with, when it names one. */
+            design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description How the caller edits it with the web editor switch on; null when they cannot edit it from the web. */
+            edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            /** Is Admin */
+            is_admin: boolean;
+            /** @description The version the caller last opened and when, while readership is on. */
+            last_read?: components["schemas"]["ArtifactLastRead"] | null;
+            /**
+             * Level
+             * @description The caller's level: read, contribute, manage, owner or admin.
+             */
+            level: string;
+            /**
+             * May Start Chat
+             * @description The caller may open a chat, e.g. to incorporate a comment.
+             */
+            may_start_chat: boolean;
+            /**
+             * My Tags
+             * @description The caller's own tags on it; null when they cannot tag it (an agent, or trashed).
+             */
+            my_tags?: string[] | null;
+            /**
+             * Numbers
+             * @description The current version has numbers a reader can check on its Check numbers page.
+             * @default false
+             */
+            numbers: boolean;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** @description Who can open it, for the bar's sharing mark; null when it could not be read. */
+            sharing?: components["schemas"]["ArtifactViewerSharing"] | null;
+            /** @description The instance's status-bar settings, read on every request. */
+            status_bars?: components["schemas"]["ArtifactViewerStatusBars"] | null;
+        };
+        /** ArtifactViewerSharing */
+        ArtifactViewerSharing: {
+            /**
+             * Groups
+             * @default []
+             */
+            groups: string[];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "private" | "groups" | "everyone" | "public";
+            /**
+             * People
+             * @default 0
+             */
+            people: number;
+        };
+        /** ArtifactViewerStatusBars */
+        ArtifactViewerStatusBars: {
+            /**
+             * Draft Mode
+             * @description How a draft is marked to readers: a small badge, or a full-width bar (artifacts.status_bars.draft).
+             * @enum {string}
+             */
+            draft_mode: "badge" | "full";
+            /**
+             * Expiry Warning Days
+             * @description How many days before an artifact expires readers are warned (artifacts.status_bars.expiry_warning_days).
+             */
+            expiry_warning_days: number;
         };
         /**
          * ArtifactVisit
@@ -48190,12 +49756,24 @@ export interface components {
             /** Public Links */
             public_links: boolean;
             /**
+             * Sheet Engine Version
+             * @default
+             */
+            sheet_engine_version: string;
+            /**
+             * Sheets
+             * @default false
+             */
+            sheets: boolean;
+            /**
              * Space Reader Enabled
              * @default false
              */
             space_reader_enabled: boolean;
             /** Static Previews */
             static_previews: boolean;
+            /** Viewer */
+            viewer: boolean;
             /** Web Editor */
             web_editor: boolean;
         };
@@ -48916,6 +50494,19 @@ export interface components {
             /** Video Url */
             video_url?: string | null;
         };
+        /** Body_create_sheet_api_artifacts_sheets_post */
+        Body_create_sheet_api_artifacts_sheets_post: {
+            /** File */
+            file?: string | null;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Password */
+            password?: string | null;
+            /** Title */
+            title: string;
+            /** Visibility */
+            visibility?: string | null;
+        };
         /** Body_dryrun_entity_api_store_entities_dryrun_post */
         Body_dryrun_entity_api_store_entities_dryrun_post: {
             /** Description */
@@ -48964,6 +50555,15 @@ export interface components {
             prune: boolean;
             /** Source Ref */
             source_ref?: string | null;
+        };
+        /** Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post */
+        Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** File */
+            file: string;
+            /** Generation */
+            generation: number;
         };
         /** Body_logout_submit_auth_logout_post */
         Body_logout_submit_auth_logout_post: {
@@ -51434,7 +53034,7 @@ export interface components {
         /** ChatModelOption */
         ChatModelOption: {
             /** Blocked */
-            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind") | null;
+            blocked?: ("providers_off" | "runtime_off" | "listed_twice" | "provider_kind" | "chat_no_claude_provider") | null;
             /** Claude */
             claude: boolean;
             /** Id */
@@ -51448,6 +53048,8 @@ export interface components {
         };
         /** ChatModels */
         ChatModels: {
+            /** Automatic Unavailable */
+            automatic_unavailable?: string | null;
             /**
              * Engine
              * @enum {string}
@@ -51529,6 +53131,11 @@ export interface components {
             provider: string;
             /** Ready */
             ready: boolean;
+            /**
+             * Runs Without Claude
+             * @default false
+             */
+            runs_without_claude: boolean;
             /** Secrets */
             secrets: {
                 [key: string]: components["schemas"]["ChatSecretState"];
@@ -52023,6 +53630,18 @@ export interface components {
         ClaudeMdResponse: {
             /** Content */
             content: string;
+        };
+        /** ClearStopRequest */
+        ClearStopRequest: {
+            /** Stop Id */
+            stop_id: string;
+        };
+        /**
+         * ClearStopResponse
+         * @description The stop you cleared. What your vault shares applies again from the next read.
+         */
+        ClearStopResponse: {
+            stop: components["schemas"]["ShareStop"];
         };
         /** ClientIdentityList */
         ClientIdentityList: {
@@ -52649,6 +54268,20 @@ export interface components {
             description?: string | null;
             /** Name */
             name: string;
+        };
+        /** CommentImage */
+        CommentImage: {
+            /**
+             * Marker
+             * @description `agnes-asset:<sha256>`: write it into the comment as `![alt](agnes-asset:<sha256>)`.
+             */
+            marker: string;
+            /** Media Type */
+            media_type: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
         };
         /** CommentStatusUpdate */
         CommentStatusUpdate: {
@@ -53282,6 +54915,298 @@ export interface components {
                 [key: string]: components["schemas"]["ConnectionTestResult"];
             };
         };
+        /** ConnectorAck */
+        ConnectorAck: {
+            /**
+             * Comment Id
+             * @description In place of `event_id`: a pending comment from `GET /links` or a thread request's ack.
+             */
+            comment_id?: string | null;
+            /** Event Id */
+            event_id?: string | null;
+            /**
+             * Message Id
+             * @description The id of the message the connector posted.
+             */
+            message_id: string;
+            /**
+             * Thread Ref
+             * @description Required on a `thread.requested` ack: the thread the connector opened.
+             */
+            thread_ref?: string | null;
+        };
+        /** ConnectorAckLink */
+        ConnectorAckLink: {
+            /**
+             * Answer
+             * @description While the report is held for an automated answer: `responder` is null and `answer.responder` names the responder it is held for.
+             */
+            answer?: {
+                [key: string]: unknown;
+            } | null;
+            /** Event Id */
+            event_id: string;
+            /** Link Id */
+            link_id: string;
+            /** Pending Comments */
+            pending_comments: components["schemas"]["ConnectorCommentView"][];
+            /** Pending More */
+            pending_more: boolean;
+            /** Report Id */
+            report_id: string;
+            /** Responder */
+            responder?: {
+                [key: string]: unknown;
+            } | null;
+            /** Status */
+            status?: string | null;
+        };
+        /** ConnectorAckRejected */
+        ConnectorAckRejected: {
+            /** Error */
+            error: string;
+            /** Index */
+            index: number;
+        };
+        /** ConnectorAckResult */
+        ConnectorAckResult: {
+            /** Acked */
+            acked: number;
+            /** Links */
+            links: components["schemas"]["ConnectorAckLink"][];
+            /** Rejected */
+            rejected: components["schemas"]["ConnectorAckRejected"][];
+        };
+        /** ConnectorAcks */
+        ConnectorAcks: {
+            /** Acks */
+            acks: components["schemas"]["ConnectorAck"][];
+        };
+        /** ConnectorAnswerCreate */
+        ConnectorAnswerCreate: {
+            /**
+             * Body
+             * @description The answer; required with `solved`.
+             */
+            body?: string | null;
+            /**
+             * Message Id
+             * @description The answer's idempotency key; required with a body.
+             */
+            message_id?: string | null;
+            /**
+             * Report Id
+             * @description The report's id, in place of `thread_ref`.
+             */
+            report_id?: string | null;
+            /** Thread Ref */
+            thread_ref?: string | null;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "solved" | "escalate";
+        };
+        /** ConnectorAnswerRequest */
+        ConnectorAnswerRequest: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            report: components["schemas"]["ConnectorEventReport"];
+            /** Thread Ref */
+            thread_ref?: string | null;
+        };
+        /** ConnectorAnswered */
+        ConnectorAnswered: {
+            /** Comment Id */
+            comment_id?: string | null;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            report: components["schemas"]["ConnectorReportRef"];
+            /** Verdict */
+            verdict: string;
+        };
+        /** ConnectorCommentAdded */
+        ConnectorCommentAdded: {
+            /** Comment Id */
+            comment_id?: string | null;
+            /**
+             * Echo
+             * @default false
+             */
+            echo: boolean;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            /**
+             * Verdict Applied
+             * @description What the `verdict` did; null without one.
+             */
+            verdict_applied?: ("resolved" | "routed" | "reopened" | "none") | null;
+        };
+        /** ConnectorCommentCreate */
+        ConnectorCommentCreate: {
+            /** Body */
+            body: string;
+            /**
+             * Message Id
+             * @description The comment's idempotency key.
+             */
+            message_id: string;
+            poster: components["schemas"]["ConnectorPoster"];
+            /**
+             * Report Id
+             * @description The report's id, in place of `thread_ref`.
+             */
+            report_id?: string | null;
+            /** Thread Ref */
+            thread_ref?: string | null;
+            /**
+             * Verdict
+             * @description What a reporter's or participant's reply to an automated answer means, on a report waiting after that answer or resolved by it. Without it the instance's own rule applies.
+             */
+            verdict?: ("resolved" | "escalate" | "none") | null;
+        };
+        /** ConnectorCommentView */
+        ConnectorCommentView: {
+            /** Author */
+            author: {
+                [key: string]: unknown;
+            };
+            /**
+             * Automated
+             * @description True for the answer-first connector's automated answer.
+             * @default false
+             */
+            automated: boolean;
+            /** Body */
+            body: string;
+            /** Comment Id */
+            comment_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Files */
+            files: number;
+        };
+        /** ConnectorEvent */
+        ConnectorEvent: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Event Id */
+            event_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            report: components["schemas"]["ConnectorEventReport"];
+            /** Thread Ref */
+            thread_ref?: string | null;
+            /**
+             * Type
+             * @description comment.created, status.changed, responder.changed, thread.requested or answer.requested.
+             */
+            type: string;
+        };
+        /** ConnectorEventReport */
+        ConnectorEventReport: {
+            /** Id */
+            id: string;
+            /** Number */
+            number?: number | null;
+            /** Url */
+            url: string;
+        };
+        /** ConnectorFeedPage */
+        ConnectorFeedPage: {
+            /**
+             * Cursor
+             * @description Opaque; send it back as `cursor` to read on.
+             */
+            cursor: string;
+            /** Events */
+            events: components["schemas"]["ConnectorEvent"][];
+            /** More */
+            more: boolean;
+        };
+        /** ConnectorLinkEntry */
+        ConnectorLinkEntry: {
+            /**
+             * Answer
+             * @description While the report is held for an automated answer: `responder` is null and `answer.responder` names the responder it is held for.
+             */
+            answer?: {
+                [key: string]: unknown;
+            } | null;
+            /** Link Id */
+            link_id: string;
+            /** Pending Comments */
+            pending_comments: components["schemas"]["ConnectorCommentView"][];
+            /** Pending More */
+            pending_more: boolean;
+            report: components["schemas"]["ConnectorLinkReport"];
+            /** Responder */
+            responder?: {
+                [key: string]: unknown;
+            } | null;
+            /** Role */
+            role: string;
+            /** Thread Ref */
+            thread_ref: string;
+        };
+        /** ConnectorLinkReport */
+        ConnectorLinkReport: {
+            /** Id */
+            id: string;
+            /** Number */
+            number?: number | null;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** ConnectorLinksPage */
+        ConnectorLinksPage: {
+            /**
+             * Answer Requests
+             * @description First page only: the reports this connector was asked to answer and has not, each in the shape of its `answer.requested` event.
+             */
+            answer_requests?: components["schemas"]["ConnectorAnswerRequest"][];
+            /**
+             * Answer Requests More
+             * @default false
+             */
+            answer_requests_more: boolean;
+            /** Data */
+            data: components["schemas"]["ConnectorLinkEntry"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /**
+             * Thread Requests
+             * @description First page only: thread requests not acked yet, each to ack as its feed event would be.
+             */
+            thread_requests?: components["schemas"]["ConnectorThreadRequest"][];
+            /**
+             * Thread Requests More
+             * @default false
+             */
+            thread_requests_more: boolean;
+        };
         /**
          * ConnectorMeta
          * @description One connector tile's metadata as it appears in the manifest API
@@ -53310,6 +55235,21 @@ export interface components {
             slug: string;
             /** Vendor Url */
             vendor_url?: string | null;
+        };
+        /** ConnectorPoster */
+        ConnectorPoster: {
+            /**
+             * Email
+             * @description Matched to a user of this instance only when its domain is on the connector's list.
+             */
+            email?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * User Id
+             * @description The connector's own user id.
+             */
+            user_id: string;
         };
         /**
          * ConnectorPromptResponse
@@ -53342,6 +55282,78 @@ export interface components {
             slug: string;
             /** Source */
             source: string;
+        };
+        /** ConnectorReportCreate */
+        ConnectorReportCreate: {
+            /** Body */
+            body: string;
+            /** Context */
+            context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Message Id */
+            message_id: string;
+            poster: components["schemas"]["ConnectorPoster"];
+            /**
+             * Thread Ref
+             * @description The filing's idempotency key.
+             */
+            thread_ref: string;
+            /** Title */
+            title?: string | null;
+        };
+        /** ConnectorReportFiled */
+        ConnectorReportFiled: {
+            /** Link Id */
+            link_id: string;
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
+            report: components["schemas"]["ConnectorReportRef"];
+        };
+        /** ConnectorReportRef */
+        ConnectorReportRef: {
+            /** Id */
+            id: string;
+            /** Number */
+            number?: number | null;
+            /** Status */
+            status: string;
+            /** Url */
+            url: string;
+        };
+        /** ConnectorReportResolved */
+        ConnectorReportResolved: {
+            report: components["schemas"]["ConnectorReportRef"];
+        };
+        /** ConnectorResolve */
+        ConnectorResolve: {
+            /** @description The person resolving; they must match a user who responds to it. */
+            actor: components["schemas"]["ConnectorPoster"];
+            /**
+             * Note
+             * @description The resolution note the reporter sees.
+             */
+            note?: string | null;
+            /** Thread Ref */
+            thread_ref: string;
+        };
+        /** ConnectorThreadRequest */
+        ConnectorThreadRequest: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Event Id */
+            event_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            report: components["schemas"]["ConnectorLinkReport"];
         };
         /** ConnectorsManifestResponse */
         ConnectorsManifestResponse: {
@@ -54676,6 +56688,39 @@ export interface components {
              * @default false
              */
             owned: boolean;
+        };
+        /** CreateIssueConnectorRequest */
+        CreateIssueConnectorRequest: {
+            /**
+             * Comment Cap Per Min
+             * @default 120
+             */
+            comment_cap_per_min: number;
+            /**
+             * Filing Cap Per Min
+             * @default 20
+             */
+            filing_cap_per_min: number;
+            /** Match Email Domains */
+            match_email_domains?: string[];
+            /** Name */
+            name: string;
+            /**
+             * Opens Threads
+             * @default false
+             */
+            opens_threads: boolean;
+            /**
+             * Shares People
+             * @description Add `people` (name and email) and `people_more` to every group responder served to this connector.
+             * @default false
+             */
+            shares_people: boolean;
+            /**
+             * Token Expires In Days
+             * @description Days until the token expires; left out, the service account token default applies.
+             */
+            token_expires_in_days?: number | null;
         };
         /** CreateKnowledgeDigestRequest */
         CreateKnowledgeDigestRequest: {
@@ -58747,7 +60792,7 @@ export interface components {
              * @default embed
              * @enum {string}
              */
-            purpose: "embed" | "ask";
+            purpose: "embed" | "ask" | "view";
             /** Versions */
             versions: number[];
         };
@@ -58757,6 +60802,11 @@ export interface components {
             available: boolean;
             /** Fallback */
             fallback: string | null;
+        };
+        /** EndGuestSessionsResponse */
+        EndGuestSessionsResponse: {
+            /** Epoch */
+            epoch: number;
         };
         /**
          * EngineReplyRequest
@@ -62535,6 +64585,13 @@ export interface components {
              */
             origin: string;
         };
+        /** GroupMember */
+        GroupMember: {
+            /** Email */
+            email: string;
+            /** Name */
+            name: string;
+        };
         /** GroupResponse */
         GroupResponse: {
             /** Created At */
@@ -64021,6 +66078,13 @@ export interface components {
             /** Invitee Email */
             invitee_email: string;
         };
+        /** InvokeImage */
+        InvokeImage: {
+            /** Data */
+            data: string;
+            /** Mime Type */
+            mime_type: string;
+        };
         /** InvokeRequest */
         InvokeRequest: {
             /**
@@ -64040,10 +66104,43 @@ export interface components {
         InvokeResponse: {
             /** Data */
             data?: unknown | null;
+            /** Images */
+            images?: components["schemas"]["InvokeImage"][];
             /** Is Error */
             is_error: boolean;
             /** Text */
             text: string;
+        };
+        /**
+         * IssueAnswerHold
+         * @description The report's automated-answer hold. `state` and `can_escalate` are for everyone who sees the report; the
+         *     rest is for its responders and admins.
+         */
+        IssueAnswerHold: {
+            /** Answer By */
+            answer_by?: string | null;
+            /**
+             * Can Escalate
+             * @description Whether the caller can ask for a person now (`POST /api/issues/{id}/escalate`): the reporter or a participant, while the report waits for an automated answer or on its reporter after one.
+             */
+            can_escalate: boolean;
+            connector?: components["schemas"]["IssueAnswerHoldConnector"] | null;
+            /** Outcome */
+            outcome?: string | null;
+            /** Resolve After */
+            resolve_after?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "answering" | "solved" | "routed" | "resolved" | "closed";
+        };
+        /** IssueAnswerHoldConnector */
+        IssueAnswerHoldConnector: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** IssueAssignedAwaitingReporter */
         IssueAssignedAwaitingReporter: {
@@ -64109,6 +66206,12 @@ export interface components {
              * @description The responder team a staff reply was written for, when the report had one; null otherwise.
              */
             author_team?: string | null;
+            /**
+             * Automated
+             * @description True for the answer-first connector's automated answer to the report.
+             * @default false
+             */
+            automated: boolean;
             /** Body */
             body: string;
             /**
@@ -64140,6 +66243,8 @@ export interface components {
              * @default []
              */
             uploads: components["schemas"]["IssueCommentUpload"][];
+            /** @description Set when an Issue Connector posted the comment. */
+            via?: components["schemas"]["IssueCommentVia"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -64174,6 +66279,136 @@ export interface components {
             size_bytes: number;
         } & {
             [key: string]: unknown;
+        };
+        /** IssueCommentVia */
+        IssueCommentVia: {
+            /**
+             * Name
+             * @description The Issue Connector the comment or report came through.
+             */
+            name: string;
+        };
+        /** IssueConnectorList */
+        IssueConnectorList: {
+            /** Data */
+            data: components["schemas"]["IssueConnectorResponse"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** IssueConnectorMe */
+        IssueConnectorMe: {
+            /** Answer Timeout Minutes */
+            answer_timeout_minutes: number;
+            /** Answers First */
+            answers_first: boolean;
+            /** Comment Cap Per Min */
+            comment_cap_per_min: number;
+            /** Filing Cap Per Min */
+            filing_cap_per_min: number;
+            /** Filing Paused At */
+            filing_paused_at?: string | null;
+            /** Id */
+            id: string;
+            /** Match Email Domains */
+            match_email_domains: string[];
+            /** Name */
+            name: string;
+            /** Opens Threads */
+            opens_threads: boolean;
+        };
+        /** IssueConnectorResponse */
+        IssueConnectorResponse: {
+            /**
+             * Answer Timeout Minutes
+             * @description How long a held report waits for its answer.
+             */
+            answer_timeout_minutes: number;
+            /**
+             * Answers First
+             * @description Whether this connector answers each report before it is routed.
+             */
+            answers_first: boolean;
+            /** Comment Cap Per Min */
+            comment_cap_per_min: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by?: string | null;
+            /** Cursor Epoch */
+            cursor_epoch: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Filing Cap Per Min */
+            filing_cap_per_min: number;
+            /** Filing Paused At */
+            filing_paused_at?: string | null;
+            /** Filing Paused Reason */
+            filing_paused_reason?: string | null;
+            /** Id */
+            id: string;
+            /** Last Feed Position */
+            last_feed_position?: number | null;
+            /** Last Feed Read At */
+            last_feed_read_at?: string | null;
+            /** Match Email Domains */
+            match_email_domains: string[];
+            /** Name */
+            name: string;
+            /** Opens Threads */
+            opens_threads: boolean;
+            /** Service Account Active */
+            service_account_active: boolean;
+            /** Service Account Email */
+            service_account_email?: string | null;
+            /** Service Account Id */
+            service_account_id: string;
+            /**
+             * Shares People
+             * @description Whether this connector is told the people of each group responder.
+             */
+            shares_people: boolean;
+            /**
+             * Unacked Events
+             * @description Events in the connector's feed it has not acked yet; on list and show only.
+             */
+            unacked_events?: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** IssueConnectorToken */
+        IssueConnectorToken: {
+            /** Expires At */
+            expires_at?: string | null;
+            /** Id */
+            id: string;
+            /** Prefix */
+            prefix: string;
+            /**
+             * Token
+             * @description The connector's token. Shown once; hand it to whoever runs the connector.
+             */
+            token: string;
+        };
+        /** IssueConnectorWithToken */
+        IssueConnectorWithToken: {
+            connector: components["schemas"]["IssueConnectorResponse"];
+            /**
+             * Revoked Tokens
+             * @default 0
+             */
+            revoked_tokens: number;
+            token: components["schemas"]["IssueConnectorToken"];
         };
         /**
          * IssueCreate
@@ -64219,6 +66454,8 @@ export interface components {
          *     the report's responders and admins.
          */
         IssueDetail: {
+            /** @description The report's automated-answer hold, while automated answers are on; null without one. */
+            answer_hold?: components["schemas"]["IssueAnswerHold"] | null;
             /**
              * Awaiting Reporter
              * @description What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.
@@ -64265,6 +66502,8 @@ export interface components {
              * @default false
              */
             external_replies_closed: boolean;
+            /** @description Who filed it through an Issue Connector when they matched no user here. Staff and admins only. */
+            external_reporter?: components["schemas"]["IssueExternalReporter"] | null;
             /** External Updated At */
             external_updated_at?: string | null;
             /** Id */
@@ -64324,6 +66563,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** @description The Issue Connector whose thread the report is linked to, while connectors are on. */
+            via?: components["schemas"]["IssueVia"] | null;
             /** Webhook Delivered At */
             webhook_delivered_at?: string | null;
         } & {
@@ -64397,6 +66638,18 @@ export interface components {
              * @description The support tracker key the duplicate was withdrawn from, when it was.
              */
             withdrawn_key?: string | null;
+        };
+        /** IssueEscalated */
+        IssueEscalated: {
+            report: components["schemas"]["IssueQueueRow"];
+        };
+        /** IssueExternalReporter */
+        IssueExternalReporter: {
+            /**
+             * Name
+             * @description The name the connector gave for a poster who matched no user of this instance.
+             */
+            name: string;
         };
         /** IssueMirrorGap */
         IssueMirrorGap: {
@@ -64771,6 +67024,111 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** IssueStaffQueueEnvelope */
+        IssueStaffQueueEnvelope: {
+            /** Categorizes */
+            categorizes?: boolean | null;
+            /** Count */
+            count: number;
+            /** Data */
+            data: components["schemas"]["IssueStaffQueueRow"][];
+            /** Mirror Gap */
+            mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
+            /** Responder Queue */
+            responder_queue?: boolean | null;
+            /** Shared With Me */
+            shared_with_me?: boolean | null;
+            truncated?: components["schemas"]["IssueQueueTruncated"] | null;
+        };
+        /** IssueStaffQueueRow */
+        IssueStaffQueueRow: {
+            /** Body */
+            body?: string | null;
+            /** Comment Count */
+            comment_count: number;
+            /** Context Json */
+            context_json?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** External Attempts */
+            external_attempts: number;
+            /** External Category */
+            external_category?: string | null;
+            /** External Error */
+            external_error?: string | null;
+            /** External Filed At */
+            external_filed_at?: string | null;
+            /** External Key */
+            external_key?: string | null;
+            /**
+             * External Key History
+             * @default []
+             */
+            external_key_history: string[];
+            /**
+             * External Replies Closed
+             * @default false
+             */
+            external_replies_closed: boolean;
+            /** @description Who filed it through an Issue Connector when they matched no user here. Staff and admins only. */
+            external_reporter?: components["schemas"]["IssueExternalReporter"] | null;
+            /** External Updated At */
+            external_updated_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            last_activity_at: string;
+            /**
+             * Next Attempt At
+             * Format: date-time
+             */
+            next_attempt_at: string;
+            /** Number */
+            number: number;
+            /** Page Url */
+            page_url?: string | null;
+            /** Removed Attachment Ids */
+            removed_attachment_ids?: string[] | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Screenshot Expected */
+            screenshot_expected: boolean;
+            /** Screenshot Path */
+            screenshot_path?: string | null;
+            /** Source Surface */
+            source_surface: string;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** @description The Issue Connector whose thread the report is linked to, while connectors are on. */
+            via?: components["schemas"]["IssueVia"] | null;
+            /** Webhook Delivered At */
+            webhook_delivered_at?: string | null;
+        };
         /**
          * IssueTriageView
          * @description Who has the report and how it got there. Only the report's responders and admins get it.
@@ -64819,6 +67177,16 @@ export interface components {
         IssueUnlinkExternal: {
             /** Reason */
             reason: string;
+        };
+        /** IssueVia */
+        IssueVia: {
+            /** Connector Id */
+            connector_id: string;
+            /**
+             * Name
+             * @description The Issue Connector the comment or report came through.
+             */
+            name: string;
         };
         /**
          * IssueWithdrawalView
@@ -66589,6 +68957,14 @@ export interface components {
             source: "live";
             /** Title */
             title: string;
+        };
+        /** LiveCursorsChoiceBody */
+        LiveCursorsChoiceBody: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "visible" | "hidden";
         };
         /** LlmCostResponse */
         LlmCostResponse: {
@@ -73033,7 +75409,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Title */
             title: string;
             /** Total Chars */
@@ -73138,7 +75514,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -73313,7 +75689,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -73354,7 +75730,7 @@ export interface components {
              * @default markdown
              * @enum {string}
              */
-            source_type: "markdown" | "html";
+            source_type: "markdown" | "html" | "sheet";
             /** Summary */
             summary?: string | null;
             /** Summary Source */
@@ -76967,7 +79343,7 @@ export interface components {
         };
         /**
          * RepositoryStatus
-         * @description Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths.
+         * @description Your own Personal Knowledge Repository: where to clone it, its size and its Local-Only Paths. `pending_server_commits` counts the commits Agnes made on top of your latest push (a removed Local-Only Path, a stopped share); pull before you write when it is not zero.
          */
         RepositoryStatus: {
             /**
@@ -77002,6 +79378,11 @@ export interface components {
              * @default []
              */
             local_only_paths: string[];
+            /**
+             * Pending Server Commits
+             * @default 0
+             */
+            pending_server_commits: number;
             /**
              * Size Bytes
              * @default 0
@@ -77201,6 +79582,12 @@ export interface components {
              * @description Display name.
              */
             name: string;
+            /**
+             * Sensitive
+             * @description Its reports skip the answer-first hold and go straight to it (`issue_answer_first`).
+             * @default false
+             */
+            sensitive: boolean;
         };
         /**
          * ResponderHistory
@@ -77586,6 +79973,19 @@ export interface components {
         RevokeBody: {
             /** Reason */
             reason: string;
+        };
+        /** RotateChallengeKeyResponse */
+        RotateChallengeKeyResponse: {
+            /** Rotated */
+            rotated: boolean;
+        };
+        /** RotateIssueConnectorTokenRequest */
+        RotateIssueConnectorTokenRequest: {
+            /**
+             * Expires In Days
+             * @description Days until the token expires; left out, the service account token default applies.
+             */
+            expires_in_days?: number | null;
         };
         /** RotateSecretRequest */
         RotateSecretRequest: {
@@ -82231,6 +84631,24 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** Share */
+        Share: {
+            /** Glob */
+            glob: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "folder" | "note";
+            /** Notes */
+            notes: number;
+            /** Principals */
+            principals: components["schemas"]["SharePrincipal"][];
+            /** Private Excluded */
+            private_excluded: number;
+            /** Stops */
+            stops: components["schemas"]["ShareStop"][];
+        };
         /** ShareEndOut */
         ShareEndOut: {
             /**
@@ -82496,6 +84914,63 @@ export interface components {
             /** Uses Own Login Today */
             uses_own_login_today?: boolean | null;
         };
+        /** SharePrincipal */
+        SharePrincipal: {
+            /** Email */
+            email?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "person" | "group" | "other";
+            /** Known */
+            known: boolean;
+            /** Members */
+            members?: components["schemas"]["GroupMember"][] | null;
+            /** Name */
+            name?: string | null;
+            /** Principal */
+            principal: string;
+        };
+        /** ShareRead */
+        ShareRead: {
+            /** Admitted By */
+            admitted_by?: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Commit */
+            commit?: string | null;
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "read" | "shown_in_search";
+            /** Joined After Share */
+            joined_after_share: boolean;
+            /** Path */
+            path: string;
+            /** Reader Email */
+            reader_email: string;
+            /** Reader Name */
+            reader_name: string;
+            /** Surface */
+            surface: string;
+        };
+        /**
+         * ShareReadsResponse
+         * @description Who was shown which of your shared notes, when and through which surface, newest first: read in full, or shown as a snippet in a search result. Never what they searched for.
+         */
+        ShareReadsResponse: {
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Reads */
+            reads: components["schemas"]["ShareRead"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /** ShareRequestDecisionRequest */
         ShareRequestDecisionRequest: {
             /** Decision */
@@ -82613,6 +85088,54 @@ export interface components {
              * @description private | shared | workspace
              */
             visibility: string;
+        };
+        /** ShareStop */
+        ShareStop: {
+            /** Cleared At */
+            cleared_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Glob */
+            glob: string;
+            /** Principal */
+            principal?: string | null;
+            /** Stop Id */
+            stop_id: string;
+            /** Surface */
+            surface: string;
+            /**
+             * Write Back
+             * @enum {string}
+             */
+            write_back: "pending" | "written" | "not_mirrored" | "not_requested" | "skipped";
+            /** Written Sha */
+            written_sha?: string | null;
+        };
+        /** ShareStopRequest */
+        ShareStopRequest: {
+            /** Glob */
+            glob: string;
+            /** Person */
+            person?: string | null;
+            /**
+             * Write Back
+             * @default true
+             */
+            write_back: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ShareStopResponse
+         * @description The stop now in force. Every read from now on leaves the share out for the people it names, before any sync.
+         */
+        ShareStopResponse: {
+            /** Created */
+            created: boolean;
+            stop: components["schemas"]["ShareStop"];
         };
         /** ShareTargetResponse */
         ShareTargetResponse: {
@@ -82788,10 +85311,210 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * SharesResponse
+         * @description What you share from your Personal Knowledge Repository, read from its latest commit: each folder or note, the people and groups it names (groups with their current members), how many notes it shares and how many under it are left out as private, and the stops you made in Agnes. A stop stays in force until you share again with scoutctl kb share; `stops_not_listed` holds stops whose glob the vault no longer lists, and `cleared_stops` those cleared in the last 30 days, with `cleared_at`.
+         */
+        SharesResponse: {
+            /**
+             * Cleared Stops
+             * @default []
+             */
+            cleared_stops: components["schemas"]["ShareStop"][];
+            /** Federation Enabled */
+            federation_enabled: boolean;
+            /** Head */
+            head?: string | null;
+            /** Mirrors Config */
+            mirrors_config: boolean;
+            /** Pending Server Commits */
+            pending_server_commits: number;
+            /** Shares */
+            shares: components["schemas"]["Share"][];
+            /**
+             * Stops Not Listed
+             * @default []
+             */
+            stops_not_listed: components["schemas"]["ShareStop"][];
+        };
         /** SharingBody */
         SharingBody: {
             /** Sharing */
             sharing: string[];
+        };
+        /** SheetApplied */
+        SheetApplied: {
+            /** Changed */
+            changed: components["schemas"]["SheetChangedCell"][];
+            /** Changed Truncated */
+            changed_truncated: boolean;
+            /** Generation */
+            generation: number;
+            /**
+             * Replayed
+             * @description True when this mutation_id was already stored and nothing was applied again.
+             */
+            replayed: boolean;
+            /** Revision */
+            revision: number;
+        };
+        /** SheetApplyIn */
+        SheetApplyIn: {
+            /** Base Revision */
+            base_revision: number;
+            /** Cells */
+            cells?: components["schemas"]["SheetCellIn"][] | null;
+            /**
+             * Diffs
+             * @description Base64 of the editor's engine diff bytes.
+             */
+            diffs?: string | null;
+            /**
+             * Engine Version
+             * @description The engine version the diffs were made with.
+             */
+            engine_version?: string | null;
+            /** Generation */
+            generation: number;
+            /**
+             * Mutation Id
+             * @description Chosen by the client and kept across retries of the same change.
+             */
+            mutation_id: string;
+        };
+        /** SheetCellIn */
+        SheetCellIn: {
+            /**
+             * Cell
+             * @description A cell address such as B7.
+             */
+            cell: string;
+            /**
+             * Input
+             * @description A value, or a formula starting with "="; an empty string clears the cell.
+             */
+            input: string;
+            /**
+             * Sheet
+             * @description The tab name, or its position from 0.
+             */
+            sheet: string | number;
+        };
+        /** SheetChangedCell */
+        SheetChangedCell: {
+            /** Cell */
+            cell: string;
+            /** Formula */
+            formula?: string | null;
+            /** Sheet */
+            sheet: string;
+            /** Value */
+            value?: unknown;
+        };
+        /** SheetChanges */
+        SheetChanges: {
+            /**
+             * Diffs
+             * @description Base64 engine diffs in revision order, from_revision + 1 to to_revision.
+             */
+            diffs: string[];
+            /** Engine Version */
+            engine_version: string;
+            /** From Revision */
+            from_revision: number;
+            /** Generation */
+            generation: number;
+            /**
+             * Reload
+             * @description True when the caller must reload the workbook instead of applying the diffs.
+             */
+            reload: boolean;
+            /** To Revision */
+            to_revision: number;
+        };
+        /** SheetCreated */
+        SheetCreated: {
+            artifact: components["schemas"]["ArtifactOut"];
+            /** @description What the uploaded xlsx lost on import; null when the Sheet started empty. */
+            import_report?: components["schemas"]["SheetImportReport"] | null;
+        };
+        /** SheetDraftMoved */
+        SheetDraftMoved: {
+            /** Base Version */
+            base_version: number;
+            /** Generation */
+            generation: number;
+            /** Revision */
+            revision: number;
+        };
+        /** SheetDraftOut */
+        SheetDraftOut: {
+            /**
+             * Base Version
+             * @description The latest live version the draft derives from.
+             */
+            base_version: number;
+            /** Cell Count */
+            cell_count: number;
+            /** Engine Version */
+            engine_version: string;
+            /**
+             * Generation
+             * @description Bumped by reset, replacement import, rebase and engine migration.
+             */
+            generation: number;
+            /**
+             * Latest Version
+             * @description The latest live version of the artifact.
+             */
+            latest_version?: number | null;
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Revision */
+            revision: number;
+            /** Tabs */
+            tabs: components["schemas"]["SheetTab"][];
+        };
+        /** SheetErrorCell */
+        SheetErrorCell: {
+            /** Cell */
+            cell: string;
+            /** Error */
+            error: string;
+            /** Sheet */
+            sheet: string;
+        };
+        /** SheetExpected */
+        SheetExpected: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Generation */
+            generation: number;
+        };
+        /** SheetImportReport */
+        SheetImportReport: {
+            /**
+             * Dropped
+             * @description Workbook features the import dropped, such as charts or macros.
+             */
+            dropped: string[];
+            /** Error Cell Count */
+            error_cell_count: number;
+            /**
+             * Error Cells
+             * @description Up to 200 cells whose formula evaluates to an error.
+             */
+            error_cells: components["schemas"]["SheetErrorCell"][];
+        };
+        /** SheetImported */
+        SheetImported: {
+            /** Base Version */
+            base_version: number;
+            /** Generation */
+            generation: number;
+            import_report: components["schemas"]["SheetImportReport"];
+            /** Revision */
+            revision: number;
         };
         /**
          * SheetPreview
@@ -82816,6 +85539,58 @@ export interface components {
              * @default false
              */
             truncated: boolean;
+        };
+        /** SheetPublished */
+        SheetPublished: {
+            /**
+             * Reader Visible
+             * @description False when another version is pinned for readers.
+             */
+            reader_visible: boolean;
+            /** Url */
+            url?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** SheetRange */
+        SheetRange: {
+            /** Generation */
+            generation: number;
+            /** Range */
+            range: string;
+            /** Revision */
+            revision: number;
+            /** Rows */
+            rows: components["schemas"]["SheetRangeCell"][][];
+            /** Sheet */
+            sheet: string;
+        };
+        /** SheetRangeCell */
+        SheetRangeCell: {
+            /** Formatted */
+            formatted: string;
+            /** Formula */
+            formula?: string | null;
+            /** Value */
+            value?: unknown;
+        };
+        /** SheetResetIn */
+        SheetResetIn: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Generation */
+            generation: number;
+            /** To Version */
+            to_version: number;
+        };
+        /** SheetTab */
+        SheetTab: {
+            /** Cols */
+            cols: number;
+            /** Name */
+            name: string;
+            /** Rows */
+            rows: number;
         };
         /** SignalCount */
         SignalCount: {
@@ -83792,6 +86567,8 @@ export interface components {
         };
         /** SpaceIndexItem */
         SpaceIndexItem: {
+            /** Cover Source */
+            cover_source?: ("author" | "extracted" | "generated") | null;
             /** Cover Url */
             cover_url?: string | null;
             /** Group Label */
@@ -83809,6 +86586,8 @@ export interface components {
             summary?: string | null;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -83824,6 +86603,11 @@ export interface components {
             group_label?: string | null;
             /** Id */
             id: string;
+            /**
+             * Navigation Enabled
+             * @description GET /spaces only: the Space shows its navigation to readers. Absent elsewhere.
+             */
+            navigation_enabled?: boolean | null;
             /** Position */
             position?: number | null;
             /** Share Id */
@@ -85245,6 +88029,17 @@ export interface components {
             /** Super Admins */
             super_admins: components["schemas"]["SuperAdminResponse"][];
         };
+        /** SupportInboundStatus */
+        SupportInboundStatus: {
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Error At */
+            last_error_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Mode */
+            mode: string;
+        };
         /** SupportSecretBody */
         SupportSecretBody: {
             /** Value */
@@ -85283,6 +88078,7 @@ export interface components {
          * @description What ``GET /api/admin/support-secrets`` answers.
          */
         SupportSecretsStatus: {
+            inbound: components["schemas"]["SupportInboundStatus"];
             /** Min Length */
             min_length: number;
             /** Secrets */
@@ -87989,6 +90785,42 @@ export interface components {
             description?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /** UpdateIssueConnectorRequest */
+        UpdateIssueConnectorRequest: {
+            /**
+             * Answer Timeout Minutes
+             * @description Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.
+             */
+            answer_timeout_minutes?: number | null;
+            /**
+             * Answers First
+             * @description Answer each report before it is routed; one connector per instance. Needs `issue_answer_first`.
+             */
+            answers_first?: boolean | null;
+            /** Comment Cap Per Min */
+            comment_cap_per_min?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Filing Cap Per Min */
+            filing_cap_per_min?: number | null;
+            /** Match Email Domains */
+            match_email_domains?: string[] | null;
+            /** Name */
+            name?: string | null;
+            /** Opens Threads */
+            opens_threads?: boolean | null;
+            /**
+             * Resume Filing
+             * @description Clears a filing pause set by the filing breaker.
+             * @default false
+             */
+            resume_filing: boolean;
+            /**
+             * Shares People
+             * @description Add `people` (name and email) and `people_more` to every group responder served to this connector.
+             */
+            shares_people?: boolean | null;
         };
         /** UpdateKnowledgeDigestRequest */
         UpdateKnowledgeDigestRequest: {
@@ -93743,6 +96575,96 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_guest_challenge_key_api_admin_artifact_guests_challenge_key_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotateChallengeKeyResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_guest_sessions_api_admin_artifact_guests_end_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndGuestSessionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -100628,6 +103550,296 @@ export interface operations {
             };
         };
     };
+    list_issue_connectors_api_admin_issue_connectors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_issue_connector_api_admin_issue_connectors_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateIssueConnectorRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorWithToken"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_issue_connector_api_admin_issue_connectors__connector_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_issue_connector_api_admin_issue_connectors__connector_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIssueConnectorRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resync_issue_connector_api_admin_issue_connectors__connector_id__resync_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_issue_connector_token_api_admin_issue_connectors__connector_id__token_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connector_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateIssueConnectorTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorWithToken"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_health_api_admin_issue_triage_health_get: {
         parameters: {
             query?: never;
@@ -100683,7 +103895,7 @@ export interface operations {
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
                 /** @description Only these move kinds. */
-                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone")[];
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone" | "answer_routed" | "answer_solved")[];
                 /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;
@@ -100846,7 +104058,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueStaffQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -122258,6 +125470,55 @@ export interface operations {
             };
         };
     };
+    create_sheet_api_artifacts_sheets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_sheet_api_artifacts_sheets_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_my_tags_api_artifacts_tags_get: {
         parameters: {
             query?: never;
@@ -123100,7 +126361,10 @@ export interface operations {
     };
     get_artifact_api_artifacts__artifact_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs. */
+                include?: ("viewer" | "settings") | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -124143,6 +127407,62 @@ export interface operations {
             };
         };
     };
+    upload_comment_image_api_artifacts__artifact_id__comment_images_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description You already uploaded the same image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentImage"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentImage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_comments_api_artifacts__artifact_id__comments_get: {
         parameters: {
             query?: {
@@ -124430,6 +127750,77 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comment_image_api_artifacts__artifact_id__comments__thread_id__images__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+                sha256: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/gif": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description The requested byte range. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/gif": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such image in this thread, or the caller cannot see the thread. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -124788,6 +128179,56 @@ export interface operations {
             };
         };
     };
+    get_data_progress_api_artifacts__artifact_id__data_progress_get: {
+        parameters: {
+            query: {
+                /** @description The version the viewer shows. */
+                version: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataProgress"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_data_settings_api_artifacts__artifact_id__data_settings_get: {
         parameters: {
             query?: never;
@@ -124868,6 +128309,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_status_api_artifacts__artifact_id__data_status_get: {
+        parameters: {
+            query: {
+                /** @description The version the viewer shows. */
+                version: number;
+                /** @description The frame ticket returned with the version's view code. */
+                frame?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -125426,6 +128919,202 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactEmbedCodesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_guests_api_artifacts__artifact_id__guests_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactGuestsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invite_guest_api_artifacts__artifact_id__guests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactGuestInvite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactGuest"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_guest_api_artifacts__artifact_id__guests__guest_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                guest_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_guest_api_artifacts__artifact_id__guests__guest_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                guest_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactGuestUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactGuest"];
                 };
             };
             /** @description Not authenticated */
@@ -126640,6 +130329,58 @@ export interface operations {
             };
         };
     };
+    get_presence_api_artifacts__artifact_id__presence_get: {
+        parameters: {
+            query: {
+                /** @description The version the viewer shows. */
+                version: number;
+                /** @description The Page's id; the home document when omitted. */
+                page_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPresenceRoster"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     purge_artifact_api_artifacts__artifact_id__purge_delete: {
         parameters: {
             query?: never;
@@ -126896,6 +130637,460 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_draft_api_artifacts__artifact_id__sheet_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_sheet_change_api_artifacts__artifact_id__sheet_apply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetApplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetApplied"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_changes_api_artifacts__artifact_id__sheet_changes_get: {
+        parameters: {
+            query: {
+                since: number;
+                generation: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetChanges"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_sheet_workbook_api_artifacts__artifact_id__sheet_import_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetImported"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_sheet_draft_api_artifacts__artifact_id__sheet_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetExpected"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetPublished"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_range_api_artifacts__artifact_id__sheet_range_get: {
+        parameters: {
+            query: {
+                /** @description An A1 range such as B2:D7. */
+                range: string;
+                /** @description The tab name; the first tab when omitted. */
+                sheet?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetRange"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebase_sheet_draft_api_artifacts__artifact_id__sheet_rebase_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetExpected"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftMoved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_sheet_draft_api_artifacts__artifact_id__sheet_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SheetResetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SheetDraftMoved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_sheet_workbook_api_artifacts__artifact_id__sheet_workbook_get: {
+        parameters: {
+            query?: {
+                format?: "native" | "xlsx";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                 };
             };
             /** @description Not authenticated */
@@ -139330,6 +143525,397 @@ export interface operations {
             };
         };
     };
+    ack_connector_events_api_issue_connector_v1_acks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorAcks"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorAckResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_connector_report_api_issue_connector_v1_answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorAnswerCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorAnswered"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_connector_comment_api_issue_connector_v1_comments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorCommentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorCommentAdded"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_connector_feed_api_issue_connector_v1_feed_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                /** @description `now` takes a head cursor. */
+                from?: string | null;
+                limit?: number;
+                /** @description Seconds to wait for a first event. */
+                wait?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorFeedPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_connector_links_api_issue_connector_v1_links_get: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the previous page. */
+                after?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorLinksPage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_connector_me_api_issue_connector_v1_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueConnectorMe"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    file_connector_report_api_issue_connector_v1_reports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorReportCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorReportFiled"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_connector_report_api_issue_connector_v1_resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectorResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorReportResolved"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_linked_upload_api_issue_file_links__issue_id___upload_id___expires___signature__get: {
         parameters: {
             query?: never;
@@ -139466,7 +144052,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                    "application/json": components["schemas"]["IssueStaffQueueEnvelope"];
                 };
             };
             /** @description Not authenticated */
@@ -139862,6 +144448,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueDuplicateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    escalate_issue_api_issues__issue_id__escalate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueEscalated"];
                 };
             };
             /** @description Not authenticated */
@@ -143781,6 +148414,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_live_cursors_choice_api_me_artifact_live_cursors_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveCursorsChoiceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactLiveCursorsChoice"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -170981,6 +175663,203 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HarnessOptionsOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_share_reads_api_v1_me_knowledge_repository_share_reads_get: {
+        parameters: {
+            query?: {
+                /** @description Only reads at or after this time (ISO 8601) */
+                since?: string | null;
+                /** @description The next_cursor of the previous page, to page back */
+                cursor?: string | null;
+                /** @description Only this reader, by email or user id */
+                person?: string | null;
+                /** @description How many audit rows to read, newest first */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareReadsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_shares_api_v1_me_knowledge_repository_shares_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_share_stop_api_v1_me_knowledge_repository_shares_clear_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClearStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearStopResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_share_stop_api_v1_me_knowledge_repository_shares_stop_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareStopResponse"];
                 };
             };
             /** @description Not authenticated */

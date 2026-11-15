@@ -129,12 +129,15 @@ def mutating_tool_gap_detail(conn: Any, source_id: str, user_id: str, contract: 
     if len(usable) > 1:
         return MutatingGap("duplicate", f"tool {name} is registered more than once on that connection", name)
     tool_id = usable[0]["tool_id"]
+    from app.auth.access import everyone_tool_group_for
+
     granted = conn.execute(
         sa.text(
-            "SELECT 1 FROM tool_grants g JOIN user_group_members m ON m.group_id = g.group_id "
-            "WHERE g.tool_id = :t AND m.user_id = :u AND COALESCE(g.allow_mutating, FALSE)"
+            "SELECT 1 FROM tool_grants g WHERE g.tool_id = :t AND COALESCE(g.allow_mutating, FALSE) "
+            "AND (g.group_id = :everyone OR EXISTS ("
+            "SELECT 1 FROM user_group_members m WHERE m.group_id = g.group_id AND m.user_id = :u))"
         ),
-        {"t": tool_id, "u": user_id},
+        {"t": tool_id, "u": user_id, "everyone": everyone_tool_group_for(user_id)},
     ).first()
     if granted is None:
         return MutatingGap(

@@ -1465,6 +1465,7 @@ narrow: RBAC still runs on the account's own grants.
 | `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
 | `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
 | `write:access-policies` | `PUT /api/access-policies/{table_id}` only: a service app job replaces a table's access policy through the same checks as an admin's `PUT /api/admin/registry/{table_id}` (see `docs/api-reference.md`), on the tables an admin allowed the account to write. A job right, server-minted only, like `write:own-groups` |
+| `write:issue-connector` | `/api/issue-connector/v1/` and below: an Issue Connector's token, minted only by `POST /api/admin/issue-connectors` and its token rotation (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be the service account of an enabled connector |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
 Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,

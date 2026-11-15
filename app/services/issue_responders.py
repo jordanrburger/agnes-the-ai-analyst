@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import islice
 from typing import Any
 
-from src.issue_responders import active_rubric, live_targets, responds_to
+from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
 from src.issue_triage import (
     DEFAULT_RESPONDER_NAME,
     MOVE_FAILED,
@@ -20,6 +21,7 @@ from src.issue_triage import (
     SUPPORT_MOVES,
     Responder,
     Rubric,
+    default_responder,
     load_rubric,
     relink_on,
     resolve_responder,
@@ -34,10 +36,15 @@ TRIAGE_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED)
 TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "reported_at")
 
 KIND = "issue_responder"
+REPLY_KIND = "issue_responder_reply"
 TARGET_TYPE = "issue_report"
 RESOLVED = "Resolved"
+ANSWERED = "Answered"
 MOVED_ON = "Assigned to another responder"
 SWITCHED_OFF = "Responder queues are off"
+AWAITING = "awaiting_customer"
+ASSIGNEE_ATTEMPTS = 3
+PEOPLE_MAX = 20
 
 
 def event_key(issue_id: str, version: int) -> str:
@@ -77,17 +84,57 @@ def sees_report(responder: Responder, row: Mapping[str, Any]) -> bool:
     return next(_holders(responder.group_id, row), None) is not None
 
 
+def _holding(members: Iterable[Mapping[str, Any]], row: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
+    from src.issue_participants import may_see
+    from src.service_accounts import is_person
+
+    for member in members:
+        if member.get("active") is not False and is_person(member) and may_see(row, str(member["id"])):
+            yield member
+
+
 def _holders(group_id: str | None, row: Mapping[str, Any]) -> Iterator[str]:
     if not group_id:
         return
-    from src.issue_participants import may_see
     from src.repositories import user_group_members_repo
-    from src.service_accounts import is_person
 
-    for member in user_group_members_repo().list_members_for_group(group_id):
-        member_id = str(member["id"])
-        if member.get("active") is not False and is_person(member) and may_see(row, member_id):
-            yield member_id
+    for member in _holding(user_group_members_repo().list_members_for_group(group_id), row):
+        yield str(member["id"])
+
+
+def _reporter(row: Mapping[str, Any]) -> str | None:
+    return str(row["created_by"]) if row.get("created_by") and row.get("created_by_email") else None
+
+
+def _skipped_reporter(responder: Responder, holders: list[str], row: Mapping[str, Any]) -> str | None:
+    reporter = _reporter(row)
+    if reporter in holders and (len(holders) > 1 or responder.id == DEFAULT_RESPONDER_ID):
+        return reporter
+    return None
+
+
+def responder_people(
+    responder: Responder, row: Mapping[str, Any], members: Iterable[Mapping[str, Any]]
+) -> tuple[list[dict[str, str]], bool]:
+    holding = list(_holding(members, row))
+    skipped = _skipped_reporter(responder, [str(m["id"]) for m in holding], row)
+    people = sorted(
+        (
+            {"name": str(m.get("name") or "").strip() or str(m["email"]), "email": str(m["email"])}
+            for m in holding
+            if str(m["id"]) != skipped
+        ),
+        key=lambda person: (person["name"].casefold(), person["email"]),
+    )
+    return people[:PEOPLE_MAX], len(people) > PEOPLE_MAX
+
+
+def past_reporter(rubric: Rubric, responder: Responder, row: Mapping[str, Any]) -> Responder | None:
+    reporter = _reporter(row)
+    if reporter is None or responder.kind != "group" or responder.id == DEFAULT_RESPONDER_ID:
+        return None
+    alone = list(islice(_holders(responder.group_id, row), 2)) == [reporter]
+    return default_responder(rubric) if alone else None
 
 
 def reassign_choices(
@@ -298,18 +345,22 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     }
 
 
-def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
+def _members_who_see(responder: Responder, row: Mapping[str, Any]) -> list[str]:
     from app.notifications import admin_recipients
 
-    admins = {str(r["id"]) for r in admin_recipients()}
-    return [member_id for member_id in _holders(group_id, row) if member_id not in admins]
+    holders = list(_holders(responder.group_id, row))
+    skipped = {str(r["id"]) for r in admin_recipients()}
+    reporter = _skipped_reporter(responder, holders, row)
+    if reporter is not None:
+        skipped.add(reporter)
+    return [member_id for member_id in holders if member_id not in skipped]
 
 
-def _payload(row: Mapping[str, Any], responder: Responder, version: int) -> dict[str, Any]:
+def _payload(row: Mapping[str, Any], kind: str, key: str, title: str) -> dict[str, Any]:
     return {
-        "kind": KIND,
-        "event_key": event_key(str(row["id"]), version),
-        "title": f"Report #{row['number']} is assigned to {responder.name}"[:200],
+        "kind": kind,
+        "event_key": key,
+        "title": title[:200],
         "body": "Reply to it, resolve it, or reassign it.",
         "url": f"/me/issues?scope=assigned&report={row['id']}",
         "target_type": TARGET_TYPE,
@@ -321,12 +372,120 @@ def close_items(issue_id: str, resolution: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
+    _settle_reply_items(issue_id, resolution, None)
+
+
+def _needs_reply(state: Mapping[str, Any] | None) -> bool:
+    if (
+        state is None
+        or state["status"] == "resolved"
+        or state["answer_held"]
+        or state["last_word"] not in ("reporter", "participant")
+    ):
+        return False
+    if state["status"] != AWAITING:
+        return True
+    replied, awaited = state["replied_at"], state["awaited_at"]
+    return replied is not None and awaited is not None and replied > awaited
+
+
+def _settle_reply_items(issue_id: str, resolution: str, by_user_id: str | None) -> None:
+    try:
+        from src.repositories import issue_reports_repo, notifications_inbox_repo
+
+        with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+            if not _needs_reply(state):
+                notifications_inbox_repo().resolve_target_on(
+                    conn, REPLY_KIND, TARGET_TYPE, issue_id, resolution, by_user_id=by_user_id
+                )
+    except Exception:
+        logger.warning("issue %s: could not close its reply items", issue_id, exc_info=True)
+
+
+def close_reply_items(issue_id: str, by_user_id: str | None) -> None:
+    _settle_reply_items(issue_id, ANSWERED, by_user_id)
+
+
+def _assignee_of(issue_id: str) -> tuple[str | None, str | None]:
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo().get(issue_id)
+    return (None, None) if triage is None else (triage.get("responder_id"), triage.get("responder_kind"))
+
+
+def _locked_assignee(state: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    return (None, None) if state is None else (state["responder_id"], state["responder_kind"])
+
+
+def _holders_of(rubric: Rubric | None, assignee: tuple[str | None, str | None], row: Mapping[str, Any]) -> list[str]:
+    responder_id, kind = assignee
+    if rubric is None or responder_id is None or kind != "group":
+        return []
+    return _members_who_see(resolve_responder(rubric, responder_id), row)
+
+
+def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
+    from src.repositories import issue_reports_repo, notifications_inbox_repo
+
+    issue_id = str(row["id"])
+    try:
+        rubric, on = active_rubric(), reply_items_on()
+        for _attempt in range(ASSIGNEE_ATTEMPTS):
+            assignee = _assignee_of(issue_id)
+            keep = _holders_of(rubric, assignee, row) if on else []
+            with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+                if _locked_assignee(state) != assignee:
+                    continue
+                notifications_inbox_repo().resolve_target_on(
+                    conn, REPLY_KIND, TARGET_TYPE, issue_id, MOVED_ON, keep_user_ids=keep
+                )
+            return
+    except Exception:
+        logger.warning("issue %s: could not hand its reply items over", issue_id, exc_info=True)
+
+
+def announce_reply(row: Mapping[str, Any], author_id: str | None) -> None:
+    try:
+        if not reply_items_on():
+            return
+        rubric = active_rubric()
+        if rubric is None:
+            return
+        from app.notifications import inbox_envelope, publish_notification
+        from src.repositories import issue_reports_repo, notifications_inbox_repo
+
+        issue_id = str(row["id"])
+        payload = _payload(row, REPLY_KIND, f"{REPLY_KIND}:{issue_id}", f"Report #{row['number']} has a new reply")
+        envelope = inbox_envelope(payload)
+        if envelope is None:
+            return
+        inbox = notifications_inbox_repo()
+        for _attempt in range(ASSIGNEE_ATTEMPTS):
+            assignee = _assignee_of(issue_id)
+            members = [m for m in _holders_of(rubric, assignee, row) if m != author_id]
+            with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+                if not _needs_reply(state):
+                    return
+                if _locked_assignee(state) != assignee:
+                    continue
+                pairs = inbox.open_target_pairs_on(conn, REPLY_KIND, TARGET_TYPE, target_id=issue_id)
+                waiting = {user for user, _ in pairs}
+                fresh = [m for m in members if m not in waiting]
+                written = inbox.upsert_rolling_many_on(conn, user_ids=fresh, **envelope) if fresh else []
+            for member_id in written:
+                publish_notification(member_id, {**payload, **envelope}, inbox=False)
+            return
+    except Exception:
+        logger.warning("issue %s: could not tell its responder group about a reply", row.get("id"), exc_info=True)
 
 
 def reconcile_items() -> None:
     from app.notifications import resolve_target_notifications
 
-    if active_rubric() is None:
+    rubric = active_rubric()
+    if rubric is None or not reply_items_on():
+        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, None, SWITCHED_OFF)
+    if rubric is None:
         resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
         return
     from src.repositories import issue_triage_repo
@@ -334,15 +493,42 @@ def reconcile_items() -> None:
     issue_triage_repo().reopen_items_closed_while_off(kind=KIND, resolution=SWITCHED_OFF)
 
 
-def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:
-    try:
-        close_items(str(row["id"]), MOVED_ON)
-        if responder.kind != "group" or active_rubric() is None:
-            return
-        from app.notifications import publish_notification
+def _current_key(issue_id: str, state: Mapping[str, Any] | None) -> str | None:
+    return None if state is None or state["version"] is None else event_key(issue_id, int(state["version"]))
 
-        payload = _payload(row, responder, version)
-        for member_id in _members_who_see(responder.group_id, row):
-            publish_notification(member_id, payload)
+
+def _settle_assignment_items(row: Mapping[str, Any], responder: Responder, payload: dict[str, Any]) -> list[str]:
+    from app.notifications import inbox_envelope
+    from src.repositories import RequiresPostgresBackend, issue_reports_repo, notifications_inbox_repo
+
+    issue_id = str(row["id"])
+    try:
+        try:
+            inbox = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return []
+        envelope = inbox_envelope(payload)
+        announced = responder.kind == "group" and envelope is not None and active_rubric() is not None
+        members = _members_who_see(responder, row) if announced else []
+        with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
+            current = _current_key(issue_id, state)
+            inbox.resolve_target_on(conn, KIND, TARGET_TYPE, issue_id, MOVED_ON, except_event_key=current)
+            if envelope is None or current != payload["event_key"] or state is None or state["status"] == "resolved":
+                return []
+            return [member_id for member_id in members if inbox.add_on(conn, user_id=member_id, **envelope)]
     except Exception:
-        logger.warning("issue %s: could not tell its responder group it was assigned", row.get("id"), exc_info=True)
+        logger.warning("issue %s: could not tell its responder group it was assigned", issue_id, exc_info=True)
+        return []
+
+
+def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:
+    title = f"Report #{row['number']} is assigned to {responder.name}"
+    payload = _payload(row, KIND, event_key(str(row["id"]), version), title)
+    written = _settle_assignment_items(row, responder, payload)
+    _hand_over_reply_items(row)
+    if not written:
+        return
+    from app.notifications import publish_notification
+
+    for member_id in written:
+        publish_notification(member_id, payload, inbox=False)

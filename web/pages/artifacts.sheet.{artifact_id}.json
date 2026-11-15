@@ -1,0 +1,15 @@
+{
+  "path": "/artifacts/sheet/{artifact_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Edit sheet",
+    "chrome": "app",
+    "guard": "artifact_sheets",
+    "admin": false,
+    "entity": "artifact",
+    "app_screen": true
+  }
+}

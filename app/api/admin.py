@@ -1201,6 +1201,55 @@ def _validate_chat_main(before: dict, prospective: dict) -> None:
     raise _ai_routing_refusal(code, field, refusal_message(code, after_kind))
 
 
+def _chat_claude_needs(config: dict) -> list:
+    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.copilot_providers import claude_needs
+    from app.instance_config import coerce_flag_value
+    from app.switches import get_switch, switch_value
+
+    chat = config.get("chat")
+    chat = chat if isinstance(chat, dict) else {}
+    raw_features = config.get("features")
+    features = raw_features if isinstance(raw_features, dict) else {}
+
+    def switch(name: str) -> bool:
+        key = get_switch(name).config_keys[-1]
+        if key in features:
+            return coerce_flag_value(features[key], get_switch(name).default)
+        return bool(switch_value(name))
+
+    return claude_needs(
+        _resolve_chat_provider(chat),
+        _raw_str(chat, "harness", "claude-code"),
+        chat.get("copilot"),
+        _ai_block(config),
+        switch,
+    )
+
+
+def _setting_at(config: dict, field: str) -> Any:
+    node: Any = config
+    for part in field.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node
+
+
+def _validate_chat_claude(before: dict, prospective: dict) -> None:
+    from app.api.server_config_overview import _chat_enabled
+    from app.chat.copilot_providers import claude_need_message
+    from app.chat.llm_main import NO_CLAUDE, claude_credential
+
+    enabled, cfg = _chat_enabled(prospective)
+    if not enabled or claude_credential(cfg) or _chat_claude_needs(before):
+        return
+    needs = _chat_claude_needs(prospective)
+    if not needs:
+        return
+    changed = [need for need in needs if _setting_at(before, need.field) != _setting_at(prospective, need.field)]
+    need = (changed or needs)[0]
+    raise _ai_routing_refusal(NO_CLAUDE, need.field, claude_need_message(need))
+
+
 def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bool) -> list[dict[str, str]]:
     from app.chat.llm_gateway import PROVIDER, configured_base_url
     from app.chat.llm_main import PROVIDER as MAIN
@@ -2118,11 +2167,14 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
     from src.ingest.scan_ocr import MAX_CONCURRENCY as SCAN_OCR_MAX_CONCURRENCY
     from src.ingest.scan_ocr import MAX_PAGES_CEILING as SCAN_OCR_MAX_PAGES_CEILING
+    from src.mcp_images import SETTINGS as MCP_IMAGE_SETTINGS
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
+    for key, (_default, ceiling) in MCP_IMAGE_SETTINGS.items():
+        rules[("mcp", key)] = (int, 1, ceiling)
     rules[("memory", TOTAL_KEY)] = (int, 0, MAX_TOTAL)
     for key in (*SETTING_KEYS.values(), REPOSITORY_SETTING_KEY):
         rules[("memory", key)] = (float, 0.0, 1.0)
@@ -2401,9 +2453,6 @@ def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> Non
         )
 
 
-#: ``support.<key>`` -> the ``AGNES_SUPPORT_*`` variable that overrides it,
-#: owned by ``support_config`` (a non-blank env value wins there). Also the
-#: closed set of keys the editor may write under ``support``.
 _SUPPORT_ENV_LOCKS: dict[str, str] = support_config.SETTING_ENV_NAMES
 
 #: The two secret keys an older recipe may have left under ``support:``.
@@ -2491,11 +2540,21 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_asset_bytes",
         "max_asset_bytes_per_artifact",
         "max_assets_per_artifact",
+        "max_comment_image_bytes",
         "max_concurrent_asset_uploads",
         "asset_delete_grace_days",
         "max_sections_per_revision",
         "max_media_conversions_per_call",
         "max_concurrent_media_conversions",
+        "max_sheet_cells",
+        "max_sheet_tabs",
+        "max_sheet_import_bytes",
+        "max_sheet_unpacked_bytes",
+        "max_sheet_workbook_bytes",
+        "max_sheet_diff_bytes",
+        "sheet_calc_seconds",
+        "sheet_calc_memory_mb",
+        "sheet_calc_concurrency",
         "max_html_bytes",
         "max_versions_per_day",
         "max_live_versions",
@@ -2508,6 +2567,18 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_fetch_page_concurrency",
     }
 )
+
+_ARTIFACTS_SHEET_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "max_sheet_cells": (1, 1000000),
+    "max_sheet_tabs": (1, 255),
+    "max_sheet_import_bytes": (65536, 104857600),
+    "max_sheet_unpacked_bytes": (1048576, 1073741824),
+    "max_sheet_workbook_bytes": (65536, 104857600),
+    "max_sheet_diff_bytes": (1024, 4194304),
+    "sheet_calc_seconds": (1, 120),
+    "sheet_calc_memory_mb": (128, 8192),
+    "sheet_calc_concurrency": (1, 16),
+}
 
 _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "action_approval_ttl_seconds": (30, 3600),
@@ -2526,6 +2597,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_asset_bytes": (1048576, 2147483648),
     "max_asset_bytes_per_artifact": (1048576, 1099511627776),
     "max_assets_per_artifact": (1, 100000),
+    "max_comment_image_bytes": (65536, 104857600),
     "max_concurrent_asset_uploads": (1, 64),
     "asset_delete_grace_days": (1, 365),
     "max_sections_per_revision": (1, 20000),
@@ -2857,6 +2929,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             **_ARTIFACTS_ACTION_LIMIT_RANGES,
             **_ARTIFACTS_WORKING_COPY_LIMIT_RANGES,
             **_ARTIFACTS_FETCH_LIMIT_RANGES,
+            **_ARTIFACTS_SHEET_LIMIT_RANGES,
         }.items():
             value = limits.get(field)
             if value is not None and (
@@ -3561,11 +3634,6 @@ def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
 def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse what ``support_config`` would ignore or refuse at read time.
 
-    * **Only the three non-secret keys.** The two shared secrets are read
-      from the environment or the vault and never from ``instance.yaml``,
-      so a secret typed here would be stored in cleartext and then ignored.
-      The 422 points at where they do go. Any other key is refused too:
-      nothing reads it.
     * **Env-lock honesty** (409 ``field_locked_by_deployment``, the
       ``extraction`` shape): a leaf a non-blank ``AGNES_SUPPORT_*`` variable
       overrides would be saved and never read.
@@ -3598,11 +3666,12 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 "vault (PUT /api/admin/support-secrets/{name}, `agnes admin support-secret set`)."
             ),
         )
-    unknown = sorted(k for k in patch if k not in _SUPPORT_ENV_LOCKS.keys() | _SUPPORT_SECRET_KEYS)
+    editable = sorted(_closed_section_keys("support"))
+    unknown = sorted(k for k in patch if k not in {*editable, *_SUPPORT_SECRET_KEYS})
     if unknown:
         raise HTTPException(
             status_code=422,
-            detail=f"unknown support key(s): {', '.join(unknown)}. Editable: {', '.join(_SUPPORT_ENV_LOCKS)}",
+            detail=f"unknown support key(s): {', '.join(unknown)}. Editable: {', '.join(editable)}",
         )
 
     for key, env_var in _SUPPORT_ENV_LOCKS.items():
@@ -3643,20 +3712,33 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             ) from None
 
-    interval = patch.get("retry_interval")
-    if not _blank(interval) and (
-        not isinstance(interval, int)
-        or isinstance(interval, bool)
-        or interval < _SUPPORT_RETRY_INTERVAL_MIN
-        or interval % _SUPPORT_RETRY_INTERVAL_MIN
+    for key in ("retry_interval", "pull_interval"):
+        interval = patch.get(key)
+        if not _blank(interval) and (
+            not isinstance(interval, int)
+            or isinstance(interval, bool)
+            or interval < _SUPPORT_RETRY_INTERVAL_MIN
+            or interval % _SUPPORT_RETRY_INTERVAL_MIN
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"support.{key} must be a whole number of minutes in seconds (a multiple "
+                    f"of {_SUPPORT_RETRY_INTERVAL_MIN}, at least {_SUPPORT_RETRY_INTERVAL_MIN}): the "
+                    f"scheduler runs on whole minutes, got {interval!r}"
+                ),
+            )
+
+    features = sections.get("features")
+    rollout = features.get("support_pull_inbound") if isinstance(features, dict) else None
+    if (
+        str(patch.get("inbound") or "").strip().lower() == "pull"
+        and switch_value("support_inbound") != "pull"
+        and not (switch_value("support_pull_inbound") if rollout is None else rollout is True)
     ):
         raise HTTPException(
             status_code=422,
-            detail=(
-                f"support.retry_interval must be a whole number of minutes in seconds (a multiple "
-                f"of {_SUPPORT_RETRY_INTERVAL_MIN}, at least {_SUPPORT_RETRY_INTERVAL_MIN}): the "
-                f"scheduler runs on whole minutes, got {interval!r}"
-            ),
+            detail="support.inbound can be pull only while the support_pull_inbound switch is on",
         )
 
 
@@ -4023,6 +4105,8 @@ def _resolve_support_defaults(fields: dict[str, Any]) -> None:
         cutover = ""
     support["cutover_at"]["default"] = cutover
     support["retry_interval"]["default"] = support_config.retry_interval_seconds()
+    support["inbound"]["default"] = switch_value("support_inbound")
+    support["pull_interval"]["default"] = support_config.pull_interval_seconds()
 
 
 def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
@@ -4376,6 +4460,10 @@ _CONVERT_CHILD_MAX_RSS_MAX_MB = 65536
 # per spare per slot), not a tuned number.
 _CONVERT_SPARES_PER_SLOT_MIN = 0
 _CONVERT_SPARES_PER_SLOT_MAX = 8
+_CRAWLER_MAX_FILE_MB_MIN = 0
+_CRAWLER_MAX_FILE_MB_MAX = 10240
+_CRAWLER_ITEM_TIMEOUT_MIN_S = 0
+_CRAWLER_ITEM_TIMEOUT_MAX_S = 1800
 
 
 def _leaf_touched(patch: Any, path: tuple[str, ...]) -> bool:
@@ -4498,6 +4586,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
+    folder_reindex_timeout_s = patch.get("folder_reindex_timeout_s")
+    if folder_reindex_timeout_s is not None:
+        if not isinstance(folder_reindex_timeout_s, int) or isinstance(folder_reindex_timeout_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.folder_reindex_timeout_s must be an integer")
+        if not (_EXTRACTION_TIMEOUT_MIN <= folder_reindex_timeout_s <= _EXTRACTION_TIMEOUT_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.folder_reindex_timeout_s must be between {_EXTRACTION_TIMEOUT_MIN} and "
+                    f"{_EXTRACTION_TIMEOUT_MAX} (got {folder_reindex_timeout_s})"
+                ),
+            )
+
     stall_after_s = patch.get("stall_after_s")
     if stall_after_s is not None:
         if not isinstance(stall_after_s, int) or isinstance(stall_after_s, bool):
@@ -4563,6 +4664,7 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("max_documents_per_pass", 0, 10_000_000),
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
+            ("empty_reply_min_chars", 1, 10_000_000),
         ):
             value = facts.get(key)
             if value is None:
@@ -4685,6 +4787,20 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                         f"{_CONVERT_SPARES_PER_SLOT_MIN} and {_CONVERT_SPARES_PER_SLOT_MAX} "
                         f"(got {spares_per_slot}); 0 disables spares"
                     ),
+                )
+        for key, lo, hi, zero_means in (
+            ("max_file_mb", _CRAWLER_MAX_FILE_MB_MIN, _CRAWLER_MAX_FILE_MB_MAX, "no size limit"),
+            ("item_timeout_s", _CRAWLER_ITEM_TIMEOUT_MIN_S, _CRAWLER_ITEM_TIMEOUT_MAX_S, "no per-file time limit"),
+        ):
+            value = crawler.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise HTTPException(status_code=422, detail=f"extraction.crawler.{key} must be an integer")
+            if not (lo <= value <= hi):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"extraction.crawler.{key} must be between {lo} and {hi} (got {value}); 0 means {zero_means}",
                 )
 
 
@@ -4816,6 +4932,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
     "issue_triage",
+    "issue_answer_first",
     "jira",
     "group_sources",
     "mcp_edge_identity",
@@ -4895,8 +5012,10 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
         "artifacts.limits.max_links_per_revision (the page link cap of one revision) and "
         "artifacts.limits.max_asset_bytes, max_asset_bytes_per_artifact, max_assets_per_artifact, max_concurrent_asset_uploads and asset_delete_grace_days (artifact asset uploads and cleanup) and "
+        "artifacts.limits.max_comment_image_bytes (the largest image attached to a comment) and "
         "artifacts.limits.max_sections_per_revision (the section cap of one Markdown revision) and "
         "artifacts.limits.max_media_conversions_per_call and max_concurrent_media_conversions (inline media conversion) and "
+        "artifacts.limits.max_sheet_* and sheet_calc_* (Sheet size and calculation caps) and "
         "artifacts.limits.max_versions_per_day and max_live_versions (version publish and retention caps) and "
         "artifacts.limits.max_html_bytes (the largest built page or Markdown source of one version) and "
         "artifacts.limits.max_fetches_per_artifact, max_fetch_pages, max_fetch_rows, max_fetch_bytes, "
@@ -4979,11 +5098,21 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_asset_bytes"),
         ("limits", "max_asset_bytes_per_artifact"),
         ("limits", "max_assets_per_artifact"),
+        ("limits", "max_comment_image_bytes"),
         ("limits", "max_concurrent_asset_uploads"),
         ("limits", "asset_delete_grace_days"),
         ("limits", "max_sections_per_revision"),
         ("limits", "max_media_conversions_per_call"),
         ("limits", "max_concurrent_media_conversions"),
+        ("limits", "max_sheet_cells"),
+        ("limits", "max_sheet_tabs"),
+        ("limits", "max_sheet_import_bytes"),
+        ("limits", "max_sheet_unpacked_bytes"),
+        ("limits", "max_sheet_workbook_bytes"),
+        ("limits", "max_sheet_diff_bytes"),
+        ("limits", "sheet_calc_seconds"),
+        ("limits", "sheet_calc_memory_mb"),
+        ("limits", "sheet_calc_concurrency"),
         ("limits", "max_html_bytes"),
         ("limits", "max_versions_per_day"),
         ("limits", "max_live_versions"),
@@ -5221,6 +5350,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
+    "issue_answer_first": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -6148,6 +6278,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "minute, without a restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
             ),
         },
+        "inbound": {
+            "kind": "select",
+            "options": ["push", "pull"],
+            "default": _switch_default_path(("support", "inbound"), "push"),
+            "hint": (
+                "How tracker changes reach this instance. push: the tracker calls this instance, "
+                "authenticated with the push secret. pull: this instance asks the tracker for them "
+                "every pull_interval seconds with the intake secret, for an instance the tracker "
+                "cannot reach; no push secret is needed. pull needs the support_pull_inbound switch."
+            ),
+        },
+        "pull_interval": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Seconds between two asks for tracker changes when inbound is pull: a multiple of 60, "
+                "min 60, default 300. Read by the scheduler every minute."
+            ),
+        },
     },
     "issue_triage": {
         "model": {
@@ -6165,6 +6314,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Between 0 and 1, default 0.6. A report whose triage confidence is below it goes to the default "
                 "responder, with the responder the model picked recorded in its history. Read per report."
+            ),
+        },
+    },
+    "issue_answer_first": {
+        "thanks_phrases": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Replies that resolve a report waiting on its reporter after an automated answer, matched exactly "
+                "after lowercasing, collapsing whitespace and trimming leading and trailing `.,!` and emoji. A reply "
+                "with files never matches. Empty or absent: thanks, thank you, thx, ty, thanks that worked, that worked, "
+                "solved, ok thanks, great thanks and a thumbs-up or folded-hands emoji alone. Read on every reply."
             ),
         },
     },
@@ -8187,6 +8349,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Most assets one artifact may hold (1 to 100000). An upload that would pass it is refused. Read per call."
                     ),
                 },
+                "max_comment_image_bytes": {
+                    "kind": "int",
+                    "default": 10485760,
+                    "hint": (
+                        "Largest image one person may attach to an artifact comment, in bytes (65536 to 104857600). A bigger image is refused. Read per call."
+                    ),
+                },
                 "max_concurrent_asset_uploads": {
                     "kind": "int",
                     "default": 8,
@@ -8221,6 +8390,79 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "How many inline media conversions one server process runs at once (1 to 16). More answer "
                         "429. Read per call."
+                    ),
+                },
+                "max_sheet_cells": {
+                    "kind": "int",
+                    "default": 100000,
+                    "hint": (
+                        "Most cells one Sheet workbook may hold, counted cell by cell across all its tabs (1 to "
+                        "1000000). A write, import or create over it is refused. Read per call."
+                    ),
+                },
+                "max_sheet_tabs": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Most tabs one Sheet workbook may hold (1 to 255). A write, import or create over it is "
+                        "refused. Read per call."
+                    ),
+                },
+                "max_sheet_import_bytes": {
+                    "kind": "int",
+                    "default": 10485760,
+                    "hint": (
+                        "Largest xlsx file one Sheet import or create may upload, in bytes (65536 to 104857600). A "
+                        "file over it is refused before it is opened. Read per call."
+                    ),
+                },
+                "max_sheet_unpacked_bytes": {
+                    "kind": "int",
+                    "default": 52428800,
+                    "hint": (
+                        "Largest total size an uploaded xlsx may unpack to, in bytes (1048576 to 1073741824). "
+                        "A file over it is refused before it is opened. Read per call."
+                    ),
+                },
+                "max_sheet_workbook_bytes": {
+                    "kind": "int",
+                    "default": 8388608,
+                    "hint": (
+                        "Largest saved form and xlsx file of one Sheet workbook, in bytes (65536 to 104857600). A "
+                        "change whose result is over it is refused. Read per call."
+                    ),
+                },
+                "max_sheet_diff_bytes": {
+                    "kind": "int",
+                    "default": 262144,
+                    "hint": (
+                        "Largest single change sent to or produced by a Sheet write, in bytes (1024 to 4194304). A "
+                        "change over it is refused. Read per call."
+                    ),
+                },
+                "sheet_calc_seconds": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": (
+                        "Most seconds one Sheet calculation may run before it is stopped and the change refused (1 to"
+                        " 120). Read per call."
+                    ),
+                },
+                "sheet_calc_memory_mb": {
+                    "kind": "int",
+                    "default": 512,
+                    "hint": (
+                        "Most memory one Sheet calculation may use, in MiB (128 to 8192). Up to "
+                        "sheet_calc_concurrency calculations run at once in every server process, so their total must"
+                        " fit the container next to Agnes. Read per call."
+                    ),
+                },
+                "sheet_calc_concurrency": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": (
+                        "How many Sheet calculations one server process runs at once (1 to 16); twice as many more "
+                        "may wait, the rest answer 503. Read per call."
                     ),
                 },
                 "max_rows_per_query": {
@@ -9580,6 +9822,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "between 60 and 86400 (24h)."
             ),
         },
+        "folder_reindex_timeout_s": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Hard ceiling on one folder reindex, in seconds. At expiry the reindex stops and "
+                "reports a timeout; files it already indexed stay indexed. Must be between 60 and "
+                "86400 (24h). Read on every reindex."
+            ),
+        },
         "stall_after_s": {
             "kind": "int",
             "default": 900,
@@ -9672,6 +9923,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "start of each run — effective on the next run, no restart."
                     ),
                 },
+                "max_file_mb": {
+                    "kind": "int",
+                    "default": 50,
+                    "hint": (
+                        "Largest file a crawl or folder reindex downloads, in MB, 0 to 10240. A larger "
+                        "file is skipped and counted under skipped_oversize in the run report. 0 means "
+                        "no size limit. Read at the start of each run, no restart."
+                    ),
+                },
+                "item_timeout_s": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "Base time one file's conversion may take, in seconds, 0 to 1800. Each file gets "
+                        "this plus 20 seconds per MB, up to 30 minutes; a file that runs over is stopped "
+                        "and counted as a failed file. 0 turns the limit off. Read at the start of each "
+                        "run, no restart."
+                    ),
+                },
                 "convert_spares_per_slot": {
                     "kind": "int",
                     "default": 2,
@@ -9744,6 +10014,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Reads a long markdown table in table parts, one model call per run of rows, each "
                         "with the table's header row (the extraction_facts_table_parts switch). Off: one "
                         "call per document."
+                    ),
+                },
+                "empty_reply_guard_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "empty_reply_guard_enabled"), False),
+                    "hint": (
+                        "Treats a reply with no facts on a long document as a failure: the document keeps its "
+                        "facts, the reply is not cached and the document is read once more in sections (the "
+                        "extraction_facts_empty_reply_guard switch). Off: the empty reply replaces its facts."
+                    ),
+                },
+                "empty_reply_min_chars": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": (
+                        "Shortest document, in characters sent, whose reply with no facts counts as a failure "
+                        "while extraction_facts_empty_reply_guard is on. Read on every pass."
                     ),
                 },
                 "table_relationships_enabled": {
@@ -11121,6 +11408,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tracker holds. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_responder_reply_items": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_responder_reply_items", False),
+            "hint": (
+                "With responder queues on, a reply by the reporter or a participant gives the responder group a "
+                "Needs you item until someone in the group or an admin answers, or the report is resolved or reassigned. OFF by "
+                "default. Takes effect on the next request."
+            ),
+        },
         "issue_duplicates": {
             "kind": "bool",
             "default": _flag_default("features", "issue_duplicates", False),
@@ -11128,6 +11424,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
                 "another: it is resolved, its people join the original as participants, and a duplicate the support "
                 "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "issue_connectors": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_connectors", False),
+            "hint": (
+                "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
+                "chat or ticketing tool. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "issue_answer_first": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_answer_first", False),
+            "hint": (
+                "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
+                "connector before it reaches its responder. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "support_pull_inbound": {
+            "kind": "bool",
+            "default": _flag_default("features", "support_pull_inbound", False),
+            "hint": (
+                "Lets support.inbound be pull: an instance the support tracker cannot reach fetches its "
+                "changes instead of receiving them. OFF by default. Turn it on only once the support intake "
+                "answers op changes. Takes effect within a minute."
             ),
         },
         "issue_reply_follow_up": {
@@ -11227,6 +11548,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Shorten a tool result from a registered MCP source that is larger than "
                 "mcp.passthrough_max_chars before it reaches the chat model. OFF by default: "
                 "results reach the model unchanged. Takes effect on the next tool call."
+            ),
+        },
+        "mcp_passthrough_images": {
+            "kind": "bool",
+            "default": _flag_default("features", "mcp_passthrough_images", False),
+            "hint": (
+                "Let an image returned by a registered MCP source's tool reach the agent as an "
+                "image, checked against the mcp.passthrough_image_* limits. Images from a tool with "
+                "personal fields and from an error result are withheld. OFF by default: only the "
+                "text of a tool result reaches the agent. Takes effect on the next tool call."
             ),
         },
         "home_dashboard_enabled": {
@@ -11337,6 +11668,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ones it published. OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_viewer": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_viewer", False),
+            "hint": (
+                "Open artifacts in the in-app viewer: a slim bar, the page on a full canvas, Comments and "
+                "Details beside it and a settings sheet. OFF: an artifact opens on the classic detail page. "
+                "Takes effect on the next request."
+            ),
+        },
         "better_search": {
             "kind": "bool",
             "default": _flag_default("features", "better_search", False),
@@ -11358,6 +11698,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Takes effect on the next request."
             ),
         },
+        "artifact_sheets": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_sheets", False),
+            "hint": (
+                "Sheets: spreadsheet artifacts with formulas, edited by everyone who may edit the artifact on one "
+                "shared draft and published as a read-only page with an xlsx download. OFF by default; off, creating "
+                "and changing Sheets answers 404 while published Sheets stay readable. Takes effect on the next request."
+            ),
+        },
         "session_projection_incremental": {
             "kind": "bool",
             "default": _flag_default("features", "session_projection_incremental", False),
@@ -11366,6 +11715,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "only the last 15 minutes of events instead of the whole session, with the same usage rows, and "
                 "falls back to a full projection whenever it cannot prove them equal. Each job result names the "
                 "path it took. OFF by default. Takes effect on the next job. Needs a Postgres-backed instance."
+            ),
+        },
+        "session_projection_reattribution": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_reattribution", False),
+            "hint": (
+                "When a marketplace change (a curated plugin added, a store entity approved, hidden or archived) "
+                "changes how invocations are attributed, update the attribution of each live session's usage events "
+                "in place on its next projection instead of projecting the whole session again. Same usage rows. "
+                "Needs incremental projection. OFF by default. Takes effect on the next job."
+            ),
+        },
+        "session_projection_merged_incremental": {
+            "kind": "bool",
+            "default": _flag_default("features", "session_projection_merged_incremental", False),
+            "hint": (
+                "Project a live session incrementally after its uploaded transcript was merged into its telemetry, "
+                "instead of projecting the whole session on every batch. Same usage rows. Needs incremental "
+                "projection. OFF by default. Takes effect on the next job."
             ),
         },
         "usage_visible_to_everyone": {
@@ -11483,6 +11851,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Signed-in readers of the same artifact document see each other's cursor and name, and the reader "
                 "menu shows who is reading now. Each reader chooses whether they are shown. OFF by default. "
                 "Takes effect on the next page load; open cursors close within 75 seconds."
+            ),
+        },
+        "artifact_guests": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_guests", False),
+            "hint": (
+                "Let a person outside the organization sign in to one artifact they were invited to, with a code "
+                "sent to their email. Needs email delivery. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "artifact_guests_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_guests_enabled", True),
+            "hint": (
+                "Emergency off for artifact guests: turning it off ends every guest session and unused sign-in "
+                "code at once, and they stay ended when it is turned on again. Members are not affected."
             ),
         },
         "artifact_embeds": {
@@ -11620,6 +12004,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
             ),
         },
+        "graph_write_time_resolution": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_write_time_resolution", False),
+            "hint": (
+                "Extraction adds a name that clearly matches an existing Knowledge Graph Node, in the same "
+                "collections, to that Node instead of starting a duplicate. Reviewed merges survive re-extraction. "
+                "OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_auto_reconcile": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_auto_reconcile", False),
+            "hint": (
+                "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
+                "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
+                "Requires a Postgres-backed instance."
+            ),
+        },
         "session_topic_name_fit_check": {
             "kind": "bool",
             "default": _flag_default("features", "session_topic_name_fit_check", False),
@@ -11723,6 +12125,47 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "may hand to the model. A bigger result is cut to this size and says so. "
                 "Used when the MCP result cap switch is on; at least 1000. A smaller value is refused. "
                 "Read per call, so a change applies to the next one."
+            ),
+        },
+        "passthrough_image_max_bytes": {
+            "kind": "int",
+            "default": 3500000,
+            "hint": (
+                "Largest image, in bytes, that a registered MCP source's tool may hand to the agent. "
+                "A bigger image is withheld, never cut. Used when MCP image results are on; between 1 "
+                "and 7500000. Read per call."
+            ),
+        },
+        "passthrough_image_max_call_bytes": {
+            "kind": "int",
+            "default": 7000000,
+            "hint": (
+                "Largest total size, in bytes, of the images one MCP tool result may hand to the agent; "
+                "images past it are withheld. Between 1 and 30000000. Read per call."
+            ),
+        },
+        "passthrough_image_max_count": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Most images one MCP tool result may hand to the agent; the rest are withheld. "
+                "Between 1 and 20. Read per call."
+            ),
+        },
+        "passthrough_image_max_side": {
+            "kind": "int",
+            "default": 8000,
+            "hint": (
+                "Longest side, in pixels, of an image an MCP tool may hand to the agent. "
+                "Between 1 and 16000. Read per call."
+            ),
+        },
+        "passthrough_image_max_pixels": {
+            "kind": "int",
+            "default": 20000000,
+            "hint": (
+                "Most pixels (width times height) in an image an MCP tool may hand to the agent. "
+                "Between 1 and 100000000. Read per call."
             ),
         },
         "session_pool": {
@@ -14370,6 +14813,7 @@ def update_server_config(
         _validate_ai_providers(before, prospective)
         _validate_chat_gateway(before, prospective)
         _validate_chat_main(before, prospective)
+        _validate_chat_claude(before, prospective)
         subprocessors_acknowledged = _gate_new_subprocessors(
             before, prospective, acknowledged=request.acknowledge_subprocessor
         )
@@ -14402,6 +14846,14 @@ def update_server_config(
         reset_cache()
         after = _load_current_instance_yaml()
         overlay_after = _read_overlay_leniently(config_path)
+        from src.artifacts.guests import record_switch_save as _record_artifact_guest_switches
+
+        try:
+            _record_artifact_guest_switches(before, after, actor_user_id=str(user.get("id") or "") or None)
+            artifact_guest_shutdown_failed = False
+        except Exception:
+            logger.exception("server-config: artifact guests were turned off but their sessions could not be ended")
+            artifact_guest_shutdown_failed = True
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
@@ -14462,6 +14914,15 @@ def update_server_config(
         for section, patch in request.sections.items()
     }
     restart_required = any(effect != "live" for effect in sections_effect.values())
+    if artifact_guest_shutdown_failed:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "artifact_guests_shutdown_failed",
+                "message": "artifact guests are turned off and the setting is saved, but existing guest sessions "
+                "could not be ended; run End all guest sessions (POST /api/admin/artifact-guests/end-sessions)",
+            },
+        )
 
     return {
         "status": "ok",
@@ -18030,8 +18491,10 @@ def register_table_precheck(
     source_table = (request.source_table or "").strip()
     fq = f"{project_id}.{dataset}.{source_table}"
 
+    from connectors.bigquery.auth import resolve_credentials
+
     try:
-        client = bigquery.Client(project=project_id)
+        client = bigquery.Client(project=project_id, credentials=resolve_credentials())
         bq_table = client.get_table(fq)
     except google_exc.NotFound as e:
         raise HTTPException(status_code=404, detail=f"BigQuery table not found: {fq} ({e})") from e

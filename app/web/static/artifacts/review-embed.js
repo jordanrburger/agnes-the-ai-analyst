@@ -97,6 +97,7 @@
   var script = document.currentScript || document.querySelector('script[src$="/_static/review-embed.js"]');
   if (!script) { return; }
 
+  var frameId = script.getAttribute("data-frame") || "rv-frame";
   var open = false;
   var dismissed = false;
   var lastAt = 0;
@@ -104,7 +105,7 @@
   var opener = null;
   var styled = false;
 
-  function frame() { return document.getElementById("rv-frame"); }
+  function frame() { return document.getElementById(frameId); }
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);

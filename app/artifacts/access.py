@@ -100,6 +100,22 @@ def require_person(user: Any) -> str:
     return human_id(user)
 
 
+def real_person(user: Any) -> str | None:
+    return None if isinstance(user, PRINCIPAL_TYPES) else human_id(user)
+
+
+UNKNOWN_PERSON = "Unknown author"
+
+
+def person_label(person: dict | None, *, signed_in: bool, fallback: str | None = UNKNOWN_PERSON) -> str | None:
+    row = person or {}
+    if row.get("name"):
+        return str(row["name"])
+    if signed_in and row.get("email"):
+        return str(row["email"])
+    return fallback
+
+
 def artifacts_enabled() -> bool:
     from app.instance_config import artifacts_config
 

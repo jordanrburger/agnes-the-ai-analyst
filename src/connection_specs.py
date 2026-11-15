@@ -42,15 +42,6 @@ class ConnectionSpec:
     #: What to store with ``agnes admin connection secret`` afterwards — the
     #: "not done yet" half of creating a connection.
     secret_help: str = ""
-    #: Whether this type's credential lives in the CONNECTION's own vault
-    #: slot (``PUT .../{id}/secret``). False for a type authenticated
-    #: instance-wide instead: ``bigquery`` reads ADC and then the
-    #: ``BIGQUERY_SERVICE_ACCOUNT_JSON`` datasource secret, and nothing under
-    #: ``connectors/bigquery/`` ever reads a connection slot — so a secret
-    #: written there is dead storage that badges as SET and authenticates
-    #: nothing. The admin API does not type-restrict ``kind="storage"``, so
-    #: this is what lets a client refuse the write instead of reporting a
-    #: false success (Devin Review on #2438's PR).
     uses_connection_secret: bool = True
     #: Whether this type's settings resolver only ever consults the DEFAULT
     #: row. True for exactly the three that resolve with a bare

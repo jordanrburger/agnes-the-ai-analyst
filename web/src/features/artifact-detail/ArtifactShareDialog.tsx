@@ -9,6 +9,7 @@ import { copyText } from '../../patterns/useCopy'
 import type { AccessRequestItem, ArtifactDetail, ArtifactDetailApi, PageContext } from './api'
 import type { Reach } from './access'
 import { AccessRequestsSection } from './AccessRequestsSection'
+import { GuestsSection } from './GuestsSection'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import { useArtifactSharing } from './useArtifactSharing'
 
@@ -19,6 +20,7 @@ export interface ArtifactShareDialogProps {
   context: PageContext
   brand: string
   requests: AccessRequestItem[]
+  guests?: boolean
   onClose: () => void
   onMoreOptions: () => void
 }
@@ -60,6 +62,7 @@ export function ArtifactShareDialog({
   context,
   brand,
   requests,
+  guests = false,
   onClose,
   onMoreOptions,
 }: ArtifactShareDialogProps) {
@@ -67,6 +70,7 @@ export function ArtifactShareDialog({
   const [pickerKey, setPickerKey] = useState(0)
   const [leaving, setLeaving] = useState(false)
   const [recipientQuery, setRecipientQuery] = useState('')
+  const [guestDraft, setGuestDraft] = useState(false)
   useEffect(() => {
     if (open) {
       setLeaving(false)
@@ -268,6 +272,9 @@ export function ArtifactShareDialog({
           </p>
         )}
       </div>
+      {guests && (
+        <GuestsSection client={client} artifactId={artifact.id} onDirtyChange={setGuestDraft} />
+      )}
       {sharing.dirty && (
         <p role="status" className="tw:m-0">
           <strong>After saving:</strong> {sharing.proposedSummary}
@@ -285,7 +292,7 @@ export function ArtifactShareDialog({
       open={open}
       title={title}
       size="large"
-      dirty={sharing.dirty}
+      dirty={sharing.dirty || guestDraft}
       error={draft ? (sharing.error ?? undefined) : undefined}
       onDismiss={close}
       handOff={leaving ? onMoreOptions : null}

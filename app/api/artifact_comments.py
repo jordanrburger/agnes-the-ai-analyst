@@ -31,9 +31,11 @@ so a DuckDB-backed instance answers the typed ``501``.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _actor, _service, _translate
@@ -92,6 +94,15 @@ class ReplyCreate(BaseModel):
         default=None,
         description="People to notify: user ids or emails of people who can read this thread (422 mention_not_allowed otherwise).",
     )
+
+
+class CommentImage(BaseModel):
+    sha256: str
+    marker: str = Field(
+        description="`agnes-asset:<sha256>`: write it into the comment as `![alt](agnes-asset:<sha256>)`."
+    )
+    media_type: str
+    size: int
 
 
 class CommentStatusUpdate(BaseModel):
@@ -161,8 +172,15 @@ def list_comments(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    from app.artifacts.knowledge import enabled as knowledge_enabled
+    from app.artifacts.reader_auth import space_reader_enabled
+
     uid = human_id(user)
     out["data"] = [_with_urls(_with_mine(row, uid), pub, svc) for row in out["data"]]
+    out["page_passages"] = bool(knowledge_enabled() and space_reader_enabled())
+    from src.artifacts.guests import guest_visibility
+
+    out["guest_visibility"] = guest_visibility(pub)
     return out
 
 
@@ -311,6 +329,93 @@ def set_comment_status(
         },
     )
     return _with_mine(thread, human_id(user))
+
+
+_IMAGE_BINARY = {
+    f"image/{kind}": {"schema": {"type": "string", "format": "binary"}} for kind in ("png", "jpeg", "gif", "webp")
+}
+
+
+@router.post(
+    "/{artifact_id}/comment-images",
+    status_code=201,
+    response_model=CommentImage,
+    responses={200: {"model": CommentImage, "description": "You already uploaded the same image."}},
+)
+async def upload_comment_image(
+    request: Request, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> JSONResponse:
+    """Upload one image to attach to a comment or reply on this artifact.
+
+    The body is the raw image sent as `application/octet-stream` (a type a cross-site form cannot send, which is
+    what stands in for a CSRF token). The type is decided from the bytes: PNG, JPEG, GIF or WebP, anything else
+    answers `415 not_an_image`; an image over `artifacts.limits.max_comment_image_bytes` (default 10 MiB) answers
+    `413 image_too_large` while it streams. Whoever may comment on the artifact may upload, never an anonymous
+    caller. Answers the `marker` to write into the comment as `![alt](agnes-asset:<sha256>)`; the image shows once
+    the comment or reply is posted by the same person within a day, and only to people who can see that comment.
+    `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+    """
+    from app.artifacts import comment_image_upload
+
+    user, pub, level = ctx
+    try:
+        row, created, user_id = await comment_image_upload.receive(
+            request, svc=svc, actor=_actor(user, level=level), artifact=pub
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    await asyncio.to_thread(
+        log_safe,
+        user_id=user_id,
+        action="artifact.comment.image_upload",
+        resource=pub["id"],
+        params={"sha256": row["sha256"], "size": int(row["size"]), "deduplicated": not created},
+    )
+    return JSONResponse(comment_image_upload.body(row), status_code=201 if created else 200)
+
+
+def _comment_image_row(svc: Any, user: Any, level: str, pub: dict, thread_id: str, sha256: str) -> dict | None:
+    from src.artifacts import assets as asset_service
+    from src.artifacts.asset_refs import assets_repo
+
+    repo = assets_repo()
+    if repo is None or not asset_service.switch_on():
+        return None
+    try:
+        svc.get_comment(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id)
+    except ArtifactError:
+        return None
+    row: dict | None = repo.comment_image(pub["id"], thread_id, sha256)
+    return row
+
+
+@router.get(
+    "/{artifact_id}/comments/{thread_id}/images/{sha256}",
+    response_model=None,
+    response_class=Response,
+    responses={
+        200: {"description": "The image.", "content": _IMAGE_BINARY},
+        206: {"description": "The requested byte range.", "content": _IMAGE_BINARY},
+        404: {"description": "No such image in this thread, or the caller cannot see the thread."},
+    },
+)
+async def comment_image(
+    request: Request,
+    thread_id: str,
+    sha256: str = Path(pattern=r"^[0-9a-f]{64}$"),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> Response:
+    """Stream an image attached to a comment thread to someone who can see that thread.
+
+    Same visibility as `GET .../comments/{thread_id}`; the image must be linked to the thread or one of its
+    replies. Every refusal is the same empty `404`. Served inline with the locked-down asset headers.
+    """
+    from app.artifacts import comment_image_upload
+
+    user, pub, level = ctx
+    row = await asyncio.to_thread(_comment_image_row, svc, user, level, pub, thread_id, sha256)
+    return await comment_image_upload.respond(request, row)
 
 
 @router.delete("/{artifact_id}/comments/{thread_id}", status_code=204)

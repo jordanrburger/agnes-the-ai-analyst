@@ -491,11 +491,13 @@ class CopilotBackgroundRunsPgRepository:
                 raise BackgroundRunRefused("background_child_invalid")
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET delegated_from=:p,delegation_depth=1,private_since=:private,memory_off=:memory WHERE id=:s"
+                    "UPDATE chat_sessions SET delegated_from=:p,delegation_depth=1,private_since=:private,"
+                    "knowledge_repository_touched_at=:repository,memory_off=:memory WHERE id=:s"
                 ),
                 {
                     "p": binding["parent_session_id"],
                     "private": parent["private_since"],
+                    "repository": parent["knowledge_repository_touched_at"],
                     "memory": parent["memory_off"],
                     "s": session_id,
                 },

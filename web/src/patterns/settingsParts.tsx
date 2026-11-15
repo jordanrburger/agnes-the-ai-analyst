@@ -837,7 +837,7 @@ export interface RowProps {
   onUndo: () => void
 }
 
-export function SettingRow({
+export function ConfigRow({
   item,
   entry,
   value,
@@ -863,7 +863,8 @@ export function SettingRow({
     item.control !== 'secret' &&
     overridden &&
     !entry?.reset &&
-    !sameValue(value, resetTo)
+    !sameValue(value, resetTo) &&
+    !item.options?.find((o) => sameValue(o.value, resetTo))?.unavailable
   const resetLabel =
     item.resetFrom === 'config_file'
       ? `Use the server's value (${shownValue(item, resetTo)})`

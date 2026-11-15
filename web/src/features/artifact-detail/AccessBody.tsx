@@ -5,12 +5,14 @@ export interface AccessBodyProps {
   editor: ReactNode
   classic: ReactNode
   transfer: ReactNode
+  guests?: ReactNode
 }
 
-export function AccessBody({ inlineSharing, editor, classic, transfer }: AccessBodyProps) {
+export function AccessBody({ inlineSharing, editor, classic, transfer, guests }: AccessBodyProps) {
   return (
     <>
       {inlineSharing ? editor : classic}
+      {guests}
       {transfer}
     </>
   )
