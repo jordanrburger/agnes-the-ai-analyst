@@ -1109,6 +1109,70 @@ for path, methods in spec['paths'].items():
 
 ---
 
+## Monitored indicators
+
+The `monitored_indicators` rollout switch enables shared and personal indicator
+sets on Postgres-backed instances. Every route requires authentication and
+checks the current caller's access. A set's owner manages its configuration;
+following it grants no access to its numeric sources or context. The same
+saved observations and contextual assessment are used by Home, CLI and MCP.
+Existing and future Home pins automatically select personal monitoring.
+Removing a pin stops its monitoring. The personal set created for pins keeps
+the owner's chosen cadence, context and evaluator; synchronization does not
+overwrite those settings. Its origin-bound sources expose `home_pin_id` for
+clients but do not accept a caller-supplied origin. Existing Usage numbers
+can appear as managed `usage` sources with their canonical `key`.
+Personal sets accept a person's own session, personal token or authenticated
+MCP connection. Chat credentials must remain bound to an owned session and a
+currently unrestricted owned agent. Restricted
+agent credentials can use permitted shared sets but receive
+`403 monitoring_personal_credential_required` for their owner's personal sets.
+
+Set settings contain `name`, `scope` (`personal` or `shared`), `group_ids`,
+optional `agent_id`, `context` (`text`, `collection_ids`, `artifact_ids`),
+`cadence` (`schedule`, for example `daily 07:00`, `every 2h` or `cron 0 7 * * *`,
+and `timezone`, default daily 07:00 UTC),
+and `enabled`. Replacing settings requires the current `revision`; conflicting
+updates return `409`. An indicator references either
+`{kind: metric, metric_id}` or `{kind: artifact, artifact_id, query_name}`.
+An unapproved definition can be monitored, with its verification made explicit.
+
+- `/api/v1/monitoring/sets` — `GET` lists readable sets (`query`, `limit`, `cursor`); `POST` creates a set.
+- `/api/v1/monitoring/sets/{set_id}` — `GET` reads settings, sources, the current authorized assessment in `evaluation` and the latest run in `latest_evaluation`; `PUT` replaces settings with their revision; `DELETE` removes an owned set.
+- `/api/v1/monitoring/sets/{set_id}/indicators` — `POST` adds a named numeric source.
+- `/api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}` — `PUT` replaces a source with its revision.
+- `/api/v1/monitoring/indicators/{indicator_id}` — `DELETE` removes a source, with `revision`.
+- `/api/v1/monitoring/selection` — `GET` reads followed sets and indicators; `PUT` follows or unfollows one `set_id` or `indicator_id` with `selected`.
+- `/api/v1/monitoring/brief` — `GET` reads followed indicators, saved observations and findings (`query`, `limit`, `cursor`, `client_id`). `query` searches the full authorized selection by set or indicator name before pagination, ignoring case and accents. Reads start no evaluation and acknowledge nothing.
+- `/api/v1/monitoring/sets/{set_id}/evaluate` — `POST` requests a manual evaluation, returning `202` with `evaluation_id` and `job_id`. Optional `request_id` identifies a retry of the same request.
+- `/api/v1/monitoring/evaluations/{evaluation_id}` — `GET` reads evaluation status and currently authorized result. Invalidated results are withheld, with `outdated` and an explicit unavailable state.
+- `/api/v1/monitoring/findings` — `GET` lists readable findings (`set_id`, `limit`, `cursor`).
+- `/api/v1/monitoring/findings/{finding_id}/acknowledge` — `POST {attention_revision}` acknowledges that material revision for the caller.
+- `/api/v1/monitoring/findings/{finding_id}/snooze` — `PUT {attention_revision, until}` suppresses that revision until a future time including its time zone.
+- `/api/v1/monitoring/deliveries` — `POST {client_id, findings: [{finding_id, attention_revision}]}` records which revisions a client mentioned. It neither acknowledges nor resolves them.
+
+Listings return `data`, `total`, `has_more` and `next_cursor`. Finding reads
+can use `finding_id` to open one currently authorized finding from the Inbox.
+Removing or unfollowing a pin-managed number also removes its Home pin.
+Results identify their
+server origin. Follow `next_cursor` while `has_more` is true. Verification,
+source freshness, run failure and the agent's business judgment are separate.
+A shared set requires a common numeric value and context available to its
+whole current audience. Sources with unresolved per-user row visibility are
+unavailable for shared evaluation and can be followed personally instead.
+The owner must remain a current human member of a shared audience
+(`monitoring_owner_not_in_audience` otherwise). Artifact sources also require
+the existing `agent_artifact_reach` policy and appropriate Artifact sharing.
+
+CLI: `agnes monitoring sets list|show|create|update|delete`,
+`indicators add|update|remove`, `selection`, `follow|unfollow`, `brief [term]`,
+`evaluate`, `evaluation`, and `findings list|acknowledge|snooze|delivered`.
+Write settings use a JSON `--file`; reads support `--json`.
+MCP exposes the corresponding `monitoring_*` tools. `server_info` includes a
+bounded priority and new-finding digest while the switch is on; clients can
+read `monitoring_brief` for details and mention important new findings during
+their next interaction. No read runs a model or records acknowledgement.
+
 ## 9. Endpoint inventory
 
 Generated from `app.openapi()['paths']` at build time. Every `/api/*` path in the

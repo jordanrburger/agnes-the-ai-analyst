@@ -421,6 +421,7 @@ __all__ = [
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
+    "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
@@ -1590,6 +1591,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
+    "monitoring": {
+        PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
+    },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
     },
@@ -2578,6 +2582,8 @@ def artifact_follows_repo() -> Any:
 def artifact_recent_opens_repo() -> Any:
     """Each person's own history of artifacts they opened (PG-only)."""
     return _build("artifact_recent_opens")
+
+
 def artifact_sheet_drafts_repo() -> Any:
     return _build("artifact_sheet_drafts")
 
@@ -2914,6 +2920,10 @@ def home_layouts_repo() -> Any:
 
 def home_pins_repo() -> Any:
     return _build("home_pins")
+
+
+def monitoring_repo() -> Any:
+    return _build("monitoring")
 
 
 def user_preferences_repo() -> Any:

@@ -3,7 +3,9 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
-import type { homeDashboardApi } from './api'
+import { homeDashboardApi, type AgentResult } from './api'
+import { createApiClient } from '../../api/client'
+import { MonitoringHome } from './MonitoringHome'
 import { NEEDS_CHAT } from './NoNumbersYet'
 import { Tiles, packed } from './Tiles'
 
@@ -372,5 +374,336 @@ describe('guided suggestions past the first batch', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByText('Late orders')).toBeInTheDocument()
+  })
+})
+
+describe('Monitored numbers on Home', () => {
+  it('keeps one source card and stops its automatic tracking when unpinned', async () => {
+    const onAsk = vi.fn()
+    const mutations: string[] = []
+    let pinned = true
+    const source = {
+      kind: 'artifact',
+      artifact_id: 'a1',
+      query_name: 'revenue_mtd',
+      home_pin_id: 'p1',
+    }
+    const indicator = { id: 'i1', name: 'Revenue monitor', source }
+    const set = {
+      id: 's1',
+      name: 'Finance',
+      scope: 'personal',
+      following_set: true,
+      indicators: [indicator],
+      capabilities: { manage: true, evaluate: true },
+      evaluation: {
+        id: 'e1',
+        status: 'succeeded',
+        outdated: false,
+        data_stale: false,
+        result: {
+          evaluated_at: new Date().toISOString(),
+          observations: [
+            {
+              indicator_id: 'i1',
+              source,
+              status: 'ready',
+              value: 1000,
+              unit: 'EUR',
+              verification: { status: 'unverified' },
+            },
+          ],
+          assessments: [
+            {
+              indicator_id: 'i1',
+              headline: 'Costs increased',
+              explanation: 'Recorded assessment',
+              evidence: [],
+            },
+          ],
+          evidence: [],
+        },
+      },
+    }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      const json = (value: unknown) =>
+        new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } })
+      if (request.method !== 'GET') {
+        mutations.push(`${request.method} ${path}`)
+        if (request.method === 'DELETE' && path === '/api/me/home/pins/p1') pinned = false
+        else throw new Error(`Unexpected mutation ${path}`)
+        return json({ deleted: true })
+      }
+      if (path === '/api/v1/monitoring/brief')
+        return json({
+          data: pinned ? [set] : [],
+          findings: [],
+          selected_count: pinned ? 1 : 0,
+          has_more: false,
+        })
+      if (path === '/api/me/home/pins')
+        return json({
+          pins: pinned
+            ? [
+                {
+                  id: 'p1',
+                  ...source,
+                  query_description: 'Revenue MTD',
+                  available: true,
+                  position: 0,
+                },
+              ]
+            : [],
+          limit: 8,
+        })
+      if (path === '/api/artifacts/a1/data/revenue_mtd')
+        return json({
+          columns: ['value', 'unit'],
+          rows: [[1200, 'EUR']],
+          refreshed_at: new Date().toISOString(),
+        })
+      if (path === '/api/me/home/tile-candidates')
+        return json({ candidates: [], usage: [], metrics: [] })
+      throw new Error(`Unexpected read ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled onAsk={onAsk} query={{}} onQuery={() => undefined}>
+          <Tiles client={homeDashboardApi(api)} onTrack={onAsk} />
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('€1,200')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Revenue monitor' })).not.toBeInTheDocument()
+    expect(mutations).toEqual([])
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Unpin and stop tracking this pin' }),
+    )
+    await waitFor(() => expect(screen.queryByText('€1,200')).not.toBeInTheDocument())
+    expect(screen.queryByRole('link', { name: 'Revenue monitor' })).not.toBeInTheDocument()
+    expect(screen.queryByText('€1,000')).not.toBeInTheDocument()
+    expect(mutations).toEqual(['DELETE /api/me/home/pins/p1'])
+    expect(onAsk).not.toHaveBeenCalled()
+  })
+})
+
+describe('Monitoring review regressions', () => {
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
+  const brief = (data: unknown[] = []) => ({
+    data,
+    findings: [],
+    selected_count: data.length,
+    has_more: false,
+  })
+
+  it('keeps the suggested report actionable without an empty-result action', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname
+      if (path === '/api/v1/monitoring/brief') return json(brief())
+      if (path === '/api/me/home/pins')
+        return json({
+          pins: [1, 2].map((id) => ({
+            id: `p${id}`,
+            kind: 'metric',
+            artifact_id: '',
+            query_name: `metric${id}`,
+            query_description: `Metric ${id}`,
+            available: true,
+            position: id,
+          })),
+          limit: 8,
+        })
+      if (path.startsWith('/api/me/home/metrics/'))
+        return json({ columns: ['value'], rows: [[42]], refreshed_at: new Date().toISOString() })
+      if (path === '/api/me/home/tile-candidates') return json({ candidates: [] })
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const onQuery = vi.fn()
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const reports = [
+      {
+        run: { id: 'r1', summary: 'Pipeline is €500.', finished_at: new Date().toISOString() },
+        schedule: { id: 'sched1', name: 'Pipeline', agent_id: 'agent1' },
+      },
+    ] as AgentResult[]
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled query={{ numbers: 'Pipeline' }} onQuery={onQuery}>
+          <Tiles client={homeDashboardApi(api)} results={reports} />
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('link', { name: /^Pipeline/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    await waitFor(() =>
+      expect(onQuery).toHaveBeenCalledWith({ numbers: undefined, cursor: undefined }),
+    )
+  })
+
+  it('finds a same-source indicator alias and opens its matched assessment', async () => {
+    const searches: string[] = []
+    const opened: string[] = []
+    const source = { kind: 'metric', metric_id: 'margin26' }
+    const matched = {
+      id: 's26',
+      name: 'Finance',
+      scope: 'shared',
+      capabilities: { evaluate: true },
+      indicators: [{ id: 'i26', name: 'Region Žluťoučký hřebec26', source }],
+    }
+    const earlier = {
+      ...matched,
+      id: 's1',
+      name: 'Other context',
+      indicators: [{ id: 'i1', name: 'Region Žluťoučký hřebec1', source }],
+    }
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(new Request(input, init).url)
+      if (url.pathname === '/api/v1/monitoring/brief') {
+        searches.push(url.searchParams.get('query') ?? '')
+        return json(
+          brief(url.searchParams.get('query') === 'zlutoucky hre' ? [earlier, matched] : []),
+        )
+      }
+      if (url.pathname === '/api/me/home/pins')
+        return json({
+          pins: [
+            {
+              id: 'pin26',
+              ...source,
+              artifact_id: '',
+              query_name: 'margin26',
+              query_description: 'Verify margin',
+              available: true,
+              position: 0,
+            },
+          ],
+          limit: 8,
+        })
+      if (url.pathname === '/api/me/home/metrics/margin26')
+        return json({ columns: ['value'], rows: [[42]], refreshed_at: new Date().toISOString() })
+      if (url.pathname === '/api/me/home/tile-candidates') return json({ candidates: [] })
+      if (url.pathname === '/api/v1/monitoring/sets/s26') {
+        opened.push('s26')
+        return json(matched)
+      }
+      if (url.pathname === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1', 's26'], indicator_ids: [] })
+      throw new Error(`Unexpected ${url.pathname}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome
+          api={api}
+          enabled
+          query={{ numbers: 'zlutoucky hre' }}
+          onQuery={() => undefined}
+        >
+          <Tiles client={homeDashboardApi(api)} />
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('link', { name: 'Verify margin' })).toBeInTheDocument()
+    expect(screen.getByRole('searchbox')).toHaveValue('zlutoucky hre')
+    expect(searches).toContain('zlutoucky hre')
+    await userEvent.click(screen.getByRole('button', { name: /Region Žluťoučký hřebec26/ }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Region Žluťoučký hřebec26' }),
+    ).toBeInTheDocument()
+    expect(opened).toEqual(['s26'])
+  })
+
+  it('refreshes an open finding from queued evaluation to its new saved snapshot', async () => {
+    let queued = false
+    let completed = false
+    let queuedReads = 0
+    let requests = 0
+    const evaluation = () => ({
+      id: completed ? 'e2' : 'e1',
+      status: 'succeeded',
+      outdated: false,
+      data_stale: false,
+      result: {
+        summary: 'Recorded assessment',
+        evaluated_at: new Date().toISOString(),
+        observations: [
+          {
+            indicator_id: 'i1',
+            source: { kind: 'metric', metric_id: 'margin' },
+            status: 'ready',
+            value: completed ? 84 : 42,
+          },
+        ],
+        assessments: [],
+        evidence: [],
+      },
+    })
+    const set = () => ({
+      id: 's1',
+      name: 'Finance',
+      scope: 'personal',
+      capabilities: { manage: true, evaluate: true },
+      current_evaluation_id: evaluation().id,
+      evaluation: evaluation(),
+      latest_evaluation: queued && !completed ? { id: 'e2', status: 'queued' } : evaluation(),
+      indicators: [{ id: 'i1', name: 'Margin', source: { kind: 'metric', metric_id: 'margin' } }],
+    })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/v1/monitoring/brief') return json(brief([set()]))
+      if (path === '/api/v1/monitoring/findings')
+        return json({
+          data: [
+            {
+              id: 'f1',
+              set_id: 's1',
+              indicator_id: 'i1',
+              evaluation_id: evaluation().id,
+              headline: 'Situation',
+              explanation: 'Current evidence',
+              attention_revision: 1,
+            },
+          ],
+        })
+      if (path === '/api/v1/monitoring/sets/s1') {
+        if (queued && !completed) queuedReads += 1
+        return json(set())
+      }
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
+      if (path.startsWith('/api/v1/monitoring/evaluations/')) return json(evaluation())
+      if (path === '/api/v1/monitoring/deliveries') return json({ delivered: 1 })
+      if (request.method === 'POST' && path === '/api/v1/monitoring/sets/s1/evaluate') {
+        queued = true
+        requests += 1
+        return json({ evaluation_id: 'e2', job_id: 'job2' })
+      }
+      throw new Error(`Unexpected ${path}`)
+    })
+    const api = createApiClient('csrf', 'http://localhost')
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <MonitoringHome api={api} enabled query={{ finding: 'f1' }} onQuery={() => undefined}>
+          {null}
+        </MonitoringHome>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('42')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Evaluate now' }))
+    await waitFor(() => expect(queuedReads).toBeGreaterThan(0))
+    completed = true
+    expect(await screen.findByText('84', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Evaluate now' }))
+    await waitFor(() => expect(requests).toBe(2))
   })
 })

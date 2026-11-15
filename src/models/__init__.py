@@ -153,7 +153,13 @@ from src.models.graph_collection_stats import (
     NodeCollectionTypeCounts,
 )
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
-from src.models.graph_merge import GraphKeepApart, GraphMergeLog, GraphMergeRetainedClaim, NodeMatchKey, NodeMatchKeySource
+from src.models.graph_merge import (
+    GraphKeepApart,
+    GraphMergeLog,
+    GraphMergeRetainedClaim,
+    NodeMatchKey,
+    NodeMatchKeySource,
+)
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
@@ -167,6 +173,15 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
+from src.models.monitoring import (
+    MonitoringDeliveryReceipt,
+    MonitoringEvaluation,
+    MonitoringFinding,
+    MonitoringFindingState,
+    MonitoringIndicator,
+    MonitoringSelection,
+    MonitoringSet,
+)
 from src.models.issue_connectors import (
     IssueConnector,
     IssueConnectorEvent,
@@ -590,6 +605,13 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "HomePin",
+    "MonitoringDeliveryReceipt",
+    "MonitoringEvaluation",
+    "MonitoringFinding",
+    "MonitoringFindingState",
+    "MonitoringIndicator",
+    "MonitoringSelection",
+    "MonitoringSet",
     "IssueReport",
     "IssueConnector",
     "IssueConnectorEvent",

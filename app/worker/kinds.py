@@ -2877,6 +2877,18 @@ def _run_report_action_start(payload: dict) -> dict:
     return {"outcome": retire_queued_start(payload["run_id"]) or "skipped"}
 
 
+def _run_monitoring(payload: dict, claim: Any) -> dict:
+    from app.worker.kinds_monitoring import run_monitoring
+
+    return run_monitoring(payload, claim)
+
+
+def _run_monitoring_sweep(payload: dict) -> dict:
+    from src.monitoring.runtime import sweep_due
+
+    return sweep_due()
+
+
 def register_all_kinds() -> None:
     """Register the real job kinds. Idempotent — safe to call more than
     once (e.g. across test re-imports); ``register_kind`` replaces any
@@ -4105,6 +4117,25 @@ def register_all_kinds() -> None:
             name="report-action-start",
             handler=_run_report_action_start,
             lane=AGENT_LANE,
+            lease_seconds=60,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="monitoring-evaluate",
+            handler=_run_monitoring,
+            lane=AGENT_LANE,
+            lease_seconds=360,
+            retry_in_seconds=None,
+            takes_claim=True,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="monitoring-sweep",
+            handler=_run_monitoring_sweep,
+            lane=LIGHT_LANE,
             lease_seconds=60,
             retry_in_seconds=None,
         )

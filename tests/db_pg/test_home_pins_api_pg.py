@@ -390,8 +390,8 @@ def _metric(metric_id: str, sql: str, **extra) -> None:
 
 
 SERIES_SQL = (
-    "SELECT DATE '2026-09-01' AS month, 8 AS mrr UNION ALL "
-    "SELECT DATE '2026-10-01', 10 UNION ALL SELECT DATE '2026-08-01', 5"
+    "SELECT DATE '2026-09-01' AS month, 8.125 AS mrr UNION ALL "
+    "SELECT DATE '2026-10-01', 10.25 UNION ALL SELECT DATE '2026-08-01', 5.50"
 )
 
 
@@ -410,7 +410,7 @@ def test_metric_pin_shows_the_latest_periods_of_the_metric(state_backend, seeded
 
     value = c.get("/api/me/home/metrics/mrr", headers=tok).json()
     assert value["error"] is None and value["columns"] == ["period", "value", "unit"]
-    assert value["rows"] == [["2026-08-01", 5, "USD"], ["2026-09-01", 8, "USD"], ["2026-10-01", 10, "USD"]]
+    assert value["rows"] == [["2026-08-01", 5.5, "USD"], ["2026-09-01", 8.125, "USD"], ["2026-10-01", 10.25, "USD"]]
 
     from src.repositories import metric_repo
 
