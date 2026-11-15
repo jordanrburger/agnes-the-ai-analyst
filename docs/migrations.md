@@ -991,29 +991,45 @@ These run on every PR and protect against the most dangerous mistakes:
 
 ## The People and Directory downgrade stash
 
-Rolling back to `0559_issue_connector_filing` or any revision between it and
-`0566_directory_names` keeps what people and admins wrote. Each People downgrade
-(`0560`, `0561`, `0563`, `0565`, `0566`) copies every row and value it drops or
-rewrites into the table `directory_downgrade_stash (field, key, value jsonb)`:
-job descriptions, help records, directory corrections, Capabilities and their
-evidence, agent units, agent placement (`unit_path`, `parent_agent_id`), the
-contact flags and the correction field `name`. `0571` stashes the managers'
-confirmations of corrections (`confirmed_by`, `confirmed_at`) the same way. The matching upgrade restores
-them with the same ids, so references such as `directory_admin_edits.report_id`
-and `help_records.capability_id` come back. A row whose user, agent or holder was
-deleted while the database was rolled back is skipped, and each upgrade drops
-the stash table once it is empty. Main's code at `0559` runs on a rolled-back
-database that still holds the stash table. Pattern for a new revision: a
-`STASH_DOWNGRADE` that runs first in `downgrade()`, a `RESTORE_FROM_STASH` and a
-`DROP_STASH_IF_EMPTY` that run last in `upgrade()`, and a round-trip test in
-`tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`. `0572` stashes
-the agents' approved Responsibilities (with who proposed and approved each) the same way.
+Rolling back to `0559_issue_connector_filing`, or to any revision between it and
+`0572_agent_responsibilities`, keeps what people and admins wrote. Each of these
+downgrades copies every row and value it drops or rewrites into the table
+`directory_downgrade_stash (field, key, value jsonb)`, and the matching upgrade
+restores them with the same ids:
 
-A rollback below `0569_directory_identity_sync` keeps the aliases an admin added
-(stashed as `admin_alias`, restored by the `0569` upgrade once `0567` has rebuilt
-`directory_identities`) and drops provider data that the next full read brings
-back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
-sync cursors and `last_sweep_at`, and the photo cache.
+- `0560`–`0566`: job descriptions, help records, directory corrections,
+  Capabilities and their evidence and asks, agent units, agent placement
+  (`unit_path`, `parent_agent_id`), the contact flags and the correction field
+  `name`;
+- `0567`: the per-source rows, the admin edits, the stable person ids and the
+  source settings;
+- `0568`: the import history;
+- `0569`: linked unmatched records and the aliases an admin added;
+- `0570`: HR and SCIM sources with their headers, their source rows, unmatched
+  records, SCIM resources, webhook events, vendor identities and the people only
+  those sources held;
+- `0571`: the managers' confirmations of corrections (`confirmed_by`,
+  `confirmed_at`);
+- `0572`: the agents' approved Responsibilities, with who proposed and who
+  approved each line.
+
+References such as `directory_admin_edits.report_id` and
+`help_records.capability_id` come back with them. A row whose user, agent or
+holder was deleted while the database was rolled back is skipped. A downgrade
+with nothing to keep leaves no stash table behind, and each upgrade drops it once
+it is empty. Main's code at `0559` runs on a rolled-back database that still
+holds the stash table.
+
+A rollback below `0569_directory_identity_sync` drops provider data that the
+next full read brings back: the sync rows' `manager_external_id`, `aliases` and
+`account_status`, the sync cursors and `last_sweep_at`, and the photo cache.
+
+Pattern for a new revision: a `STASH_DOWNGRADE` that runs first in
+`downgrade()` and a `DROP_STASH_IF_EMPTY` at its end, a `RESTORE_FROM_STASH` and
+a `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, no import from `src.` or
+`app.` (freeze any app logic in the migration, as `0567` does with its
+re-derive), and a round-trip test on data named after what it keeps, such as
+`tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 
 ## DuckDB → Postgres data migration
 
