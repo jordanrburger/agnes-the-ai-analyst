@@ -33,16 +33,40 @@ class Applied:
     touched: set[str] = field(default_factory=set)
 
 
+VENDOR_IDENTITY_KINDS = frozenset({"workday", "personio", "scim"})
+
+
 def provider_of(source: str) -> str:
     return source[len(SYNC_PREFIX) :] if source.startswith(SYNC_PREFIX) else source
 
 
-def _holder(conn: sa.Connection, kind: str, value: str) -> str | None:
+def scope_sql(kind: str) -> str:
+    return " AND source = :scope" if kind in VENDOR_IDENTITY_KINDS else ""
+
+
+def _holder(conn: sa.Connection, kind: str, value: str, source: str | None = None) -> str | None:
+    if kind in VENDOR_IDENTITY_KINDS and source is None:
+        raise ValueError(f"A {kind} identity is looked up within its source.")
     found = conn.execute(
-        sa.text("SELECT person_id FROM directory_identities WHERE kind = :kind AND lower(value) = lower(:value)"),
-        {"kind": kind, "value": value},
+        sa.text(
+            f"SELECT person_id FROM directory_identities WHERE kind = :kind AND lower(value) = lower(:value){scope_sql(kind)}"
+        ),
+        {"kind": kind, "value": value, "scope": source},
     ).first()
     return found[0] if found else None
+
+
+def has_other_identity(conn: sa.Connection, person_id: str, kind: str, value: str, source: str | None) -> bool:
+    return (
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM directory_identities "
+                f"WHERE person_id = :p AND kind = :kind AND lower(value) <> lower(:v){scope_sql(kind)}"
+            ),
+            {"p": person_id, "kind": kind, "v": value, "scope": source},
+        ).first()
+        is not None
+    )
 
 
 def email_holders(conn: sa.Connection, emails: list[str]) -> dict[str, set[str]]:
@@ -62,6 +86,8 @@ def email_holders(conn: sa.Connection, emails: list[str]) -> dict[str, set[str]]
 
 
 def add_identity(conn: sa.Connection, person_id: str, kind: str, value: str, source: str | None = None) -> bool:
+    if kind in VENDOR_IDENTITY_KINDS and source is None:
+        raise ValueError(f"A {kind} identity belongs to a source.")
     result = conn.execute(
         sa.text(
             "INSERT INTO directory_identities (person_id, kind, value, source) "
@@ -207,6 +233,7 @@ def flag_unmatched(
     merged: dict[str, Any],
     reason: str,
     candidates: list[str],
+    extra: dict[str, Any] | None = None,
 ) -> None:
     cards = [{"person_id": c, "email": primary_email(conn, c)} for c in sorted(candidates)]
     conn.execute(
@@ -227,7 +254,7 @@ def flag_unmatched(
             "name": merged.get("name"),
             "reason": reason,
             "candidates": json.dumps(cards),
-            "profile": json.dumps(profile_json(merged)),
+            "profile": json.dumps({**profile_json(merged), **(extra or {})}),
         },
     )
 
@@ -253,7 +280,7 @@ def _resolve_manager(
 
 
 def _candidate(
-    conn: sa.Connection, provider: str, external_id: str, merged: dict[str, Any]
+    conn: sa.Connection, provider: str, external_id: str, merged: dict[str, Any], source: str | None = None
 ) -> tuple[str | None, str | None, list[str]]:
     by_email = email_holders(conn, [merged["email"]]).get(merged["email"], set())
     if len(by_email) > 1:
@@ -268,13 +295,7 @@ def _candidate(
         chosen = next(iter(by_alias)) if by_alias else None
     if chosen is None:
         return None, None, []
-    bound = conn.execute(
-        sa.text(
-            "SELECT 1 FROM directory_identities WHERE person_id = :p AND kind = :kind AND lower(value) <> lower(:v)"
-        ),
-        {"p": chosen, "kind": provider, "v": external_id},
-    ).first()
-    if bound:
+    if has_other_identity(conn, chosen, provider, external_id, source):
         return None, "duplicate_email", [chosen]
     return chosen, None, [chosen]
 
@@ -310,13 +331,7 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     if person_id is None and merged["employee_id"]:
         person_id = _holder(conn, "employee_id", str(merged["employee_id"]))
         if person_id is not None:
-            bound = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM directory_identities WHERE person_id = :p AND kind = :kind AND lower(value) <> lower(:v)"
-                ),
-                {"p": person_id, "kind": provider, "v": external_id},
-            ).first()
-            if bound:
+            if has_other_identity(conn, person_id, provider, external_id, source):
                 person_id = None
             else:
                 add_identity(conn, person_id, provider, external_id, source)

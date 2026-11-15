@@ -222,6 +222,7 @@ def test_unmatched_link_unlink_alias_and_departed_call_the_routes(monkeypatch):
             item = {
                 "id": "u1",
                 "provider": "entra",
+                "kind": "sync",
                 "email": "a@x.com",
                 "reason": "duplicate_email",
                 "candidates": [{"person_id": "p1", "email": "a@x.com"}],
@@ -244,7 +245,7 @@ def test_unmatched_link_unlink_alias_and_departed_call_the_routes(monkeypatch):
     run = lambda *args: CliRunner().invoke(admin_directory_app, list(args))  # noqa: E731
 
     listed = run("unmatched")
-    assert listed.exit_code == 0 and "u1  entra  a@x.com  (duplicate_email)" in listed.output
+    assert listed.exit_code == 0 and "u1  entra [sync]  a@x.com  (duplicate_email)" in listed.output
     assert run("link", "a@x.com", "--account", "u9", "--unmatched", "u1").exit_code == 0
     assert run("unlink", "a@x.com", "--unmatched", "u1").exit_code == 0
     assert run("alias", "add", "a@x.com", "old@x.com").exit_code == 0

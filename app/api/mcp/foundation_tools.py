@@ -9077,7 +9077,9 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/test", headers=headers_fn(), timeout=90
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/test",
+                headers=headers_fn(),
+                timeout=90,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -9093,7 +9095,9 @@ def register_foundation_tools(
         """
         async with _self_call_client() as c:
             r = await c.post(
-                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep", headers=headers_fn(), timeout=120
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep",
+                headers=headers_fn(),
+                timeout=120,
             )
             _raise_for_status_with_detail(r)
             return r.json()
@@ -9317,13 +9321,15 @@ def register_foundation_tools(
             limit: Items per page, 1 to 200.
             cursor: ``next_cursor`` of the previous page.
 
-        Each item has ``id``, ``provider``, ``email``, ``reason`` (``duplicate_email``, ``ambiguous``, ``email_taken`` or ``no_email``), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider, ``hris:workday``, ``hris:personio`` or ``scim``), ``email``, ``reason`` (``duplicate_email``, ``ambiguous``, ``email_taken`` or ``no_email``), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
         """
         params: dict[str, str | int] = {"limit": limit}
         if cursor.strip():
             params["cursor"] = cursor.strip()
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30)
+            r = await c.get(
+                f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

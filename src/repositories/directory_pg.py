@@ -25,6 +25,7 @@ from src.directory.derive import row_of as _row
 from src.directory.derive import sync_precedence as _precedence
 from src.directory.pairing import (
     Applied,
+    _holder,
     add_identity,
     apply_user,
     email_holders,
@@ -32,6 +33,14 @@ from src.directory.pairing import (
     people_referring_to,
     provider_of,
     recompute_departure,
+)
+from src.directory.hr_pairing import (
+    IDENTITY_KIND,
+    _merged,
+    hr_row_from_profile,
+    pair_person,
+    resolve_manager,
+    write_source_row,
 )
 from src.directory.sync import (
     SYNC_FIELDS,
@@ -75,9 +84,7 @@ def _update_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) ->
 
 def _write_sync_header(conn: sa.Connection, source: str, *, succeeded: bool) -> None:
     success = (
-        ", last_error = NULL, last_error_detail = NULL, missing_scope = NULL, generated_at = now()"
-        if succeeded
-        else ""
+        ", last_error = NULL, last_error_detail = NULL, missing_scope = NULL, generated_at = now()" if succeeded else ""
     )
     conn.execute(
         sa.text(
@@ -1034,19 +1041,17 @@ class DirectoryPgRepository:
             derive(conn, people, locked=True)
         return bool(marked)
 
-    def unmatched(
-        self, limit: int, after: tuple[str, str] | None = None
-    ) -> tuple[list[dict[str, Any]], bool]:
+    def unmatched(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        """SELECT id, source, external_id, email, name, reason, candidates, profile,
-                                  first_seen_at, last_seen_at
-                           FROM directory_unmatched
-                           WHERE person_id IS NULL
-                             AND (CAST(:email AS text) IS NULL OR (lower(email), id) > (:email, :id))
-                           ORDER BY lower(email), id LIMIT :limit"""
+                        """SELECT u.id, u.source, u.external_id, u.email, u.name, u.reason, u.candidates, u.profile,
+                                  u.first_seen_at, u.last_seen_at, o.kind
+                           FROM directory_unmatched u JOIN org_sources o ON o.source = u.source
+                           WHERE u.person_id IS NULL
+                             AND (CAST(:email AS text) IS NULL OR (lower(u.email), u.id) > (:email, :id))
+                           ORDER BY lower(u.email), u.id LIMIT :limit"""
                     ),
                     {"email": after[0] if after else None, "id": after[1] if after else None, "limit": limit + 1},
                 )
@@ -1069,7 +1074,8 @@ class DirectoryPgRepository:
             items.append(
                 {
                     "id": item["id"],
-                    "provider": provider_of(item["source"]),
+                    "provider": IDENTITY_KIND.get(item["kind"]) or provider_of(item["source"]),
+                    "kind": item["kind"],
                     "source": item["source"],
                     "external_id": item["external_id"],
                     "email": item["email"],
@@ -1092,9 +1098,7 @@ class DirectoryPgRepository:
     def link_account(self, person_id: str, user_id: str) -> str:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            account = conn.execute(
-                sa.text("SELECT lower(email) FROM users WHERE id = :id"), {"id": user_id}
-            ).first()
+            account = conn.execute(sa.text("SELECT lower(email) FROM users WHERE id = :id"), {"id": user_id}).first()
             if account is None:
                 return "user_not_found"
             taken = conn.execute(
@@ -1103,7 +1107,9 @@ class DirectoryPgRepository:
             ).first()
             if taken:
                 return "user_already_linked"
-            conn.execute(sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id})
+            conn.execute(
+                sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id}
+            )
             email = account[0]
             if email and email not in email_holders(conn, [email]):
                 add_identity(conn, person_id, "alias", email, "account")
@@ -1127,8 +1133,9 @@ class DirectoryPgRepository:
             held = (
                 conn.execute(
                     sa.text(
-                        "SELECT id, source, external_id, profile FROM directory_unmatched "
-                        "WHERE id = :id AND person_id IS NULL FOR UPDATE"
+                        "SELECT u.id, u.source, u.external_id, u.profile, o.kind FROM directory_unmatched u "
+                        "JOIN org_sources o ON o.source = u.source "
+                        "WHERE u.id = :id AND u.person_id IS NULL FOR UPDATE OF u"
                     ),
                     {"id": unmatched_id},
                 )
@@ -1137,11 +1144,12 @@ class DirectoryPgRepository:
             )
             if held is None:
                 return "unmatched_not_found"
+            profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
+            if held["kind"] in IDENTITY_KIND:
+                return self._link_hr(conn, person_id, dict(held), profile)
             provider = provider_of(held["source"])
             bound = conn.execute(
-                sa.text(
-                    "SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"
-                ),
+                sa.text("SELECT person_id FROM directory_identities WHERE kind = :k AND lower(value) = lower(:v)"),
                 {"k": provider, "v": held["external_id"]},
             ).first()
             if bound and bound[0] != person_id:
@@ -1151,13 +1159,51 @@ class DirectoryPgRepository:
                 sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"),
                 {"p": person_id, "id": unmatched_id},
             )
-            profile = held["profile"] if isinstance(held["profile"], dict) else json.loads(held["profile"])
-            applied = apply_user(
-                conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True
-            )
+            applied = apply_user(conn, held["source"], listed_from_profile(held["external_id"], profile), linked=True)
             touched = applied.touched | {person_id}
             recompute_departure(conn, touched)
             derive(conn, touched, locked=True)
+        return "linked"
+
+    @staticmethod
+    def _link_hr(conn: sa.Connection, person_id: str, held: dict[str, Any], profile: dict[str, Any]) -> str:
+        source, external_id = held["source"], held["external_id"]
+        identity = IDENTITY_KIND[held["kind"]]
+        bound = _holder(conn, identity, external_id, source)
+        if bound and bound != person_id:
+            return "identity_taken"
+        add_identity(conn, person_id, identity, external_id, source)
+        conn.execute(
+            sa.text("UPDATE directory_unmatched SET person_id = :p WHERE id = :id"), {"p": person_id, "id": held["id"]}
+        )
+        row = hr_row_from_profile(external_id, profile)
+        manager = resolve_manager(conn, source, row, {})
+        applied = pair_person(conn, source, held["kind"], row, _merged(row, manager), linked=True)
+        if applied.outcome != "applied" or applied.person_id != person_id:
+            raise ValueError("A record that is linked pairs with the person it is linked to.")
+        write_source_row(conn, source, person_id, row, manager)
+        scim = profile.get("scim")
+        if held["kind"] == "scim" and isinstance(scim, dict):
+            conn.execute(
+                sa.text(
+                    """INSERT INTO directory_scim_resources
+                         (source, scim_id, person_id, external_id, user_name, active, raw)
+                       VALUES (:s, CAST(:i AS uuid), :p, :e, :u, :a, CAST(:raw AS jsonb))
+                       ON CONFLICT DO NOTHING"""
+                ),
+                {
+                    "s": source,
+                    "i": external_id,
+                    "p": person_id,
+                    "e": scim.get("external_id"),
+                    "u": scim["user_name"],
+                    "a": bool(scim.get("active", True)),
+                    "raw": json.dumps(scim["raw"]),
+                },
+            )
+        touched = applied.touched | {person_id}
+        recompute_departure(conn, touched)
+        derive(conn, touched, locked=True)
         return "linked"
 
     def unlink_unmatched(self, person_id: str, unmatched_id: str) -> bool:
@@ -1166,8 +1212,9 @@ class DirectoryPgRepository:
             held = (
                 conn.execute(
                     sa.text(
-                        "SELECT source, external_id FROM directory_unmatched "
-                        "WHERE id = :id AND person_id = :p FOR UPDATE"
+                        "SELECT u.source, u.external_id, o.kind FROM directory_unmatched u "
+                        "JOIN org_sources o ON o.source = u.source "
+                        "WHERE u.id = :id AND u.person_id = :p FOR UPDATE OF u"
                     ),
                     {"id": unmatched_id, "p": person_id},
                 )
@@ -1176,15 +1223,46 @@ class DirectoryPgRepository:
             )
             if held is None:
                 return False
+            if held["kind"] in IDENTITY_KIND:
+                identity = IDENTITY_KIND[held["kind"]]
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND source = :s "
+                        "AND lower(value) = lower(:v)"
+                    ),
+                    {"p": person_id, "k": identity, "s": held["source"], "v": held["external_id"]},
+                )
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p "
+                        "AND (external_ids ->> 'key') = :e"
+                    ),
+                    {"s": held["source"], "e": held["external_id"], "p": person_id},
+                )
+                if held["kind"] == "scim":
+                    conn.execute(
+                        sa.text(
+                            "DELETE FROM directory_scim_resources WHERE source = :s AND scim_id::text = lower(:e) "
+                            "AND person_id = :p"
+                        ),
+                        {"s": held["source"], "e": held["external_id"], "p": person_id},
+                    )
+            else:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) = lower(:v)"
+                    ),
+                    {"p": person_id, "k": provider_of(held["source"]), "v": held["external_id"]},
+                )
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM directory_sync_rows WHERE source = :s AND external_id = :e AND person_id = :p"
+                    ),
+                    {"s": held["source"], "e": held["external_id"], "p": person_id},
+                )
             conn.execute(
-                sa.text("DELETE FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) = lower(:v)"),
-                {"p": person_id, "k": provider_of(held["source"]), "v": held["external_id"]},
+                sa.text("UPDATE directory_unmatched SET person_id = NULL WHERE id = :id"), {"id": unmatched_id}
             )
-            conn.execute(
-                sa.text("DELETE FROM directory_sync_rows WHERE source = :s AND external_id = :e AND person_id = :p"),
-                {"s": held["source"], "e": held["external_id"], "p": person_id},
-            )
-            conn.execute(sa.text("UPDATE directory_unmatched SET person_id = NULL WHERE id = :id"), {"id": unmatched_id})
             recompute_departure(conn, {person_id})
             derive(conn, {person_id}, locked=True)
         return True
@@ -1236,8 +1314,7 @@ class DirectoryPgRepository:
             removed = (
                 conn.execute(
                     sa.text(
-                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = 'alias' "
-                        "AND lower(value) = :v"
+                        "DELETE FROM directory_identities WHERE person_id = :p AND kind = 'alias' AND lower(value) = :v"
                     ),
                     {"p": person_id, "v": address},
                 ).rowcount
@@ -1247,9 +1324,7 @@ class DirectoryPgRepository:
                 derive(conn, {person_id} | people_referring_to(conn, address), locked=True)
         return removed
 
-    def departed(
-        self, limit: int, after: tuple[str, str] | None = None
-    ) -> tuple[list[dict[str, Any]], bool]:
+    def departed(self, limit: int, after: tuple[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
         grace = departure_grace_days()
         with self._engine.connect() as conn:
             rows = (
@@ -1284,7 +1359,9 @@ class DirectoryPgRepository:
             )
         items = [dict(r) for r in rows[:limit]]
         for item in items:
-            item["providers"] = item["providers"] if isinstance(item["providers"], list) else json.loads(item["providers"])
+            item["providers"] = (
+                item["providers"] if isinstance(item["providers"], list) else json.loads(item["providers"])
+            )
         return items, len(rows) > limit
 
     def photo_sources(self, person_id: str) -> list[dict[str, Any]]:

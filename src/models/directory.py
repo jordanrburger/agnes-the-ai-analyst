@@ -150,10 +150,28 @@ class DirectoryIdentity(Base):
     __tablename__ = "directory_identities"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('email','alias','entra','okta','google','employee_id','external')",
+            "kind IN ('email','alias','entra','okta','google','employee_id','external','workday','personio','scim')",
             name="ck_directory_identities_kind",
         ),
-        Index("uq_directory_identities_kind_value", "kind", text("lower(value)"), unique=True),
+        CheckConstraint(
+            "kind NOT IN ('workday','personio','scim') OR source IS NOT NULL",
+            name="ck_directory_identities_vendor_source",
+        ),
+        Index(
+            "uq_directory_identities_kind_value",
+            "kind",
+            text("lower(value)"),
+            unique=True,
+            postgresql_where=text("kind NOT IN ('workday','personio','scim')"),
+        ),
+        Index(
+            "uq_directory_identities_vendor_source_value",
+            "kind",
+            "source",
+            text("lower(value)"),
+            unique=True,
+            postgresql_where=text("kind IN ('workday','personio','scim')"),
+        ),
         Index("ix_directory_identities_person_id", "person_id"),
     )
 

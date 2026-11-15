@@ -56,7 +56,8 @@ class DirectoryImport(BaseModel):
         default=None, description="The text of a CSV file with a header row, read on the server like `rows`."
     )
     columns: dict[str, str | None] | None = Field(
-        default=None, description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out."
+        default=None,
+        description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.",
     )
     unit_path_separator: str | None = Field(
         default=None, max_length=8, description="Splits a `unit_path` cell of the CSV into levels; `/` when left out."
@@ -94,7 +95,8 @@ class DirectorySource(BaseModel):
     )
     version: int = Field(default=0, description="How many times the source was imported.")
     columns: dict[str, str | None] | None = Field(
-        default=None, description="The saved map from a file header to a field (`null`: left out), used when an upload names none."
+        default=None,
+        description="The saved map from a file header to a field (`null`: left out), used when an upload names none.",
     )
     stale_after_hours: int | None = Field(
         default=None, description="Hours after the last import when the source counts as stale; `null` means never."
@@ -292,16 +294,28 @@ class DirectorySourcePatch(BaseModel):
         le=100,
         description="Percent of the source's people an import may remove before it is refused.",
     )
-    base_url: str | None = Field(default=None, max_length=300, description="HR source: HTTPS address of the vendor's API.")
+    base_url: str | None = Field(
+        default=None, max_length=300, description="HR source: HTTPS address of the vendor's API."
+    )
     tenant: str | None = Field(default=None, max_length=120, description="Workday source: the tenant name.")
-    username: str | None = Field(default=None, max_length=200, description="Workday source: the Integration System User, `name@tenant`.")
+    username: str | None = Field(
+        default=None, max_length=200, description="Workday source: the Integration System User, `name@tenant`."
+    )
     client_id: str | None = Field(default=None, max_length=200, description="Personio source: the API client id.")
     company_id: str | None = Field(default=None, max_length=60, description="Personio source: the company id.")
-    interval_minutes: int | None = Field(default=None, ge=5, le=10080, description="Workday source: minutes between reads.")
-    delivery: Literal["webhook", "daily"] | None = Field(default=None, description="Personio source: `webhook` or `daily`.")
-    daily_check_at: str | None = Field(default=None, max_length=5, description="Personio source: the UTC time of the daily check.")
+    interval_minutes: int | None = Field(
+        default=None, ge=5, le=10080, description="Workday source: minutes between reads."
+    )
+    delivery: Literal["webhook", "daily"] | None = Field(
+        default=None, description="Personio source: `webhook` or `daily`."
+    )
+    daily_check_at: str | None = Field(
+        default=None, max_length=5, description="Personio source: the UTC time of the daily check."
+    )
     show_future_hires: bool | None = Field(default=None, description="HR source: show people before their start date.")
-    request_budget: int | None = Field(default=None, ge=10, le=1000000, description="HR source: most requests one read may use.")
+    request_budget: int | None = Field(
+        default=None, ge=10, le=1000000, description="HR source: most requests one read may use."
+    )
 
 
 def _capped(emails: list[str]) -> tuple[list[str], bool]:
@@ -477,7 +491,10 @@ class UnmatchedCandidate(BaseModel):
 
 class UnmatchedRecord(BaseModel):
     id: str = Field(description="Pass it as `unmatched_id` to link this record to a person.")
-    provider: Literal["entra", "okta", "google"]
+    provider: Literal["entra", "okta", "google", "workday", "personio", "scim"]
+    kind: Literal["sync", "idp:entra", "idp:okta", "idp:google", "hris:workday", "hris:personio", "scim"] = Field(
+        description="What the record comes from: an identity provider (`sync`), an HR system (`hris:workday`, `hris:personio`) or a SCIM push (`scim`)."
+    )
     source: str
     external_id: str = Field(description="The provider's own id for this record.")
     email: str
@@ -547,7 +564,7 @@ def list_unmatched_people(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectoryUnmatched:
-    """The provider records directory sync could not pair with exactly one person, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """The records directory sync could not pair with exactly one person, from an identity provider, an HR system or a SCIM push (`kind`), by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     try:
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:

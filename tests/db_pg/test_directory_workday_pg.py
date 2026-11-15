@@ -147,3 +147,88 @@ def test_a_worker_pairs_with_the_identity_provider_by_employee_id_and_shared_ema
     clash = world.rows("SELECT external_id, reason FROM directory_unmatched WHERE source = 'workday' ORDER BY 1")
     assert [r["reason"] for r in clash] == ["duplicate_email", "duplicate_email"]
     assert {r["external_id"] for r in clash} == {first.employee_id, second.employee_id}
+
+
+def test_an_hr_record_waits_in_the_unmatched_list_and_links_and_unlinks_like_a_provider_record(world):
+    first, second, target = world.member("data", 0), world.member("data", 1), world.member("data", 2)
+    world.mock.scenario("duplicate_email", params={"person": second.key, "other": first.key})
+    assert world.sweep("workday")["failed"] == 0
+    auth = {"Authorization": f"Bearer {world.token}"}
+
+    listed = world.client.get("/api/admin/directory/unmatched", headers=auth)
+    assert listed.status_code == 200, listed.text
+    items = {i["external_id"]: i for i in listed.json()["data"]}
+    assert set(items) == {first.employee_id, second.employee_id}
+    item = items[second.employee_id]
+    assert (item["kind"], item["provider"], item["reason"]) == ("hris:workday", "workday", "duplicate_email")
+
+    holder = world.scalar("SELECT id FROM directory_people WHERE lower(primary_email) = :e", e=target.email)
+    linked = world.client.post(
+        f"/api/admin/directory/people/{holder}/link", json={"unmatched_id": item["id"]}, headers=auth
+    )
+    assert linked.status_code == 200, linked.text
+    assert [r["external_id"] for r in linked.json()["linked"]] == [second.employee_id]
+    assert (
+        world.scalar(
+            "SELECT person_id FROM directory_identities WHERE kind = 'workday' AND source = 'workday' AND value = :v",
+            v=second.employee_id,
+        )
+        == holder
+    )
+    assert world.scalar(
+        "SELECT count(*) FROM directory_source_rows WHERE source = 'workday' AND person_id = :p "
+        "AND external_ids ->> 'key' = :k",
+        p=holder,
+        k=second.employee_id,
+    )
+    assert world.scalar("SELECT count(*) FROM directory_sync_rows WHERE source = 'workday'") == 0
+    assert [
+        i["external_id"] for i in world.client.get("/api/admin/directory/unmatched", headers=auth).json()["data"]
+    ] == [first.employee_id]
+
+    gone = world.client.delete(
+        f"/api/admin/directory/people/{holder}/link", params={"unmatched_id": item["id"]}, headers=auth
+    )
+    assert gone.status_code == 200 and gone.json()["linked"] == []
+    assert (
+        world.scalar(
+            "SELECT count(*) FROM directory_identities WHERE kind = 'workday' AND value = :v", v=second.employee_id
+        )
+        == 0
+    )
+    assert (
+        world.scalar(
+            "SELECT count(*) FROM directory_source_rows WHERE source = 'workday' AND external_ids ->> 'key' = :k",
+            k=second.employee_id,
+        )
+        == 0
+    )
+    back = world.client.get("/api/admin/directory/unmatched", headers=auth).json()["data"]
+    assert {i["external_id"] for i in back} == {first.employee_id, second.employee_id}
+
+
+def test_two_workday_sources_that_reuse_a_worker_id_keep_two_people_and_rename_nobody(world):
+    from src.directory.sources.hr import HrRow
+    from src.repositories import directory_hr_repo
+
+    repo = directory_hr_repo()
+    for name in ("wd-a", "wd-b"):
+        repo.ensure_source(name, "hris:workday")
+    first = repo.apply_rows("wd-a", "hris:workday", [HrRow(key="1001", email="dmitri@x.example", name="Dmitri")])
+    second = repo.apply_rows("wd-b", "hris:workday", [HrRow(key="1001", email="bob@x.example", name="Bob")])
+    assert (first["created"], second["created"], second["renamed"]) == (1, 1, 0)
+    again = repo.apply_rows("wd-a", "hris:workday", [HrRow(key="1001", email="dmitri@x.example", name="Dmitri")])
+    assert (again["created"], again["renamed"]) == (0, 0)
+    assert {r["primary_email"] for r in world.rows("SELECT primary_email FROM directory_people")} >= {
+        "dmitri@x.example",
+        "bob@x.example",
+    }
+    assert world.visible("dmitri@x.example")["name"] == "Dmitri"
+    assert world.visible("bob@x.example")["name"] == "Bob"
+    held = world.rows(
+        "SELECT source, value FROM directory_identities WHERE kind = 'workday' AND value = '1001' ORDER BY source"
+    )
+    assert [(r["source"], r["value"]) for r in held] == [("wd-a", "1001"), ("wd-b", "1001")]
+    repo.remove_source("wd-b")
+    assert world.scalar("SELECT count(*) FROM directory_identities WHERE source = 'wd-b'") == 0
+    assert world.scalar("SELECT count(*) FROM directory_identities WHERE source = 'wd-a' AND value = '1001'") == 1

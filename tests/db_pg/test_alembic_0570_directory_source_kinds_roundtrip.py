@@ -24,7 +24,7 @@ def _count(engine, query: str) -> int:
         return conn.execute(sa.text(query)).scalar()
 
 
-def test_hr_and_scim_sources_leave_on_a_downgrade_and_people_held_elsewhere_stay(pg_engine):
+def test_hr_and_scim_sources_leave_on_a_downgrade_and_come_back_whole_on_the_upgrade(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
@@ -79,9 +79,25 @@ def test_hr_and_scim_sources_leave_on_a_downgrade_and_people_held_elsewhere_stay
             )
         conn.execute(
             sa.text(
-                "INSERT INTO directory_scim_resources (source, scim_id, person_id, user_name) "
-                "VALUES ('okta-scim', gen_random_uuid(), 'p-both', 'ada@x.example')"
+                "INSERT INTO directory_scim_resources (source, scim_id, person_id, user_name, external_id, meta_version) "
+                "VALUES ('okta-scim', '6f1c2d3e-0000-4000-8000-000000000001', 'p-hr-only', 'bob@x.example', 'ext-9', 4)"
             )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO directory_identities (person_id, kind, value, source) "
+                "VALUES ('p-hr-only', 'scim', '6f1c2d3e-0000-4000-8000-000000000001', 'okta-scim'), "
+                "('p-hr-only', 'employee_id', 'E-77', 'workday')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO directory_unmatched (id, source, external_id, email, reason, person_id) "
+                "VALUES ('um-1', 'workday', 'LL-ghost', 'ghost@x.example', 'no_email', 'p-hr-only')"
+            )
+        )
+        conn.execute(
+            sa.text("UPDATE org_sources SET webhook_id = 'wh-1', rank = 0, config_ref = 'cfg' WHERE source = 'workday'")
         )
         conn.execute(
             sa.text(
@@ -122,3 +138,97 @@ def test_hr_and_scim_sources_leave_on_a_downgrade_and_people_held_elsewhere_stay
 
     command.upgrade(cfg, _THIS)
     assert _count(pg_engine, "SELECT count(*) FROM directory_source_rows WHERE source = 'hr-import'") == 1
+    with pg_engine.connect() as conn:
+        sources = {
+            r[0]: r[1:]
+            for r in conn.execute(sa.text("SELECT source, kind, rank, webhook_id, config_ref FROM org_sources"))
+        }
+        assert sources["workday"] == ("hris:workday", 0, "wh-1", "cfg")
+        assert sources["okta-scim"][0] == "scim"
+        assert conn.execute(sa.text("SELECT primary_email FROM directory_people WHERE id = 'p-hr-only'")).scalar() == (
+            "bob@x.example"
+        )
+        assert (
+            conn.execute(
+                sa.text("SELECT count(*) FROM directory_source_rows WHERE source = 'workday' AND person_id IS NOT NULL")
+            ).scalar()
+            == 2
+        )
+        scim = conn.execute(
+            sa.text("SELECT scim_id::text, person_id, external_id, meta_version FROM directory_scim_resources")
+        ).all()
+        assert [tuple(r) for r in scim] == [("6f1c2d3e-0000-4000-8000-000000000001", "p-hr-only", "ext-9", 4)]
+        identities = {
+            (r[0], r[1], r[2], r[3])
+            for r in conn.execute(
+                sa.text("SELECT person_id, kind, value, source FROM directory_identities WHERE person_id = 'p-hr-only'")
+            )
+        }
+        assert identities == {
+            ("p-hr-only", "email", "bob@x.example", None),
+            ("p-hr-only", "workday", "LL-p-hr-only", "workday"),
+            ("p-hr-only", "scim", "6f1c2d3e-0000-4000-8000-000000000001", "okta-scim"),
+            ("p-hr-only", "employee_id", "E-77", "workday"),
+        }
+        assert conn.execute(sa.text("SELECT person_id FROM directory_unmatched WHERE id = 'um-1'")).scalar() == (
+            "p-hr-only"
+        )
+        assert (
+            conn.execute(sa.text("SELECT count(*) FROM directory_source_events WHERE source = 'workday'")).scalar() == 1
+        )
+        assert conn.execute(
+            sa.text("SELECT title FROM user_org_attributes WHERE email = 'ada@x.example'")
+        ).scalar() == ("Principal")
+        assert (
+            conn.execute(sa.text("SELECT count(*) FROM user_org_attributes WHERE email = 'bob@x.example'")).scalar()
+            == 1
+        )
+        assert conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar() is None
+
+
+def test_vendor_identities_are_unique_per_source_and_other_kinds_stay_global(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _THIS)
+    with pg_engine.begin() as conn:
+        for source in ("wd-a", "wd-b"):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO org_sources (source, generated_at, row_count, matched_count, unmatched_count, kind) "
+                    "VALUES (:s, now(), 0, 0, 0, 'hris:workday')"
+                ),
+                {"s": source},
+            )
+        for pid in ("p1", "p2"):
+            conn.execute(
+                sa.text("INSERT INTO directory_people (id, primary_email) VALUES (:p, :e)"),
+                {"p": pid, "e": pid + "@x.example"},
+            )
+        for pid, source in (("p1", "wd-a"), ("p2", "wd-b")):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO directory_identities (person_id, kind, value, source) "
+                    "VALUES (:p, 'workday', '1001', :s)"
+                ),
+                {"p": pid, "s": source},
+            )
+        conn.execute(
+            sa.text("INSERT INTO directory_identities (person_id, kind, value) VALUES ('p1', 'employee_id', 'E1')")
+        )
+    for person, kind, value, source in (
+        ("p2", "workday", "1001", "wd-a"),
+        ("p2", "employee_id", "E1", None),
+        ("p2", "workday", "1002", None),
+    ):
+        with pg_engine.connect() as conn:
+            try:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO directory_identities (person_id, kind, value, source) VALUES (:p, :k, :v, :s)"
+                    ),
+                    {"p": person, "k": kind, "v": value, "s": source},
+                )
+            except sa.exc.IntegrityError:
+                continue
+        raise AssertionError((kind, value, source))

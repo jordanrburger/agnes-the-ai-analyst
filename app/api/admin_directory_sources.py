@@ -24,7 +24,9 @@ SourceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 
 def _gate() -> None:
     from app.api.directory import require_directory
+    from app.api.people_gate import require_people
 
+    require_people()
     require_directory()
 
 
