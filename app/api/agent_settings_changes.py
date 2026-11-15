@@ -38,6 +38,7 @@ from src.people.agent_responsibilities import (
     apply_capabilities,
     apply_responsibilities,
     held_capabilities,
+    origins_of,
     texts_of,
 )
 from src.people.place import place_settings
@@ -452,6 +453,7 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change
                 list(values["responsibilities"] or []),
                 str(ctx.owner["id"]),
                 BY_AGENT if values.get("_proposed_by") == BY_AGENT else None,
+                values.get("_responsibility_origins"),
             )
         if "capabilities" in values:
             apply_capabilities(str(agent["id"]), list(values["capabilities"] or []), str(ctx.owner["id"]))
@@ -467,6 +469,11 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change
 
 def _restorable(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if not key.startswith("_") and key != "check_before"}
+
+
+def _restoring(before: dict[str, Any]) -> dict[str, Any]:
+    origins = before.get("_responsibility_origins")
+    return {**_restorable(before), **({"_responsibility_origins": origins} if origins is not None else {})}
 
 
 def _revalidated_place(agent: dict[str, Any], values: dict[str, Any], owner_id: str, admin: bool) -> dict[str, Any]:
@@ -490,7 +497,7 @@ def apply_or_restore(
         apply_values(agent, values, ctx, change_id)
     except Exception:
         try:
-            apply_values(agent, _restorable(restore), ctx)
+            apply_values(agent, _restoring(restore), ctx)
         except Exception:
             logger.exception("settings change: could not restore agent %s after a failed change", agent.get("id"))
         raise
@@ -770,8 +777,10 @@ def _validate_reach(owner_id: str, session_id: str, authenticated: Any, values: 
         )
 
 
-def _before(values: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+def _before(values: dict[str, Any], current: dict[str, Any], agent_id: str) -> dict[str, Any]:
     before = {key: current.get(key) for key in values if not key.startswith("_")}
+    if "responsibilities" in values:
+        before["_responsibility_origins"] = origins_of(agent_id)
     if any(field in values for field in LIST_FIELDS):
         before.update({field: current.get(field) for field in MODE_FIELDS})
     return before
@@ -798,7 +807,7 @@ def _record(
         origin="person" if human else "agent",
         critical=critical,
         patch={"values": values},
-        before=_before(values, current),
+        before=_before(values, current, str(agent["id"])),
         expires_at=None if applied else datetime.now(UTC) + PROPOSAL_TTL,
     )
     if row is None:
@@ -891,7 +900,7 @@ def record_change(
 ) -> dict[str, Any]:
     owner_id = str(owner["id"])
     if "responsibilities" in values:
-        values = {**values, "_proposed_by": "person" if human else BY_AGENT}
+        values = {**values, "_proposed_by": BY_AGENT}
     if not human or is_critical(values, current) or _stops_this_turn(values, agent, session_id):
         return propose_change(
             agent=agent, owner_id=owner_id, session_id=session_id, values=values, current=current, human=human
@@ -1089,7 +1098,7 @@ def _undo_locked(row: dict[str, Any], user_id: str, ctx: Ctx, reach: Any) -> dic
     if repo.transition(change_id, "applied", "applying", user_id) is None:
         raise _err(409, "change_not_applied")
     try:
-        apply_or_restore(agent, _restorable(row["before"]), values, ctx, f"undo-{change_id}")
+        apply_or_restore(agent, _restoring(row["before"]), values, ctx, f"undo-{change_id}")
     except Exception:
         repo.restore_status(change_id, "applied")
         raise

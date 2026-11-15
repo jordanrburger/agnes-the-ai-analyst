@@ -62,7 +62,7 @@ def test_owner_turn_applies_responsibilities_at_once_and_undo_reverts(people_wor
     assert applied.status_code == 201, applied.text
     assert applied.json()["status"] == "applied"
     [row] = _agent_rows(world, "reconciles")
-    assert row["responsibilities"][0]["proposed_by_agent"] is False
+    assert row["responsibilities"][0]["proposed_by_agent"] is True
 
     undone = world.client.post(f"{PATH}/{applied.json()['id']}/undo", headers=_auth(world.owner))
     assert undone.status_code == 200, undone.text
@@ -89,3 +89,40 @@ def test_responsibilities_answer_people_disabled_while_people_is_off(settings_wo
     refused = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"responsibilities": ["Anything"]}})
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "people_disabled"
+
+
+def test_undo_keeps_who_proposed_a_restored_line(people_world):
+    world = people_world
+    proposed = _chat(
+        world, _scheduled(world), "post", PATH, json={"patch": {"responsibilities": ["Answers refund questions"]}}
+    )
+    assert world.client.post(f"{PATH}/{proposed.json()['id']}/confirm", headers=_auth(world.owner)).status_code == 200
+    removed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"responsibilities": []}})
+    assert removed.status_code == 201 and removed.json()["status"] == "applied", removed.text
+    assert _agent_rows(world, "refund") == []
+
+    undone = world.client.post(f"{PATH}/{removed.json()['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    [row] = _agent_rows(world, "refund")
+    assert row["responsibilities"][0]["proposed_by_agent"] is True
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"responsibilities": ["Chases late invoices"]}, {"responsibilities": ["Answers refund questions"]}),
+        (
+            {"capabilities": [{"name": "Refund answers"}]},
+            {"capabilities": [{"name": "Invoice matching"}]},
+        ),
+    ],
+)
+def test_a_proposal_made_before_the_owner_changed_the_same_field_is_stale(people_world, first, second):
+    world = people_world
+    proposed = _chat(world, _scheduled(world), "post", PATH, json={"patch": first})
+    assert proposed.status_code == 201 and proposed.json()["status"] == "pending", proposed.text
+    changed = _chat(world, _live_turn(world), "post", PATH, json={"patch": second})
+    assert changed.status_code == 201 and changed.json()["status"] == "applied", changed.text
+
+    stale = world.client.post(f"{PATH}/{proposed.json()['id']}/confirm", headers=_auth(world.owner))
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "changed_since"

@@ -17,7 +17,20 @@ def texts_of(agent_id: str) -> list[str]:
     return [r["text"] for r in agent_responsibilities_repo().for_agents([agent_id]).get(agent_id, [])]
 
 
-def apply_responsibilities(agent_id: str, texts: list[str], owner_id: str, proposed_by: str | None) -> None:
+def origins_of(agent_id: str) -> dict[str, str | None]:
+    return {
+        fold(r["text"]): r["proposed_by"]
+        for r in agent_responsibilities_repo().for_agents([agent_id]).get(agent_id, [])
+    }
+
+
+def apply_responsibilities(
+    agent_id: str,
+    texts: list[str],
+    owner_id: str,
+    proposed_by: str | None,
+    origins: dict[str, str | None] | None = None,
+) -> None:
     repo = agent_responsibilities_repo()
     held = {fold(r["text"]): r for r in repo.for_agents([agent_id]).get(agent_id, [])}
     now = datetime.now(UTC)
@@ -30,7 +43,10 @@ def apply_responsibilities(agent_id: str, texts: list[str], owner_id: str, propo
             items.append(
                 {
                     "text": text,
-                    "proposed_by": (kept or {}).get("proposed_by") or proposed_by or owner_id,
+                    "proposed_by": (kept or {}).get("proposed_by")
+                    or (origins or {}).get(fold(text))
+                    or proposed_by
+                    or owner_id,
                     "approved_by": owner_id,
                     "approved_at": now,
                 }

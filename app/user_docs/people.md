@@ -223,8 +223,11 @@ list it wants, and `capability_propose` for one Capability. The owner gets a car
 in their conversation with the agent, with the agent's reason, and nothing
 changes until they apply it; a proposal waits 24 hours, an agent has at most
 five waiting, and an applied one has **Undo**. In the owner's own live chat with
-the agent the same call is applied at once. An applied Responsibility the agent
-proposed reads "Proposed by the agent, approved by ‹owner›"; an applied
+the agent the same call is applied at once, and the line still reads as the
+agent's, because the agent made the call. An applied Responsibility the agent
+proposed reads "Proposed by the agent, approved by ‹owner›", and **Undo** brings
+a removed line back with that mark. If you reword a line the agent proposed,
+the new wording reads as yours. An applied
 Capability shows as declared on the agent's card, not yet confirmed by anyone.
 You can also ask your agent in chat to change them (`agent_settings_update`
 takes `responsibilities` and `capabilities`).
