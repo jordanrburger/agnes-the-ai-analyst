@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -25,9 +26,11 @@ from src.issue_triage import (
     MOVE_FAILED,
     MOVE_REASSIGN,
     MOVE_RELINK,
+    MOVE_RESOLVE,
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
+    REASON_REPORTER_ALONE,
     REASON_RESTRICTED,
     REASON_WITHHELD,
     REFUSED_CHANGED,
@@ -47,8 +50,10 @@ from src.issue_triage import (
     ReassignRefused,
     Responder,
 )
-from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
+from src.models.issue_triage import DEFAULT_RESPONDER_ID, RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
+
+logger = logging.getLogger(__name__)
 
 _ACTIVE_HOLD_STATES = ", ".join(f"'{state}'" for state in ACTIVE_STATES)
 
@@ -61,6 +66,10 @@ def answer_held_sql(issue_id: str) -> str:
 
 
 ANSWER_HELD_SQL = answer_held_sql("r.id")
+
+AUTOMATED_COMMENT_SQL = (
+    "EXISTS (SELECT 1 FROM issue_answer_holds h WHERE h.issue_id = c.issue_id AND h.answer_comment_id = c.id)"
+)
 
 NOT_HELD_FROM_TRACKER_SQL = (
     "NOT EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id "
@@ -81,6 +90,13 @@ TRACKER_HOLDS_SQL = (
     f"AND ((t.responder_kind = 'support_tracker' AND NOT {ANSWER_HELD_SQL}) OR t.state = 'waiting')) "
     "OR (CAST(:bound_after AS timestamptz) IS NOT NULL AND r.external_key IS NULL AND r.external_error IS NULL "
     f"AND r.created_at >= CAST(:bound_after AS timestamptz) AND {NOT_HELD_FROM_TRACKER_SQL}))"
+)
+
+RESOLVE_DUE_SQL = "state = 'solved' AND resolve_after <= clock_timestamp()"
+
+RESOLVED_SET_SQL = (
+    "status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, resolution_note = :note, "
+    "updated_at = current_timestamp, last_activity_at = current_timestamp"
 )
 
 
@@ -281,35 +297,125 @@ def end_hold(
         return False
     if current is None or current["responder_id"] is None:
         return True
-    move_id = insert_move(
-        conn,
-        issue_id,
-        move=MOVE_ANSWER_ROUTED,
-        from_responder_id=None,
-        to_id=current["responder_id"],
-        to_kind=current["responder_kind"],
-        confidence=None,
-        reason=OUTCOME_REASONS[outcome],
-        actor_id=None,
-    )
-    if route:
-        conn.execute(
-            sa.text(
-                "SELECT issue_connector_event_write(:id, 'responder.changed', jsonb_build_object("
-                "'move_id', CAST(:move AS text), 'to_responder_id', CAST(:to_id AS text), "
-                "'to_responder_kind', CAST(:to_kind AS text))) "
-                "WHERE EXISTS (SELECT 1 FROM issue_connector_links WHERE issue_id = :id)"
-            ),
-            {
-                "id": issue_id,
-                "move": move_id,
-                "to_id": current["responder_id"],
-                "to_kind": current["responder_kind"],
-            },
+    reason = OUTCOME_REASONS[outcome]
+    redirect = _past_reporter(conn, issue_id, current) if route else None
+    if redirect is not None:
+        set_responder(
+            conn,
+            issue_id,
+            current,
+            state=current["state"],
+            responder=redirect,
+            confidence=None,
+            reason=f"{reason}; {REASON_REPORTER_ALONE}",
+            actor_id=None,
+            move=MOVE_ANSWER_ROUTED,
         )
+    else:
+        move_id = insert_move(
+            conn,
+            issue_id,
+            move=MOVE_ANSWER_ROUTED,
+            from_responder_id=None,
+            to_id=current["responder_id"],
+            to_kind=current["responder_kind"],
+            confidence=None,
+            reason=reason,
+            actor_id=None,
+        )
+        if route:
+            conn.execute(
+                sa.text(
+                    "SELECT issue_connector_event_write(:id, 'responder.changed', jsonb_build_object("
+                    "'move_id', CAST(:move AS text), 'to_responder_id', CAST(:to_id AS text), "
+                    "'to_responder_kind', CAST(:to_kind AS text))) "
+                    "WHERE EXISTS (SELECT 1 FROM issue_connector_links WHERE issue_id = :id)"
+                ),
+                {
+                    "id": issue_id,
+                    "move": move_id,
+                    "to_id": current["responder_id"],
+                    "to_kind": current["responder_kind"],
+                },
+            )
+    if route:
         _enqueue_issue_job(conn, ROUTE_JOB_KIND, issue_id)
         conn.execute(sa.text("NOTIFY agnes_jobs"))
     return True
+
+
+def _past_reporter(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> Responder | None:
+    if current["responder_kind"] != "group" or current["responder_id"] == DEFAULT_RESPONDER_ID:
+        return None
+    report = (
+        conn.execute(
+            sa.text("SELECT created_by, created_by_email, source_surface, page_url FROM issue_reports WHERE id = :id"),
+            {"id": issue_id},
+        )
+        .mappings()
+        .first()
+    )
+    if report is None:
+        return None
+    from app.services.issue_responders import past_reporter
+    from src.issue_triage import load_rubric, resolve_responder
+
+    try:
+        rubric = load_rubric()
+        return past_reporter(rubric, resolve_responder(rubric, current["responder_id"]), dict(report))
+    except Exception:
+        logger.warning(
+            "issue %s: could not check its reporter against its group; it routes as triaged", issue_id, exc_info=True
+        )
+        return None
+
+
+def resolve_held(conn: Connection, issue_id: str, *, outcome: str, note: str) -> bool:
+    found = conn.execute(
+        sa.text("SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = ANY(:states)"),
+        {"id": issue_id, "states": list(ACTIVE_STATES)},
+    ).first()
+    if found is None:
+        return False
+    lock_triage(conn, issue_id)
+    hold = (
+        conn.execute(
+            sa.text(
+                "SELECT h.state, COALESCE(c.name, a.author_display_name) AS answered_by FROM issue_answer_holds h "
+                "LEFT JOIN issue_connectors c ON c.id = h.connector_id "
+                "LEFT JOIN issue_comments a ON a.id = h.answer_comment_id "
+                "WHERE h.issue_id = :id FOR UPDATE OF h"
+            ),
+            {"id": issue_id},
+        )
+        .mappings()
+        .first()
+    )
+    if hold is None or hold["state"] not in ACTIVE_STATES:
+        return False
+    resolved = bool(
+        conn.execute(
+            sa.text(
+                f"UPDATE issue_reports r SET {RESOLVED_SET_SQL} "
+                f"WHERE r.id = :id AND r.status <> 'resolved' AND NOT {TRACKER_HOLDS_SQL}"
+            ),
+            {"id": issue_id, "by": hold["answered_by"], "note": note, "bound_after": None},
+        ).rowcount
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE issue_answer_holds SET state = :state, outcome = :outcome, ended_at = clock_timestamp() "
+            "WHERE issue_id = :id"
+        ),
+        {
+            "id": issue_id,
+            "state": "resolved" if resolved else "closed",
+            "outcome": outcome if resolved else OUTCOME_STAFF,
+        },
+    )
+    if resolved:
+        record_status_move(conn, issue_id, move=MOVE_RESOLVE, reason=OUTCOME_REASONS[outcome])
+    return resolved
 
 
 def _enqueue_triage(conn: Connection, issue_id: str) -> bool:
@@ -529,12 +635,15 @@ class IssueTriagePgRepository:
         move: str,
         from_states: tuple[str, ...],
         hold: bool = False,
+        unheld: tuple[Responder, str] | None = None,
     ) -> Assigned | None:
         with self._engine.begin() as conn:
             current = lock_triage(conn, issue_id)
             if current is None or current["state"] not in from_states:
                 return None
             started = _start_hold(conn, issue_id) if hold else None
+            if started is None and unheld is not None:
+                responder, reason = unheld
             version, _ = set_responder(
                 conn,
                 issue_id,
@@ -574,6 +683,18 @@ class IssueTriagePgRepository:
                         "ORDER BY answer_by LIMIT :limit"
                     ),
                     {"grace": grace_seconds, "limit": limit},
+                ).scalars()
+            )
+
+    def overdue_answered(self, *, limit: int) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        f"SELECT issue_id FROM issue_answer_holds WHERE {RESOLVE_DUE_SQL} "
+                        "ORDER BY resolve_after LIMIT :limit"
+                    ),
+                    {"limit": limit},
                 ).scalars()
             )
 

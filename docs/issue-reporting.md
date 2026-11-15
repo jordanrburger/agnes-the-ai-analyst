@@ -634,6 +634,10 @@ responds to the reports assigned to that responder. The coordinators also take
 reports whose responder left the rubric or whose group is gone, the same
 fallback triage uses. Membership is read on every request, so adding a person
 to the group is enough. Admins respond to every report.
+When the reporter is the only member of the group triage picks who may see
+the report, it goes to the default responder instead, with the reason in its
+history; a reporter gets no Needs you item for their own report unless a
+person assigns it to a group they alone are in.
 
 **The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
 anyone who responds to at least one responder (`GET /api/issues/assigned`;
@@ -1202,7 +1206,44 @@ Needs you or reply item, no admin queue item, no send to the support tracker
 `responder.changed` on the connector feed (the feed trigger skips it). The
 responder queue leaves the report out; it can still be opened by link.
 
-The hold ends in one of three ways, each in the transaction that causes it:
+The hold asks the connector with an `answer.requested` event on its feed, which
+carries the report, so a connector can answer a report that has no thread of
+its own. The connector answers once, with a verdict (`POST /answer`, see the
+[API reference](api-reference.md#issue-connector-api)); a late answer is refused
+and nothing is stored. The answer is stored as a staff comment named after the
+connector and marked automated. It reaches the report's other connector threads
+as any comment does and, once the report has been routed and filed, the support
+tracker as an ordinary staff comment. With `solved`, the report moves to
+waiting on its reporter, the hold stays active (state `solved`, with an
+`answer_solved` history move), and the reporter and participants get **Waiting
+for your reply**. With `escalate`, the hold ends and routes the report, and a
+body reaches them as **New reply**. While held, a connector sees `responder`
+null and the held responder under `answer`.
+
+While a hold is `solved`, the reporter's or a participant's reply decides, in
+the comment's own transaction. A reply through a connector with a `verdict`
+follows it: `resolved` resolves the report, `escalate` routes it, `none` leaves
+the hold as it is. Any other reply, on any surface, follows the instance's rule:
+a reply with no files whose text, lowercased with whitespace collapsed and
+leading and trailing `.,!` and emoji trimmed, is on `issue_answer_first.thanks_phrases`
+resolves the report, and anything else returns it to open and routes it. This is
+Agnes reading the reporter's own reply; no route, button or tool lets a reporter
+resolve a report. A resolve by a hold names the connector as the resolver, writes
+a `resolve` move with no actor and notifies everyone but the reply's author.
+
+With no reply, `issue-triage-sweep` resolves a `solved` hold at its
+`resolve_after`: seven working days (Monday to Friday, UTC, no holidays) after
+the answer, at the same time of day. Any later reply to a report a hold resolved
+reopens it and routes it, unless a connector's verdict on it is `resolved` or
+`none`. A report staff resolved never reopens this way.
+
+The hold ends in one of these ways, each in the transaction that causes it:
+
+- **An `escalate` answer**, which routes the report.
+- **The reporter asking for a person** (`POST /api/issues/{id}/escalate`, the
+  web **Ask for a person** button), which routes the report; while the
+  connector answers, a reply alone does not end the hold.
+- **A reply or the auto-resolve after a `solved` answer**, as above.
 
 - **The timeout.** `issue-answer-timeout` runs at the hold's `answer_by`, which
   is stamped when the hold starts from the connector's `answer_timeout_minutes`
@@ -1235,7 +1276,8 @@ are on; `shared_issues_list`, `issue_participant_add` and
 `issue_participant_remove`, listed only while `issue_participants` is on; and
 `issue_await_reporter` (admin) and `assigned_issue_awaiting_reporter`
 (responders, also needing responder queues), listed only while
-`issue_awaiting_reporter` is on.
+`issue_awaiting_reporter` is on; and `issue_escalate`, listed only while
+`issue_answer_first` is on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

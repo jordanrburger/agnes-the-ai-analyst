@@ -5,22 +5,24 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._issue_helpers import auth, file_report, repo
+from tests.db_pg._issue_helpers import (
+    TRACKER,
+    Picks,
+    answer_hold,
+    auth,
+    backdate_hold,
+    file_report,
+    needs_you,
+    repo,
+    run_route,
+    run_triage,
+)
 from tests.issue_connector.fake_connector import FakeConnector
 
 pytestmark = pytest.mark.pg_only
 
 ANA = {"user_id": "U1", "name": "Ana"}
-TRACKER = {"id": "support", "name": "Support", "description": "Agnes itself is broken.", "kind": "support_tracker"}
 DATA = {"id": "data", "name": "Data team", "description": "Numbers.", "kind": "group"}
-
-
-class _Picks:
-    model = "instance-model"
-    responder_id = "data"
-
-    def extract_json(self, *_a, **_kw):
-        return {"responder_id": self.responder_id, "confidence": 0.9, "reason": "fits"}
 
 
 @pytest.fixture
@@ -46,7 +48,7 @@ def env(seeded_app_both, monkeypatch):
     real = switches.switch_value
     flags = {"issue_triage": True, "issue_connectors": True, "issue_responders": True, "issue_answer_first": True}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
-    picks = _Picks()
+    picks = Picks()
     monkeypatch.setattr("connectors.llm.create_extractor_from_env_or_config", lambda *_a, **_kw: picks)
     monkeypatch.setattr("src.issue_triage._extractor_cache", None)
 
@@ -85,18 +87,6 @@ def env(seeded_app_both, monkeypatch):
     }
 
 
-def _triage(issue_id: str) -> dict:
-    from app.worker.kinds_issue_triage import run
-
-    return run({"issue_id": issue_id})
-
-
-def _hold(issue_id: str) -> dict | None:
-    from src.repositories import issue_triage_repo
-
-    return issue_triage_repo().answer_hold(issue_id)
-
-
 def _rows(sql: str, **params) -> list:
     from src.db_pg import get_engine
 
@@ -106,15 +96,6 @@ def _rows(sql: str, **params) -> list:
 
 def _events(issue_id: str) -> list[tuple]:
     return _rows("SELECT kind, connector_id FROM issue_connector_events WHERE issue_id = :i ORDER BY id", i=issue_id)
-
-
-def _needs_you(issue_id: str) -> list[str]:
-    return [
-        r[0]
-        for r in _rows(
-            "SELECT user_id FROM notifications WHERE kind = 'issue_responder' AND target_id = :i", i=issue_id
-        )
-    ]
 
 
 def _pending(issue_id: str) -> bool:
@@ -129,17 +110,12 @@ def _in_admin_queue(issue_id: str) -> bool:
 
 
 def _time_out(issue_id: str) -> None:
-    from app.worker.kinds_issue_triage import route, time_out
-    from src.db_pg import get_engine
+    from app.worker.kinds_issue_triage import time_out
 
-    with get_engine().begin() as conn:
-        conn.execute(
-            sa.text("UPDATE issue_answer_holds SET answer_by = now() - interval '1 minute' WHERE issue_id = :i"),
-            {"i": issue_id},
-        )
+    backdate_hold(issue_id, "answer_by")
     assert time_out({"issue_id": issue_id}) == {"timed_out": True}
     assert time_out({"issue_id": issue_id}) == {"timed_out": False}
-    route({"issue_id": issue_id})
+    run_route(issue_id)
 
 
 @pytest.mark.parametrize("responder", ["support", "data"])
@@ -151,32 +127,63 @@ def test_a_held_report_is_routed_once_when_its_answer_times_out(env, responder):
     thread = fake.file(ANA, "The export fails")
     issue_id = thread.report_id
 
-    assert _triage(issue_id) == {"state": "decided", "responder_id": responder, "held": True}
-    hold = _hold(issue_id)
+    assert run_triage(issue_id) == {"state": "decided", "responder_id": responder, "held": True}
+    hold = answer_hold(issue_id)
     assert (hold["state"], hold["connector_id"]) == ("answering", env["connector"]["id"])
     assert hold["answer_by"] - hold["created_at"] >= timedelta(minutes=14)
     assert deliver_report(issue_id) is False and not _pending(issue_id)
-    assert _needs_you(issue_id) == [] and not _in_admin_queue(issue_id)
+    assert needs_you(issue_id) == [] and not _in_admin_queue(issue_id)
     assert _events(issue_id) == [("answer.requested", env["connector"]["id"])]
-    assert fake.poll() == []
+    [requested] = fake.poll()
+    assert (requested["type"], requested["thread_ref"]) == ("answer.requested", thread.thread_ref)
+    assert requested["data"]["responder"]["id"] == responder and requested["data"]["body"] == "The export fails"
     [job] = _rows("SELECT run_after FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-timeout:{issue_id}")
     assert job[0] == hold["answer_by"]
 
     _time_out(issue_id)
 
-    hold = _hold(issue_id)
+    hold = answer_hold(issue_id)
     assert (hold["state"], hold["outcome"]) == ("routed", "timed_out")
     assert [e for e in fake.poll() if e["type"] == "responder.changed"] and fake.poll() == []
     assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
     assert _in_admin_queue(issue_id)
     if responder == "support":
-        assert env["filed"] == [issue_id] and _needs_you(issue_id) == []
+        assert env["filed"] == [issue_id] and needs_you(issue_id) == []
     else:
-        assert env["filed"] == [] and _needs_you(issue_id) == ["member1"]
+        assert env["filed"] == [] and needs_you(issue_id) == ["member1"]
     from src.repositories import issue_triage_repo
 
     moves = [(m["move"], m["to_responder_id"]) for m in issue_triage_repo().list_moves(issue_id)]
     assert moves == [("triage", responder), ("answer_routed", responder)]
+
+
+def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_coordinators(env):
+    from src.issue_triage import REASON_REPORTER_ALONE
+    from src.repositories import issue_triage_repo
+
+    fake, client = env["fake"], env["client"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["x.org"]}, headers=env["admin"]).status_code == 200
+    issue_id = fake.file({**ANA, "email": "member@x.org"}, "Numbers are off").report_id
+    assert repo().get(issue_id)["created_by"] == "member1"
+    assert run_triage(issue_id) == {"state": "decided", "responder_id": "data", "held": True}
+
+    _time_out(issue_id)
+
+    moves = issue_triage_repo().list_moves(issue_id)
+    assert [(m["move"], m["to_responder_id"]) for m in moves] == [("triage", "data"), ("answer_routed", "default")]
+    assert moves[-1]["reason"].endswith(REASON_REPORTER_ALONE)
+    assert [e["data"]["responder"]["id"] for e in fake.poll() if e["type"] == "responder.changed"] == ["default"]
+    assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
+    assert needs_you(issue_id) == ["coord1"]
+
+    env["flags"]["issue_awaiting_reporter"] = True
+    awaited = fake.file({**ANA, "email": "member@x.org"}, "Totals are off").report_id
+    run_triage(awaited)
+    version = client.get(f"/api/issues/{awaited}", headers=env["admin"]).json()["triage"]["version"]
+    path = f"/api/issues/{awaited}/awaiting-reporter"
+    assert client.post(path, json={"version": version}, headers=env["admin"]).status_code == 200
+    assert issue_triage_repo().get(awaited)["responder_id"] == "default"
 
 
 def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
@@ -184,7 +191,7 @@ def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
     from src.db_pg import get_engine
 
     issue_id = env["fake"].file(ANA, "Charts blank").report_id
-    _triage(issue_id)
+    run_triage(issue_id)
     with get_engine().begin() as conn:
         conn.execute(sa.text("DELETE FROM jobs WHERE idempotency_key LIKE 'issue-answer-%'"))
         conn.execute(
@@ -192,7 +199,7 @@ def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
             {"i": issue_id},
         )
     assert sweep({})["timed_out"] == 1
-    assert _hold(issue_id)["state"] == "routed"
+    assert answer_hold(issue_id)["state"] == "routed"
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}")
 
 
@@ -215,30 +222,30 @@ def test_no_hold_starts_and_the_report_routes_at_triage(env, case):
         token, page_url = env["admin_token"], "https://agnes.example.com/admin/sessions/s1"
     issue_id = file_report(client, token, page_url=page_url)["id"]
 
-    outcome = _triage(issue_id)
+    outcome = run_triage(issue_id)
 
-    assert _hold(issue_id) is None
+    assert answer_hold(issue_id) is None
     assert "answer.requested" not in [k for k, _ in _events(issue_id)]
     if case == "restricted":
         assert outcome == {"skipped": "not_waiting"}
     else:
         assert outcome == {"state": "decided", "responder_id": "data"}
-        assert _needs_you(issue_id) == ["member1"]
+        assert needs_you(issue_id) == ["member1"]
 
 
 def test_a_reassign_while_held_ends_the_hold_and_routes_once(env):
     fake, client = env["fake"], env["client"]
     issue_id = fake.file(ANA, "Login slow").report_id
-    _triage(issue_id)
+    run_triage(issue_id)
     version = client.get(f"/api/issues/{issue_id}", headers=env["admin"]).json()["triage"]["version"]
 
     body = {"to": "default", "reason": "coordinators take it", "version": version}
     moved = client.post(f"/api/issues/{issue_id}/reassign", json=body, headers=env["admin"])
     assert moved.status_code == 200, moved.text
 
-    hold = _hold(issue_id)
+    hold = answer_hold(issue_id)
     assert (hold["state"], hold["outcome"]) == ("closed", "staff")
-    assert _needs_you(issue_id) == ["coord1"]
+    assert needs_you(issue_id) == ["coord1"]
     assert [e["data"]["responder"]["id"] for e in fake.poll() if e["type"] == "responder.changed"] == ["default"]
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}") == []
 
@@ -257,3 +264,308 @@ def test_a_second_answer_first_connector_and_the_switch_off_are_refused(env):
     assert client.patch(path, json={"answer_timeout_minutes": 121}, headers=admin).status_code == 422
     me = env["fake"]._call("get", "/me").json()
     assert (me["answers_first"], me["answer_timeout_minutes"]) == (True, 15)
+
+
+def _answer(fake: FakeConnector, **body) -> object:
+    return fake._call("post", "/answer", json=body)
+
+
+def _notified(user_id: str, kind: str, issue_id: str) -> int:
+    return len(
+        _rows(
+            "SELECT 1 FROM notifications WHERE user_id = :u AND kind = :k AND target_id = :i",
+            u=user_id,
+            k=kind,
+            i=issue_id,
+        )
+    )
+
+
+def test_a_solved_answer_waits_on_the_reporter_and_is_marked_automated(env):
+    from app.services.support_sender import deliver_report
+    from src.issue_answer_hold import resolve_after
+
+    client, fake = env["client"], env["fake"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["test.com"]}, headers=env["admin"]).status_code == 200
+    thread = fake.file({**ANA, "email": "analyst@test.com"}, "Charts are blank")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    [requested] = fake.poll()
+    links = fake.links()
+    [pending] = links["answer_requests"]
+    assert pending["report"]["id"] == issue_id and pending["data"] == requested["data"]
+    assert (links["data"][0]["responder"], links["data"][0]["answer"]["responder"]["id"]) == (None, "data")
+
+    body = {"thread_ref": thread.thread_ref, "message_id": "A1", "body": "Refresh the table.", "verdict": "solved"}
+    r = _answer(fake, **body)
+    assert r.status_code == 200, r.text
+    answered = r.json()
+    assert (answered["report"]["status"], answered["verdict"], answered["replayed"]) == (
+        "awaiting_customer",
+        "solved",
+        False,
+    )
+    hold = answer_hold(issue_id)
+    assert (hold["state"], hold["answer_comment_id"]) == ("solved", answered["comment_id"])
+    assert hold["resolve_after"] == resolve_after(hold["answered_at"])
+    [comment] = client.get(f"/api/issues/{issue_id}", headers=auth(env["analyst_token"])).json()["comments"]
+    assert (comment["automated"], comment["author_kind"], comment["author_display_name"]) == (
+        True,
+        "admin",
+        "Answer bot",
+    )
+    assert _notified("analyst1", "issue_awaiting_reply", issue_id) == 1
+    events = fake.poll()
+    assert [e["type"] for e in events] == ["status.changed"], events
+    links = fake.links()
+    assert links["answer_requests"] == [] and links["data"][0]["responder"] is None
+    assert deliver_report(issue_id) is False and needs_you(issue_id) == []
+    from src.repositories import issue_triage_repo
+
+    moves = [(m["move"], m["actor_name"]) for m in issue_triage_repo().list_moves(issue_id)]
+    assert moves == [("triage", None), ("answer_solved", "Answer bot")]
+
+    replay = _answer(fake, **body)
+    assert replay.status_code == 200 and replay.json()["replayed"] is True, replay.text
+    assert replay.json()["comment_id"] == answered["comment_id"]
+    assert _notified("analyst1", "issue_awaiting_reply", issue_id) == 1
+    other = _answer(fake, **{**body, "message_id": "A2", "verdict": "escalate"})
+    assert other.status_code == 409 and other.json()["detail"]["error"] == "already_answered", other.text
+
+
+@pytest.mark.parametrize("verdict", ["escalate", "solved"])
+def test_the_answer_reaches_the_support_tracker_as_a_staff_comment_once_routed(env, monkeypatch, verdict):
+    import app.services.support_sender as sender
+
+    env["picks"].responder_id = "support"
+    fake = env["fake"]
+    issue_id = fake.file(ANA, "Login loops").report_id
+    run_triage(issue_id)
+    r = _answer(fake, report_id=issue_id, message_id="A1", body="Clear your cookies.", verdict=verdict)
+    assert r.status_code == 200, r.text
+    if verdict == "solved":
+        assert env["filed"] == [] and answer_hold(issue_id)["state"] == "solved"
+        staff = env["client"].post(
+            f"/api/issues/{issue_id}/comments", json={"body": "Taking a look."}, headers=env["admin"]
+        )
+        assert staff.status_code == 201, staff.text
+    hold = answer_hold(issue_id)
+    assert (hold["state"], hold["outcome"]) == ("routed", "escalated" if verdict == "escalate" else "staff")
+    run_route(issue_id)
+    assert env["filed"] == [issue_id]
+    sent: list[dict] = []
+
+    def _post(payload, *, op):
+        sent.append(payload)
+        return {"external_comment_id": f"C{len(sent)}"}
+
+    monkeypatch.setattr(sender, "_post", _post)
+    for pending in repo().list_pending_comments():
+        sender.deliver_comment(pending)
+    answer = next(p["comment"] for p in sent if p["comment"]["id"] == r.json()["comment_id"])
+    assert set(answer) == {"id", "body", "created_at", "author_kind", "author_display_name"}
+    assert (answer["author_kind"], answer["author_display_name"]) == ("admin", "Answer bot")
+
+
+def test_answers_are_refused_late_from_another_connector_and_with_the_switch_off(env):
+    client, admin, fake = env["client"], env["admin"], env["fake"]
+    created = client.post("/api/admin/issue-connectors", json={"name": "Help desk"}, headers=admin)
+    desk = FakeConnector(client, created.json()["token"]["token"])
+    thread = desk.file(ANA, "Export is empty")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+
+    taken = _answer(desk, thread_ref=thread.thread_ref, message_id="D1", body="Hi", verdict="solved")
+    assert taken.status_code == 409 and taken.json()["detail"]["error"] == "not_held", taken.text
+    assert _answer(fake, thread_ref="T404", verdict="escalate").status_code == 404
+    assert _answer(fake, report_id=issue_id, verdict="solved").status_code == 400
+    r = _answer(fake, report_id=issue_id, message_id="A1", body="Pick a wider date range.", verdict="solved")
+    assert r.status_code == 200, r.text
+    comments = [e["data"] for e in desk.poll() if e["type"] == "comment.created"]
+    assert [(c["body"], c["automated"]) for c in comments] == [("Pick a wider date range.", True)]
+
+    late_id = fake.file(ANA, "Slow dashboard").report_id
+    run_triage(late_id)
+
+    backdate_hold(late_id, "answer_by")
+    overdue = _answer(fake, report_id=late_id, message_id="A9", body="Too late.", verdict="solved")
+    assert overdue.status_code == 409 and overdue.json()["detail"]["outcome"] == "timed_out", overdue.text
+    _time_out(late_id)
+    late = _answer(fake, report_id=late_id, verdict="escalate")
+    assert late.status_code == 409, late.text
+    assert (late.json()["detail"]["error"], late.json()["detail"]["outcome"]) == ("not_held", "timed_out")
+    assert answer_hold(late_id)["verdict"] is None
+
+    env["flags"]["issue_answer_first"] = False
+    off = _answer(fake, report_id=late_id, verdict="escalate")
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+
+
+def _solved(env, issue_id: str) -> None:
+    run_triage(issue_id)
+    r = _answer(env["fake"], report_id=issue_id, message_id=f"A-{issue_id}", body="Refresh it.", verdict="solved")
+    assert r.status_code == 200 and r.json()["report"]["status"] == "awaiting_customer", r.text
+
+
+def _report(issue_id: str) -> dict:
+    return repo().get(issue_id)
+
+
+def test_on_agnes_surfaces_a_thanks_resolves_any_other_reply_routes_and_escalate_routes(env):
+    from src.issue_answer_hold import REPLY_NOTE
+
+    client, analyst = env["client"], auth(env["analyst_token"])
+    thanked, replied, asked = (file_report(client, env["analyst_token"])["id"] for _ in range(3))
+    for issue_id in (thanked, replied, asked):
+        _solved(env, issue_id)
+
+    r = client.post(f"/api/issues/{thanked}/comments", json={"body": " Thanks! "}, headers=analyst)
+    assert r.status_code == 201, r.text
+    report = _report(thanked)
+    assert (report["status"], report["resolution_note"], report["resolved_by"]) == (
+        "resolved",
+        REPLY_NOTE,
+        "Answer bot",
+    )
+    hold = answer_hold(thanked)
+    assert (hold["state"], hold["outcome"]) == ("resolved", "reporter_resolved")
+    from src.repositories import issue_triage_repo
+
+    assert [m["move"] for m in issue_triage_repo().list_moves(thanked)][-1] == "resolve"
+    assert needs_you(thanked) == [] and env["filed"] == []
+
+    r = client.post(f"/api/issues/{replied}/comments", json={"body": "Thanks, but it is still blank"}, headers=analyst)
+    assert r.status_code == 201, r.text
+    hold = answer_hold(replied)
+    assert (_report(replied)["status"], hold["state"], hold["outcome"]) == ("open", "routed", "reporter_replied")
+    run_route(replied)
+    assert needs_you(replied) == ["member1"]
+
+    seen = client.get(f"/api/issues/{asked}", headers=analyst).json()["answer_hold"]
+    assert seen == {
+        "state": "solved",
+        "can_escalate": True,
+        "connector": None,
+        "answer_by": None,
+        "resolve_after": None,
+        "outcome": None,
+    }
+    staff = client.get(f"/api/issues/{asked}", headers=env["admin"]).json()["answer_hold"]
+    assert (staff["can_escalate"], staff["connector"]["name"]) == (False, "Answer bot") and staff["resolve_after"]
+    escalated = client.post(f"/api/issues/{asked}/escalate", headers=analyst)
+    assert escalated.status_code == 200 and escalated.json()["report"]["status"] == "open", escalated.text
+    hold = answer_hold(asked)
+    assert (hold["state"], hold["outcome"]) == ("routed", "reporter_asked")
+    again = client.post(f"/api/issues/{asked}/escalate", headers=analyst)
+    assert again.status_code == 409 and again.json()["detail"]["outcome"] == "reporter_asked", again.text
+    assert client.post(f"/api/issues/{asked}/escalate", headers=env["admin"]).status_code == 404
+
+    env["flags"]["issue_answer_first"] = False
+    assert client.get(f"/api/issues/{thanked}", headers=analyst).json()["answer_hold"] is None
+    assert client.post(f"/api/issues/{asked}/escalate", headers=analyst).status_code == 404
+
+
+@pytest.mark.parametrize("verdict", ["resolved", "escalate", "none", None])
+def test_a_connector_verdict_on_a_reply_decides_a_solved_hold(env, verdict):
+    from app.services.support_sender import deliver_report
+    from src.issue_answer_hold import REPLY_NOTE
+
+    fake = env["fake"]
+    thread = fake.file(ANA, "Export fails")
+    issue_id = thread.report_id
+    _solved(env, issue_id)
+    before = answer_hold(issue_id)["resolve_after"]
+    fake.poll()
+
+    body = {"thread_ref": thread.thread_ref, "message_id": "R1", "poster": ANA, "body": "ok"}
+    r = fake._call("post", "/comments", json={**body, "verdict": verdict} if verdict else body)
+    assert r.status_code == 201, r.text
+    hold, report = answer_hold(issue_id), _report(issue_id)
+    if verdict == "resolved":
+        assert r.json()["verdict_applied"] == "resolved"
+        assert (report["status"], hold["state"]) == ("resolved", "resolved")
+        [status] = [e for e in fake.poll() if e["type"] == "status.changed"]
+        assert status["data"]["note"] == REPLY_NOTE
+    elif verdict == "none":
+        assert r.json()["verdict_applied"] == "none"
+        assert (report["status"], hold["state"], hold["resolve_after"]) == ("awaiting_customer", "solved", before)
+        assert deliver_report(issue_id) is False and needs_you(issue_id) == []
+        assert "responder.changed" not in [e["type"] for e in fake.poll()]
+    else:
+        assert r.json()["verdict_applied"] == ("routed" if verdict else None)
+        outcome = "reporter_asked" if verdict else "reporter_replied"
+        assert (report["status"], hold["state"], hold["outcome"]) == ("open", "routed", outcome)
+        assert [e["type"] for e in fake.poll()].count("responder.changed") == 1
+
+
+def test_a_verdict_is_refused_from_a_responder_and_without_a_waiting_hold(env):
+    client, admin, fake = env["client"], env["admin"], env["fake"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["x.org"]}, headers=admin).status_code == 200
+    thread = fake.file(ANA, "Report is slow")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+
+    def send(poster: dict, message_id: str) -> object:
+        body = {"thread_ref": thread.thread_ref, "message_id": message_id, "poster": poster, "body": "thanks"}
+        return fake._call("post", "/comments", json={**body, "verdict": "resolved"})
+
+    member = {"user_id": "U9", "name": "Member", "email": "member@x.org"}
+    refused = send(member, "R1")
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "verdict_not_allowed", refused.text
+    answering = send(ANA, "R2")
+    assert answering.status_code == 409 and answering.json()["detail"]["error"] == "verdict_not_expected"
+    _time_out(issue_id)
+    routed = send(ANA, "R3")
+    assert routed.status_code == 409 and routed.json()["detail"]["error"] == "verdict_not_expected", routed.text
+    comments = client.get(f"/api/issues/{issue_id}", headers=admin).json()["comments"]
+    assert comments == []
+
+
+def test_silence_resolves_a_solved_hold_and_a_later_reply_reopens_it(env):
+    from app.worker.kinds_issue_triage import sweep
+    from src.issue_answer_hold import SILENCE_NOTE
+
+    fake = env["fake"]
+    thread = fake.file(ANA, "Numbers off")
+    issue_id = thread.report_id
+    _solved(env, issue_id)
+    fake.poll()
+    backdate_hold(issue_id, "resolve_after")
+
+    assert sweep({})["resolved"] == 1
+    report, hold = _report(issue_id), answer_hold(issue_id)
+    assert (report["status"], report["resolution_note"]) == ("resolved", SILENCE_NOTE)
+    assert (hold["state"], hold["outcome"]) == ("resolved", "no_reply")
+    [status] = [e for e in fake.poll() if e["type"] == "status.changed"]
+    assert status["data"]["note"] == SILENCE_NOTE
+    assert sweep({})["resolved"] == 0
+
+    body = {"thread_ref": thread.thread_ref, "poster": ANA, "body": "ok"}
+    kept = fake._call("post", "/comments", json={**body, "message_id": "R1", "verdict": "none"})
+    assert kept.status_code == 201 and kept.json()["verdict_applied"] == "none", kept.text
+    assert _report(issue_id)["status"] == "resolved"
+
+    fake.send(thread, ANA, "It broke again")
+    report, hold = _report(issue_id), answer_hold(issue_id)
+    assert (report["status"], report["resolved_at"], report["resolution_note"]) == ("open", None, None)
+    assert (hold["state"], hold["outcome"]) == ("routed", "reopened")
+    assert [e["type"] for e in fake.poll()].count("responder.changed") == 1
+    run_route(issue_id)
+    assert needs_you(issue_id) == ["member1"]
+
+
+@pytest.mark.parametrize(
+    ("answered", "resolves"),
+    [
+        (datetime(2026, 11, 9, 10, tzinfo=UTC), datetime(2026, 11, 18, 10, tzinfo=UTC)),
+        (datetime(2026, 11, 13, 10, tzinfo=UTC), datetime(2026, 11, 24, 10, tzinfo=UTC)),
+        (datetime(2026, 11, 14, 10, tzinfo=UTC), datetime(2026, 11, 24, 10, tzinfo=UTC)),
+    ],
+    ids=["monday", "friday", "saturday"],
+)
+def test_resolve_after_counts_seven_working_days(answered, resolves):
+    from src.issue_answer_hold import resolve_after
+
+    assert resolve_after(answered) == resolves

@@ -3656,6 +3656,14 @@ FIELDS: dict[str, _Field] = {
         "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
         "control": "toggle",
     },
+    "issue_answer_first.thanks_phrases": {
+        "label": "Thanks that resolve an automated answer",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reporter's reply on this list resolves a report waiting on them after an automated answer. Any "
+        "other reply sends it to its responder. Blank uses the built-in list.",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",

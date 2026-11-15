@@ -135,7 +135,7 @@ def test_a_tracker_push_reaches_the_feed_and_a_connectors_own_comment_does_not(e
         (3, "message_id_taken"),
     ]
     assert env["client"].get(show, headers=env["admin"]).json()["unacked_events"] == 1
-    assert _say(env, "M9") == {"comment_id": None, "replayed": False, "echo": True}
+    assert _say(env, "M9") == {"comment_id": None, "replayed": False, "echo": True, "verdict_applied": None}
     same = _ack(env, {"comment_id": comment["data"]["comment_id"], "message_id": "M9"})
     assert same["acked"] == 1 and same["rejected"] == []
     assert _read(env, cursor)[0] == []

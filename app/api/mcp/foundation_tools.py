@@ -1307,6 +1307,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "assigned_issues_list",
     "resolve_assigned_issue",
     "assigned_issue_awaiting_reporter",
+    "issue_escalate",
     "issue_reassign",
     "issue_mark_duplicate",
     "shared_issues_list",
@@ -2771,6 +2772,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         awaiting_switch_on = False
     if not awaiting_switch_on:
         hidden |= AWAITING_REPORTER_TOOL_NAMES
+    try:
+        from src.issue_answer_hold import answer_first_on
+
+        answer_first_switch_on = answer_first_on()
+    except Exception:  # noqa: BLE001
+        answer_first_switch_on = False
+    if not answer_first_switch_on:
+        hidden.add("issue_escalate")
     try:
         from app.api.admin_session_taxonomy_health import hierarchy_enabled
 
@@ -10490,6 +10499,26 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False)
+    async def issue_escalate(issue_id: str) -> dict:
+        """Ask for a person on an issue report you filed or take part in, while it waits for an automated answer.
+
+        Args:
+            issue_id: The issue id, or its number.
+
+        Sends the report to its responder at once; a report waiting on its reporter after an automated answer
+        returns to open. Mirrors ``POST /api/issues/{issue_id}/escalate`` and ``agnes issue escalate``.
+        ``409 not_held`` once the report is already with a person: do not retry.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/escalate",
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def issue_queue_list(status: str = ISSUE_STATUS_ACTIVE, limit: int = 100) -> dict:
         """List every issue report, across every reporter (admin only).
@@ -10655,7 +10684,8 @@ def register_foundation_tools(
     @tool(read_only=True, title="List Issue Connectors")
     async def issue_connector_list() -> dict:
         """Issue Connectors registered on this instance (admin only): each one's name, service account, settings
-        (enabled, opens threads, email domains, filing and comment caps) and health (filing paused, last feed read).
+        (enabled, opens threads, shares people, email domains, filing and comment caps) and health (filing paused,
+        last feed read).
 
         Mirrors ``GET /api/admin/issue-connectors`` and ``agnes admin issue connector list``.
         Hidden while the ``issue_connectors`` switch is off.
@@ -10702,7 +10732,8 @@ def register_foundation_tools(
             responder: Only moves to or from this responder id (``default`` is the coordinators).
             move: Only these move kinds (triage, triage_unsure, triage_failed, reassign, withdraw, relink,
                 decline, resolve, support_resolve, support_reopen, support_follow_up, duplicate,
-                duplicate_received, await_reporter, await_undone, reporter_replied, answer_routed).
+                duplicate_received, await_reporter, await_undone, reporter_replied, answer_routed,
+                answer_solved).
             search: Only reports whose title holds every word, ignoring case and accents; ``#42`` also matches report 42.
             limit: Moves per page, at most 500.
             cursor: ``next_cursor`` of the previous page.

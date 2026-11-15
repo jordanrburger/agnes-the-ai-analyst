@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0563_issue_answer_holds"
+    "0563_issue_answer_holds",
+    "0564_connector_shares_people"
   ],
-  "stamp": "0564_account_merges"
+  "stamp": "0565_account_merges"
 }

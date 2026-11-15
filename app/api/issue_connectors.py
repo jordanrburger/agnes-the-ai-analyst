@@ -5,7 +5,7 @@ import logging
 import time
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -24,10 +24,12 @@ from app.auth.issue_connector import connector_error, connectors_off, require_is
 from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.issue_answer_hold import MAX_TIMEOUT_MINUTES, MIN_TIMEOUT_MINUTES, answer_first_on
+from src.issue_answer_hold import MAX_TIMEOUT_MINUTES, MIN_TIMEOUT_MINUTES, VERDICT_SOLVED, answer_first_on
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connector_feed import (
     CursorExpired,
+    Responders,
+    answer_requests,
     comment_view,
     feed_bounds,
     head_position,
@@ -77,6 +79,7 @@ from src.issue_connectors import (
 )
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
 from src.repositories.issue_connectors_pg import AckRefused, AnswersFirstTaken, ConnectorNameTaken
+from src.repositories.issue_reports_pg import AnswerRefused, VerdictNotExpected
 from src.service_accounts import SERVICE_ACCOUNT_EMAIL_DOMAIN, default_token_ttl_days
 
 SERVICE_ACCOUNT_PURPOSE = "Issue Connector"
@@ -156,6 +159,8 @@ _TTL = Field(
     description="Days until the token expires; left out, the service account token default applies.",
 )
 
+_SHARES_PEOPLE = "Add `people` (name and email) and `people_more` to every group responder served to this connector."
+
 
 class IssueConnectorResponse(BaseModel):
     id: str
@@ -170,6 +175,7 @@ class IssueConnectorResponse(BaseModel):
     comment_cap_per_min: int
     answers_first: bool = Field(description="Whether this connector answers each report before it is routed.")
     answer_timeout_minutes: int = Field(description="How long a held report waits for its answer.")
+    shares_people: bool = Field(description="Whether this connector is told the people of each group responder.")
     filing_paused_at: datetime | None = None
     filing_paused_reason: str | None = None
     cursor_epoch: int
@@ -205,6 +211,7 @@ class IssueConnectorWithToken(BaseModel):
 class CreateIssueConnectorRequest(BaseModel):
     name: str = Field(min_length=1, max_length=NAME_MAX_LENGTH)
     opens_threads: bool = False
+    shares_people: bool = Field(default=False, description=_SHARES_PEOPLE)
     match_email_domains: list[str] = Field(default_factory=list, max_length=MAX_DOMAINS)
     filing_cap_per_min: int = Field(default=DEFAULT_FILING_CAP_PER_MIN, ge=1, le=MAX_CAP_PER_MIN)
     comment_cap_per_min: int = Field(default=DEFAULT_COMMENT_CAP_PER_MIN, ge=1, le=MAX_CAP_PER_MIN)
@@ -228,6 +235,7 @@ class UpdateIssueConnectorRequest(BaseModel):
         le=MAX_TIMEOUT_MINUTES,
         description="Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.",
     )
+    shares_people: bool | None = Field(default=None, description=_SHARES_PEOPLE)
     resume_filing: bool = Field(default=False, description="Clears a filing pause set by the filing breaker.")
 
 
@@ -324,6 +332,7 @@ def create_issue_connector(
             service_account_id=account_id,
             created_by=admin.get("email"),
             opens_threads=payload.opens_threads,
+            shares_people=payload.shares_people,
             match_email_domains=domains,
             filing_cap_per_min=payload.filing_cap_per_min,
             comment_cap_per_min=payload.comment_cap_per_min,
@@ -349,7 +358,12 @@ def create_issue_connector(
         user_id=admin["id"],
         action="issue_connector.create",
         resource=f"issue_connector:{connector_id}",
-        params={"connector_id": connector_id, "service_account_id": account_id, "token_id": token.id},
+        params={
+            "connector_id": connector_id,
+            "service_account_id": account_id,
+            "token_id": token.id,
+            "shares_people": payload.shares_people,
+        },
     )
     return IssueConnectorWithToken(connector=IssueConnectorResponse(**connector), token=token)
 
@@ -379,7 +393,7 @@ def update_issue_connector(
     payload: UpdateIssueConnectorRequest,
     admin: dict = Depends(require_admin),
 ) -> IssueConnectorResponse:
-    """Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or
+    """Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or
     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
     `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning
     answers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off."""
@@ -413,7 +427,12 @@ def update_issue_connector(
         user_id=admin["id"],
         action="issue_connector.update",
         resource=f"issue_connector:{connector_id}",
-        params={"connector_id": connector_id, "fields": sorted(changes), "resume_filing": payload.resume_filing},
+        params={
+            "connector_id": connector_id,
+            "fields": sorted(changes),
+            "resume_filing": payload.resume_filing,
+            **({"shares_people": changes["shares_people"]} if "shares_people" in changes else {}),
+        },
     )
     return IssueConnectorResponse(**updated)
 
@@ -526,12 +545,20 @@ class ConnectorCommentCreate(BaseModel):
     )
     poster: ConnectorPoster
     body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
+    verdict: Literal["resolved", "escalate", "none"] | None = Field(
+        default=None,
+        description="What a reporter's or participant's reply to an automated answer means, on a report waiting "
+        "after that answer or resolved by it. Without it the instance's own rule applies.",
+    )
 
 
 class ConnectorCommentAdded(BaseModel):
     comment_id: str | None = None
     replayed: bool = False
     echo: bool = False
+    verdict_applied: Literal["resolved", "routed", "reopened", "none"] | None = Field(
+        default=None, description="What the `verdict` did; null without one."
+    )
 
 
 def _issues_repo() -> Any:
@@ -779,7 +806,9 @@ def _comment_replay(connector: dict[str, Any], message_id: str, issue_id: str) -
     return ConnectorCommentAdded(comment_id=known["comment_id"], replayed=True)
 
 
-def _thread_link(connector: dict[str, Any], payload: ConnectorCommentCreate) -> dict[str, Any] | None:
+def _thread_link(
+    connector: dict[str, Any], payload: ConnectorCommentCreate | ConnectorAnswerCreate
+) -> dict[str, Any] | None:
     connectors = issue_connectors_repo()
     if payload.thread_ref is not None:
         return connectors.link_by_thread(connector["id"], payload.thread_ref)
@@ -796,8 +825,11 @@ async def add_connector_comment(
 ) -> ConnectorCommentAdded:
     """Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat
     answers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with
-    `echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or
-    is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`."""
+    `echo: true` and stores nothing. `verdict` says what a reporter's or participant's reply to an automated answer
+    means, and `verdict_applied` what it did. `404 unknown_thread`, `409 message_id_taken` (the id is on another report,
+    or is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `403 verdict_not_allowed` (the poster
+    is not the reporter or a participant), `409 verdict_not_expected` (the report is not waiting after an automated
+    answer or resolved by one), `429 rate_limited`."""
     from app.api.issues import _add_comment, _clean, _responder_team, after_comment
 
     if (payload.thread_ref is None) == (payload.report_id is None):
@@ -816,6 +848,10 @@ async def add_connector_comment(
     if body is None:
         raise _invalid("body is required.")
     matched, kind = await run_in_threadpool(_comment_author, connector, link, row, payload)
+    if payload.verdict is not None and kind not in ("reporter", "participant"):
+        raise connector_error(
+            403, "verdict_not_allowed", "A verdict reads a reply from the reporter or a participant, not this poster."
+        )
     may_join = await run_in_threadpool(_may_join, row, matched, kind)
     joined: list[str] = []
 
@@ -844,12 +880,21 @@ async def add_connector_comment(
             author_display_name=None if matched else payload.poster.name,
             body=body,
             in_transaction=write,
+            verdict=payload.verdict,
         )
 
     try:
         comment = await run_in_threadpool(add)
     except CapReached:
         raise await run_in_threadpool(_refuse_comment, connector) from None
+    except VerdictNotExpected:
+        replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
+        if replay is not None:
+            response.status_code = 200
+            return replay
+        raise connector_error(
+            409, "verdict_not_expected", "This report is not waiting on its reporter after an automated answer."
+        ) from None
     except IntegrityError as exc:
         if violates(exc, "pk_issue_connector_messages"):
             replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
@@ -857,11 +902,16 @@ async def add_connector_comment(
                 response.status_code = 200
                 return replay
         raise
+    effect = comment.pop("hold_effect", None)
+    applied, verdict_params = None, {}
+    if payload.verdict is not None:
+        applied = effect
+        verdict_params = {"verdict": payload.verdict, "verdict_applied": applied}
     log_safe(
         user_id=connector["service_account_id"],
         action="issue.connector_comment_added",
         resource=row["id"],
-        params={"connector_id": connector["id"], "comment_id": comment["id"], "author_kind": kind},
+        params={"connector_id": connector["id"], "comment_id": comment["id"], "author_kind": kind, **verdict_params},
     )
     for participant_id in joined:
         from app.services.issue_reply_notify import notify_participant_added
@@ -875,8 +925,8 @@ async def add_connector_comment(
         )
         background.add_task(notify_participant_added, row, participant_id)
         background.add_task(send_pending_participants, issue_id=row["id"])
-    await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"])
-    return ConnectorCommentAdded(comment_id=comment["id"])
+    await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"], hold_effect=effect)
+    return ConnectorCommentAdded(comment_id=comment["id"], verdict_applied=applied)
 
 
 class ConnectorResolve(BaseModel):
@@ -966,6 +1016,132 @@ async def resolve_connector_report(
     return ConnectorReportResolved(report=_report_ref(done, _public_base_url(request)))
 
 
+class ConnectorAnswerCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_ref: str | None = Field(default=None, min_length=1, max_length=THREAD_REF_MAX_LENGTH)
+    report_id: str | None = Field(
+        default=None, min_length=1, max_length=64, description="The report's id, in place of `thread_ref`."
+    )
+    message_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MESSAGE_ID_MAX_LENGTH,
+        description="The answer's idempotency key; required with a body.",
+    )
+    body: str | None = Field(
+        default=None, max_length=BODY_MAX_LENGTH, description="The answer; required with `solved`."
+    )
+    verdict: Literal["solved", "escalate"]
+
+
+class ConnectorAnswered(BaseModel):
+    report: ConnectorReportRef
+    comment_id: str | None = None
+    verdict: str
+    replayed: bool = False
+
+
+def _unknown_answer_thread() -> HTTPException:
+    return connector_error(404, "unknown_thread", "No report is linked to that thread or held for this connector.")
+
+
+def _answer_target(connector: dict[str, Any], payload: ConnectorAnswerCreate) -> str:
+    from src.repositories import issue_triage_repo
+
+    link = _thread_link(connector, payload)
+    if link is not None:
+        return str(link["issue_id"])
+    issue_id = payload.report_id
+    hold = issue_triage_repo().answer_hold(issue_id) if issue_id is not None else None
+    if issue_id is None or hold is None or hold["connector_id"] != connector["id"]:
+        raise _unknown_answer_thread()
+    return issue_id
+
+
+def _answer_refusal(refused: Any) -> HTTPException:
+    if refused.code == "already_answered":
+        return connector_error(409, "already_answered", "A different answer to this report is already recorded.")
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "not_held",
+            "message": "This report is not waiting for an answer from this connector.",
+            "outcome": refused.outcome,
+        },
+    )
+
+
+@connector_router.post("/answer", response_model=ConnectorAnswered)
+async def answer_connector_report(
+    payload: ConnectorAnswerCreate,
+    request: Request,
+    background: BackgroundTasks,
+    connector: dict = Depends(require_issue_connector),
+    repo: Any = Depends(_issues_repo),
+) -> ConnectorAnswered:
+    """Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves
+    the report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff
+    comment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the
+    `issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),
+    `409 already_answered`, `409 message_id_taken`."""
+    from app.api.issues import _clean, _public_base_url
+
+    if not answer_first_on():
+        raise connector_error(404, "not_found", "Automated answers are switched off on this instance.")
+    if (payload.thread_ref is None) == (payload.report_id is None):
+        raise _invalid("Name the report with exactly one of thread_ref or report_id.")
+    body = _clean(payload.body)
+    if body is None and payload.verdict == VERDICT_SOLVED:
+        raise _invalid("body is required with the solved verdict.")
+    if body is not None and payload.message_id is None:
+        raise _invalid("message_id is required with a body.")
+    issue_id = await run_in_threadpool(_answer_target, connector, payload)
+
+    def record() -> dict[str, Any]:
+        return repo.record_answer(
+            issue_id,
+            connector_id=connector["id"],
+            connector_name=connector["name"],
+            author_id=connector["service_account_id"],
+            verdict=payload.verdict,
+            body=body,
+            message_id=payload.message_id if body is not None else None,
+        )
+
+    try:
+        answered = await run_in_threadpool(record)
+    except AnswerRefused as refused:
+        raise _answer_refusal(refused) from None
+    except KeyError:
+        raise _unknown_answer_thread() from None
+    except IntegrityError as exc:
+        if violates(exc, "pk_issue_connector_messages"):
+            raise _message_id_taken() from None
+        raise
+    done = await run_in_threadpool(repo.get, issue_id)
+    if not answered["replayed"]:
+        log_safe(
+            user_id=connector["service_account_id"],
+            action="issue.connector_answered",
+            resource=issue_id,
+            params={"connector_id": connector["id"], "verdict": payload.verdict, "has_body": body is not None},
+        )
+        _notify_answer(background, done, answered)
+    return ConnectorAnswered(report=_report_ref(done, _public_base_url(request)), **answered)
+
+
+def _notify_answer(background: BackgroundTasks, report: dict[str, Any], answered: dict[str, Any]) -> None:
+    from app.services.issue_reply_notify import notify_awaiting, notify_staff_reply
+
+    if answered["verdict"] == VERDICT_SOLVED:
+        if report["status"] == "awaiting_customer":
+            background.add_task(notify_awaiting, report, actor_id=None)
+    elif answered["comment_id"] is not None:
+        comment = {"id": answered["comment_id"], "author_id": None}
+        background.add_task(notify_staff_reply, report, comment)
+
+
 class ConnectorEventReport(BaseModel):
     id: str
     number: int | None = None
@@ -974,7 +1150,9 @@ class ConnectorEventReport(BaseModel):
 
 class ConnectorEvent(BaseModel):
     event_id: str
-    type: str = Field(description="comment.created, status.changed, responder.changed or thread.requested.")
+    type: str = Field(
+        description="comment.created, status.changed, responder.changed, thread.requested or answer.requested."
+    )
     occurred_at: datetime
     report: ConnectorEventReport
     thread_ref: str | None = None
@@ -1025,6 +1203,14 @@ class ConnectorCommentView(BaseModel):
     author: dict[str, Any]
     files: int
     created_at: datetime
+    automated: bool = Field(default=False, description="True for the answer-first connector's automated answer.")
+
+
+_HELD_ANSWER = Field(
+    default=None,
+    description="While the report is held for an automated answer: `responder` is null and `answer.responder` "
+    "names the responder it is held for.",
+)
 
 
 class ConnectorAckLink(BaseModel):
@@ -1033,6 +1219,7 @@ class ConnectorAckLink(BaseModel):
     link_id: str
     status: str | None = None
     responder: dict[str, Any] | None = None
+    answer: dict[str, Any] | None = _HELD_ANSWER
     pending_comments: list[ConnectorCommentView]
     pending_more: bool
 
@@ -1057,6 +1244,7 @@ class ConnectorLinkEntry(BaseModel):
     thread_ref: str
     role: str
     responder: dict[str, Any] | None = None
+    answer: dict[str, Any] | None = _HELD_ANSWER
     pending_comments: list[ConnectorCommentView]
     pending_more: bool
 
@@ -1065,6 +1253,12 @@ class ConnectorThreadRequest(BaseModel):
     event_id: str
     occurred_at: datetime
     report: ConnectorLinkReport
+    data: dict[str, Any]
+
+
+class ConnectorAnswerRequest(BaseModel):
+    report: ConnectorEventReport
+    thread_ref: str | None = None
     data: dict[str, Any]
 
 
@@ -1077,6 +1271,12 @@ class ConnectorLinksPage(BaseModel):
         description="First page only: thread requests not acked yet, each to ack as its feed event would be.",
     )
     thread_requests_more: bool = False
+    answer_requests: list[ConnectorAnswerRequest] = Field(
+        default_factory=list,
+        description="First page only: the reports this connector was asked to answer and has not, each in the shape "
+        "of its `answer.requested` event.",
+    )
+    answer_requests_more: bool = False
 
 
 def _cursor_expired() -> HTTPException:
@@ -1127,7 +1327,12 @@ async def read_connector_feed(
     while True:
         try:
             events, position, more = await run_in_threadpool(
-                read_page, connector["id"], after=position, limit=limit, base_url=base_url
+                read_page,
+                connector["id"],
+                after=position,
+                limit=limit,
+                base_url=base_url,
+                responders=Responders(people=connector["shares_people"]),
             )
         except CursorExpired:
             raise _cursor_expired() from None
@@ -1155,7 +1360,7 @@ def _ack_target(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] 
     return {**comment, "kind": "comment", "event_id": None, "comment_id": ack.comment_id}
 
 
-def _ack_one(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] | str:
+def _ack_one(connector: dict[str, Any], ack: ConnectorAck, responders: Responders) -> dict[str, Any] | str:
     target = _ack_target(connector, ack)
     if isinstance(target, str):
         return target
@@ -1176,7 +1381,7 @@ def _ack_one(connector: dict[str, Any], ack: ConnectorAck) -> dict[str, Any] | s
                 return code
         raise
     if target["kind"] == "thread.requested":
-        result = {**result, **thread_state(target["issue_id"])}
+        result = {**result, **thread_state(target["issue_id"], responders=responders)}
     return {**result, "target": target}
 
 
@@ -1201,11 +1406,12 @@ def ack_connector_events(
     rejected: list[ConnectorAckRejected] = []
     links: list[ConnectorAckLink] = []
     acked = 0
+    responders = Responders(people=connector["shares_people"])
     for index, ack in enumerate(payload.acks):
         if (ack.event_id is None) == (ack.comment_id is None):
             rejected.append(ConnectorAckRejected(index=index, error="invalid_ack"))
             continue
-        result = _ack_one(connector, ack)
+        result = _ack_one(connector, ack, responders)
         if isinstance(result, str):
             rejected.append(ConnectorAckRejected(index=index, error=result))
             continue
@@ -1218,6 +1424,7 @@ def ack_connector_events(
                     link_id=result["link_id"],
                     status=result["status"],
                     responder=result["responder"],
+                    answer=result["answer"],
                     pending_comments=[ConnectorCommentView(**comment_view(c)) for c in result["pending"]],
                     pending_more=result["pending_more"],
                 )
@@ -1244,12 +1451,20 @@ def list_connector_links(
     from app.api.issues import _public_base_url
 
     base_url = _public_base_url(request)
-    entries, next_after = links_page(connector["id"], after=after, limit=limit, base_url=base_url)
+    responders = Responders(people=connector["shares_people"])
+    entries, next_after = links_page(
+        connector["id"], after=after, limit=limit, base_url=base_url, responders=responders
+    )
     requests, requests_more = thread_requests(connector["id"], base_url=base_url) if after is None else ([], False)
+    answers, answers_more = (
+        answer_requests(connector["id"], base_url=base_url, responders=responders) if after is None else ([], False)
+    )
     return ConnectorLinksPage(
         data=[ConnectorLinkEntry(**entry) for entry in entries],
         has_more=next_after is not None,
         next_cursor=next_after,
         thread_requests=[ConnectorThreadRequest(**r) for r in requests],
         thread_requests_more=requests_more,
+        answer_requests=[ConnectorAnswerRequest(**r) for r in answers],
+        answer_requests_more=answers_more,
     )
