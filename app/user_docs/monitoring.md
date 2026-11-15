@@ -31,7 +31,9 @@ result reads the saved assessment and its age, without starting another run.
 Missing data, old data and a failed evaluation are shown explicitly.
 
 If several sets follow the same number, Home shows one card using the freshest
-saved source observation. Each set keeps its own assessment and its age.
+saved numeric observation and its age. An unavailable observation does not
+replace that number; it remains visible in the relevant set's assessment.
+Each set keeps its own assessment and its age.
 
 A shared set uses a common value and context available to its whole group
 audience. Following it does not give you access to its sources. If a number
