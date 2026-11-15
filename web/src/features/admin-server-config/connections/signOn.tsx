@@ -7,7 +7,7 @@ import { ApiError, unwrap } from '../../../api/errors'
 import type { components } from '../../../api/schema'
 import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
-import { TrackedConnectionCard, WriteControls, type ConnectionModule } from './shared'
+import { TrackedConnectionCard, WriteControls, valueOf, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
 import { copyText } from '../../../patterns/useCopy'
 import { Timestamp } from '../../../patterns'
@@ -1600,6 +1600,9 @@ export const signOnModules: ConnectionModule[] = [
   {
     area: 'access',
     replaces: ['google-group-source-section'],
-    render: ({ api }) => <GoogleConnection api={api} />,
+    render: ({ data, api }) =>
+      valueOf(data, 'features.google_group_source') === true ? (
+        <GoogleConnection api={api} />
+      ) : null,
   },
 ]

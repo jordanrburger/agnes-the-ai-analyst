@@ -15,7 +15,7 @@ import { AreaConnections } from '.'
 
 const DATA = {
   areas: [],
-  settings: [],
+  settings: [{ key: 'features.google_group_source', value: true }],
   cards: [
     {
       card_id: 'sso-section',
