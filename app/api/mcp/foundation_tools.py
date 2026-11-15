@@ -561,6 +561,10 @@ def server_instructions() -> str:
                 "to notice new findings, even when the person's main question is about something else. "
                 "Mention important new findings with their sources and age; an assessment is an agent's "
                 "judgment, not metric verification. Reading or mentioning a finding does not acknowledge it. "
+                "After actually telling the person about exact finding revisions from either the digest or "
+                "monitoring_brief, call monitoring_delivered with each finding_id and attention_revision. "
+                "Use the same client_id as the read (default for server_info). Never record delivery for "
+                "findings you only read. Recording delivery does not acknowledge, snooze, or change tracking. "
                 "Use monitoring tools to change tracking only on the person's instruction."
             )
     except Exception:
@@ -3006,6 +3010,12 @@ def register_foundation_tools(
 
         Useful as a quick connectivity check at the start of a session.
 
+        After actually telling the person about any monitoring.new_findings,
+        call monitoring_delivered with client_id="default", their exact id as
+        finding_id and attention_revision. Reading this digest alone is not
+        delivery. Recording delivery does not acknowledge, snooze or change
+        tracking; those actions still need the person's instruction.
+
         ``is_admin`` comes from ``GET /api/me/effective-access`` — the same
         self-scoped read ``effective_access`` mirrors, resolved through the
         choke point every admin gate is built on, so it narrows under an
@@ -3079,6 +3089,11 @@ def register_foundation_tools(
                             ],
                             "has_more": bool(brief.get("has_more")) or brief.get("new_count", 0) > len(highlights),
                             "next_tool": "monitoring_brief",
+                            "after_mention": (
+                                "Call monitoring_delivered with client_id=default, using only the exact id as "
+                                "finding_id and attention_revision pairs actually told to the person. Reading "
+                                "alone is not delivery. This does not acknowledge, snooze or change tracking."
+                            ),
                         }
                     else:
                         result["monitoring"] = {"available": False}

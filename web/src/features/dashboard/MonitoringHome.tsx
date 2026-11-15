@@ -81,6 +81,31 @@ function observationFor(entry: Entry) {
   )
 }
 
+function observationTime(entry: Entry) {
+  const observation = observationFor(entry)
+  if (!observation) return -Infinity
+  const evaluation = entry.set.evaluation
+  for (const value of [
+    observation.refreshed_at,
+    evaluation?.result?.evaluated_at,
+    evaluation?.finished_at,
+    evaluation?.created_at,
+  ]) {
+    const time = Date.parse(value ?? '')
+    if (Number.isFinite(time)) return time
+  }
+  return -Infinity
+}
+
+function hasNumericObservation(entry: Entry) {
+  const observation = observationFor(entry)
+  return (
+    observation?.status !== 'unavailable' &&
+    typeof observation?.value === 'number' &&
+    Number.isFinite(observation.value)
+  )
+}
+
 function assessmentFor(entry: Entry) {
   return entry.set.evaluation?.result?.assessments.find(
     (row) => row.indicator_id === entry.indicator.id,
@@ -504,7 +529,13 @@ export function MonitoringHome({
             ),
         )
         .map(([key, entries]) => {
-          const entry = entries[0]!
+          const entry = entries.reduce((latest, candidate) => {
+            const candidateHasNumber = hasNumericObservation(candidate)
+            const latestHasNumber = hasNumericObservation(latest)
+            if (candidateHasNumber !== latestHasNumber)
+              return candidateHasNumber ? candidate : latest
+            return observationTime(candidate) > observationTime(latest) ? candidate : latest
+          })
           const observation = observationFor(entry)
           const { target, previous } = comparisons(observation)
           return {
