@@ -9,6 +9,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.repositories.issue_triage_pg import ANSWER_HELD_SQL, AUTOMATED_COMMENT_SQL
+
 _SETTABLE = frozenset(
     {
         "name",
@@ -19,13 +21,14 @@ _SETTABLE = frozenset(
         "comment_cap_per_min",
         "answers_first",
         "answer_timeout_minutes",
+        "shares_people",
     }
 )
 
 _SELECT = (
     "SELECT c.id, c.name, c.service_account_id, u.email AS service_account_email, "
     "COALESCE(u.active, false) AS service_account_active, c.enabled, c.opens_threads, c.match_email_domains, "
-    "c.filing_cap_per_min, c.comment_cap_per_min, c.answers_first, c.answer_timeout_minutes, c.filing_paused_at, c.filing_paused_reason, c.cursor_epoch, "
+    "c.filing_cap_per_min, c.comment_cap_per_min, c.answers_first, c.answer_timeout_minutes, c.shares_people, c.filing_paused_at, c.filing_paused_reason, c.cursor_epoch, "
     "c.last_feed_read_at, c.last_feed_position, c.created_at, c.created_by, c.updated_at "
     "FROM issue_connectors c LEFT JOIN users u ON u.id = c.service_account_id"
 )
@@ -102,6 +105,7 @@ class IssueConnectorsPgRepository:
         service_account_id: str,
         created_by: str | None,
         opens_threads: bool,
+        shares_people: bool,
         match_email_domains: list[str],
         filing_cap_per_min: int,
         comment_cap_per_min: int,
@@ -109,15 +113,17 @@ class IssueConnectorsPgRepository:
         with _name_guard(name), self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO issue_connectors (id, name, service_account_id, opens_threads, match_email_domains, "
-                    "filing_cap_per_min, comment_cap_per_min, created_by) VALUES (:id, :name, :service_account_id, "
-                    ":opens_threads, CAST(:domains AS text[]), :filing_cap, :comment_cap, :created_by)"
+                    "INSERT INTO issue_connectors (id, name, service_account_id, opens_threads, shares_people, "
+                    "match_email_domains, filing_cap_per_min, comment_cap_per_min, created_by) VALUES (:id, :name, "
+                    ":service_account_id, :opens_threads, :shares_people, CAST(:domains AS text[]), :filing_cap, "
+                    ":comment_cap, :created_by)"
                 ),
                 {
                     "id": id,
                     "name": name,
                     "service_account_id": service_account_id,
                     "opens_threads": opens_threads,
+                    "shares_people": shares_people,
                     "domains": match_email_domains,
                     "filing_cap": filing_cap_per_min,
                     "comment_cap": comment_cap_per_min,
@@ -422,9 +428,12 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, "
-                    "COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name "
-                    "FROM issue_reports r LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ANY(:ids)"
+                    "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
+                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
+                    "t.responder_id, "
+                    "t.responder_kind, h.state AS hold_state, h.answer_by FROM issue_reports r "
+                    "LEFT JOIN users u ON u.id = r.created_by LEFT JOIN issue_triage t ON t.issue_id = r.id "
+                    "LEFT JOIN issue_answer_holds h ON h.issue_id = r.id WHERE r.id = ANY(:ids)"
                 ),
                 {"ids": list(issue_ids)},
             ).mappings()
@@ -468,15 +477,16 @@ class IssueConnectorsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.status, t.responder_id, t.responder_kind FROM issue_reports r "
-                        "LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :i"
+                        "SELECT r.status, r.page_url, r.source_surface, r.created_by, r.created_by_email, t.responder_id, "
+                        f"t.responder_kind, {ANSWER_HELD_SQL} AS held "
+                        "FROM issue_reports r LEFT JOIN issue_triage t ON t.issue_id = r.id WHERE r.id = :i"
                     ),
                     {"i": issue_id},
                 )
                 .mappings()
                 .first()
             )
-        return dict(row) if row else {"status": None, "responder_id": None, "responder_kind": None}
+        return dict(row) if row else {"status": None, "responder_id": None, "responder_kind": None, "held": False}
 
     def visible_event(self, connector_id: str, event_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -562,7 +572,8 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT l.id, l.issue_id, l.thread_ref, l.role, r.number, r.title, r.status, r.page_url, "
-                    "r.source_surface, t.responder_id, t.responder_kind FROM issue_connector_links l "
+                    "r.source_surface, r.created_by, r.created_by_email, t.responder_id, t.responder_kind, "
+                    f"{ANSWER_HELD_SQL} AS held FROM issue_connector_links l "
                     "JOIN issue_reports r ON r.id = l.issue_id LEFT JOIN issue_triage t ON t.issue_id = l.issue_id "
                     "WHERE l.connector_id = :c AND l.id > :after AND (r.status <> 'resolved' "
                     "OR r.resolved_at > now() - make_interval(days => :days)) ORDER BY l.id LIMIT :n"
@@ -585,6 +596,23 @@ class IssueConnectorsPgRepository:
                     "ORDER BY e.position LIMIT :n"
                 ),
                 {"c": connector_id, "n": limit, "days": resolved_within_days},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def pending_answer_requests(self, connector_id: str, *, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT h.issue_id, h.answer_by, r.number, r.title, r.body, r.page_url, r.source_surface, r.created_by, "
+                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
+                    "t.responder_id, "
+                    "t.responder_kind, l.thread_ref FROM issue_answer_holds h "
+                    "JOIN issue_reports r ON r.id = h.issue_id LEFT JOIN users u ON u.id = r.created_by "
+                    "LEFT JOIN issue_triage t ON t.issue_id = h.issue_id "
+                    "LEFT JOIN issue_connector_links l ON l.issue_id = h.issue_id AND l.connector_id = :c "
+                    "WHERE h.connector_id = :c AND h.state = 'answering' ORDER BY h.answer_by, h.issue_id LIMIT :n"
+                ),
+                {"c": connector_id, "n": limit},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -689,7 +717,8 @@ def _visible_events(connector: str, join: str = "") -> str:
 _COMMENT_SELECT = (
     "SELECT c.id, c.issue_id, c.body, c.author_kind, c.author_id, c.author_email, c.author_display_name, "
     "(SELECT NULLIF(a.name, '') FROM users a WHERE a.id = c.author_id) AS author_name, "
-    "c.created_at, (SELECT count(*) FROM issue_comment_uploads u WHERE u.comment_id = c.id "
+    f"c.created_at, {AUTOMATED_COMMENT_SQL} AS automated, "
+    "(SELECT count(*) FROM issue_comment_uploads u WHERE u.comment_id = c.id "
     "AND u.removed_at IS NULL) AS files, EXISTS (SELECT 1 FROM issue_connector_messages m "
     "WHERE m.connector_id = :c AND m.comment_id = c.id) AS delivered FROM issue_comments c"
 )

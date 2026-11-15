@@ -1191,6 +1191,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issue-connector/v1/reports": "issue.connector_report_filed",
     "POST /api/issue-connector/v1/comments": "issue.connector_comment_added",
     "POST /api/issue-connector/v1/resolve": "issue.connector_resolved",
+    "POST /api/issue-connector/v1/answer": "issue.connector_answered",
     "POST /api/issue-connector/v1/acks": "issue.connector_acked",
     # -- app.api.users ---------------------------------------------------------
     "DELETE /api/users/{user_id}": "user.delete",
@@ -1263,6 +1264,7 @@ POSTURE: dict[str, str] = {
     "POST /api/issues/{issue_id}/reassign": "issue.reassigned",
     "POST /api/admin/issues/{issue_id}/awaiting-reporter": "issue.awaiting_reporter",
     "POST /api/issues/{issue_id}/awaiting-reporter": "issue.awaiting_reporter",
+    "POST /api/issues/{issue_id}/escalate": "issue.escalated",
     "POST /api/issues/{issue_id}/duplicate": "issue.marked_duplicate",
     "POST /api/issues/{issue_id}/participants": "issue.participant_added",
     "DELETE /api/issues/{issue_id}/participants/{participant}": "issue.participant_removed",
@@ -3719,6 +3721,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_reassign": "issue.reassigned",
     "issue_await_reporter": "issue.awaiting_reporter",
     "assigned_issue_awaiting_reporter": "issue.awaiting_reporter",
+    "issue_escalate": "issue.escalated",
     "issue_mark_duplicate": "issue.marked_duplicate",
     "shared_issues_list": "issue.shared_read",
     "issue_participant_add": "issue.participant_added",

@@ -1732,3 +1732,41 @@ def test_reply_items_skip_the_support_tracker_and_wait_for_the_switch_and_partic
     env["flags"]["issue_responder_reply_items"] = False
     reconcile_items()
     assert _reply_items("member1") == [(off["id"], "Responder queues are off")]
+
+
+def test_a_reporter_is_never_handed_their_own_report(env):
+    from src.issue_triage import REASON_REPORTER_ALONE, load_rubric
+    from src.repositories import admin_queue_items_repo, issue_triage_repo, user_group_members_repo
+
+    env["flags"]["issue_responder_reply_items"] = True
+    env["flags"]["issue_participants"] = True
+    triage = issue_triage_repo()
+
+    alone = _filed_by(env, env["member"])
+    assert triage.get(alone["id"])["responder_id"] == "default"
+    [move] = triage.list_moves(alone["id"])
+    assert move["reason"].startswith(f"{REASON_REPORTER_ALONE}: picked `data`")
+    assert [i["target_id"] for i in _open_items("coord1")] == [alone["id"]]
+    assert _open_items("member1") == []
+    version = _version(env, alone["id"], env["coordinator"])
+    moved = _reassign(env, alone["id"], env["coordinator"], to="data", reason="theirs", version=version)
+    assert moved.status_code == 200, moved.text
+    assert triage.get(alone["id"])["responder_id"] == "data"
+    assert [i["target_id"] for i in _open_items("member1")] == [alone["id"]]
+
+    _people(1)
+    group_id = load_rubric().responder("data").group_id
+    user_group_members_repo().add_member("dup0", group_id, source="admin", added_by="test")
+    shared = _filed_by(env, env["member"])
+    assert triage.get(shared["id"])["responder_id"] == "data"
+    assert [i["target_id"] for i in _open_items("dup0")] == [shared["id"]]
+    _invite(env, shared["id"], env["member"], "coord@test.com")
+    add_comment(env["client"], shared["id"], env["coordinator"], "seen it too")
+    assert _reply_items("dup0") == [(shared["id"], None)]
+    assert [i["target_id"] for i in _open_items("member1")] == [alone["id"]] and _reply_items("member1") == []
+
+    env["picks"].responder_id = "default"
+    coordinated = _filed_by(env, env["coordinator"])
+    assert triage.get(coordinated["id"])["responder_id"] == "default"
+    assert _open_items("coord1") == []
+    assert coordinated["id"] in admin_queue_items_repo().waiting_ids("issue_reports")

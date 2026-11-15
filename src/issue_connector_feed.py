@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
+from src.issue_answer_hold import answer_first_on
 from src.issue_connectors import (
     FEED_SCAN_LIMIT,
     PENDING_COMMENTS_MAX,
@@ -15,6 +16,7 @@ from src.issue_connectors import (
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
 MAINTENANCE_SEQUENCE_ROUNDS = 20
 THREAD_REQUESTS_MAX = 100
+ANSWER_REQUESTS_MAX = 100
 
 
 def _repo() -> Any:
@@ -39,37 +41,69 @@ def comment_view(comment: Mapping[str, Any]) -> dict[str, Any]:
         },
         "files": int(comment["files"]),
         "created_at": comment["created_at"],
+        "automated": bool(comment["automated"]),
     }
 
 
-class _ResponderNames:
-    def __init__(self) -> None:
+class Responders:
+    def __init__(self, *, people: bool) -> None:
+        self._people = people
         self._rubric: Any = None
-        self._loaded = False
+        self._groups: dict[str, tuple[Any, list[dict[str, Any]]]] = {}
 
-    def __call__(self, responder_id: str | None) -> str | None:
-        if responder_id is None:
-            return None
-        if not self._loaded:
+    def _load(self) -> Any:
+        if self._rubric is None:
             from src.issue_triage import load_rubric
 
-            self._rubric, self._loaded = load_rubric(), True
-        from app.services.issue_responders import responder_name
+            self._rubric = load_rubric()
+        return self._rubric
 
-        return responder_name(self._rubric, responder_id)
+    def _group(self, responder_id: str) -> tuple[Any, list[dict[str, Any]]]:
+        if responder_id not in self._groups:
+            from src.issue_triage import resolve_responder
+            from src.repositories import user_group_members_repo
+
+            responder = resolve_responder(self._load(), responder_id)
+            members = user_group_members_repo().list_members_for_group(responder.group_id) if responder.group_id else []
+            self._groups[responder_id] = responder, members
+        return self._groups[responder_id]
+
+    def view(self, responder_id: str | None, kind: str | None, report: Mapping[str, Any]) -> dict[str, Any] | None:
+        if responder_id is None:
+            return None
+        from app.services.issue_responders import responder_name, responder_people
+
+        view: dict[str, Any] = {"id": responder_id, "name": responder_name(self._load(), responder_id), "kind": kind}
+        if self._people and kind == "group":
+            responder, members = self._group(responder_id)
+            view["people"], view["people_more"] = responder_people(responder, report, members)
+        return view
 
 
-def responder_view(responder_id: str | None, kind: str | None, names: _ResponderNames) -> dict[str, Any] | None:
-    if responder_id is None:
-        return None
-    return {"id": responder_id, "name": names(responder_id), "kind": kind}
+def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
+    responder = responders.view(row["responder_id"], row["responder_kind"], row)
+    if row["held"]:
+        return {"responder": None, "answer": {"responder": responder}}
+    return {"responder": responder, "answer": None}
+
+
+def _request_data(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}}
+
+
+def _answer_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
+    return {
+        **_request_data(row),
+        "responder": responders.view(row["responder_id"], row["responder_kind"], row),
+        "answer_by": row["answer_by"],
+    }
 
 
 def _event_data(
     candidate: Mapping[str, Any],
     report: Mapping[str, Any],
     comments: Mapping[str, Mapping[str, Any]],
-    names: _ResponderNames,
+    responders: Responders,
 ) -> dict[str, Any] | None:
     kind, data = candidate["kind"], candidate["data"] or {}
     if kind == "comment.created":
@@ -79,9 +113,11 @@ def _event_data(
         note = report["resolution_note"] if data.get("to") == "resolved" else None
         return {"from": data.get("from"), "to": data.get("to"), "note": note}
     if kind == "responder.changed":
-        return {"responder": responder_view(data.get("to_responder_id"), data.get("to_responder_kind"), names)}
+        return {"responder": responders.view(data.get("to_responder_id"), data.get("to_responder_kind"), report)}
     if kind == "thread.requested":
-        return {"title": report["title"], "body": report["body"], "reporter": {"name": report["reporter_name"]}}
+        return _request_data(report)
+    if kind == "answer.requested" and report["hold_state"] == "answering" and answer_first_on():
+        return _answer_data(report, responders)
     return None
 
 
@@ -116,14 +152,15 @@ def feed_bounds() -> tuple[int, int]:
     return _repo().feed_bounds()
 
 
-def read_page(connector_id: str, *, after: int, limit: int, base_url: str) -> tuple[list[dict[str, Any]], int, bool]:
+def read_page(
+    connector_id: str, *, after: int, limit: int, base_url: str, responders: Responders
+) -> tuple[list[dict[str, Any]], int, bool]:
     repo = _repo()
     backlog = sequence() == SEQUENCE_BATCH
     candidates = repo.feed_candidates(connector_id, after=after, scan=FEED_SCAN_LIMIT)
     reports = repo.feed_reports(sorted({str(c["issue_id"]) for c in candidates}))
     comment_ids = [str((c["data"] or {}).get("comment_id")) for c in candidates if c["kind"] == "comment.created"]
     comments = repo.feed_comments(connector_id, comment_ids)
-    names = _ResponderNames()
     events: list[dict[str, Any]] = []
     cursor = after
     for candidate in candidates:
@@ -133,7 +170,7 @@ def read_page(connector_id: str, *, after: int, limit: int, base_url: str) -> tu
         report = reports.get(candidate["issue_id"])
         if report is None or withheld_from_connectors(report):
             continue
-        data = _event_data(candidate, report, comments, names)
+        data = _event_data(candidate, report, comments, responders)
         if data is None:
             continue
         events.append(
@@ -170,7 +207,7 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
                 "status": row["status"],
                 "url": report_url(base_url, row["issue_id"]),
             },
-            "data": {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}},
+            "data": _request_data(row),
         }
         for row in rows[:THREAD_REQUESTS_MAX]
         if not withheld_from_connectors(row)
@@ -178,13 +215,28 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
     return requests, len(rows) > THREAD_REQUESTS_MAX
 
 
+def answer_requests(connector_id: str, *, base_url: str, responders: Responders) -> tuple[list[dict[str, Any]], bool]:
+    if not answer_first_on():
+        return [], False
+    rows = _repo().pending_answer_requests(connector_id, limit=ANSWER_REQUESTS_MAX + 1)
+    requests = [
+        {
+            "report": {"id": row["issue_id"], "number": row["number"], "url": report_url(base_url, row["issue_id"])},
+            "thread_ref": row["thread_ref"],
+            "data": _answer_data(row, responders),
+        }
+        for row in rows[:ANSWER_REQUESTS_MAX]
+        if not withheld_from_connectors(row)
+    ]
+    return requests, len(rows) > ANSWER_REQUESTS_MAX
+
+
 def links_page(
-    connector_id: str, *, after: str | None, limit: int, base_url: str
+    connector_id: str, *, after: str | None, limit: int, base_url: str, responders: Responders
 ) -> tuple[list[dict[str, Any]], str | None]:
     repo = _repo()
     rows = repo.links_page(connector_id, after=after, limit=limit + 1, resolved_within_days=RETENTION_DAYS)
     more = len(rows) > limit
-    names = _ResponderNames()
     shown = [row for row in rows[:limit] if not withheld_from_connectors(row)]
     pending = repo.pending_comments(connector_id, [row["issue_id"] for row in shown], limit=PENDING_COMMENTS_MAX)
     entries: list[dict[str, Any]] = []
@@ -202,7 +254,7 @@ def links_page(
                 },
                 "thread_ref": row["thread_ref"],
                 "role": row["role"],
-                "responder": responder_view(row["responder_id"], row["responder_kind"], names),
+                **_responder_fields(row, responders),
                 "pending_comments": [comment_view(c) for c in comments],
                 "pending_more": pending_more,
             }
@@ -210,12 +262,9 @@ def links_page(
     return entries, rows[limit - 1]["id"] if more else None
 
 
-def thread_state(issue_id: str) -> dict[str, Any]:
+def thread_state(issue_id: str, *, responders: Responders) -> dict[str, Any]:
     state = _repo().thread_state(issue_id)
-    return {
-        "status": state["status"],
-        "responder": responder_view(state["responder_id"], state["responder_kind"], _ResponderNames()),
-    }
+    return {"status": state["status"], **_responder_fields(state, responders)}
 
 
 def run_maintenance_job(payload: dict) -> dict:

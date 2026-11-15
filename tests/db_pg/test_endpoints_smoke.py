@@ -2079,6 +2079,9 @@ class TestIssueConnectorsSmoke:
         resolve = {"thread_ref": "T1", "actor": poster}
         refused = client.post("/api/issue-connector/v1/resolve", json=resolve, headers=token)
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
+        answer = {"thread_ref": "T1", "verdict": "escalate"}
+        unheld = client.post("/api/issue-connector/v1/answer", json=answer, headers=token)
+        assert unheld.status_code == 404 and unheld.json()["detail"]["error"] == "not_found", unheld.text
         feed = client.get("/api/issue-connector/v1/feed", params={"from": "now"}, headers=token)
         assert feed.status_code == 200 and feed.json()["events"] == [], feed.text
         acks = {"acks": [{"event_id": "ice_missing", "message_id": "M3"}]}
@@ -2142,6 +2145,7 @@ class TestIssueConnectorsSmoke:
             ("POST", "/api/issue-connector/v1/reports"),
             ("POST", "/api/issue-connector/v1/comments"),
             ("POST", "/api/issue-connector/v1/resolve"),
+            ("POST", "/api/issue-connector/v1/answer"),
             ("GET", "/api/issue-connector/v1/feed"),
             ("POST", "/api/issue-connector/v1/acks"),
             ("GET", "/api/issue-connector/v1/links"),
@@ -4547,6 +4551,24 @@ class TestIssueReportsSmoke:
         row = self._file(s).json()
         marked = s["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=h)
         assert marked.status_code == 200 and marked.json()["status"] == "awaiting_customer", marked.text
+
+    def test_escalate(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        h = _analyst_headers(s)
+        off = s["client"].post("/api/issues/iss_x/escalate", headers=h)
+        if s["backend"] != "pg":
+            _assert_issue_501(off)
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_answer_first" or real(name))
+        r = s["client"].post("/api/issues/iss_x/escalate", headers=h)
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
+        row = self._file(s).json()
+        unheld = s["client"].post(f"/api/issues/{row['id']}/escalate", headers=h)
+        assert unheld.status_code == 409 and unheld.json()["detail"]["error"] == "not_held", unheld.text
 
     def test_screenshot_roundtrip(self, seeded_app_both, tmp_path, monkeypatch):
         s = seeded_app_both

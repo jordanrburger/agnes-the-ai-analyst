@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import islice
 from typing import Any
 
 from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
@@ -20,6 +21,7 @@ from src.issue_triage import (
     SUPPORT_MOVES,
     Responder,
     Rubric,
+    default_responder,
     load_rubric,
     relink_on,
     resolve_responder,
@@ -42,6 +44,7 @@ MOVED_ON = "Assigned to another responder"
 SWITCHED_OFF = "Responder queues are off"
 AWAITING = "awaiting_customer"
 ASSIGNEE_ATTEMPTS = 3
+PEOPLE_MAX = 20
 
 
 def event_key(issue_id: str, version: int) -> str:
@@ -81,17 +84,57 @@ def sees_report(responder: Responder, row: Mapping[str, Any]) -> bool:
     return next(_holders(responder.group_id, row), None) is not None
 
 
+def _holding(members: Iterable[Mapping[str, Any]], row: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
+    from src.issue_participants import may_see
+    from src.service_accounts import is_person
+
+    for member in members:
+        if member.get("active") is not False and is_person(member) and may_see(row, str(member["id"])):
+            yield member
+
+
 def _holders(group_id: str | None, row: Mapping[str, Any]) -> Iterator[str]:
     if not group_id:
         return
-    from src.issue_participants import may_see
     from src.repositories import user_group_members_repo
-    from src.service_accounts import is_person
 
-    for member in user_group_members_repo().list_members_for_group(group_id):
-        member_id = str(member["id"])
-        if member.get("active") is not False and is_person(member) and may_see(row, member_id):
-            yield member_id
+    for member in _holding(user_group_members_repo().list_members_for_group(group_id), row):
+        yield str(member["id"])
+
+
+def _reporter(row: Mapping[str, Any]) -> str | None:
+    return str(row["created_by"]) if row.get("created_by") and row.get("created_by_email") else None
+
+
+def _skipped_reporter(responder: Responder, holders: list[str], row: Mapping[str, Any]) -> str | None:
+    reporter = _reporter(row)
+    if reporter in holders and (len(holders) > 1 or responder.id == DEFAULT_RESPONDER_ID):
+        return reporter
+    return None
+
+
+def responder_people(
+    responder: Responder, row: Mapping[str, Any], members: Iterable[Mapping[str, Any]]
+) -> tuple[list[dict[str, str]], bool]:
+    holding = list(_holding(members, row))
+    skipped = _skipped_reporter(responder, [str(m["id"]) for m in holding], row)
+    people = sorted(
+        (
+            {"name": str(m.get("name") or "").strip() or str(m["email"]), "email": str(m["email"])}
+            for m in holding
+            if str(m["id"]) != skipped
+        ),
+        key=lambda person: (person["name"].casefold(), person["email"]),
+    )
+    return people[:PEOPLE_MAX], len(people) > PEOPLE_MAX
+
+
+def past_reporter(rubric: Rubric, responder: Responder, row: Mapping[str, Any]) -> Responder | None:
+    reporter = _reporter(row)
+    if reporter is None or responder.kind != "group" or responder.id == DEFAULT_RESPONDER_ID:
+        return None
+    alone = list(islice(_holders(responder.group_id, row), 2)) == [reporter]
+    return default_responder(rubric) if alone else None
 
 
 def reassign_choices(
@@ -302,11 +345,15 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     }
 
 
-def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
+def _members_who_see(responder: Responder, row: Mapping[str, Any]) -> list[str]:
     from app.notifications import admin_recipients
 
-    admins = {str(r["id"]) for r in admin_recipients()}
-    return [member_id for member_id in _holders(group_id, row) if member_id not in admins]
+    holders = list(_holders(responder.group_id, row))
+    skipped = {str(r["id"]) for r in admin_recipients()}
+    reporter = _skipped_reporter(responder, holders, row)
+    if reporter is not None:
+        skipped.add(reporter)
+    return [member_id for member_id in holders if member_id not in skipped]
 
 
 def _payload(row: Mapping[str, Any], kind: str, key: str, title: str) -> dict[str, Any]:
@@ -374,7 +421,7 @@ def _holders_of(rubric: Rubric | None, assignee: tuple[str | None, str | None], 
     responder_id, kind = assignee
     if rubric is None or responder_id is None or kind != "group":
         return []
-    return _members_who_see(resolve_responder(rubric, responder_id).group_id, row)
+    return _members_who_see(resolve_responder(rubric, responder_id), row)
 
 
 def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
@@ -462,7 +509,7 @@ def _settle_assignment_items(row: Mapping[str, Any], responder: Responder, paylo
             return []
         envelope = inbox_envelope(payload)
         announced = responder.kind == "group" and envelope is not None and active_rubric() is not None
-        members = _members_who_see(responder.group_id, row) if announced else []
+        members = _members_who_see(responder, row) if announced else []
         with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
             current = _current_key(issue_id, state)
             inbox.resolve_target_on(conn, KIND, TARGET_TYPE, issue_id, MOVED_ON, except_event_key=current)

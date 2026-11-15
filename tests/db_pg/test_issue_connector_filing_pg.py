@@ -85,6 +85,7 @@ def test_an_external_reporter_files_and_replays_return_the_first_result(env, mon
         "comment_id": said.json()["comment_id"],
         "replayed": True,
         "echo": False,
+        "verdict_applied": None,
     }
 
     queue = env["client"].get("/api/admin/issues", headers=env["admin"]).json()["data"]
