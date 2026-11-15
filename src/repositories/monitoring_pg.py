@@ -14,6 +14,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
+    MonitoringEvaluationRequest,
     MonitoringFinding,
     MonitoringFindingState,
     MonitoringIndicator,
@@ -21,11 +22,13 @@ from src.models.monitoring import (
     MonitoringSet,
 )
 from src.models.home_pins import HomePin
+from src.monitoring.schemas import MAX_INDICATORS, MonitoringRefused
 
 SETS = cast(sa.Table, MonitoringSet.__table__)
 INDICATORS = cast(sa.Table, MonitoringIndicator.__table__)
 SELECTIONS = cast(sa.Table, MonitoringSelection.__table__)
 EVALUATIONS = cast(sa.Table, MonitoringEvaluation.__table__)
+REQUESTS = cast(sa.Table, MonitoringEvaluationRequest.__table__)
 FINDINGS = cast(sa.Table, MonitoringFinding.__table__)
 STATES = cast(sa.Table, MonitoringFindingState.__table__)
 RECEIPTS = cast(sa.Table, MonitoringDeliveryReceipt.__table__)
@@ -70,6 +73,23 @@ def _advance_config(conn: Connection, set_id: str) -> None:
     conn.execute(
         SETS.update().where(SETS.c.id == set_id).values(config_revision=SETS.c.config_revision + 1, updated_at=_now())
     )
+
+
+def _require_indicator_capacity(conn: Connection, set_id: str) -> None:
+    count = conn.execute(
+        sa.select(sa.func.count()).select_from(INDICATORS).where(INDICATORS.c.set_id == set_id)
+    ).scalar_one()
+    if count >= MAX_INDICATORS:
+        raise MonitoringRefused(
+            "monitoring_indicator_limit",
+            f"An indicator set supports at most {MAX_INDICATORS} indicators. Remove an indicator or create another set.",
+            status=409,
+        )
+
+
+def _bind_request(conn: Connection, set_id: str, request_key: str | None, evaluation_id: str) -> None:
+    if request_key:
+        conn.execute(REQUESTS.insert().values(set_id=set_id, request_key=request_key, evaluation_id=evaluation_id))
 
 
 def _lease_current(conn: Connection, job_id: str | None, attempt_token: str) -> bool:
@@ -171,7 +191,7 @@ class MonitoringPgRepository:
 
     def remove_owned_home_pins(
         self, user_id: str, *, pin_id: str | None = None, expected_revision: int | None = None
-    ) -> int:
+    ) -> list[dict[str, Any]]:
         from src.monitoring.home_pins import home_pin_set_id
 
         with self._engine.begin() as conn:
@@ -181,10 +201,10 @@ class MonitoringPgRepository:
             statement = HOME_PINS.delete().where(HOME_PINS.c.user_id == user_id)
             if pin_id is not None:
                 statement = statement.where(HOME_PINS.c.id == pin_id)
-            removed = conn.execute(statement.returning(HOME_PINS.c.id)).all()
+            removed = _all(conn, statement.returning(HOME_PINS))
             if removed:
                 self._sync_home_pins_on(conn, user_id, _now())
-            return len(removed)
+            return removed
 
     def _sync_home_pins_on(self, conn: Connection, user_id: str, now: datetime) -> dict[str, Any]:
         from src.monitoring.home_pins import home_pin_set_id
@@ -215,6 +235,14 @@ class MonitoringPgRepository:
         parent = _set_lock(conn, set_id)
         if parent["owner_user_id"] != user_id or parent["scope"] != "personal":
             raise MonitoringConflict("home_pin_set_changed", parent["config_revision"])
+        pinned_ids = {pin["id"] for pin in pins}
+        removed_ids = [
+            row["id"]
+            for row in _all(conn, sa.select(INDICATORS).where(INDICATORS.c.set_id == set_id))
+            if row["source"].get("_home_pin_id") and row["source"]["_home_pin_id"] not in pinned_ids
+        ]
+        if removed_ids:
+            conn.execute(INDICATORS.delete().where(INDICATORS.c.id.in_(removed_ids)))
         added = 0
         updated = 0
         for pin in pins:
@@ -234,6 +262,7 @@ class MonitoringPgRepository:
             identifier = "ind_home_" + hashlib.sha256(f"{user_id}:{pin['id']}".encode()).hexdigest()[:32]
             current = _one(conn, sa.select(INDICATORS).where(INDICATORS.c.id == identifier))
             if current is None:
+                _require_indicator_capacity(conn, set_id)
                 conn.execute(
                     INDICATORS.insert().values(
                         id=identifier, set_id=set_id, name=pin["query_name"], source=source, position=pin["position"]
@@ -249,14 +278,6 @@ class MonitoringPgRepository:
                     .values(source=source, config_revision=INDICATORS.c.config_revision + 1, updated_at=now)
                 )
                 updated += 1
-        pinned_ids = {pin["id"] for pin in pins}
-        removed_ids = [
-            row["id"]
-            for row in _all(conn, sa.select(INDICATORS).where(INDICATORS.c.set_id == set_id))
-            if row["source"].get("_home_pin_id") and row["source"]["_home_pin_id"] not in pinned_ids
-        ]
-        if removed_ids:
-            conn.execute(INDICATORS.delete().where(INDICATORS.c.id.in_(removed_ids)))
         if added or updated or removed_ids:
             _advance_config(conn, set_id)
             remains = conn.execute(sa.select(INDICATORS.c.id).where(INDICATORS.c.set_id == set_id).limit(1)).first()
@@ -342,6 +363,7 @@ class MonitoringPgRepository:
         with self._engine.begin() as conn:
             _set_lock(conn, set_id, expected_revision)
             if indicator_id is None:
+                _require_indicator_capacity(conn, set_id)
                 if "position" not in values:
                     top = conn.execute(
                         sa.select(sa.func.max(INDICATORS.c.position)).where(INDICATORS.c.set_id == set_id)
@@ -451,9 +473,9 @@ class MonitoringPgRepository:
             if idempotency_key:
                 existing = _one(
                     conn,
-                    sa.select(EVALUATIONS).where(
-                        EVALUATIONS.c.set_id == set_id, EVALUATIONS.c.idempotency_key == idempotency_key
-                    ),
+                    sa.select(EVALUATIONS)
+                    .join(REQUESTS, REQUESTS.c.evaluation_id == EVALUATIONS.c.id)
+                    .where(REQUESTS.c.set_id == set_id, REQUESTS.c.request_key == idempotency_key),
                 )
                 if existing:
                     return {**existing, "deduped": True}
@@ -468,6 +490,7 @@ class MonitoringPgRepository:
             )
             if active:
                 if active["config_revision"] == expected_revision:
+                    _bind_request(conn, set_id, idempotency_key, active["id"])
                     return {**active, "deduped": True}
                 conn.execute(
                     EVALUATIONS.update()
@@ -492,6 +515,8 @@ class MonitoringPgRepository:
                 )
                 .returning(EVALUATIONS),
             )
+            if created:
+                _bind_request(conn, set_id, idempotency_key, created["id"])
             return {**(created or {}), "deduped": False}
 
     def get_evaluation(self, evaluation_id: str) -> dict[str, Any] | None:

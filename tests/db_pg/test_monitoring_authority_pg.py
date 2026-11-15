@@ -479,3 +479,236 @@ def test_shared_derived_inputs_require_caller_skill_scope_and_normalize_instruct
     assert unavailable.status_code == 409, unavailable.text
     assert unavailable.json()["detail"]["error"] == "monitoring_instructions_unavailable"
     assert artifact["id"] not in unavailable.text and artifact["title"] not in unavailable.text
+
+
+def test_inherited_assessment_and_finding_keep_consulted_document_provenance(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("Postgres-only monitoring")
+    import hashlib
+    from datetime import UTC, datetime
+
+    from src.monitoring.authority import proof_is_current, provision_default_evaluator, resolve_authority
+    from src.monitoring.runtime import _inherit_previous_context
+    from src.monitoring.schemas import validated_assessment
+    from src.monitoring.sources import build_inputs
+    from src.repositories import (
+        corpus_chunks_repo,
+        corpus_files_repo,
+        file_corpora_repo,
+        metric_repo,
+        monitoring_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+
+    _configure_monitoring()
+    owner = users_repo().get_by_email("analyst@test.com")
+    provision_default_evaluator(owner["id"])
+    group = user_groups_repo().create("Campaign readers")
+    user_group_members_repo().add_member(owner["id"], group["id"], source="admin")
+    collection = file_corpora_repo().create(
+        name="Campaign context", slug="campaign-context", description=None, created_by="admin1"
+    )
+    other_collection = file_corpora_repo().create(
+        name="Other context", slug="other-context", description=None, created_by="admin1"
+    )
+    resource_grants_repo().ensure_grant(group["id"], "collection", collection)
+    resource_grants_repo().ensure_grant(group["id"], "collection", other_collection)
+    text = "Campaign margin includes a confidential promotion approved for October."
+    document = seeded_app_both["data_dir"] / "campaign.txt"
+    document.write_text(text)
+    file_id = corpus_files_repo().add(
+        corpus_id=collection,
+        filename="campaign.txt",
+        sha256=hashlib.sha256(text.encode()).hexdigest(),
+        file_type="text/plain",
+        size_bytes=len(text),
+        storage_path=str(document),
+    )
+    corpus_chunks_repo().add_many([{"corpus_id": collection, "file_id": file_id, "ordinal": 0, "text": text}])
+    metric_repo().create(
+        id="campaign-margin",
+        name="campaign-margin",
+        display_name="Margin",
+        category="Finance",
+        sql="SELECT 38.4 AS value",
+        grain="current",
+    )
+    repo = monitoring_repo()
+    row = repo.save_set(
+        owner["id"], {"name": "Campaign", "scope": "personal", "context": {"collection_ids": [collection]}}
+    )
+    indicator = repo.save_indicator(
+        row["id"], {"name": "Margin", "source": {"kind": "metric", "metric_id": "campaign-margin"}}
+    )
+    row = repo.get_set(row["id"])
+    principal, proof, agent = resolve_authority(row)
+    initial = build_inputs(row, principal, proof)
+    assert initial["context"][0]["text"] == text
+    assert initial["proof"]["dependencies"] == [
+        {"kind": "file", "id": file_id, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+    ]
+
+    def publish(bundle, authority, key, *, unknown=False):
+        draft = validated_assessment(
+            json.dumps(
+                {
+                    "summary": "Current context missing" if unknown else text,
+                    "assessments": [
+                        {
+                            "indicator_id": indicator["id"],
+                            "status": "unknown" if unknown else "attention",
+                            "headline": "Campaign",
+                            "explanation": "Current context missing" if unknown else text,
+                            "evidence": [bundle["evidence"][0]["id"]],
+                        }
+                    ],
+                }
+            ),
+            bundle["observations"],
+            bundle["evidence"],
+        )
+        evaluation = repo.begin_evaluation(row["id"], row["config_revision"], idempotency_key=key)
+        repo.claim_evaluation(evaluation["id"], key)
+        repo.update_evaluation_context(evaluation["id"], key, authority)
+        findings = [] if unknown else [{**draft["assessments"][0], "status": "open"}]
+        assert repo.publish_evaluation(
+            evaluation["id"],
+            key,
+            row["config_revision"],
+            authority,
+            {
+                **draft,
+                "observations": bundle["observations"],
+                "evidence": bundle["evidence"],
+                "agent_id": agent["id"],
+                "evaluated_at": datetime.now(UTC).isoformat(),
+            },
+            findings,
+        )
+        return evaluation["id"]
+
+    publish(initial, initial["proof"], "document-origin")
+    corpus_chunks_repo().delete_for_file(file_id)
+    for key in ("retrieval-omits-document", "inherited-descendant"):
+        row = repo.get_set(row["id"])
+        principal, fresh, _agent = resolve_authority(row)
+        current = build_inputs(row, principal, fresh)
+        assert current["context"] == [] and current["proof"]["dependencies"] == []
+        inherited = _inherit_previous_context(row, current, current["proof"], repo)
+        assert current["previous"] is not None and current["previous_findings"][0]["explanation"] == text
+        assert inherited["dependencies"] == initial["proof"]["dependencies"]
+        last = publish(current, inherited, key, unknown=key == "retrieval-omits-document")
+    row = repo.get_set(row["id"])
+    assert proof_is_current(row, inherited)
+    assert corpus_files_repo().move_to_corpus(file_id, other_collection, expected_corpus_id=collection)
+    principal, fresh, _agent = resolve_authority(row)
+    assert fresh["base_hash"] == inherited["base_hash"]
+    assert proof_is_current(row, fresh)
+    assert not proof_is_current(row, inherited)
+    auth = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
+    hidden = seeded_app_both["client"].get(f"/api/v1/monitoring/evaluations/{last}", headers=auth)
+    assert hidden.status_code == 200 and hidden.json()["result"] is None
+    findings = seeded_app_both["client"].get("/api/v1/monitoring/findings", params={"set_id": row["id"]}, headers=auth)
+    assert findings.status_code == 200 and findings.json()["data"] == []
+    assert corpus_files_repo().move_to_corpus(file_id, collection, expected_corpus_id=other_collection)
+    assert proof_is_current(row, inherited)
+    corpus_files_repo().delete(file_id)
+    assert not proof_is_current(row, inherited)
+    after_revocation = build_inputs(row, principal, fresh)
+    _inherit_previous_context(row, after_revocation, after_revocation["proof"], repo)
+    assert after_revocation["previous"] is None and after_revocation["previous_findings"] == []
+
+
+def test_removed_or_invalid_artifact_queries_leave_other_metric_inputs_available(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("Postgres-only monitoring")
+    import hashlib
+
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.live_data import live_data_service
+    from src.artifacts.store import artifacts_object_store
+    from src.monitoring.authority import provision_default_evaluator, resolve_authority
+    from src.monitoring.sources import build_inputs
+    from src.repositories import artifacts_repo, metric_repo, monitoring_repo, resource_grants_repo, user_groups_repo
+
+    _configure_monitoring()
+    overlay = _state_dir() / "instance.yaml"
+    config = yaml.safe_load(overlay.read_text())
+    config["artifacts"] = {
+        "enabled": True,
+        "host": "artifacts.example.com",
+        "object_store": {"backend": "local", "root": str(seeded_app_both["data_dir"] / "artifact-blobs")},
+    }
+    overlay.write_text(yaml.safe_dump(config))
+    reset_cache()
+    client = seeded_app_both["client"]
+    auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    created = client.post(
+        "/api/artifacts",
+        headers=auth,
+        json={
+            "title": "Pinned report",
+            "markdown": "# Report",
+            "queries": [{"name": "retired", "sql": "SELECT 100.25 AS revenue, 'EUR' AS unit"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    aid = created.json()["id"]
+    resource_grants_repo().ensure_grant(user_groups_repo().get_by_name("Admin")["id"], "artifact", aid)
+    configured = client.put(f"/api/artifacts/{aid}/data-settings", headers=auth, json={"data_mode": "viewer"})
+    assert configured.status_code == 200, configured.text
+    provision_default_evaluator("admin1")
+    metric_repo().create(
+        id="healthy-margin",
+        name="healthy-margin",
+        display_name="Healthy margin",
+        category="Finance",
+        sql="SELECT 38.4 AS value",
+        grain="current",
+    )
+    repo = monitoring_repo()
+    row = repo.save_set("admin1", {"name": "Mixed sources", "scope": "personal"})
+    broken = repo.save_indicator(
+        row["id"],
+        {"name": "Retired report", "source": {"kind": "artifact", "artifact_id": aid, "query_name": "retired"}},
+    )
+    healthy = repo.save_indicator(
+        row["id"], {"name": "Healthy margin", "source": {"kind": "metric", "metric_id": "healthy-margin"}}
+    )
+    row = repo.get_set(row["id"])
+    principal, proof, _agent = resolve_authority(row)
+    initial = build_inputs(row, principal, proof)
+    working = next(item for item in initial["observations"] if item["indicator_id"] == broken["id"])
+    assert working["status"] == "ready" and working["value"] == 100.25 and working["unit"] == "EUR"
+    changed = client.post(
+        f"/api/artifacts/{aid}/versions",
+        headers=auth,
+        json={
+            "base_version": 1,
+            "markdown": "# New report",
+            "queries": [{"name": "replacement", "sql": "SELECT 200 AS revenue"}],
+        },
+    )
+    assert changed.status_code == 201, changed.text
+    artifact = artifacts_repo().get(aid)
+    with pytest.raises(ArtifactError) as removed:
+        live_data_service().snapshot(artifact, "retired")
+    assert removed.value.code == "no_such_query"
+    for expected in ("no_such_query", "invalid_queries"):
+        principal, proof, _agent = resolve_authority(row)
+        descriptor = next(item for item in proof["base"]["sources"] if item.get("indicator_id") == broken["id"])
+        assert descriptor["revision"]["unavailable"] == expected
+        bundle = build_inputs(row, principal, proof)
+        observations = {item["indicator_id"]: item for item in bundle["observations"]}
+        assert observations[broken["id"]]["status"] == "unavailable" and observations[broken["id"]]["error"] == expected
+        assert observations[healthy["id"]]["status"] == "ready" and observations[healthy["id"]]["value"] == 38.4
+        version = artifacts_repo().get_version(aid, artifact["head_version"])
+        raw = b"{invalid-json"
+        artifacts_object_store().put_bytes(
+            version["queries_key"], raw, hashlib.md5(raw, usedforsecurity=False).hexdigest()
+        )

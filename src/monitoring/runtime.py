@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.monitoring.authority import may_manage_set, proof_is_current, resolve_authority
+from src.monitoring.authority import digest, may_manage_set, proof_is_current, resolve_authority
 from src.monitoring.schemas import Assessment, MonitoringRefused, validated_assessment
 
 JOB_KIND = "monitoring-evaluate"
@@ -99,6 +99,33 @@ def _findings(assessment: dict) -> list[dict]:
     ]
 
 
+def _inherit_previous_context(row: dict, bundle: dict, proof: dict, repo: Any) -> dict:
+    dependencies = {digest(dep): dep for dep in proof.get("dependencies") or []}
+    observed = [datetime.fromisoformat(proof["observed_at"])]
+    admitted: dict[str, dict | None] = {}
+
+    def admit(evaluation_id: str) -> dict | None:
+        if evaluation_id in admitted:
+            return admitted[evaluation_id]
+        evaluation = repo.get_evaluation(evaluation_id)
+        previous_proof = (evaluation or {}).get("authority_proof") or {}
+        if not evaluation or evaluation["status"] != "succeeded" or not proof_is_current(row, previous_proof):
+            admitted[evaluation_id] = None
+            return None
+        for dep in previous_proof.get("dependencies") or []:
+            dependencies[digest(dep)] = dep
+        observed.append(datetime.fromisoformat(previous_proof["observed_at"]))
+        admitted[evaluation_id] = evaluation
+        return evaluation
+
+    previous = admit(row["current_evaluation_id"]) if row.get("current_evaluation_id") else None
+    bundle["previous"] = previous.get("result") if previous else None
+    bundle["previous_findings"] = [
+        finding for finding in repo.list_findings(row["id"]) if admit(finding["evaluation_id"]) is not None
+    ]
+    return {**proof, "dependencies": list(dependencies.values()), "observed_at": min(observed).isoformat()}
+
+
 def run_evaluation(payload: dict, claim: Any) -> dict:
     from app.chat.types import Surface
     from src.monitoring.sources import build_inputs
@@ -138,17 +165,9 @@ def run_evaluation(payload: dict, claim: Any) -> dict:
         proof = bundle.pop("proof")
         if not proof_is_current(row, proof):
             raise MonitoringRefused("monitoring_access_changed")
-        previous = repo.get_evaluation(row["current_evaluation_id"]) if row.get("current_evaluation_id") else None
-        bundle["previous"] = (
-            previous.get("result")
-            if previous and proof_is_current(row, previous.get("authority_proof") or {})
-            else None
-        )
-        bundle["previous_findings"] = []
-        for finding in repo.list_findings(row["id"]):
-            origin = repo.get_evaluation(finding["evaluation_id"])
-            if origin and proof_is_current(row, origin.get("authority_proof") or {}):
-                bundle["previous_findings"].append(finding)
+        proof = _inherit_previous_context(row, bundle, proof, repo)
+        if not proof_is_current(row, proof):
+            raise MonitoringRefused("monitoring_access_changed")
         owner = users_repo().get_by_id(row["owner_user_id"])
         if not owner or not owner.get("active", True):
             raise MonitoringRefused("monitoring_owner_unavailable")

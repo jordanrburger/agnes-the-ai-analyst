@@ -90,11 +90,30 @@ def test_parallel_admission_and_completed_request_retry_are_idempotent(repo):
     assert rows[0]["id"] == rows[1]["id"]
     assert sorted(row["deduped"] for row in rows) == [False, True]
     assert repo.get_set(parent["id"])["next_due_at"] == following
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        joined = list(
+            pool.map(
+                lambda key: repo.begin_evaluation(parent["id"], parent["config_revision"], idempotency_key=key),
+                ["manual:B", "manual:C"],
+            )
+        )
+    assert [(row["id"], row["deduped"], row["idempotency_key"]) for row in joined] == [
+        (rows[0]["id"], True, "daily:1"),
+        (rows[0]["id"], True, "daily:1"),
+    ]
     finding = _publish(repo, parent, indicator, "daily:1")
     repeated = repo.begin_evaluation(parent["id"], parent["config_revision"], idempotency_key="daily:1")
     assert repeated["status"] == "succeeded"
     assert repeated["id"] == rows[0]["id"]
     assert repo.list_findings(parent["id"])[0]["id"] == finding["id"]
+    for key in ("manual:B", "manual:C"):
+        joined_retry = repo.begin_evaluation(parent["id"], parent["config_revision"], idempotency_key=key)
+        assert (joined_retry["id"], joined_retry["status"], joined_retry["sequence"], joined_retry["deduped"]) == (
+            rows[0]["id"],
+            "succeeded",
+            1,
+            True,
+        )
 
 
 def test_reclaimed_attempt_and_changed_configuration_cannot_publish(repo):
@@ -407,6 +426,43 @@ def test_monitoring_inbox_contains_no_assessment_and_revocation_resolves_it(inbo
 
 
 @pytest.mark.pg_only
+def test_indicator_capacity_is_atomic_and_allows_existing_updates_and_home_backfill(inbox_world):
+    from src.monitoring.home_pins import home_pin_set_id, sync_existing_home_pins
+    from src.monitoring.schemas import MonitoringRefused
+    from src.repositories import home_pins_repo
+
+    repo, parent, owner = inbox_world["repo"], inbox_world["parent"], inbox_world["owner"]["id"]
+    for number in range(98):
+        repo.save_indicator(
+            parent["id"], {"name": str(number), "source": {"kind": "metric", "metric_id": "notice-metric"}}
+        )
+    before = repo.get_set(parent["id"])
+
+    def add(number):
+        try:
+            return repo.save_indicator(
+                parent["id"], {"name": str(number), "source": {"kind": "metric", "metric_id": "notice-metric"}}
+            )
+        except MonitoringRefused as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(add, [99, 100]))
+    accepted = [row for row in results if isinstance(row, dict)]
+    refused = [row for row in results if isinstance(row, MonitoringRefused)]
+    assert len(accepted) == len(refused) == 1
+    assert (refused[0].code, refused[0].status) == ("monitoring_indicator_limit", 409)
+    assert len(repo.list_indicators(parent["id"])) == 100
+    assert repo.get_set(parent["id"])["config_revision"] == before["config_revision"] + 1
+    edited = repo.save_indicator(parent["id"], {"name": "Renamed"}, indicator_id=accepted[0]["id"])
+    assert (edited["id"], edited["name"], edited["config_revision"]) == (accepted[0]["id"], "Renamed", 2)
+    assert len(repo.list_indicators(parent["id"])) == 100
+    for number in range(8):
+        home_pins_repo().add(owner, "", f"metric-{number}", kind="metric", limit=8)
+    assert sync_existing_home_pins(owner)["added"] == 8
+    assert len(repo.list_indicators(home_pin_set_id(owner))) == 8
+
+
 def test_home_pins_sync_all_kinds_idempotently_without_overwriting_settings(inbox_world):
     from src.monitoring.authority import may_read_set
     from src.monitoring.home_pins import home_pin_set_id, sync_existing_home_pins

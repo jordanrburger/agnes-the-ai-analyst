@@ -4906,6 +4906,16 @@ FIELDS: dict[str, _Field] = {
         "default agent. Off by default.",
         "control": "toggle",
     },
+    "features.monitored_indicators": {
+        "label": "Monitored indicators",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Agents assess shared and personal indicators on a schedule. Existing and new Home pins start "
+        "personal monitoring; unpinning stops it. Home, CLI and MCP use the same saved results. Requires Postgres. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.agent_chat_setup": {
         "label": "Create agents from chat",
         "area": "ai",

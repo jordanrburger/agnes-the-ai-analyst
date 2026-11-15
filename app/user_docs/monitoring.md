@@ -12,6 +12,11 @@ You can follow a shared indicator set and add personal indicators of your own.
 The same saved results are available on [Home](/dashboard) and to an external
 agent connected through MCP.
 
+A set can contain up to 100 indicators. A report query provides one numeric
+result, optionally with a unit and comparisons, or a time series with distinct
+dated periods. If a source becomes unavailable, other usable indicators in
+the set can still be assessed.
+
 ## Numbers and their meaning
 
 Each indicator shows its value, source, period and available comparisons.

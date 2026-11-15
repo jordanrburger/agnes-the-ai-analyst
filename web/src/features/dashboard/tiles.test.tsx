@@ -443,6 +443,9 @@ describe('Monitored numbers on Home', () => {
           selected_count: pinned ? 1 : 0,
           has_more: false,
         })
+      if (path === '/api/v1/monitoring/sets/s1') return json(set)
+      if (path === '/api/v1/monitoring/selection')
+        return json({ set_ids: ['s1'], indicator_ids: [] })
       if (path === '/api/me/home/pins')
         return json({
           pins: pinned
@@ -481,8 +484,15 @@ describe('Monitored numbers on Home', () => {
     expect(screen.queryByRole('link', { name: 'Revenue monitor' })).not.toBeInTheDocument()
     expect(mutations).toEqual([])
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Unpin and stop tracking this pin' }),
+      await screen.findByRole('button', { name: /Finance.*Personal assessment/ }),
     )
+    await screen.findByRole('dialog', { name: 'Revenue MTD' })
+    await userEvent.click(screen.getByRole('button', { name: 'Unpin and stop tracking this pin' }))
+    expect(mutations).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(mutations).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Unpin and stop tracking this pin' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Unpin$/ }))
     await waitFor(() => expect(screen.queryByText('€1,200')).not.toBeInTheDocument())
     expect(screen.queryByRole('link', { name: 'Revenue monitor' })).not.toBeInTheDocument()
     expect(screen.queryByText('€1,000')).not.toBeInTheDocument()

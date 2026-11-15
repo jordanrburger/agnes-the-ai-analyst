@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from itertools import batched
 from typing import Any, Literal
@@ -23,6 +24,7 @@ CANDIDATE_LIMIT = 200
 CHAT_PIN_QUERY = "value"
 CHAT_PIN_ARTIFACT_LIMIT = 20
 FROM_QUERY_PER_MINUTE = 10
+logger = logging.getLogger(__name__)
 
 UnavailableReason = Literal[
     "removed", "no_access", "query_gone", "no_live_data", "held", "usage_off", "metrics_off", "metric_gone"
@@ -490,9 +492,21 @@ def _trash_if_chat_pin(svc: Any, user: Any, uid: str, artifact_id: str, repo: An
     if not exempt.owner_only_chat_live_data(pub, artifacts.get_version(artifact_id, pub["head_version"])):
         return
     try:
+        if svc is None:
+            svc = _service()
         svc.trash(actor=_actor(user), artifact_id=artifact_id)
     except ArtifactError:
         return
+
+
+def cleanup_removed_home_pins(user: Any, rows: list[dict], *, svc: Any = None) -> None:
+    uid = human_id(user)
+    repo = home_pins_repo()
+    for artifact_id in {row["artifact_id"] for row in rows if row["kind"] == "artifact" and row["artifact_id"]}:
+        try:
+            _trash_if_chat_pin(svc, user, uid, artifact_id, repo)
+        except HTTPException:
+            logger.exception("Could not clean up a removed chat number")
 
 
 def _restore_chat_pin(svc: Any, user: Any, pub: dict) -> dict:
@@ -679,7 +693,7 @@ def delete_pin(pin_id: str, user: Any = Depends(get_current_user), svc: Any = De
     row = next((p for p in repo.list_for_user(uid) if p["id"] == pin_id), None)
     if row is None or not repo.delete(uid, pin_id):
         raise HTTPException(status_code=404, detail={"error": "pin_not_found"})
-    _trash_if_chat_pin(svc, user, uid, row["artifact_id"], repo)
+    cleanup_removed_home_pins(user, [row], svc=svc)
     log_safe(user_id=uid, action="home.pin.remove", resource=f"user:{uid}", params={"pin_id": pin_id})
     _sync_monitored_pins(uid)
     return Response(status_code=204)

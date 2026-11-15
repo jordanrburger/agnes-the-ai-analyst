@@ -1136,6 +1136,12 @@ and `enabled`. Replacing settings requires the current `revision`; conflicting
 updates return `409`. An indicator references either
 `{kind: metric, metric_id}` or `{kind: artifact, artifact_id, query_name}`.
 An unapproved definition can be monitored, with its verification made explicit.
+Each set accepts at most 100 indicators; an additional insertion returns
+`409 monitoring_indicator_limit`. Existing indicators can still be updated.
+Numeric results contain a single value column, optionally with `unit`, `period`,
+`target` or `previous`, or a time series with distinct dated `period` values.
+The numeric column may use its business name. Unsupported or unavailable
+sources are reported per indicator without blocking other usable sources.
 
 - `/api/v1/monitoring/sets` — `GET` lists readable sets (`query`, `limit`, `cursor`); `POST` creates a set.
 - `/api/v1/monitoring/sets/{set_id}` — `GET` reads settings, sources, the current authorized assessment in `evaluation` and the latest run in `latest_evaluation`; `PUT` replaces settings with their revision; `DELETE` removes an owned set.
@@ -1144,7 +1150,7 @@ An unapproved definition can be monitored, with its verification made explicit.
 - `/api/v1/monitoring/indicators/{indicator_id}` — `DELETE` removes a source, with `revision`.
 - `/api/v1/monitoring/selection` — `GET` reads followed sets and indicators; `PUT` follows or unfollows one `set_id` or `indicator_id` with `selected`.
 - `/api/v1/monitoring/brief` — `GET` reads followed indicators, saved observations and findings (`query`, `limit`, `cursor`, `client_id`). `query` searches the full authorized selection by set or indicator name before pagination, ignoring case and accents. Reads start no evaluation and acknowledge nothing.
-- `/api/v1/monitoring/sets/{set_id}/evaluate` — `POST` requests a manual evaluation, returning `202` with `evaluation_id` and `job_id`. Optional `request_id` identifies a retry of the same request.
+- `/api/v1/monitoring/sets/{set_id}/evaluate` — `POST` requests a manual evaluation, returning `202` with `evaluation_id` and `job_id`. Optional `request_id` identifies a retry of the same request; retries retain their accepted evaluation even when the request joined another running evaluation.
 - `/api/v1/monitoring/evaluations/{evaluation_id}` — `GET` reads evaluation status and currently authorized result. Invalidated results are withheld, with `outdated` and an explicit unavailable state.
 - `/api/v1/monitoring/findings` — `GET` lists readable findings (`set_id`, `limit`, `cursor`).
 - `/api/v1/monitoring/findings/{finding_id}/acknowledge` — `POST {attention_revision}` acknowledges that material revision for the caller.

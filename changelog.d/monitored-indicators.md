@@ -5,4 +5,4 @@
 - Metrics on Home correctly handle decimal values returned by a query.
 
 ### Internal
-- Postgres migration `0566_monitored_indicators` adds indicator sets, evaluations, observations, findings and personal monitoring state.
+- Postgres migration `0566_monitored_indicators` adds indicator sets, evaluations, durable evaluation request keys, observations, findings and personal monitoring state.

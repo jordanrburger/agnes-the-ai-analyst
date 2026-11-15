@@ -176,6 +176,7 @@ from src.models.home_pins import HomePin
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
+    MonitoringEvaluationRequest,
     MonitoringFinding,
     MonitoringFindingState,
     MonitoringIndicator,
@@ -607,6 +608,7 @@ __all__ = [
     "HomePin",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
+    "MonitoringEvaluationRequest",
     "MonitoringFinding",
     "MonitoringFindingState",
     "MonitoringIndicator",

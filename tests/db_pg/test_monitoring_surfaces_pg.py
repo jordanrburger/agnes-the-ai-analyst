@@ -404,3 +404,73 @@ def test_brief_search_matches_authorized_indicators_before_pagination(world):
     repo.select(reader["id"], set_id=target["id"])
     hidden = client.get(f"{BASE}/brief", params={"query": "ZLUTOUCKY"}, headers=_auth(world["analyst_token"])).json()
     assert hidden["data"] == [] and hidden["total"] == 0
+
+
+def test_monitoring_cli_text_preserves_requested_content_and_json_contract(capsys):
+    import json
+
+    import httpx
+
+    from cli.commands.monitoring import _brief_text, _evaluation_text, _output, _selection_text, _set_text
+
+    evaluation = {
+        "id": "eval-display",
+        "status": "succeeded",
+        "outdated": False,
+        "result": {
+            "summary": "Recorded context explains the change",
+            "observations": [
+                {
+                    "indicator_id": "ind-margin",
+                    "name": "Margin",
+                    "status": "ready",
+                    "value": 38.4,
+                    "unit": "%",
+                    "target": 41,
+                    "previous": 40.5,
+                    "source": {"kind": "metric", "metric_id": "finance-margin"},
+                    "verification": {"status": "unverified"},
+                }
+            ],
+            "assessments": [
+                {
+                    "indicator_id": "ind-margin",
+                    "status": "attention",
+                    "headline": "Unexpected costs",
+                    "explanation": "Supplier expenses increased",
+                    "evidence": ["metric:finance-margin"],
+                }
+            ],
+        },
+    }
+    indicator_set = {
+        "id": "iset-finance",
+        "name": "Finance",
+        "scope": "personal",
+        "cadence": {"schedule": "daily 07:00", "timezone": "UTC"},
+        "indicators": [
+            {"id": "ind-margin", "name": "Margin", "source": {"kind": "metric", "metric_id": "finance-margin"}}
+        ],
+        "evaluation": evaluation,
+    }
+    selection = {"set_ids": ["iset-finance"], "indicator_ids": ["ind-margin"]}
+    brief = {"data": [indicator_set], "findings": [], "has_more": True, "next_cursor": "next-page"}
+    for render, payload, expected in [
+        (_selection_text, selection, ["iset-finance", "ind-margin"]),
+        (
+            _set_text,
+            indicator_set,
+            ["iset-finance", "finance-margin", "daily 07:00", "38.4", "Supplier expenses increased"],
+        ),
+        (_brief_text, brief, ["iset-finance", "38.4", "41", "40.5", "Unexpected costs", "next-page"]),
+        (
+            _evaluation_text,
+            evaluation,
+            ["eval-display", "38.4", "unverified", "attention", "Supplier expenses increased"],
+        ),
+    ]:
+        _output(httpx.Response(200, json=payload), False, render=render)
+        output = capsys.readouterr().out
+        assert all(value in output for value in expected)
+        _output(httpx.Response(200, json=payload), True, render=render)
+        assert json.loads(capsys.readouterr().out) == {**payload, "origin": "server"}

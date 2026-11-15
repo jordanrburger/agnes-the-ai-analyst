@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+MAX_INDICATORS = 100
+
 
 class MonitoringRefused(Exception):
     def __init__(self, code: str, message: str | None = None, status: int = 403):
@@ -30,7 +32,7 @@ class Assessment(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     summary: str = Field(min_length=1, max_length=4000)
-    assessments: list[IndicatorAssessment] = Field(min_length=1, max_length=100)
+    assessments: list[IndicatorAssessment] = Field(min_length=1, max_length=MAX_INDICATORS)
 
 
 def validated_assessment(answer: str, observations: list[dict[str, Any]], evidence: list[dict]) -> dict:

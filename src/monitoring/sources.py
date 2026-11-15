@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+from fastapi import HTTPException
+
+from src.artifacts.errors import ArtifactError
+from src.artifacts.store import ArtifactsStoreUnavailable
 from src.monitoring.schemas import MonitoringRefused
+from src.source_access.refusals import SourceAccessRefusal
 
 CONTEXT_LIMIT = 40_000
 
@@ -121,7 +126,7 @@ def _source_descriptor(source: dict, principal: Any) -> dict:
     if kind == "metric":
         descriptor = _metric_descriptor(source, principal)
     elif kind == "artifact":
-        descriptor = _artifact_descriptor(source["artifact_id"], principal)
+        descriptor = _artifact_descriptor(source["artifact_id"], principal, source["query_name"])
     elif kind == "usage":
         number, person = _usage(source, principal)
         descriptor = {
@@ -186,12 +191,14 @@ def _metric_descriptor(source: dict, principal: Any) -> dict:
     }
 
 
-def _artifact_descriptor(artifact_id: str, principal: Any) -> dict:
+def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | None = None) -> dict:
     from src.monitoring.authority import digest
 
     artifact = _artifact(artifact_id, principal)
     live = _live()
     manifest = live.manifest(artifact)
+    if query_name is not None and query_name not in manifest.names:
+        raise MonitoringRefused("no_such_query", status=404)
     data = {
         key: artifact.get(key)
         for key in (
@@ -251,8 +258,8 @@ def source_descriptor(row: dict, principal: Any) -> list[dict]:
         source = indicator["source"]
         try:
             value = _source_descriptor(source, principal)
-        except MonitoringRefused as exc:
-            value = {"kind": source.get("kind"), "unavailable": exc.code}
+        except (MonitoringRefused, ArtifactError, ArtifactsStoreUnavailable, SourceAccessRefusal, HTTPException) as exc:
+            value = {"kind": source.get("kind"), "unavailable": _source_error_code(exc)}
         out.append({"indicator_id": indicator["id"], "source": digest(source), "revision": value})
     context = row.get("context") or {}
     for aid in sorted(context.get("artifact_ids") or []):
@@ -261,6 +268,47 @@ def source_descriptor(row: dict, principal: Any) -> list[dict]:
     if not collections <= principal.intersection.get("collection", frozenset()):
         raise MonitoringRefused("monitoring_context_not_shared")
     return out
+
+
+def _source_error_code(
+    error: MonitoringRefused | ArtifactError | ArtifactsStoreUnavailable | SourceAccessRefusal | HTTPException,
+) -> str:
+    if isinstance(error, (MonitoringRefused, ArtifactError)):
+        return error.code
+    if isinstance(error, ArtifactsStoreUnavailable):
+        return "storage_unavailable"
+    if isinstance(error, SourceAccessRefusal):
+        return error.reason
+    detail = error.detail
+    if isinstance(detail, dict):
+        code = detail.get("error") or detail.get("code")
+        if isinstance(code, str):
+            return code
+    return "source_access_denied" if error.status_code in (401, 403) else "source_unavailable"
+
+
+def _period_instant(value: Any) -> datetime | None:
+    import re
+
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, date):
+        moment = datetime.combine(value, datetime.min.time())
+    else:
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            return None
+        text = str(value)
+        if len(text) > 64:
+            return None
+        if re.fullmatch(r"[0-9]{4}", text):
+            text += "-01-01"
+        elif re.fullmatch(r"[0-9]{4}-[0-9]{2}", text):
+            text += "-01"
+        try:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
 
 
 def _number(value: Any, *, decimal_strings: bool = False) -> int | float | None:
@@ -289,9 +337,37 @@ def shape_number(result: dict, *, stale_after_s: int = 172800, decimal_strings: 
     rows = result.get("rows") or []
     if result.get("error") or result.get("last_error") or result.get("truncated") or not rows:
         return {"status": "unavailable", "error": result.get("error") or result.get("last_error") or "no_value"}
-    values = [dict(zip(columns, r, strict=False)) if not isinstance(r, dict) else r for r in rows]
-    if len(values) == 1 and "value" not in values[0] and len(columns) == 1:
-        values[0]["value"] = values[0][columns[0]]
+    if (
+        not columns
+        or any(not isinstance(column, str) or not column for column in columns)
+        or len(set(columns)) != len(columns)
+    ):
+        return {"status": "unavailable", "error": "invalid_number_shape"}
+    metadata = {"unit", "period", "previous", "target", "good", "note"}
+    candidates = [column for column in columns if column not in metadata]
+    if len(candidates) != 1:
+        return {"status": "unavailable", "error": "not_one_number"}
+    values = []
+    for row in rows:
+        if isinstance(row, dict):
+            if set(row) != set(columns):
+                return {"status": "unavailable", "error": "invalid_number_shape"}
+            mapped = row
+        elif isinstance(row, (list, tuple)) and len(row) == len(columns):
+            mapped = dict(zip(columns, row, strict=True))
+        else:
+            return {"status": "unavailable", "error": "invalid_number_shape"}
+        values.append({**mapped, "value": mapped.get(candidates[0])})
+    if len(values) > 1:
+        periods = [_period_instant(row.get("period")) for row in values]
+        moments = [period for period in periods if period is not None]
+        if len(moments) != len(values) or len(set(moments)) != len(moments):
+            return {"status": "unavailable", "error": "unsupported_period_series"}
+        if any(_number(row["value"], decimal_strings=decimal_strings) is None for row in values):
+            return {"status": "unavailable", "error": "not_one_number"}
+        values = [values[index] for index in sorted(range(len(values)), key=moments.__getitem__)]
+        if any(row.get("unit") != values[-1].get("unit") for row in values):
+            return {"status": "unavailable", "error": "inconsistent_unit"}
     latest = values[-1]
     number = _number(latest.get("value"), decimal_strings=decimal_strings)
     if number is None:
@@ -322,7 +398,7 @@ def shape_number(result: dict, *, stale_after_s: int = 172800, decimal_strings: 
             for v in values[-12:]
             if _number(v.get("value"), decimal_strings=decimal_strings) is not None
         ]
-        if "period" in latest
+        if len(values) > 1
         else [],
         "refreshed_at": moment.isoformat() if moment else None,
         "verification": result.get("verification") or {"status": "unverified"},
@@ -362,6 +438,8 @@ def _observation(indicator: dict, principal: Any) -> tuple[dict, dict]:
         elif source["kind"] == "artifact":
             artifact = _artifact(source["artifact_id"], principal)
             live = _live()
+            if source["query_name"] not in live.manifest(artifact).names:
+                raise MonitoringRefused("no_such_query", status=404)
             viewer = None
             if artifact.get("data_mode") == "viewer":
                 if not principal.personal_user_id:
@@ -382,8 +460,8 @@ def _observation(indicator: dict, principal: Any) -> tuple[dict, dict]:
             decimal_strings=source["kind"] == "artifact",
         )
         return {**base, **shape}, {**evidence, "refreshed_at": shape.get("refreshed_at")}
-    except MonitoringRefused as exc:
-        return {**base, "status": "unavailable", "error": exc.code}, evidence
+    except (MonitoringRefused, ArtifactError, ArtifactsStoreUnavailable, SourceAccessRefusal, HTTPException) as exc:
+        return {**base, "status": "unavailable", "error": _source_error_code(exc)}, evidence
 
 
 def _file_readable(file: dict, principal: Any) -> bool:
@@ -444,7 +522,12 @@ def dependencies_current(row: dict, principal: Any, deps: list[dict]) -> bool:
     for dep in deps:
         if dep["kind"] == "file":
             file = corpus_files_repo().get(dep["id"])
-            if not file or file.get("sha256") != dep["sha256"] or not _file_readable(file, principal):
+            if (
+                not file
+                or file["corpus_id"] not in (row.get("context") or {}).get("collection_ids", [])
+                or file.get("sha256") != dep["sha256"]
+                or not _file_readable(file, principal)
+            ):
                 return False
         elif dep["kind"] == "artifact":
             artifact = _artifact(dep["id"], principal)

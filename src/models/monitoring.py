@@ -126,6 +126,17 @@ class MonitoringEvaluation(Base):
     )
 
 
+class MonitoringEvaluationRequest(Base):
+    __tablename__ = "monitoring_evaluation_requests"
+
+    set_id: Mapped[str] = mapped_column(String, ForeignKey("monitoring_sets.id", ondelete="CASCADE"), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String, primary_key=True)
+    evaluation_id: Mapped[str] = mapped_column(
+        String, ForeignKey("monitoring_evaluations.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class MonitoringFinding(Base):
     __tablename__ = "monitoring_findings"
 

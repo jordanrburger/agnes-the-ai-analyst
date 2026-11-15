@@ -41,6 +41,32 @@ def test_observation_preserves_comparisons_and_reports_freshness():
     assert adapted["value"] == 38.4
     assert adapted["target"] == 40.0
     assert adapted["previous"] == 39.0
+    alias = shape_number(
+        {
+            "columns": ["revenue", "unit", "previous"],
+            "rows": [["100.25", "EUR", "90.10"]],
+            "refreshed_at": stamp.isoformat(),
+        },
+        decimal_strings=True,
+    )
+    assert alias["value"] == 100.25 and alias["unit"] == "EUR" and alias["previous"] == 90.1
+    ordered = shape_number(
+        {
+            "columns": ["period", "revenue", "unit"],
+            "rows": [["2026-10", "105.25", "EUR"], ["2026-09", "100.25", "EUR"]],
+            "refreshed_at": stamp.isoformat(),
+        },
+        decimal_strings=True,
+    )
+    assert ordered["value"] == 105.25 and ordered["previous"] == 100.25 and ordered["period"] == "2026-10"
+    for columns, rows in [
+        (["region", "value"], [["North", 100], ["South", 200]]),
+        (["period", "value"], [["North", 100], ["South", 200]]),
+        (["period", "value"], [["2026-09", 100], ["2026-09", 200]]),
+        (["revenue", "costs"], [[100, 90]]),
+    ]:
+        unsupported = shape_number({"columns": columns, "rows": rows, "refreshed_at": stamp.isoformat()})
+        assert unsupported["status"] == "unavailable" and "previous" not in unsupported
     for invalid in ["NaN", "Infinity", "1e9999", "1,250", "38.4%", "1" * 129]:
         refused = shape_number({**wire, "rows": [[invalid, "40.0", "39.0"]]}, decimal_strings=True)
         assert refused["status"] == "unavailable"
@@ -49,7 +75,7 @@ def test_observation_preserves_comparisons_and_reports_freshness():
     assert invalid_unit == {"status": "unavailable", "error": "invalid_unit"}
     invalid_stamp = shape_number({**result, "refreshed_at": "not-a-timestamp"})
     assert invalid_stamp == {"status": "unavailable", "error": "invalid_timestamp"}
-    for observation in [shaped, stale, adapted, invalid_unit, invalid_stamp]:
+    for observation in [shaped, stale, adapted, alias, ordered, invalid_unit, invalid_stamp]:
         dto = MonitoringObservationOut.model_validate(
             {
                 "indicator_id": "margin",

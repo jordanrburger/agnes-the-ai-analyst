@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -26,18 +27,33 @@ def owned_home_pin(user_id: str, pin_id: str) -> dict | None:
     return next((row for row in home_pins_repo().list_for_user(user_id) if row["id"] == pin_id), None)
 
 
-def remove_home_pin(user_id: str, pin_id: str, *, expected_revision: int | None = None) -> bool:
+def _cleanup_removed_pins(user_id: str, rows: list[dict], user: Any) -> None:
+    from app.api.home_pins import cleanup_removed_home_pins
+    from src.repositories import users_repo
+
+    if not any(row["kind"] == "artifact" and row["artifact_id"] for row in rows):
+        return
+    actor = user if user is not None else users_repo().get_by_id(user_id)
+    if actor is not None:
+        cleanup_removed_home_pins(actor, rows)
+
+
+def remove_home_pin(user_id: str, pin_id: str, *, expected_revision: int | None = None, user: Any = None) -> bool:
     from src.repositories import monitoring_repo
 
     if owned_home_pin(user_id, pin_id) is None:
         return False
-    return monitoring_repo().remove_owned_home_pins(user_id, pin_id=pin_id, expected_revision=expected_revision) > 0
+    removed = monitoring_repo().remove_owned_home_pins(user_id, pin_id=pin_id, expected_revision=expected_revision)
+    _cleanup_removed_pins(user_id, removed, user)
+    return bool(removed)
 
 
-def remove_home_pins(user_id: str, *, expected_revision: int | None = None) -> int:
+def remove_home_pins(user_id: str, *, expected_revision: int | None = None, user: Any = None) -> int:
     from src.repositories import monitoring_repo
 
-    return monitoring_repo().remove_owned_home_pins(user_id, expected_revision=expected_revision)
+    removed = monitoring_repo().remove_owned_home_pins(user_id, expected_revision=expected_revision)
+    _cleanup_removed_pins(user_id, removed, user)
+    return len(removed)
 
 
 def sync_existing_home_pins(user_id: str | None = None) -> dict[str, int]:

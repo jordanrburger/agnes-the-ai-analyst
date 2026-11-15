@@ -6,6 +6,7 @@ import type { components } from '../../api/schema'
 import { ApiError, unwrap } from '../../api/errors'
 import {
   AppLink,
+  ConfirmAction,
   ListRow,
   ResourcePicker,
   StateView,
@@ -31,6 +32,7 @@ type SetRow = components['schemas']['MonitoringSetOut']
 type Finding = components['schemas']['MonitoringFindingOut']
 type Evaluation = components['schemas']['MonitoringEvaluationOut']
 type Entry = { set: SetRow; indicator: Indicator }
+type PinRemoval = { name: string; pinId?: string; setId?: string }
 type Opened = {
   set: SetRow
   indicator?: Indicator
@@ -132,6 +134,7 @@ export function MonitoringHome({
 }) {
   const cache = useQueryClient()
   const [adding, setAdding] = useState(false)
+  const [removing, setRemoving] = useState<PinRemoval | null>(null)
   const [selected, setSelected] = useState<{
     setId: string
     indicatorId: string
@@ -244,16 +247,12 @@ export function MonitoringHome({
   })
   const mutation = useMutation({
     mutationFn: async (action: {
-      kind: 'follow' | 'evaluate' | 'acknowledge' | 'snooze' | 'unpin'
+      kind: 'follow' | 'evaluate' | 'acknowledge' | 'snooze'
       id: string
       revision?: number
       selected?: boolean
       indicator?: boolean
     }) => {
-      if (action.kind === 'unpin')
-        return unwrap(
-          api.DELETE('/api/me/home/pins/{pin_id}', { params: { path: { pin_id: action.id } } }),
-        )
       if (action.kind === 'follow')
         return unwrap(
           api.PUT('/api/v1/monitoring/selection', {
@@ -293,6 +292,29 @@ export function MonitoringHome({
       toast('Monitoring updated')
     },
     onError: () => toast('Could not update monitoring. Try again or refresh.', 'error'),
+  })
+  const removePins = useMutation({
+    mutationFn: async (target: PinRemoval) =>
+      target.pinId
+        ? unwrap(
+            api.DELETE('/api/me/home/pins/{pin_id}', {
+              params: { path: { pin_id: target.pinId } },
+            }),
+          )
+        : unwrap(
+            api.PUT('/api/v1/monitoring/selection', {
+              body: { set_id: target.setId!, selected: false },
+            }),
+          ),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: MONITORING_KEY })
+      void cache.invalidateQueries({ queryKey: PINS_KEY })
+      setRemoving(null)
+      close()
+      toast('Unpinned numbers and stopped their automatic tracking')
+    },
+    onError: () =>
+      toast('Could not unpin the numbers. Refresh your indicators and try again.', 'error'),
   })
   useEffect(() => {
     if (!opened?.finding) return
@@ -754,12 +776,18 @@ export function MonitoringHome({
                   color="link"
                   disabled={mutation.isPending}
                   onClick={async () => {
-                    if (opened.indicator?.source.home_pin_id)
-                      await mutation.mutateAsync({
-                        kind: 'unpin',
-                        id: opened.indicator.source.home_pin_id,
+                    if (opened.indicator?.source.home_pin_id) {
+                      setRemoving({
+                        pinId: opened.indicator.source.home_pin_id,
+                        name: opened.indicator.name,
                       })
-                    else if (opened.followed === false)
+                      return
+                    }
+                    if (automaticSet && opened.followed !== false) {
+                      setRemoving({ setId: opened.set.id, name: opened.set.name })
+                      return
+                    }
+                    if (opened.followed === false)
                       await mutation.mutateAsync({
                         kind: 'follow',
                         id: opened.set.id,
@@ -808,6 +836,28 @@ export function MonitoringHome({
           )}
         </SidePanel>
       )}
+      <ConfirmAction
+        open={!!removing}
+        title={
+          removing?.pinId
+            ? `Unpin “${removing.name}”?`
+            : `Unpin the numbers in “${removing?.name ?? ''}”?`
+        }
+        body={
+          removing?.pinId
+            ? 'This removes the number from Home and stops its automatic tracking.'
+            : 'This removes every number in this set from Home and stops their automatic tracking.'
+        }
+        confirmLabel={removing?.pinId ? 'Unpin' : 'Unpin all numbers'}
+        busy={removePins.isPending}
+        error={
+          removePins.isError ? 'Could not unpin. Refresh your indicators and try again.' : undefined
+        }
+        onCancel={() => setRemoving(null)}
+        onConfirm={() => {
+          if (removing) removePins.mutate(removing)
+        }}
+      />
     </MonitoringContext.Provider>
   )
 }

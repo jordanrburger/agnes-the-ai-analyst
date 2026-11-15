@@ -191,7 +191,7 @@ def delete_set(set_id: str, user: Any) -> dict:
 
     target = _set(set_id, user, manage=True)
     if is_home_pin_set(target):
-        remove_home_pins(human_id(user))
+        remove_home_pins(human_id(user), user=user)
     monitoring_repo().delete_set(set_id)
     reconcile_safely(set_id=set_id)
     return {"id": set_id, "deleted": True}
@@ -265,7 +265,7 @@ def delete_indicator(indicator_id: str, user: Any, revision: int | None = None) 
 
     pin_id = source_home_pin_id(row["source"])
     if pin_id:
-        remove_home_pin(human_id(user), pin_id, expected_revision=revision)
+        remove_home_pin(human_id(user), pin_id, expected_revision=revision, user=user)
     else:
         monitoring_repo().delete_indicator(row["set_id"], indicator_id, expected_revision=revision)
     reconcile_safely(set_id=row["set_id"])
@@ -303,14 +303,14 @@ def update_selection(user: Any, payload: dict) -> dict:
         pin_id = source_home_pin_id(row["source"])
         if not payload["selected"] and pin_id:
             _set(row["set_id"], user, manage=True)
-            remove_home_pin(human_id(user), pin_id)
+            remove_home_pin(human_id(user), pin_id, user=user)
             reconcile_safely(user_id=human_id(user))
             return get_selection(user)
     else:
         target = _set(str(set_id), user)
         if not payload["selected"] and is_home_pin_set(target):
             _set(str(set_id), user, manage=True)
-            remove_home_pins(human_id(user))
+            remove_home_pins(human_id(user), user=user)
             reconcile_safely(user_id=human_id(user))
             return get_selection(user)
     monitoring_repo().select(human_id(user), set_id=set_id, indicator_id=indicator_id, selected=payload["selected"])

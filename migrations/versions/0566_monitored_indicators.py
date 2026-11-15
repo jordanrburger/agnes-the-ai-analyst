@@ -115,6 +115,16 @@ def upgrade() -> None:
         postgresql_where=sa.text("status IN ('queued', 'running')"),
     )
     op.create_table(
+        "monitoring_evaluation_requests",
+        sa.Column("set_id", sa.String(), nullable=False),
+        sa.Column("request_key", sa.String(), nullable=False),
+        sa.Column("evaluation_id", sa.String(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(["set_id"], ["monitoring_sets.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["evaluation_id"], ["monitoring_evaluations.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("set_id", "request_key"),
+    )
+    op.create_table(
         "monitoring_findings",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("set_id", sa.String(), nullable=False),
@@ -171,6 +181,7 @@ def downgrade() -> None:
     op.drop_table("monitoring_finding_states")
     op.drop_index("ix_monitoring_findings_set", table_name="monitoring_findings")
     op.drop_table("monitoring_findings")
+    op.drop_table("monitoring_evaluation_requests")
     op.drop_index("ix_monitoring_evaluations_set_created", table_name="monitoring_evaluations")
     op.drop_index(
         "uq_monitoring_evaluations_active",
