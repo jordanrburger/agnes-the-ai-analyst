@@ -276,3 +276,19 @@ def test_scheduled_sweeps_read_a_delta_after_the_first_full_read_and_remember_fu
     assert second["full"] is False and second["read"] < 10
     wid = world.mock.world.hr_people[hire["person"]].wid
     assert wid in json.loads(world.scalar("SELECT sync_cursor FROM org_sources WHERE source = 'workday'"))["future"]
+
+
+def test_a_person_on_leave_in_hr_is_not_departed_when_every_identity_provider_account_is_disabled(world):
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    world.sweep("workday")
+    away = world.member("platform")
+    world.mock.scenario("leave", params={"person": away.key})
+    world.sweep("workday")
+    listed = ListedUser(
+        external_id="00uAway", email=away.email, employee_id=away.employee_id, account_status="disabled"
+    )
+    directory_repo().apply_listed("sync:okta", [listed])
+    assert world.row_of("workday", away.email)["employment_status"] == "leave"
+    assert world.status_of(away.email) == "active"

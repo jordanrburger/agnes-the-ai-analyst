@@ -269,3 +269,15 @@ def test_a_deleted_person_is_a_leaver_and_the_daily_check_catches_a_missed_chang
     daily = world.sweep("personio", force_full=True)
     assert daily["failed"] == 0
     assert world.visible(missed.email)["title"] == "Staff Engineer"
+
+
+def test_the_access_token_is_reused_by_later_jobs_within_its_lifetime(world):
+    from app.auth.directory_sync import hr_sweep
+    from app.coordination import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    world.sweep("personio")
+    person = world.member("platform")
+    hr_sweep.refresh_person("personio", person.personio_id)
+    hr_sweep.refresh_person("personio", person.personio_id)
+    assert len(world.mock.tokens["personio"]) == 1

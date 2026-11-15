@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -18,6 +19,7 @@ ORG_UNITS_LIMIT = 100
 MAX_PAGES = 5000
 FULL_EVERY = timedelta(hours=24)
 UNIT_TTL_SECONDS = 600.0
+TOKEN_CACHE_MAX_SECONDS = 3600
 WEBHOOK_EVENTS = (
     "person.created",
     "person.updated",
@@ -91,10 +93,45 @@ class PersonioClient:
         except Exception as exc:
             raise HrError("network", "The Personio host could not be reached.") from exc
 
+    @property
+    def _cache_key(self) -> str:
+        digest = hashlib.sha256(f"{self.base}|{self.settings.client_id}|{self._secret}".encode()).hexdigest()[:32]
+        return f"directory-personio-token:{digest}"
+
+    def _cached_token(self) -> str | None:
+        try:
+            from app.coordination import coordination
+
+            return coordination().kv_get(self._cache_key)
+        except Exception:
+            return None
+
+    def _remember_token(self, token: str, expires_in: object) -> None:
+        lifetime = int(expires_in) if isinstance(expires_in, (int, float)) and expires_in > 0 else 3600
+        try:
+            from app.coordination import coordination
+
+            coordination().kv_set(self._cache_key, token, ttl_s=max(min(lifetime - 120, TOKEN_CACHE_MAX_SECONDS), 30))
+        except Exception:
+            pass
+
+    def _forget_token(self) -> None:
+        self._token = None
+        try:
+            from app.coordination import coordination
+
+            coordination().kv_delete(self._cache_key)
+        except Exception:
+            pass
+
     def _authorise(self) -> str:
         with self._lock:
             if self._token:
                 return self._token
+            cached = self._cached_token()
+            if cached:
+                self._token = cached
+                return cached
             response = self._send(
                 "POST",
                 f"{self.base}/v2/auth/token",
@@ -109,10 +146,12 @@ class PersonioClient:
                 if response.status_code == 429:
                     raise HrError("rate_limited", detail)
                 raise HrError("credentials_rejected", detail or "Personio rejected the client credentials.")
-            token = response.json().get("access_token")
+            issued = response.json()
+            token = issued.get("access_token")
             if not token:
                 raise HrError("bad_response", "Personio returned no access token.")
             self._token = token
+            self._remember_token(token, issued.get("expires_in"))
             return token
 
     def request(
@@ -133,7 +172,7 @@ class PersonioClient:
             return response
         detail = problem_detail(response)
         if status == 401:
-            self._token = None
+            self._forget_token()
             raise HrError("unauthorized", detail)
         if status == 403:
             raise HrError("permission_missing", detail, missing_scope=SCOPES[403])
@@ -369,19 +408,20 @@ def register_webhook(settings: HrSettings, secret: str, url: str, *, http=None) 
             "auth_type": "NONE",
         }
         try:
-            return client.request("POST", "/v2/webhooks", body=body).json()["_data"]
+            created = client.request("POST", "/v2/webhooks", body=body).json()["_data"]
+            return {"id": str(created["id"]), "signing": created.get("signing"), "adopted": False}
         except HrError as error:
             if error.code != "conflict":
                 raise
-        existing = next((w for w in client.pages("/v2/webhooks", {}) if w.get("url") == url), None)
+        existing = next((w for w in client.pages("/v2/webhooks", {}) if w.get("url") == url and w.get("id")), None)
         if existing is None:
             raise HrError("conflict", "Personio reports a webhook with this address but does not list it.")
+        webhook_id = str(existing["id"])
         client.request(
-            "PATCH",
-            f"/v2/webhooks/{existing['id']}",
-            body={"enabled_events": list(WEBHOOK_EVENTS), "status": "ENABLED"},
+            "PATCH", f"/v2/webhooks/{webhook_id}", body={"enabled_events": list(WEBHOOK_EVENTS), "status": "ENABLED"}
         )
-        return client.request("POST", f"/v2/webhooks/{existing['id']}/signing-secret").json()["_data"]
+        rotated = client.request("POST", f"/v2/webhooks/{webhook_id}/signing-secret").json().get("_data") or {}
+        return {"id": webhook_id, "signing": rotated.get("signing"), "adopted": True}
     finally:
         client.close()
 
