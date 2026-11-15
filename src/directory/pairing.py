@@ -15,7 +15,7 @@ from src.directory.sync import (
     clean_profile,
     is_departure,
 )
-from src.directory.unmatched import AMBIGUOUS, DUPLICATE_EMAIL, EMAIL_TAKEN, NO_EMAIL, checked_reason
+from src.directory.unmatched import AMBIGUOUS, DUPLICATE_EMAIL, EMAIL_TAKEN, NO_EMAIL, checked_listing, checked_reason
 from src.user_identity import normalize_email
 
 ROW_COLUMNS = (
@@ -266,6 +266,10 @@ def flag_unmatched(
     extra: dict[str, Any] | None = None,
 ) -> None:
     checked_reason(reason)
+    checked_listing(
+        conn.execute(sa.text("SELECT kind FROM org_sources WHERE source = :source"), {"source": source}).scalar(),
+        source,
+    )
     cards = [{"person_id": c, "email": primary_email(conn, c)} for c in sorted(candidates)]
     conn.execute(
         sa.text(

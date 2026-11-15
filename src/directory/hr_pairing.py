@@ -21,9 +21,9 @@ from src.directory.pairing import (
     rename_email,
 )
 from src.directory.sources.hr import HrRow
-from src.directory.unmatched import DUPLICATE_EMPLOYEE_ID, EMAIL_TAKEN, NO_EMAIL
+from src.directory.unmatched import DUPLICATE_EMPLOYEE_ID, EMAIL_TAKEN, HR_PROVIDER_OF_KIND, NO_EMAIL
 
-IDENTITY_KIND = {"hris:workday": "workday", "hris:personio": "personio", "scim": "scim"}
+IDENTITY_KIND = HR_PROVIDER_OF_KIND
 
 
 def hr_row_to_json(row: HrRow) -> dict[str, Any]:
