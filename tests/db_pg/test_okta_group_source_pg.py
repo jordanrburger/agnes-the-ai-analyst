@@ -171,6 +171,17 @@ def test_group_mode_mirrors_discovered_groups_by_prefix(group_org, alice):
     assert not [c for c in group_org.calls if c.startswith("GET /api/v1/users")]
 
 
+def test_synced_okta_group_is_shown_by_its_okta_name(group_org, alice):
+    from app.api.access import _display_name
+    from app.services.library_sharing import share_targets
+    from src.repositories import user_group_members_repo
+
+    _refresh(alice)
+    rows = [r for r in user_group_members_repo().list_groups_with_meta_for_user(alice["id"]) if r["source"] == SOURCE]
+    assert sorted(_display_name(r) for r in rows) == ["Editor", "Viewer"]
+    assert {t.name for t in share_targets(alice["id"]) if not t.is_everyone} == {"Editor", "Viewer"}
+
+
 def test_group_mode_picks_up_new_groups(group_org, alice, fast_refresh):
     _refresh(alice)
     group_org.group_names["00gC"] = "grp_sales_admin"

@@ -103,6 +103,8 @@ export {
 } from './DetailPage'
 export {
   EditableRows,
+  multiPicker,
+  multiValues,
   type EditableChoice,
   type EditableColumn,
   type EditableRowEntry,

@@ -1807,9 +1807,10 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "basic",
         "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
-        "turns it on for them and agnes update turns it back on when it was switched off. Group "
-        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
-        "under the organisation's device management.",
+        "turns it on for them and agnes update turns it back on when it was switched off. None "
+        "ticked means nobody. Meant for people whose machines are not under the organisation's "
+        "device management.",
+        "control": "checks",
     },
     "session_telemetry.quiet_after_hours": {
         "label": "Quiet telemetry window (hours)",
@@ -4699,9 +4700,9 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Group names, for example one per company in a group of companies. Someone in several of them waits "
+        "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
-        "control": "chips",
+        "control": "checks",
     },
     "features.memory_curator_tools": {
         "label": "Curator review tools",

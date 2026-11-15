@@ -30902,6 +30902,7 @@ export interface components {
             granted_at?: string | null;
             granted_by: string;
             id: string;
+            label?: string | null;
             name?: string | null;
             role: string;
             type: "user" | "group";
@@ -35551,6 +35552,7 @@ export interface components {
             types: components["schemas"]["GraphTypeCount"][];
         };
         GroupBrief: {
+            directory_name?: string | null;
             display_name: string;
             id: string;
             is_system: boolean;
@@ -35565,6 +35567,7 @@ export interface components {
             created_at?: string | null;
             created_by?: string | null;
             description?: string | null;
+            directory_name?: string | null;
             display_name: string;
             grant_count: number;
             id: string;
@@ -40653,6 +40656,7 @@ export interface components {
         PolicyGroupPreview: {
             error?: string | null;
             group: string;
+            label?: string | null;
             row_verdict?: ("all_rows" | "no_rows" | "some_rows") | null;
             rows_visible?: number | null;
         };
@@ -41866,11 +41870,13 @@ export interface components {
         };
         RequiredGroup: {
             found: boolean;
+            label?: string | null;
             members: number;
             name: string;
         };
         RequiredGroupRow: {
             found: boolean;
+            label?: string | null;
             members: number;
             name: string;
         };
@@ -44488,6 +44494,7 @@ export interface components {
         ShareTargetResponse: {
             id: string;
             is_everyone: boolean;
+            key?: string | null;
             name: string;
         };
         ShareUser: {

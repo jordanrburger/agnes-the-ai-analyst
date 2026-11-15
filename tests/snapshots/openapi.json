@@ -37537,6 +37537,17 @@
             "title": "Id",
             "type": "string"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "name": {
             "anyOf": [
               {
@@ -69130,6 +69141,17 @@
       },
       "GroupBrief": {
         "properties": {
+          "directory_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directory Name"
+          },
           "display_name": {
             "title": "Display Name",
             "type": "string"
@@ -69213,6 +69235,17 @@
               }
             ],
             "title": "Description"
+          },
+          "directory_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directory Name"
           },
           "display_name": {
             "default": "",
@@ -102511,6 +102544,17 @@
             "title": "Group",
             "type": "string"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "row_verdict": {
             "anyOf": [
               {
@@ -110573,6 +110617,17 @@
             "title": "Found",
             "type": "boolean"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "members": {
             "title": "Members",
             "type": "integer"
@@ -110595,6 +110650,17 @@
           "found": {
             "title": "Found",
             "type": "boolean"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
           },
           "members": {
             "title": "Members",
@@ -127625,6 +127691,17 @@
           "is_everyone": {
             "title": "Is Everyone",
             "type": "boolean"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
           },
           "name": {
             "title": "Name",

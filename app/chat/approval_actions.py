@@ -361,10 +361,15 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
         try:
             from app.auth.access import is_user_admin
             from app.services.library_sharing import share_targets
+            from src.group_refs import AmbiguousGroup, match_group
 
-            for t in share_targets(uid, is_admin=is_user_admin(uid)):
-                if t.id == ref or (t.name or "").lower() == ref.lower():
-                    return _bounded(t.name or ref)
+            targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
+            try:
+                match = match_group(ref, [t.as_dict() for t in targets.values()])
+            except AmbiguousGroup:
+                return _bounded(ref)
+            if match in targets:
+                return _bounded(targets[match].name or ref)
         except Exception:
             logger.debug("action approval preview: group lookup failed", exc_info=True)
     return _bounded(ref)
