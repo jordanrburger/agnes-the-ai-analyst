@@ -466,7 +466,7 @@ describe('signOn connections', () => {
     } as unknown as SettingsResponse)
     await waitFor(() => expect(screen.getAllByText('Not available on this server')).toHaveLength(3))
     expect(document.getElementById('card-google-group-source-section')).toBeNull()
-    expect(api.GET).not.toHaveBeenCalledWith(GOOGLE)
+    expect(api.GET.mock.calls.map(([path]) => path)).not.toContain(GOOGLE)
   })
 
   it('shows Google settings from the environment and states what switching off removes', async () => {
