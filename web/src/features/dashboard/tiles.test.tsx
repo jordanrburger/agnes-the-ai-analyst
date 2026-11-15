@@ -513,7 +513,12 @@ describe('Monitoring review regressions', () => {
 
   it('uses the freshest source snapshot when followed sets share a number', async () => {
     const source = { kind: 'artifact', artifact_id: 'margin-report', query_name: 'gross_margin' }
-    const makeSet = (id: string, value: number, refreshedAt: string, evaluatedAt: string) => ({
+    const makeSet = (
+      id: string,
+      value: number | null,
+      refreshedAt: string | null,
+      evaluatedAt: string,
+    ) => ({
       id,
       name: id,
       scope: 'personal',
@@ -530,7 +535,7 @@ describe('Monitoring review regressions', () => {
             {
               indicator_id: `i-${id}`,
               source,
-              status: 'ready',
+              status: value === null ? 'unavailable' : 'ready',
               value,
               unit: '%',
               refreshed_at: refreshedAt,
@@ -543,10 +548,21 @@ describe('Monitoring review regressions', () => {
     })
     const older = makeSet('campaign', 38.4, '2026-11-15T20:42:00Z', '2026-11-15T20:51:00Z')
     const newer = makeSet('costs', 30, '2026-11-15T20:49:00Z', '2026-11-15T20:50:00Z')
+    const unavailable = makeSet('partial', null, null, '2026-11-15T20:55:00Z')
+    const otherSource = { ...source, query_name: 'bookings' }
+    unavailable.indicators.push({ id: 'i-bookings', name: 'Bookings', source: otherSource })
+    unavailable.evaluation.result.observations.push({
+      indicator_id: 'i-bookings',
+      source: otherSource,
+      status: 'ready',
+      value: 500,
+      unit: '%',
+      refreshed_at: '2026-11-15T20:55:00Z',
+    })
     const opened: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(new Request(input, init).url).pathname
-      if (path === '/api/v1/monitoring/brief') return json(brief([older, newer]))
+      if (path === '/api/v1/monitoring/brief') return json(brief([older, newer, unavailable]))
       if (path === '/api/me/home/pins') return json({ pins: [], limit: 8 })
       if (path === '/api/me/home/tile-candidates')
         return json({ candidates: [], usage: [], metrics: [] })
@@ -555,7 +571,7 @@ describe('Monitoring review regressions', () => {
         return json(newer)
       }
       if (path === '/api/v1/monitoring/selection')
-        return json({ set_ids: ['campaign', 'costs'], indicator_ids: [] })
+        return json({ set_ids: ['campaign', 'costs', 'partial'], indicator_ids: [] })
       throw new Error(`Unexpected ${path}`)
     })
     const api = createApiClient('csrf', 'http://localhost')
