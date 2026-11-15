@@ -384,6 +384,38 @@ function TrackedElsewhere({
   )
 }
 
+function AnswerHoldNote({
+  hold,
+  onEscalate,
+  escalating,
+}: {
+  hold: NonNullable<IssueDetail['answer_hold']>
+  onEscalate?: () => void
+  escalating?: boolean
+}) {
+  const staff = hold.answer_by != null
+  const answering = hold.state === 'answering'
+  if (!staff && !hold.can_escalate) return null
+  if (staff && hold.state !== 'answering' && hold.state !== 'solved') return null
+  const text = staff
+    ? answering
+      ? 'Held for an automated answer until ' + formatTimestamp(hold.answer_by ?? '') + '.'
+      : 'Waiting on the reporter after an automated answer.'
+    : answering
+      ? 'An automated answer is on its way.'
+      : 'This report got an automated answer. A thanks closes it, and any other reply sends it to the team.'
+  const ask = hold.can_escalate && onEscalate && !escalating
+  return (
+    <Note
+      tone="neutral"
+      id="iss-answer-hold"
+      actions={ask ? [{ label: 'Ask for a person', onClick: onEscalate }] : undefined}
+    >
+      {escalating ? 'Asking for a person…' : text}
+    </Note>
+  )
+}
+
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
@@ -394,6 +426,8 @@ export interface IssueDetailSheetBodyProps {
   participantsPanel?: ReactNode
   onReportNew?: () => void
   onOpenReport?: (id: string) => void
+  onEscalate?: () => void
+  escalating?: boolean
 }
 
 export function IssueDetailSheetBody({
@@ -406,6 +440,8 @@ export function IssueDetailSheetBody({
   participantsPanel,
   onReportNew,
   onOpenReport,
+  onEscalate,
+  escalating,
 }: IssueDetailSheetBodyProps) {
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -440,6 +476,14 @@ export function IssueDetailSheetBody({
           {statusBadge(detail, viewer)}
           {detail.replies_open === false && <StatusMark tone="stopped" label="Replies closed" />}
         </div>
+
+        {detail.answer_hold && (
+          <AnswerHoldNote
+            hold={detail.answer_hold}
+            onEscalate={onEscalate}
+            escalating={escalating}
+          />
+        )}
 
         {reply && (
           <p id="iss-detail-reporter" style={REPORTER}>

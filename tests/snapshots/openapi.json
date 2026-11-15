@@ -41020,6 +41020,24 @@
             "default": false,
             "title": "Replayed",
             "type": "boolean"
+          },
+          "verdict_applied": {
+            "anyOf": [
+              {
+                "enum": [
+                  "resolved",
+                  "routed",
+                  "reopened",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the `verdict` did; null without one.",
+            "title": "Verdict Applied"
           }
         },
         "title": "ConnectorCommentAdded",
@@ -41070,6 +41088,23 @@
               }
             ],
             "title": "Thread Ref"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "resolved",
+                  "escalate",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a reporter's or participant's reply to an automated answer means, on a report waiting after that answer or resolved by it. Without it the instance's own rule applies.",
+            "title": "Verdict"
           }
         },
         "required": [
@@ -73073,6 +73108,96 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueAnswerHold": {
+        "description": "The report's automated-answer hold. `state` and `can_escalate` are for everyone who sees the report; the\nrest is for its responders and admins.",
+        "properties": {
+          "answer_by": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer By"
+          },
+          "can_escalate": {
+            "description": "Whether the caller can ask for a person now (`POST /api/issues/{id}/escalate`): the reporter or a participant, while the report waits for an automated answer or on its reporter after one.",
+            "title": "Can Escalate",
+            "type": "boolean"
+          },
+          "connector": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueAnswerHoldConnector"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "resolve_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolve After"
+          },
+          "state": {
+            "enum": [
+              "answering",
+              "solved",
+              "routed",
+              "resolved",
+              "closed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "can_escalate"
+        ],
+        "title": "IssueAnswerHold",
+        "type": "object"
+      },
+      "IssueAnswerHoldConnector": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "IssueAnswerHoldConnector",
+        "type": "object"
+      },
       "IssueAssignedAwaitingReporter": {
         "properties": {
           "version": {
@@ -73750,6 +73875,17 @@
         "additionalProperties": true,
         "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
         "properties": {
+          "answer_hold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueAnswerHold"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The report's automated-answer hold, while automated answers are on; null without one."
+          },
           "awaiting_reporter": {
             "anyOf": [
               {
@@ -74272,6 +74408,18 @@
           "left_out"
         ],
         "title": "IssueDuplicateResult",
+        "type": "object"
+      },
+      "IssueEscalated": {
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/IssueQueueRow"
+          }
+        },
+        "required": [
+          "report"
+        ],
+        "title": "IssueEscalated",
         "type": "object"
       },
       "IssueExternalReporter": {
@@ -227631,7 +227779,7 @@
     },
     "/api/issue-connector/v1/comments": {
       "post": {
-        "description": "Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat\nanswers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with\n`echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or\nis a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`.",
+        "description": "Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat\nanswers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with\n`echo: true` and stores nothing. `verdict` says what a reporter's or participant's reply to an automated answer\nmeans, and `verdict_applied` what it did. `404 unknown_thread`, `409 message_id_taken` (the id is on another report,\nor is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `403 verdict_not_allowed` (the poster\nis not the reporter or a participant), `409 verdict_not_expected` (the report is not waiting after an automated\nanswer or resolved by one), `429 rate_limited`.",
         "operationId": "add_connector_comment_api_issue_connector_v1_comments_post",
         "parameters": [
           {
@@ -228975,6 +229123,71 @@
           }
         },
         "summary": "Mark Duplicate",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/escalate": {
+      "post": {
+        "description": "Ask for a person: send a report held for an automated answer to its responder at once.\n\nFor the reporter or a participant, while the report waits for an automated answer or on its reporter after one;\na report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is\nwith a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.",
+        "operationId": "escalate_issue_api_issues__issue_id__escalate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueEscalated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Escalate Issue",
         "tags": [
           "issues"
         ]

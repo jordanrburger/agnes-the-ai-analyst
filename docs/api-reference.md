@@ -5510,6 +5510,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/assigned
 - /api/issues/{issue_id}/resolve
 - /api/issues/{issue_id}/awaiting-reporter
+- /api/issues/{issue_id}/escalate
 - /api/issues/{issue_id}/reassign
 - /api/issues/{issue_id}/duplicate
 - /api/issues/shared
@@ -5726,6 +5727,17 @@ while the `issue_awaiting_reporter` switch is off. A reply from the reporter or
 a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
 `agnes admin issue await-reporter`; MCP `issue_await_reporter`. See
 `docs/issue-reporting.md` → *Waiting on the reporter*.
+
+`POST /api/issues/{issue_id}/escalate` (the reporter or a participant) asks for
+a person on a report held for an automated answer: the report goes to its
+responder at once, and one waiting on its reporter returns to `open`. Answers
+`200 {report}`; `409 not_held` with the hold's `outcome` once the report is with
+a person; `404 not_found` while the `issue_answer_first` switch is off or for a
+report the caller cannot ask about. `GET /api/issues/{issue_id}` carries the hold
+as `answer_hold`: `{state, can_escalate}`, plus `connector`, `answer_by`,
+`resolve_after` and `outcome` for its responders and admins; null without a hold
+or with the switch off. Audited `issue.escalated`. CLI `agnes issue escalate`;
+MCP `issue_escalate`.
 
 `POST /api/admin/issues/{issue_id}/unlink-external` (admin, `{reason}`)
 releases a report from the external support tracker that owns its status —
@@ -6333,14 +6345,23 @@ still answers the original.
   message_id_taken`, `409 filing_paused`, `429 rate_limited` with
   `Retry-After`. Audited as `issue.connector_report_filed`.
 - `POST /api/issue-connector/v1/comments` — body `{thread_ref | report_id,
-  message_id, poster, body}`, exactly one of `thread_ref` and `report_id`.
+  message_id, poster, body, verdict?}`, exactly one of `thread_ref` and `report_id`.
   Adds the comment and answers `201 {comment_id, replayed: false, echo:
-  false}`. A known `message_id` answers `200` with `replayed: true` and the
+  false, verdict_applied}`. `verdict` (`resolved`, `escalate` or `none`,
+  optional): what a reporter's or participant's reply to an automated answer
+  means, on a report waiting after that answer or resolved by it; without it
+  the instance's own rule applies. `verdict_applied` is what it did
+  (`resolved`, `routed`, `reopened` or `none`), null without a verdict. `403
+  verdict_not_allowed` when the poster is not the reporter or a participant,
+  `409 verdict_not_expected` when the report is not waiting after an automated
+  answer or resolved by one; neither stores the comment. A verdict on a replay is
+  ignored. A known `message_id` answers `200` with `replayed: true` and the
   first comment's id; the id of a message the connector posted from this
   instance answers `200` with `echo: true` and stores nothing. `404
   unknown_thread`, `409 message_id_taken` (the id is on another report, or is
   a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429
-  rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`.
+  rate_limited` with `Retry-After`. Audited as `issue.connector_comment_added`,
+  with `verdict` and `verdict_applied` when a verdict was sent.
 - `POST /api/issue-connector/v1/resolve`: body `{thread_ref, actor, note?}`;
   `actor` is a `poster`, `note` (up to 4,000 characters) is the resolution
   note the reporter sees. Resolves the linked report in the actor's name and
