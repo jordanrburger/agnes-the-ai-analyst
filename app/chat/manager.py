@@ -14450,10 +14450,15 @@ class ChatManager:
         except Exception:
             logger.exception("capacity reclaim: listing paused sessions failed")
             return False
+        current = self._current_runtime()
         candidates = [
             s
             for s in (paused or [])
-            if s.sandbox_id and s.sandbox_paused_at is not None and not s.sandbox_id.startswith(COMPUTER_SANDBOX_PREFIX)
+            if s.sandbox_id
+            and s.sandbox_paused_at is not None
+            and not s.sandbox_id.startswith(COMPUTER_SANDBOX_PREFIX)
+            and self._provider_for_reference(s.sandbox_id) is self._provider
+            and not runtime_handoff.is_foreign_runtime_ref(s.sandbox_id, current=current)
         ]
         candidates.sort(key=lambda s: s.sandbox_paused_at)
         for session in candidates:
