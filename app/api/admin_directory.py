@@ -13,6 +13,9 @@ from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_curso
 from src.audit_helpers import log_safe
 from src.directory.derive import HIDDEN_FIELD
 from src.directory.import_parse import ImportParseError, validate_columns
+from src.directory.unmatched import KINDS as UNMATCHED_KINDS
+from src.directory.unmatched import PROVIDERS as UNMATCHED_PROVIDERS
+from src.directory.unmatched import REASONS as UNMATCHED_REASONS
 from src.people.corrections import is_email_address
 from src.repositories import directory_imports_repo, directory_repo, users_repo
 from src.repositories.directory_pg import reserved_source_error
@@ -493,16 +496,16 @@ class UnmatchedCandidate(BaseModel):
 
 class UnmatchedRecord(BaseModel):
     id: str = Field(description="Pass it as `unmatched_id` to link this record to a person.")
-    provider: Literal["entra", "okta", "google", "workday", "personio", "scim"]
-    kind: Literal["sync", "idp:entra", "idp:okta", "idp:google", "hris:workday", "hris:personio", "scim"] = Field(
+    provider: Literal[*UNMATCHED_PROVIDERS]
+    kind: Literal[*UNMATCHED_KINDS] = Field(
         description="What the record comes from: an identity provider (`sync`), an HR system (`hris:workday`, `hris:personio`) or a SCIM push (`scim`)."
     )
     source: str
     external_id: str = Field(description="The provider's own id for this record.")
     email: str
     name: str | None = None
-    reason: Literal["duplicate_email", "ambiguous", "email_taken", "no_email"] = Field(
-        description="Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`) or the record has no email (`no_email`)."
+    reason: Literal[*UNMATCHED_REASONS] = Field(
+        description="Why it was not paired: another person already holds this email under a different id of the same provider (`duplicate_email`), several people match (`ambiguous`), the new email of a known person belongs to someone else (`email_taken`), the record has no email (`no_email`) or an HR record carries an employee number that another record of the same source already holds (`duplicate_employee_id`)."
     )
     title: str | None = None
     unit_path: list[str] | None = None
@@ -792,10 +795,13 @@ def rank_directory_source(
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
 ) -> DirectorySources:
-    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Change one imported source. `rank` moves it to a position in the source order (1 is first): the source in front wins a field before the ones behind it, and the other sources close up around it; a position past the last one means last. Per field, an admin edit wins; otherwise the first source in source order that speaks for the field (a column present in its rows, even when a cell is empty) wins; otherwise directory sync fills what is still empty. `columns` saves the map from a file header to a field that uploads without their own map use. `stale_after_hours` (1 to 2160) sets when the source shows as stale in the list, and `mass_removal_threshold` (1 to 100) the percent of the source's people an import may remove before the `mass_removal` guard refuses it (20 when unset). Only the fields present in the body change; a present `null` clears `columns`, `stale_after_hours` or `mass_removal_threshold`. `404 directory_source_not_found` for a source that does not exist or is not an import; the name `admin` and names starting with `sync:` are reserved (`422 directory_source_reserved`); `422 import_columns_invalid`, `422 directory_source_nothing_to_set`. A change of settings is audited as `directory.source_settings` with the changed fields, a move as `directory.source_rank`; a request that does both writes both rows. Answers the sources in their new order. While the directory is switched off on the instance it answers `409 directory_disabled`; the settings and rank of an HR or SCIM source (Workday, Personio, SCIM) also need the People section on (`409 people_disabled` otherwise)."""
     from app.auth.directory_sync import source_admin
 
     if source_admin.kind_of(source) is not None:
+        from app.api.people_gate import require_people
+
+        require_people()
         hr_fields = body.model_fields_set - {"columns", "stale_after_hours", "mass_removal_threshold", "rank"}
         values = {name: getattr(body, name) for name in hr_fields}
         if not values and body.rank is None:

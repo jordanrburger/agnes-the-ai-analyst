@@ -568,6 +568,8 @@ waits in **Unmatched**:
 - `ambiguous`: two people could be meant.
 - `email_taken`: a known person's new email belongs to someone else.
 - `no_email`: the provider gave no email.
+- `duplicate_employee_id`: an HR or SCIM record carries an employee number that
+  another record of the same source already holds. Link it to the person it is.
 
 ```bash
 agnes admin directory unmatched

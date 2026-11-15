@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 import json
+import uuid
 from typing import Any
 
 import sqlalchemy as sa
@@ -13,6 +14,7 @@ from src.directory.hr_pairing import _merged, flag_row, pair_person, resolve_man
 from src.directory.pairing import VENDOR_IDENTITY_KINDS, recompute_departure
 from src.directory.sources.hr import HR_KINDS, SCIM_KIND, HrRow, clean_row_text
 from src.directory.sync import departure_grace_days
+from src.directory.unmatched import DUPLICATE_EMAIL
 from src.repositories.directory_scim_pg import delete_in, insert_in, update_in
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters, select_live_job_by_key
 from src.repositories.directory_pg import (
@@ -64,16 +66,26 @@ def enqueue_person_read(conn: sa.Connection, source: str, person: str, max_attem
         return "queued"
     if live["status"] != "running":
         return "queued"
-    insert_job_row(
-        conn,
-        kind="directory-source-event",
-        payload={**payload, "follow_up": True},
-        priority=0,
-        run_after=now + timedelta(seconds=FOLLOW_UP_DELAY_SECONDS),
-        max_attempts=max_attempts,
-        idempotency_key=f"directory-person-next:{source}:{person}",
-        created_at=now,
-    )
+    prefix = f"directory-person-next:{source}:{person}"
+    queued = conn.execute(
+        sa.text(
+            "SELECT 1 FROM jobs WHERE kind = 'directory-source-event' AND status = 'queued' "
+            "AND starts_with(idempotency_key, :prefix) LIMIT 1"
+        ),
+        {"prefix": prefix},
+    ).first()
+    if queued is not None:
+        return "follow_up"
+    follow_up = {
+        "kind": "directory-source-event",
+        "payload": {**payload, "follow_up": True},
+        "priority": 0,
+        "run_after": now + timedelta(seconds=FOLLOW_UP_DELAY_SECONDS),
+        "max_attempts": max_attempts,
+        "created_at": now,
+    }
+    if insert_job_row(conn, idempotency_key=prefix, **follow_up) is None:
+        insert_job_row(conn, idempotency_key=f"{prefix}:{uuid.uuid4().hex}", **follow_up)
     return "follow_up"
 
 
@@ -196,7 +208,7 @@ class DirectoryHrPgRepository:
             manager = resolve_manager(conn, source, row, batch)
             merged = _merged(row, manager)
             if row.email in ambiguous:
-                flag_row(conn, source, row, merged, "duplicate_email", [])
+                flag_row(conn, source, row, merged, DUPLICATE_EMAIL, [])
                 tally["unmatched"] += 1
                 continue
             applied = pair_person(conn, source, kind, row, merged)

@@ -15,6 +15,7 @@ from src.directory.sync import (
     clean_profile,
     is_departure,
 )
+from src.directory.unmatched import AMBIGUOUS, DUPLICATE_EMAIL, EMAIL_TAKEN, NO_EMAIL, checked_reason
 from src.user_identity import normalize_email
 
 ROW_COLUMNS = (
@@ -264,6 +265,7 @@ def flag_unmatched(
     candidates: list[str],
     extra: dict[str, Any] | None = None,
 ) -> None:
+    checked_reason(reason)
     cards = [{"person_id": c, "email": primary_email(conn, c)} for c in sorted(candidates)]
     conn.execute(
         sa.text(
@@ -313,19 +315,19 @@ def _candidate(
 ) -> tuple[str | None, str | None, list[str]]:
     by_email = email_holders(conn, [merged["email"]]).get(merged["email"], set())
     if len(by_email) > 1:
-        return None, "ambiguous", sorted(by_email)
+        return None, AMBIGUOUS, sorted(by_email)
     chosen = next(iter(by_email)) if by_email else None
     if chosen is None:
         by_alias: set[str] = set()
         for holders in email_holders(conn, list(merged["aliases"])).values():
             by_alias.update(holders)
         if len(by_alias) > 1:
-            return None, "ambiguous", sorted(by_alias)
+            return None, AMBIGUOUS, sorted(by_alias)
         chosen = next(iter(by_alias)) if by_alias else None
     if chosen is None:
         return None, None, []
     if has_other_identity(conn, chosen, provider, external_id, source):
-        return None, "duplicate_email", [chosen]
+        return None, DUPLICATE_EMAIL, [chosen]
     return chosen, None, [chosen]
 
 
@@ -351,8 +353,8 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         return Applied("applied", person_id=person, touched={person} if person else set())
     merged = _merged(user, row)
     if not merged["email"]:
-        flag_unmatched(conn, source, external_id, {**merged, "email": ""}, "no_email", [])
-        return Applied("unmatched", reason="no_email")
+        flag_unmatched(conn, source, external_id, {**merged, "email": ""}, NO_EMAIL, [])
+        return Applied("unmatched", reason=NO_EMAIL)
     person_id = _holder(conn, provider, external_id)
     created = False
     renamed_from = None
@@ -383,8 +385,8 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         if merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
             if others:
-                flag_unmatched(conn, source, external_id, merged, "email_taken", sorted(others | {person_id}))
-                return Applied("unmatched", reason="email_taken")
+                flag_unmatched(conn, source, external_id, merged, EMAIL_TAKEN, sorted(others | {person_id}))
+                return Applied("unmatched", reason=EMAIL_TAKEN)
             renamed_from = rename_email(conn, person_id, merged["email"])
             touched |= people_referring_to(conn, renamed_from)
     primary = primary_email(conn, person_id)
@@ -477,7 +479,7 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
                s AS (
                  SELECT person_id,
                         CASE WHEN bool_or(grp = 'hr')
-                             THEN COALESCE(bool_or(gone) FILTER (WHERE grp = 'hr'), false)
+                             THEN COALESCE(bool_and(gone) FILTER (WHERE grp = 'hr'), false)
                              ELSE COALESCE(bool_and(gone) FILTER (WHERE grp = 'sync'), false) END AS gone
                  FROM held GROUP BY person_id)
                UPDATE directory_people p SET
