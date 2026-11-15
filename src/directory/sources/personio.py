@@ -155,7 +155,7 @@ class PersonioClient:
             return token
 
     def request(
-        self, method: str, path: str, *, params: dict | None = None, body: dict | None = None
+        self, method: str, path: str, *, params: dict | None = None, body: dict | None = None, _retried: bool = False
     ) -> httpx.Response:
         url = path if path.startswith("https://") else f"{self.base}{path}"
         if not url.startswith(f"{self.base.rstrip('/')}/"):
@@ -173,6 +173,8 @@ class PersonioClient:
         detail = problem_detail(response)
         if status == 401:
             self._forget_token()
+            if not _retried:
+                return self.request(method, path, params=params, body=body, _retried=True)
             raise HrError("unauthorized", detail)
         if status == 403:
             raise HrError("permission_missing", detail, missing_scope=SCOPES[403])
