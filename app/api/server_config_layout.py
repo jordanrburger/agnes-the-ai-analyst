@@ -2962,6 +2962,23 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
+    "extraction.facts.empty_reply_guard_enabled": {
+        "label": "Retry empty replies",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "A long document whose reply holds no facts keeps the facts it had and is read once more "
+        "in sections, instead of losing them.",
+        "control": "toggle",
+    },
+    "extraction.facts.empty_reply_min_chars": {
+        "label": "Empty reply check from",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "unit": "characters",
+        "help": "Shortest document whose reply with no facts counts as a failure while empty replies are retried.",
+    },
     "extraction.facts.run_timeout_s": {
         "label": "Fact pass time limit",
         "area": "server",
@@ -3621,6 +3638,32 @@ FIELDS: dict[str, _Field] = {
         "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
         "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
         "control": "toggle",
+    },
+    "features.issue_connectors": {
+        "label": "Issue Connectors",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Lets an admin register a program that carries issue reports between this instance and a chat or "
+        "ticketing tool, with `agnes admin issue connector create`. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_answer_first": {
+        "label": "Automated answers",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With Issue Connectors and triage on, a triaged report waits for the answer-first connector before it "
+        "reaches its responder, set with `agnes admin issue connector update <name> --answers-first`. Off by default.",
+        "control": "toggle",
+    },
+    "issue_answer_first.thanks_phrases": {
+        "label": "Thanks that resolve an automated answer",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "A reporter's reply on this list resolves a report waiting on them after an automated answer. Any "
+        "other reply sends it to its responder. Blank uses the built-in list.",
     },
     "issue_triage.model": {
         "label": "Issue triage model",
@@ -6331,6 +6374,22 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "Lets admins merge duplicate Nodes from a reviewed list, undo a merge, and separate evidence fused onto one Node.",
+        "control": "toggle",
+    },
+    "features.graph_write_time_resolution": {
+        "label": "Join new names to the Node they belong to",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "Extraction adds a clearly matching name to its existing Node instead of starting a duplicate. Across collections only while a node is visible when any of its documents is readable. Reviewed merges survive re-extraction.",
+        "control": "toggle",
+    },
+    "features.graph_auto_reconcile": {
+        "label": "Merge Nodes that turn out to be one entity",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Works with or without the setting above.",
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {

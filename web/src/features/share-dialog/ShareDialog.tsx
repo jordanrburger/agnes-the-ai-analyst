@@ -13,7 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
-import { dialogOpener } from '../../patterns/DialogShell'
+import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton } from '../../patterns'
 import {
   addGroup,
@@ -117,6 +117,7 @@ export interface ShareDialogProps {
   onMarkedReady?: () => void
   extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
+  draftNote?: string
 }
 
 export function ShareDialog({
@@ -128,6 +129,7 @@ export function ShareDialog({
   onMarkedReady,
   extra,
   extraDirty = false,
+  draftNote,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -200,15 +202,19 @@ export function ShareDialog({
   )
   const summary = model ? changeSummary(model) : null
   const dirty = Boolean(summary?.dirty) || extraDirty
+  const unsaved = dirty || Boolean(draftNote)
+  useDiscardGuard({ open: true, dirty: unsaved })
   const footerText = summary?.dirty
     ? extraDirty
       ? `${summary.text} Link and comment changes save too.`
       : summary.text
     : extraDirty
       ? 'Changes not saved yet.'
-      : savedAll
-        ? 'All changes saved.'
-        : (summary?.text ?? '')
+      : draftNote
+        ? draftNote
+        : savedAll
+          ? 'All changes saved.'
+          : (summary?.text ?? '')
   const options = model ? availableGroups(model, query) : []
   const sharedNames = sharedGroupNames(model?.groups ?? [])
 
@@ -225,7 +231,7 @@ export function ShareDialog({
 
   const requestClose = () => {
     if (busy) return
-    if (dirty) setConfirmDiscard(true)
+    if (unsaved) setConfirmDiscard(true)
     else onClose()
   }
 
@@ -432,13 +438,13 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (dirty) {
+            if (unsaved) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (dirty) {
+            if (unsaved) {
               e.preventDefault()
               requestClose()
             }

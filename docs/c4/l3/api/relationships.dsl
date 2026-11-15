@@ -324,7 +324,8 @@ apiSearchModelClient -> searchModels "Embedding and re-ranking requests from sep
 apiSearchModelClient -> appState "Reads the search model API key from the vault on every call" "SQL"
 apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"
 apiArtifacts -> apiArtifactsBlobStore "Uploads design-system bundle versions; probes the store" "in-process"
-apiArtifacts -> apiArtifactsLiveData "Reads data manifests and snapshots; queues a shared refresh" "in-process"
+apiArtifacts -> apiArtifactsLiveData "Reads data manifests and snapshots; queues a shared refresh; summarises a version's freshness for the viewer" "in-process"
+apiArtifacts -> apiArtifactsReader "Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets" "in-process"
 apiArtifacts -> wkArtifactsJobs "Suggests a summary on request, sends the telemetry test batch, reads and resets review state" "in-process"
 apiArtifacts -> coordination "One-time reader embed and editor preview codes and per-user rate windows" "in-process or Redis"
 apiArtifacts -> apiAccess "Owner and admin checks under the Reader, Commenter and Editor role model" "in-process"
@@ -352,9 +353,9 @@ apiArtifactsService -> apiProductEvents "Records product events" "in-process"
 
 apiArtifactsSharing -> apiNotify "Grantee, access-request and mention notifications" "in-process"
 apiArtifactsSharing -> wkDeliveries "Watch digests and relays" "job queue"
-apiArtifactsSharing -> smtpRelay "Grant notification emails" "SMTP"
+apiArtifactsSharing -> smtpRelay "Grant notification and guest invitation emails" "SMTP"
 apiArtifactsSharing -> webhookReceivers "Signed test POST to a watch channel" "HTTPS"
-apiArtifactsSharing -> appState "Grants, access requests, watch channels and watches" "SQL"
+apiArtifactsSharing -> appState "Grants, access requests, watch channels, watches and guest invitations" "SQL"
 apiArtifactsSharing -> wkDeliveries "Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test" "in-process"
 
 apiArtifactsLiveData -> apiQuery "run_catalog_query with RBAC, policies and engine caps" "in-process"
@@ -506,7 +507,7 @@ apiOpsExport -> wkRuntime "Queues the first run and manual runs as ops-export jo
 apiIssues -> apiNotify "Mirrors reports and comments to the tracker" "in-process"
 apiIssues -> apiConfig "Support intake and push secrets" "in-process"
 apiIssues -> stateDisk "Attachments and screenshots" "File"
-apiIssues -> appState "issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric" "SQL"
+apiIssues -> appState "issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports" "SQL"
 apiIssues -> wkProductJobs "Queues an issue-triage job with each new report while a rubric is on" "job queue"
 
 apiPushDevices -> appState "Device bindings, delivery ledger and signing keys in the vault" "SQL"
@@ -591,3 +592,7 @@ apiMcp -> apiKnowledgeRepository "knowledge_repository_search, _read and _links,
 apiMcp -> apiSharedKnowledge "shared_with_me, shared_knowledge_search and _read, listed only for a caller with shared notes" "HTTP"
 apiSharedKnowledge -> appState "knowledge_repository_files, _chunks and _links filtered by effective federation_scope; chat_sessions.shared_reads" "SQL"
 apiSharedKnowledge -> stateDisk "Reads shared notes and live labels at the owner's latest commit" "git"
+
+apiIdentityApi -> apiPolicies "Administers per-table writer allowances under the policy-write lock" "in-process"
+apiPolicies -> apiInstanceAdmin "Runs job policy writes through the shared admin validation and revision path" "in-process"
+dataApp -> apiPolicies "Writes allowed policies and reads narrow mapping and group context with a run-scoped token" "HTTPS"

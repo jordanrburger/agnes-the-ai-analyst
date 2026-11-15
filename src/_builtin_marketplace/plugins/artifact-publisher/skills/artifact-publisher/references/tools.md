@@ -284,6 +284,7 @@ How to use them: the `artifact-live-data` skill.
 |---|---|---|
 | `artifact_reads` | `agnes artifact reads ID` | `GET /api/artifacts/{id}/reads` |
 | `artifact_visits` | `agnes artifact visits ID [--include-uninteracted]` | `GET /api/artifacts/{id}/visits` |
+| `artifact_guests` (list only; inviting, role, extend and remove are person-only) | `agnes artifact guests list\|invite\|role\|extend\|remove ID` | `GET`/`POST /api/artifacts/{id}/guests`, `PATCH`/`DELETE /api/artifacts/{id}/guests/{guest_id}` |
 | `artifact_utm_link` | `agnes artifact utm-link ID [--source] [--medium] [--campaign] [--term] [--content]` | computed, no server state |
 | `artifact_webhook_add` | `agnes artifact webhook add ID --url URL [--events version,comment] [--header "Name: value" \| --header-stdin]` | `POST /api/artifacts/{id}/webhooks` |
 | `artifact_webhook_list` | `agnes artifact webhook list ID` | `GET /api/artifacts/{id}/webhooks` |

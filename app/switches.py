@@ -1033,6 +1033,47 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_connectors",
+        purpose="rollout",
+        issue=7448,
+        introduced="2026-11-14",
+        config_keys=("features", "issue_connectors"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
+            "chat or ticketing tool, and hands its token to whoever runs it. Each connector is its own service "
+            "account, and its token works only on the connector API. Off: the admin routes and the connector API "
+            "answer 404 and the admin MCP tools are hidden; connectors already registered are kept and work again "
+            "when it is on. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="issue_answer_first",
+        purpose="rollout",
+        issue=7488,
+        introduced="2026-11-14",
+        config_keys=("features", "issue_answer_first"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Automated answers: with Issue Connectors and issue triage on, a triaged report waits for the "
+            "instance's answer-first connector (set with `agnes admin issue connector update <name> "
+            "--answers-first`) before it reaches its responder; with no answer before the connector's timeout "
+            "(default 15 minutes) it is routed as before. Reports to a sensitive rubric responder and reports "
+            "withheld from connectors are never held. Off: no report is held and a connector cannot be set to "
+            "answer first; holds already running time out and route. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
@@ -3181,10 +3222,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="graph",
         purpose="rollout",
         introduced="2026-09-22",
+        default_on_since="2026-11-14",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3195,7 +3237,9 @@ SWITCHES: tuple[Switch, ...] = (
             "grants. Postgres-only (A3 ratchet) — a DuckDB-backed instance answers a typed "
             "501 regardless of this flag. Read surface (search/neighbors/claims) and write "
             "surface (ingest + corrections, scheduler-token-or-admin) both live behind this "
-            "flag. New feature — off by default."
+            "flag. On by default; an instance that saved it off stays off. On extracts "
+            "nothing and spends nothing: claims arrive only from `extraction_facts` or an "
+            "external producer."
         ),
     ),
     Switch(
@@ -3291,6 +3335,27 @@ SWITCHES: tuple[Switch, ...] = (
             "row, and each table part is its own model call. The facts are merged under the one document, "
             "and the document counts as done only when every part succeeded. Off: one call per "
             "document, as before, so a long price list can lose most of its rows to the output limit."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_empty_reply_guard",
+        purpose="rollout",
+        introduced="2026-11-13",
+        issue=7445,
+        config_keys=("extraction", "facts", "empty_reply_guard_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction treats a reply with no facts on a long document as a failure, not a result. "
+            "A document of at least extraction.facts.empty_reply_min_chars characters whose reply names "
+            "nothing beyond the document keeps its existing facts, its reply is not cached, and it is read "
+            "once more in sections cut at paragraph and line boundaries, each starting with the document's "
+            "opening text. Still empty: its ledger status is empty_reply and it is read again only once its "
+            "content, the model or the prompt changes. Off: such a reply replaces the document's facts with none."
         ),
     ),
     Switch(
@@ -4869,8 +4934,9 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact guests: a person outside the organization, invited by email to one artifact, signs in on "
             "the reader host with a one-time code or link sent to that email and gets a guest session for that "
-            "artifact only, never an Agnes account. Off: every guest sign-in page and form on the reader host "
-            "answers 404, no code is sent and no guest session is accepted. Also needs "
+            "artifact only, never an Agnes account. Editors invite and manage guests in the artifact's Share "
+            "dialog. Off: every guest sign-in page and form on the reader host and every guest management route "
+            "answers 404, no code or invitation is sent and no guest session is accepted. Also needs "
             "`artifact_guests_enabled` and email delivery (SMTP). Postgres only. Live, read per request."
         ),
     ),
@@ -5900,6 +5966,50 @@ SWITCHES: tuple[Switch, ...] = (
             "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
             "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
             "the routes answer 404; past merges stay recorded. Postgres only."
+        ),
+    ),
+    Switch(
+        name="graph_write_time_resolution",
+        purpose="rollout",
+        issue=7212,
+        introduced="2026-11-11",
+        config_keys=("features", "graph_write_time_resolution"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A name extraction writes joins the Knowledge Graph Node it clearly belongs to instead of starting a "
+            "duplicate: the same name once legal forms are dropped, a shared Identifying Attribute, a stated "
+            "former name, or a person's initial when only one person matches. Under graph.visibility_mode "
+            "any_evidence it joins across collections; under all_evidence it joins only a Node whose evidence is "
+            "in the same collections. Anything less certain becomes a Graph Review Item. Reviewed merges and "
+            "separations are remembered by name, so re-extraction keeps them. "
+            "Off: every new name starts its own Node, as before. Postgres only."
+        ),
+    ),
+    Switch(
+        name="graph_auto_reconcile",
+        purpose="rollout",
+        issue=7212,
+        introduced="2026-11-11",
+        config_keys=("features", "graph_auto_reconcile"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "After each extraction batch, merges existing Knowledge Graph Nodes that the same rules now show are "
+            "one Entity, for example when a product's SKU arrives after both its names were written. At most 50 "
+            "merges a batch, each a Node Merge an admin can undo; the rest, any pair kept apart, and under "
+            "graph.visibility_mode all_evidence any pair across different collections, become Graph Review "
+            "Items. It works without "
+            "graph_write_time_resolution too: names are then recorded but not joined as they arrive. Off: such Nodes "
+            "stay separate. Postgres only."
         ),
     ),
     Switch(

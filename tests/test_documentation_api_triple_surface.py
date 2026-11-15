@@ -43,6 +43,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/me/shared-knowledge": ("knowledge-repo shared", "shared_with_me"),
     "/api/v1/me/shared-knowledge/search": ("knowledge-repo shared search", "shared_knowledge_search"),
     "/api/v1/me/shared-knowledge/{owner}/files/{path}": ("knowledge-repo shared read", "shared_knowledge_read"),
+    "/api/v1/me/knowledge-repository/shares": ("knowledge-repo shares", "my_shares"),
+    "/api/v1/me/knowledge-repository/share-reads": ("knowledge-repo share-reads", "my_share_reads"),
+    "/api/v1/me/knowledge-repository/shares/stop": ("knowledge-repo shares stop", "my_share_stop"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -56,6 +59,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/cant-answer-reports": ("report cant-answer", "report_cant_answer"),
     "/api/admin/data-requests": ("admin data-request list", "data_request_list"),
+    "/api/admin/issue-connectors": ("admin issue connector list", "issue_connector_list"),
+    "/api/admin/issue-connectors/{connector_id}": ("admin issue connector show", "issue_connector_get"),
     "/api/admin/data-requests/{request_id}": ("admin data-request show", "data_request_get"),
     "/api/admin/data-requests/{request_id}/resolve": ("admin data-request resolve", "data_request_resolve"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
@@ -478,6 +483,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
     "/api/admin/issues/{issue_id}/awaiting-reporter": ("admin issue await-reporter", "issue_await_reporter"),
     "/api/issues/{issue_id}/awaiting-reporter": ("issue await-reporter", "assigned_issue_awaiting_reporter"),
+    "/api/issues/{issue_id}/escalate": ("issue escalate", "issue_escalate"),
     "/api/issues/{issue_id}/duplicate": ("issue duplicate", "issue_mark_duplicate"),
     "/api/issues/shared": ("issue shared", "shared_issues_list"),
     "/api/issues/{issue_id}/participants": ("issue participants add", "issue_participant_add"),
@@ -584,6 +590,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # below (single-webhook path).
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
+    "/api/artifacts/{artifact_id}/guests": ("artifact guests list", "artifact_guests"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
@@ -1567,6 +1574,12 @@ _EXEMPT: dict[str, str] = {
         "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
         "CONTRIBUTING.md; the CLI reaches it through `agnes admin artifact-guests rotate-key`"
     ),
+    "/api/artifacts/{artifact_id}/guests/{guest_id}": (
+        "changing a guest's role, extending or removing a guest lets a person outside the organization in or "
+        "widens what they may do, so a person decides it, never an agent's tool call; inviting (POST on the "
+        "list path) is refused to agent credentials for the same reason and the MCP tool on that path only "
+        "lists; the CLI reaches it through `agnes artifact guests role|extend|remove`"
+    ),
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "
         "no agent can sign out every guest; the CLI reaches it through `agnes admin artifact-guests end-sessions`"
@@ -1680,6 +1693,10 @@ _EXEMPT: dict[str, str] = {
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
         "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
         "and are offered only in a Private Session"
+    ),
+    "/api/v1/me/knowledge-repository/shares/clear-stop": (
+        "clearing a stop widens what is shared again, and Agnes only ever narrows a share; the owner's "
+        "`scoutctl kb share` calls it at their keyboard, so there is no Agnes CLI command and no MCP tool"
     ),
     "/api/me/knowledge-repository/capture": (
         "how far a person's own repository has been read into their personal notes is shown by "
@@ -2612,6 +2629,52 @@ _EXEMPT: dict[str, str] = {
         "is what makes the account's already-minted PATs stop authenticating, "
         "and the GET lists those tokens with where they were last used"
     ),
+    "/api/admin/issue-connectors/{connector_id}/token": (
+        "mints a fresh token for an Issue Connector's service account and revokes its earlier ones (#7448), "
+        "CLI-reachable via `agnes admin issue connector rotate-token`, never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md, the same reason as "
+        "/api/admin/service-accounts/{service_account_id}/tokens"
+    ),
+    "/api/admin/issue-connectors/{connector_id}/resync": (
+        "expires every feed cursor an Issue Connector holds (#7448), CLI-reachable via `agnes admin issue "
+        "connector resync`; an operational lever on a machine's session, kept off MCP with the connector's "
+        "other writes, which mint or revoke its credentials"
+    ),
+    "/api/issue-connector/v1/me": (
+        "the Issue Connector API (#7448): called only by a connector's own token, which carries the "
+        "server-minted write:issue-connector scope and is refused on every other route. The caller is a "
+        "machine, so there is no analyst CLI or MCP analogue; an admin reads the same settings through "
+        "`agnes admin issue connector show` and the issue_connector_get tool"
+    ),
+    "/api/issue-connector/v1/reports": (
+        "the Issue Connector API (#7448): a connector files a report from a thread on a poster's behalf with its "
+        "own scoped token. The caller is a machine; people file through `agnes issue report` and report_issue"
+    ),
+    "/api/issue-connector/v1/comments": (
+        "the Issue Connector API (#7448): a connector adds a thread message to a linked report with its own scoped "
+        "token. The caller is a machine; people comment through `agnes issue comment` and issue_comment"
+    ),
+    "/api/issue-connector/v1/resolve": (
+        "the Issue Connector API (#7448): a connector resolves a linked report in a responder's name with its own "
+        "scoped token. The caller is a machine; responders resolve through `agnes issue resolve` and "
+        "resolve_assigned_issue"
+    ),
+    "/api/issue-connector/v1/answer": (
+        "the answer-first hold (#7488): the answer-first connector answers a held report with its own scoped token. "
+        "The caller is a machine; people answer through `agnes admin issue reply` and issue_comment"
+    ),
+    "/api/issue-connector/v1/feed": (
+        "the Issue Connector API (#7448): a connector reads the events of its linked reports with its own scoped "
+        "token. The caller is a machine; people read a thread through `agnes issue show` and get_issue"
+    ),
+    "/api/issue-connector/v1/acks": (
+        "the Issue Connector API (#7448): a connector acks the events it posted to its threads with its own scoped "
+        "token. The caller is a machine, and acking a delivery has no analyst analogue"
+    ),
+    "/api/issue-connector/v1/links": (
+        "the Issue Connector API (#7448): a connector pages its links to catch up after a resync with its own scoped "
+        "token. The caller is a machine; people list reports through `agnes issue list` and list_my_issues"
+    ),
     "/api/admin/service-accounts/{service_account_id}/bound-apps": (
         "UI support for the service account's Deactivate and Delete dialogs "
         "(TEAG-1344 W11c): the same bound apps `agnes admin service-account show` "
@@ -2652,6 +2715,23 @@ _EXEMPT: dict[str, str] = {
         "machine endpoint of a service app job (TEAG-1344 W35): only a service account "
         "token carrying the Agnes-minted read:user-lookup job right may call it, which a "
         "person, the CLI and MCP never hold"
+    ),
+    "/api/admin/service-accounts/{service_account_id}/policy-tables": (
+        "Policy-writer authority provisioning; CLI service-account policy-tables list and admin UI. "
+        "Never MCP-exposed under the admin credential-provisioning exemption."
+    ),
+    "/api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": (
+        "Policy-writer authority provisioning; CLI service-account policy-tables add|remove and admin UI. "
+        "Never MCP-exposed under the admin credential-provisioning exemption."
+    ),
+    "/api/access-policies/context": (
+        "Machine-only context read for an active service app job with the server-minted write:access-policies "
+        "right; no human CLI or MCP credential may hold that right."
+    ),
+    "/api/access-policies/{table_id}": (
+        "machine endpoint of service app jobs (TEAG-1344 W02): only a service "
+        "account token carrying the Agnes-minted write:access-policies job right "
+        "may call it, which a person, the CLI and MCP never hold"
     ),
     "/api/service-problems": (
         "machine endpoint of service app jobs (TEAG-1344 W23): only a service "
@@ -5376,6 +5456,23 @@ _EXEMPT: dict[str, str] = {
         "web editor only: streams a stored asset to the editor's own page so a pasted image shows before it is "
         "published, a browser image request an agent or script has no use for. Their reading path is "
         "artifact asset show / artifact_asset_get, which answers the metadata and the `agnes-asset:` marker"
+    ),
+    "/api/artifacts/{artifact_id}/data-status": (
+        "artifact viewer chrome state: freshness, refusals and holds of the version the viewer shows, read by the "
+        "viewer's own bar for the person in their browser session. Scripts and agents read live data and its "
+        "freshness from GET /api/artifacts/{id}/data (artifact data / artifact_data)"
+    ),
+    "/api/artifacts/{artifact_id}/data-progress": (
+        "polling for the artifact viewer's progress line while the reader's own fetch run is under way; it answers "
+        "only a person in their own browser session, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/{artifact_id}/presence": (
+        "live cursors are for interactive readers only: the roster answers only a person in their own browser "
+        "session, and agents never take part in presence"
+    ),
+    "/api/me/artifact-live-cursors": (
+        "consent to being shown to other readers is given by the person in a browser, never by a tool (ART-6): "
+        "personal access tokens and agents are refused"
     ),
     "/api/artifacts/{artifact_id}/embed-codes": (
         "UI-only helper for the compare modal's side-by-side frames and the chat's "

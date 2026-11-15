@@ -200,6 +200,10 @@
     }
   },
   "unsaved-changes": {
+    "features/artifact-detail/GuestsSection.tsx": {
+      "kind": "not-a-draft",
+      "reason": "Two short fields (email, name) that invite a guest; the hosting dialogs already ask before dismissing an unsent invite, and retyping costs seconds."
+    },
     "features/channels/MembersSection.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a member; nothing is lost that cannot be retyped in a second."

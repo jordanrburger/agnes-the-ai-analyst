@@ -209,6 +209,7 @@ __all__ = [
     "knowledge_repositories_repo",
     "knowledge_repository_index_repo",
     "knowledge_repository_leases_repo",
+    "knowledge_repository_share_stops_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -271,6 +272,7 @@ __all__ = [
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
     "issue_triage_repo",
+    "issue_connectors_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -299,6 +301,7 @@ __all__ = [
     # Postgres-only
     "data_app_deployments_repo",
     "data_app_jobs_repo",
+    "access_policy_writers_repo",
     "data_app_usage_repo",
     "data_app_collaborators_repo",
     "data_app_files_repo",
@@ -917,6 +920,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
     },
+    "knowledge_repository_share_stops": {
+        PG: ("src.repositories.knowledge_repository_share_stops_pg", "KnowledgeRepositoryShareStopsPgRepository"),
+    },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
     # sibling, so resolving this on a DuckDB instance raises
@@ -1166,6 +1172,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "issue_triage": {
         PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
     },
+    "issue_connectors": {
+        PG: ("src.repositories.issue_connectors_pg", "IssueConnectorsPgRepository"),
+    },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
     # worker job resolves ``llm_calls_repo()`` (itself PG-only) FIRST and
@@ -1216,6 +1225,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "access_policy_writers": {
+        PG: ("src.repositories.access_policy_writers_pg", "AccessPolicyWritersPgRepository"),
     },
     "data_app_jobs": {
         PG: ("src.repositories.data_app_jobs_pg", "DataAppJobsPgRepository"),
@@ -2111,6 +2123,10 @@ def knowledge_repository_leases_repo() -> Any:
     return _build("knowledge_repository_leases")
 
 
+def knowledge_repository_share_stops_repo() -> Any:
+    return _build("knowledge_repository_share_stops")
+
+
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
 # propagate to the 501 handler, write paths swallow it.
@@ -2318,6 +2334,10 @@ def issue_reports_repo() -> Any:
 
 def issue_triage_repo() -> Any:
     return _build("issue_triage")
+
+
+def issue_connectors_repo() -> Any:
+    return _build("issue_connectors")
 
 
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
@@ -2954,3 +2974,7 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def access_policy_writers_repo() -> Any:
+    return _build("access_policy_writers")

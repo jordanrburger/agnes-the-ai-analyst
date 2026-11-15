@@ -54,7 +54,6 @@ from app.auth.provider_registry import provider_allowed
 from app.auth.super_admin import require_audit_log_access, require_super_admin, require_transcript_access
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
-    feature_enabled_with_legacy,
     get_admin_apps_status_marks_enabled,
     get_agent_first_prompts_enabled,
     get_agent_profiles_enabled,
@@ -88,6 +87,7 @@ from app.instance_config import (
     get_studio_enabled,
     get_unsaved_changes_guard_enabled,
     get_watch_channel_edit_enabled,
+    graph_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
@@ -242,6 +242,15 @@ def _personal_agent_available(_request: Request, user: dict[str, Any] | None) ->
     return personal_agent_eligible(str(user["id"]))
 
 
+def _knowledge_repository_available(_request: Request, user: dict[str, Any] | None) -> bool:
+    from src.knowledge_repository import service, settings
+
+    if not isinstance(user, dict) or not settings.feature_enabled():
+        return False
+    user_id = str(user["id"])
+    return settings.in_rollout_audience(user_id) or service.own(user_id) is not None
+
+
 def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -355,6 +364,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
+    "knowledge_repository": _knowledge_repository_available,
     "personal_artifact_agent": _personal_agent_available,
     "agent_workflows": lambda _request, user: workflows_available(user),
 }
@@ -2237,6 +2247,7 @@ def build_bootstrap(
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),
         "owned_groups": bool(switch_value("owned_groups")),
+        "synced_row_rules": bool(switch_value("synced_row_rules")),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
@@ -2248,7 +2259,7 @@ def build_bootstrap(
         bootstrap["not_found"] = True
     if get_news_enabled():
         bootstrap["news"] = True
-    if _graph_enabled():
+    if graph_enabled():
         bootstrap["graph"] = True
     if _quiet_telemetry_enabled():
         bootstrap["quiet_telemetry"] = True
@@ -2324,10 +2335,6 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         if switch_value("session_analysis_skill_apply"):
             roles["skill_apply"] = True
     return roles
-
-
-def _graph_enabled() -> bool:
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _quiet_telemetry_enabled() -> bool:

@@ -43,7 +43,12 @@ from src.models.agents import (
     LlmUsage,
 )
 from src.models.artifact_access_requests import ArtifactAccessRequest
-from src.models.artifact_guests import ArtifactGuest, ArtifactGuestChallenge, ArtifactGuestEpoch
+from src.models.artifact_guests import (
+    ArtifactGuest,
+    ArtifactGuestChallenge,
+    ArtifactGuestEpoch,
+    ArtifactGuestInvite,
+)
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
 from src.models.artifact_sheets import ArtifactSheetDraft, ArtifactSheetDraftChange
 from src.models.artifacts import (
@@ -118,6 +123,7 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
+from src.models.access_policy_writers import AccessPolicyWriter
 from src.models.data_app_jobs import DataAppJob, DataAppJobRun
 from src.models.data_app_tables import DataAppTable
 from src.models.data_app_path_usage_days import DataAppPathUsageDay
@@ -130,6 +136,7 @@ from src.models.knowledge_repositories import (
     KnowledgeRepositoryLink,
 )
 from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
+from src.models.knowledge_repository_share_stops import KnowledgeRepositoryShareStop
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
@@ -146,7 +153,7 @@ from src.models.graph_collection_stats import (
     NodeCollectionTypeCounts,
 )
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
-from src.models.graph_merge import GraphMergeLog, GraphMergeRetainedClaim
+from src.models.graph_merge import GraphKeepApart, GraphMergeLog, GraphMergeRetainedClaim, NodeMatchKey, NodeMatchKeySource
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
@@ -160,9 +167,23 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
+from src.models.issue_connectors import (
+    IssueConnector,
+    IssueConnectorEvent,
+    IssueConnectorFeedState,
+    IssueConnectorLink,
+    IssueConnectorMessage,
+    IssueConnectorPerson,
+)
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.support_pull_state import SupportPullState
-from src.models.issue_triage import IssueReleasedKey, IssueResponderMove, IssueTriage, IssueTriageRubric
+from src.models.issue_triage import (
+    IssueAnswerHold,
+    IssueReleasedKey,
+    IssueResponderMove,
+    IssueTriage,
+    IssueTriageRubric,
+)
 from src.models.jobs import Job
 from src.models.knowledge import (
     MemoryDomain,
@@ -352,11 +373,15 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessPolicyWriter",
     "AgentActionTool",
     "AgentConnectionSignIn",
     "AgentSettingsChange",
     "GraphMergeLog",
     "GraphMergeRetainedClaim",
+    "GraphKeepApart",
+    "NodeMatchKey",
+    "NodeMatchKeySource",
     "Workflow",
     "WorkflowActivation",
     "WorkflowApproval",
@@ -437,6 +462,7 @@ __all__ = [
     "ArtifactGuest",
     "ArtifactGuestChallenge",
     "ArtifactGuestEpoch",
+    "ArtifactGuestInvite",
     "ArtifactOwnershipTransfer",
     "ArtifactCommentMention",
     "ArtifactCommentReply",
@@ -515,6 +541,7 @@ __all__ = [
     "KnowledgeRepositoryFile",
     "KnowledgeRepositoryLink",
     "KnowledgeRepositoryLease",
+    "KnowledgeRepositoryShareStop",
     "DataAppDeployment",
     "DataAppFile",
     "DataAppJob",
@@ -564,10 +591,17 @@ __all__ = [
     "HomeLayout",
     "HomePin",
     "IssueReport",
+    "IssueConnector",
+    "IssueConnectorEvent",
+    "IssueConnectorFeedState",
+    "IssueConnectorLink",
+    "IssueConnectorMessage",
+    "IssueConnectorPerson",
     "SupportPullState",
     "IssueReleasedKey",
     "IssueResponderMove",
     "IssueTriage",
+    "IssueAnswerHold",
     "IssueTriageRubric",
     "Job",
     "KnowledgeDigest",

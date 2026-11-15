@@ -51,7 +51,7 @@ from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
 from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
-from app.switches import SWITCHES, switch_value
+from app.switches import SWITCHES, get_switch, switch_value
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -4665,6 +4665,7 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
             ("max_documents_per_pass", 0, 10_000_000),
             ("table_part_rows", 1, 100_000),
             ("table_part_chars", 1, 10_000_000),
+            ("empty_reply_min_chars", 1, 10_000_000),
         ):
             value = facts.get(key)
             if value is None:
@@ -4932,6 +4933,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
     "issue_triage",
+    "issue_answer_first",
     "jira",
     "group_sources",
     "mcp_edge_identity",
@@ -5349,6 +5351,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
+    "issue_answer_first": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -6312,6 +6315,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Between 0 and 1, default 0.6. A report whose triage confidence is below it goes to the default "
                 "responder, with the responder the model picked recorded in its history. Read per report."
+            ),
+        },
+    },
+    "issue_answer_first": {
+        "thanks_phrases": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Replies that resolve a report waiting on its reporter after an automated answer, matched exactly "
+                "after lowercasing, collapsing whitespace and trimming leading and trailing `.,!` and emoji. A reply "
+                "with files never matches. Empty or absent: thanks, thank you, thx, ty, thanks that worked, that worked, "
+                "solved, ok thanks, great thanks and a thumbs-up or folded-hands emoji alone. Read on every reply."
             ),
         },
     },
@@ -9524,7 +9540,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "graph": {
         "enabled": {
             "kind": "bool",
-            "default": bool(_renamed_knob_default(("graph", "enabled"), False)),
+            "default": bool(_renamed_knob_default(("graph", "enabled"), get_switch("graph").default)),
             "hint": (
                 "Node graph over Collections — typed subjects (facts/edges) extracted "
                 "from Collections documents, each claim carrying its evidencing "
@@ -9534,7 +9550,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "surface (search/neighbors/claims — any authenticated caller, over "
                 "REST, `agnes graph` and the MCP foundation tools) and the write "
                 "surface (ingest + corrections, scheduler-token-or-admin, REST only "
-                "by design). New feature — off by default."
+                "by design). On by default."
             ),
         },
         "visibility_mode": {
@@ -9999,6 +10015,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Reads a long markdown table in table parts, one model call per run of rows, each "
                         "with the table's header row (the extraction_facts_table_parts switch). Off: one "
                         "call per document."
+                    ),
+                },
+                "empty_reply_guard_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "facts", "empty_reply_guard_enabled"), False),
+                    "hint": (
+                        "Treats a reply with no facts on a long document as a failure: the document keeps its "
+                        "facts, the reply is not cached and the document is read once more in sections (the "
+                        "extraction_facts_empty_reply_guard switch). Off: the empty reply replaces its facts."
+                    ),
+                },
+                "empty_reply_min_chars": {
+                    "kind": "int",
+                    "default": 10000,
+                    "hint": (
+                        "Shortest document, in characters sent, whose reply with no facts counts as a failure "
+                        "while extraction_facts_empty_reply_guard is on. Read on every pass."
                     ),
                 },
                 "table_relationships_enabled": {
@@ -11394,6 +11427,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "tracker holds is withdrawn from it. OFF by default. Takes effect on the next request."
             ),
         },
+        "issue_connectors": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_connectors", False),
+            "hint": (
+                "Issue Connectors: an admin registers a program that carries issue reports between this instance and a "
+                "chat or ticketing tool. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "issue_answer_first": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_answer_first", False),
+            "hint": (
+                "Automated answers: with Issue Connectors and triage on, a triaged report waits for the answer-first "
+                "connector before it reaches its responder. OFF by default. Takes effect on the next request."
+            ),
+        },
         "support_pull_inbound": {
             "kind": "bool",
             "default": _flag_default("features", "support_pull_inbound", False),
@@ -11954,6 +12003,24 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
                 "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_write_time_resolution": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_write_time_resolution", False),
+            "hint": (
+                "Extraction adds a name that clearly matches an existing Knowledge Graph Node, in the same "
+                "collections, to that Node instead of starting a duplicate. Reviewed merges survive re-extraction. "
+                "OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_auto_reconcile": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_auto_reconcile", False),
+            "hint": (
+                "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
+                "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
+                "Requires a Postgres-backed instance."
             ),
         },
         "session_topic_name_fit_check": {
@@ -13824,7 +13891,9 @@ def _known_fields_resolved() -> dict:
     # boot-time value under the preferred key and outranked the live one.
     # Exactly the failure mode the preset-coupled leaves above describe, so
     # the same fix: resolve at request time. Retire with LEGACY_CONFIG_KEYS.
-    fields["graph"]["enabled"]["default"] = bool(_renamed_knob_default(("graph", "enabled"), False))
+    fields["graph"]["enabled"]["default"] = bool(
+        _renamed_knob_default(("graph", "enabled"), get_switch("graph").default)
+    )
     fields["graph"]["visibility_mode"]["default"] = _renamed_knob_default(("graph", "visibility_mode"), "any_evidence")
     # Same rule for the navigation chrome, which now has a layer BELOW the
     # overlay: an operator brand's `shell`. Under a `topnav` brand and no
@@ -19209,13 +19278,6 @@ def _access_policy_write_lock(table_id: str):
         return access_policy_revisions_repo().policy_write_lock(table_id)
     except RequiresPostgresBackend:
         return contextlib.nullcontext()
-    except Exception as e:  # pragma: no cover - defensive
-        logger.warning(
-            "Could not take the access-policy write lock for %s: %s -- saving unserialized",
-            table_id,
-            e,
-        )
-        return contextlib.nullcontext()
 
 
 @contextlib.contextmanager
@@ -19361,6 +19423,19 @@ def update_table(
     up changes (e.g. a renamed dataset) without waiting for the next
     scheduled sync.
     """
+    response, _ = apply_table_update(table_id, request, background, user)
+    return response
+
+
+def apply_table_update(
+    table_id: str,
+    request: UpdateTableRequest,
+    background: BackgroundTasks,
+    user: dict,
+    *,
+    under_lock: Callable[[dict], None] | None = None,
+    audit_extra: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], bool]:
     # Only when the edit touches a field the rebuild reads
     # (`_BQ_EXTRACT_FIELDS`) — a description-only edit schedules none. Kept
     # out of the docstring above, which is the endpoint's OpenAPI description.
@@ -19389,6 +19464,8 @@ def update_table(
             raise HTTPException(status_code=404, detail="Table not found")
         if (existing.get("source_type") or "") == "collection" and request.source_type not in (None, "collection"):
             raise _collection_owned_table(table_id, existing)
+        if under_lock is not None:
+            under_lock(existing)
 
         # v79 — validate connection_id FK (+ source_type coherence) before
         # persisting, mirroring register_table. Judged against the row's
@@ -20081,7 +20158,7 @@ def update_table(
         action="update_table",
         resource=table_id,
         params=_sanitize_for_audit(
-            {"updated_fields": sorted(updates.keys()), **updates, **_mode_change.audit_params()}
+            {"updated_fields": sorted(updates.keys()), **updates, **_mode_change.audit_params(), **(audit_extra or {})}
         ),
     )
 
@@ -20106,6 +20183,7 @@ def update_table(
                 {
                     "access_policy_sql": _final_access_policy_sql,
                     "access_policy_note": _final_access_policy_note,
+                    **(audit_extra or {}),
                 }
             ),
         )
@@ -20141,7 +20219,7 @@ def update_table(
     }
     if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
         response.update(_data_app_share_warning_fields(table_id, user.get("id")))
-    return response
+    return response, _policy_body_written
 
 
 def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[str, Any]:

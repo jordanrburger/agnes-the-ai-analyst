@@ -570,3 +570,35 @@ describe('ShareDialog on an artifact that edits its own people', () => {
     ])
   })
 })
+
+describe('an unsent draft beside the dialog', () => {
+  it('guards a tab reload or close while the draft note is set', async () => {
+    const bootstrap = document.createElement('script')
+    bootstrap.id = 'agnes-bootstrap'
+    bootstrap.type = 'application/json'
+    bootstrap.textContent = JSON.stringify({ switches: { unsaved_changes_guard: true } })
+    document.body.append(bootstrap)
+    const listen = vi.spyOn(window, 'addEventListener')
+    try {
+      render(
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <ShareDialog
+            api={createApiClient('', 'http://localhost')}
+            request={{ resourceType: 'agent', resourceId: 'a3', title: 'Scratch' }}
+            onClose={vi.fn()}
+            onSaved={vi.fn()}
+            onDeclinesSeen={vi.fn()}
+            draftNote="Guest invitation not sent yet."
+          />
+        </QueryClientProvider>,
+      )
+      expect(await screen.findByText('Guest invitation not sent yet.')).toBeVisible()
+      expect(listen).toHaveBeenCalledWith('beforeunload', expect.any(Function))
+    } finally {
+      listen.mockRestore()
+      bootstrap.remove()
+    }
+  })
+})

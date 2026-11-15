@@ -1288,7 +1288,7 @@ def status_bar_script_tag(
     return f'<script src="/_static/status-bar.js"{rendered}></script>'
 
 
-def present_script_tag(share_id: str, *, presentation: str = "available") -> str:
+def present_script_tag(share_id: str, *, presentation: str = "available", entry: str | None = None) -> str:
     """The presenter tags (design spec §3), appended like the menu above.
 
     Two ``<script src>`` tags, slide-model.js before present.js: the model
@@ -1307,11 +1307,12 @@ def present_script_tag(share_id: str, *, presentation: str = "available") -> str
     share_attr = _html_attr("data-share", share_id)
     return (
         f'<script src="/_static/slide-model.js"{share_attr}></script>'
-        f'<script src="/_static/present.js"{share_attr}{_html_attr("data-presentation", presentation)}></script>'
+        f'<script src="/_static/present.js"{share_attr}{_html_attr("data-presentation", presentation)}'
+        f"{_html_attr('data-entry', entry) if entry else ''}></script>"
     )
 
 
-def review_helper_script_tag(origin: str) -> str:
+def review_helper_script_tag(origin: str, *, page_id: str | None = None) -> str:
     """The passage-comment helper for the artifact viewer's frame (``view`` mode).
 
     The same ``review-helper.js`` the review page's frame carries, bound to the
@@ -1319,7 +1320,17 @@ def review_helper_script_tag(origin: str) -> str:
     comment highlights the viewer sends it. The viewer validates every message
     and the server re-checks every quote before a thread is created.
     """
-    return f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"></script>'
+    page = _html_attr("data-page", page_id) if page_id else ""
+    return (
+        f'<script src="/_static/review-helper.js"{_html_attr("data-origin", origin)} data-mode="viewer"{page}></script>'
+    )
+
+
+def view_bridge_script_tag(origin: str, reader_origin: str) -> str:
+    return (
+        f'<script src="/_static/view-bridge.js"{_html_attr("data-origin", origin)}'
+        f"{_html_attr('data-reader', reader_origin)}></script>"
+    )
 
 
 def ask_helper_script_tag(origin: str) -> str:
@@ -2080,6 +2091,7 @@ def review_page(
     head_revision: int | None = None,
     identity: str | None = None,
     sign_out_csrf: str | None = None,
+    guest_note: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2134,6 +2146,7 @@ def review_page(
         return f'<span class="rv-keyhint" id="{hint_id}"></span>' if comment_flow else ""
 
     flow_attr = ' data-comment-flow="1"' if comment_flow else ""
+    guest_note_html = f'\n<p class="rv-hint" data-guest-note>{html.escape(guest_note)}</p>' if guest_note else ""
     embeds_tag = '\n<script src="/_static/review-embed.js"></script>' if embeds else ""
 
     body = f"""<div class="rv" id="rv-root">
@@ -2159,7 +2172,7 @@ def review_page(
 <div class="rv-info">
 <h2>who you are</h2>
 <p class="rv-hint" id="rv-identity">{who}</p>{sign_out}
-<h2>comment</h2>
+<h2>comment</h2>{guest_note_html}
 <p class="rv-hint" id="rv-closed"{"" if not comments_open else " hidden"}>{html.escape(closed_note)}</p>
 </div>
 <div id="rv-composer" hidden>

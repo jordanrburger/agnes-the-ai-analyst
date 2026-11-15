@@ -51,9 +51,11 @@ data and the main origin. ART numbers match `docs/artifacts.md` → *Invariants*
    to `hidden`. The token never makes a reader visible (`403 consent_required`)
    and reaches no other person or room; only the trusted page
    `/p/{share}/presence/choice`, under the reader-host session and CSRF token,
-   does. Keep the reader host out of `CORS_ORIGINS` and
+   or the artifact viewer's `PUT /api/me/artifact-live-cursors`, under the
+   person's own main-origin browser session and CSRF check, does. Keep the reader host out of `CORS_ORIGINS` and
    `AGNES_CSRF_ORIGIN_ENFORCE` on, since either reopens the main origin. Check:
    `tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`,
-   `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`.
+   `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`,
+   `tests/db_pg/test_artifact_viewer_state_pg.py`.
 
 Full detail: `docs/artifacts.md` → *Invariants* and *Security model*.

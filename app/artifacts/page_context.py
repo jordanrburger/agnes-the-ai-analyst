@@ -238,6 +238,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
         "quick_share_enabled": bool(switch_value("artifact_quick_share")),
+        **_guest_context(pub),
         "space_reader_enabled": reader_enabled(),
         "is_space": is_space,
         "has_pages": has_pages,
@@ -271,6 +272,23 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         **_head_systems(svc, user, seen),
         **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
     }
+
+
+def _guest_context(pub: dict) -> dict:
+    from app.switches import switch_value
+    from src.artifacts import guests
+    from src.repositories import RequiresPostgresBackend, artifact_guests_repo
+
+    try:
+        if not switch_value(guests.ROLLOUT_SWITCH):
+            return {"guests_enabled": False}
+        artifact_guests_repo()
+    except RequiresPostgresBackend:
+        return {"guests_enabled": False}
+    except Exception:
+        logger.warning("artifact page: could not tell whether artifact guests are available", exc_info=True)
+        return {"guests_enabled": False}
+    return {"guests_enabled": True}
 
 
 def _manager_context(svc: Any, user: Any, pub: dict, level: str, chat_switch: bool, brand: str) -> dict:

@@ -4194,17 +4194,41 @@ link**; the created thread and reply carry `url`. A link grants no access.
   call re-checks the approval and author of the version the frame shows and
   of the reader version: a version whose security check has not passed gets
   no rows and runs no query, whichever version the frame shows, while an
-  older approved version reads. A code of the reader's own is recorded as a
-  read and measured as a named visit, with the "reads are recorded" notice
-  when readership is on; an admin's view-as code is neither. A `view` code
+  older approved version reads. A code of the reader's own, minted in their
+  browser session, is recorded as a read and measured as a named visit, with
+  the "reads are recorded" notice when readership is on, and joins live
+  cursors (see *Live cursors*); an admin's view-as code is neither, and a code
+  minted with a personal access token is a read-only preview (a read-only data
+  token, no read, no visit, no cursors). Every view frame also carries the
+  presenter, which starts only when the viewer asks, and the frame bridge
+  (`/_static/view-bridge.js`, see *The viewer's frame bridge* under *Security
+  model*). A view frame never follows the artifact. A `view` code
   can also be minted for one Page (`page_id`) and opened at
-  `/p/{s}/pages/{id}/v/{n}/embed?c=<code>&view=1`: the same helper and
-  channel, the open is recorded as a read of the artifact (as the Page's
+  `/p/{s}/pages/{id}/v/{n}/embed?c=<code>&view=1`: the same helper (whose
+  passage selections then name the Page), presenter, bridge and channel, the
+  open is recorded as a read of the artifact (as the Page's
   reading page records it) and the visit is measured against that Page and
   its version. A Page frame carries no live-data token, as on its reading
   page. A comparison frame (a plain code) records and measures nothing.
   When a password blocks a code, the gate says `password` rather than
   `sign_in`. Only `ask` is refused for a Page.
+  The viewer's chrome states live-data facts only from the main origin, never
+  from the framed document: `GET /api/artifacts/{id}/data-status?version=N`
+  answers, for the person in their own browser session, what the reader host
+  would answer their frame for version N (freshness, refusals with a
+  validated `source_id`, a held version with its reason, whether a refresh may
+  run, and the state of a refresh under way), built from the same primitives
+  in the same order as `GET /p/{s}/data` (`reader_view`, the held check keyed on
+  the shown version, no cached state while held). Query errors come back as a
+  code and an approved sentence, never their text. A personal access token,
+  an agent, a shared session and an admin's view-as get no per-reader state
+  and no refresh. Whether the open frame itself still has live data is a
+  separate answer: a `view` code is minted with a signed frame ticket bound to
+  the same credential binding, and `data-status` with that ticket says
+  `connected`, `disconnected` (with the reason) or `unknown`; the viewer never
+  infers it. `GET /api/artifacts/{id}/data-progress` reads the reader's own
+  fetch run. Both answer `Cache-Control: private, no-store` and never queue a
+  security review; the refresh itself stays with the frame's own token.
   *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
   scheme and port from `server.public_url` (`artifacts_origin()` in
   `app/instance_config.py`), so with `server.public_url:
@@ -4479,15 +4503,20 @@ versions); readers of different versions never share a room. The review page,
 the editor and embeds carry nothing.
 
 **Who takes part.** Only a signed-in reader whose page was opened with the
-reader-host session (not a personal access token, not a view-as session), on an
+reader-host session, or whose artifact viewer frame was opened with a view code
+the person minted in their own main-origin browser session (not a personal
+access token, not a view-as session), on an
 artifact with the reader menu on and its `live_cursors` setting on (default on;
 an Editor turns it off with `PATCH /api/artifacts/{id}`, `agnes artifact
 settings --no-live-cursors`, the MCP `artifact_settings(live_cursors=False)` or
 the *Live cursors* box under Collaboration settings; export and import carry
 it). The reader menu is required because it holds the roster, the one-time
 notice and the Show/Hide control; without it no tag is added and the ticket is
-refused. An anonymous public-link visitor gets no tag and every presence
-endpoint refuses.
+refused. In the viewer's frame the script only draws and sends cursors: the
+roster, the notice and the choice live in the viewer, which reads them from the
+main origin. The frame's presence token is bound to the code and dies with the
+same logout, deactivation or view-as change. An anonymous public-link visitor
+gets no tag and every presence endpoint refuses.
 
 **Being shown is the reader's choice.** A per-person preference, the same for
 every artifact (`user_preferences.artifact_live_cursors`, migration
@@ -4562,6 +4591,22 @@ choice and socket) to the gateway process (`Caddyfile`,
 `deploy/caddy/Caddyfile.mtier`). Nothing is stored apart from the preference;
 logs carry no positions.
 
+**In the artifact viewer** (switch `artifact_viewer`). The viewer's bar on the
+main origin shows who is reading from
+`GET /api/artifacts/{id}/presence?version=N[&page=<id>]`, which reads the same
+rooms (names and colours of readers who chose to be shown, at most 50) and
+answers only a person in their own browser session: a personal access token,
+an agent, a shared session or a view-as gets `enabled: false`. Reads are
+audited `artifact.presence.read`, one row per person, artifact and page per 15
+minutes. The viewer also asks for the reader's choice and stores it with
+`PUT /api/me/artifact-live-cursors` under the person's own session and the
+main origin's CSRF check, which refuses every other credential with `403`; it
+applies the choice to the person's open sockets at once. The reader host is
+not in `CORS_ORIGINS` and author code cannot reach the main origin, so the
+document cannot call it. In a role-split deployment both routes go to the
+gateway process with the reader host's `/p/*/presence/*` (`@gateway` in the
+main-origin site of both `Caddyfile` and `deploy/caddy/Caddyfile.mtier`).
+
 **Limits** (`instance.yaml`, read per connection, each per app process):
 `artifacts.live_cursors.max_sockets_per_user` (5, per person per room),
 `max_sockets_per_room` (300), `max_sockets_per_process` (3000) and
@@ -4585,7 +4630,7 @@ travel in the file as the author wrote them. A Sheet has no retained source:
 `/source` answers `404 no_source`; `/export/markdown` converts the rendered
 table.
 
-## Guests (sign-in foundation)
+## Guests
 
 Behind the rollout switch `artifact_guests` (issue #7431) and the kill switch
 `artifact_guests_enabled`, Postgres only. A guest is a person outside the
@@ -4745,6 +4790,54 @@ version being read. The audit
 records `artifact.view` once per guest per window and every comment action
 with `guest_id` in `params` and `user_id` empty, form answers included.
 
+**Inviting and managing guests.** Editors and above manage guests on the
+main origin (`app/api/artifact_guests.py`): `GET`/`POST
+/api/artifacts/{id}/guests` and `PATCH`/`DELETE
+/api/artifacts/{id}/guests/{guest_id}`, gated by `require_artifact_level("manage")`
+and answering `404` to every caller while `artifact_guests` is off. Every write goes through
+the domain helpers in `src/artifacts/guests.py` (`invite_guest`,
+`update_guest`, `revoke_guest`), never the repository. An
+invitation, a role change and an extension need the person's own credential
+(`require_own_person_credential`: no agent, chat sandbox or MCP connector
+token); removing does not. Two functions say why a change is not possible, and
+the list and the routes use the same ones: `update_unavailable` (the kill
+switch off, `external_access: deny`, an artifact in the bin or with live data)
+blocks role changes and extensions, and `invite_unavailable` adds no reader
+host (`reader_host_not_configured`) and no SMTP (`smtp_not_configured`) for
+invitations; all `409`. A role and an end date sent together change in one
+transaction (`ArtifactGuestsPgRepository.update`). Invitations are limited per
+inviter (50 a day), per artifact (200 a day) and per address on one artifact
+(5 a day), `429 guest_invite_rate_limited`; a request refused before the
+limit check uses no quota. The limits are counted in the database, not
+in the rate limiter: every accepted invitation, a re-invitation included,
+writes one row to `artifact_guest_invites` (migration
+`0554_artifact_guest_invites`) in the same transaction as the guest upsert,
+and the invitation counts the rows of the last 24 hours per inviter, per
+artifact and per address on the artifact before it writes. Lock order: the
+per-inviter advisory lock first, then the artifact's reach lock, so two
+artifacts cannot race one inviter's cap and two invitations cannot share the
+last slot; a refused invitation writes nothing, so it uses nobody's quota.
+The table has no foreign key to `artifacts`, so deleting an artifact keeps
+its inviter's count; every invitation deletes up to 500 of the oldest rows
+older than two days, whoever wrote them. The caller sends a duration in `days` (default 30, at most 365) and the server sets the end from its own clock; Extend sends `extend_days`, which the server adds to the stored end (or to now once it has passed), capped at 365 days from now. The list answers the standard `{data, has_more, next_cursor}` envelope plus the availability fields.
+The invitation email (`artifact_guest_invite_email` in
+`app/auth/email_templates.py`, plain and HTML) is sent after the response,
+only if the invitation is still live with the same `generation` and the
+artifact still accepts guests; it names the inviter, the artifact, the end
+date and that reads are recorded, and links the reader host's
+`/p/{share}/guest` page built from the configured reader origin. It carries no
+code, token or challenge: the guest asks for a code on that page. The
+artifact page's Share dialog and its Access section show a Guests list (role,
+status, end date, last sign-in, who invited) with change role, extend and
+remove, and an invite form that warns that guests see comments as the
+artifact's comment visibility says, including earlier and resolved threads,
+and that their reads are recorded; every member composer (the artifact page, the viewer
+and editor comment panels, replies, and the reader host's review page) says so too while the artifact has a
+live guest, from `guest_visibility` (`all` or `own`) on the comments list. MCP has only the read-only `artifact_guests` tool,
+by design; the CLI is `agnes artifact guests list|invite|role|extend|remove`.
+The admin's End all guest sessions and Replace guest sign-in key actions are
+on `/admin/server-config/integrations` under Artifact guests.
+
 ## Status bars
 
 Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;
@@ -4825,7 +4918,10 @@ visible over the author's hiding.
 
 Controls: Right/Space/PageDown and Left/PageUp move between slides, Home/End
 jump to the first/last, Esc leaves full screen first and then the
-presentation. A live chart or other script-driven content keeps its node
+presentation. In the artifact viewer the presenter runs inside the reading
+frame but only the viewer starts it (Present, `#present[=N]` on the viewer's
+URL, or `start` when the frame confirms the document does not hide its own
+slides), and the viewer forwards the same keys into the frame. A live chart or other script-driven content keeps its node
 (nothing is cloned or re-parented), and a `resize` event fires on every
 slide change so chart libraries that initialised while hidden re-measure.
 
@@ -7018,9 +7114,14 @@ byte for byte, and memory is one chunk plus 75 bytes. Delivery parses no HTML, s
 in a script of that same document is replaced too (its author sees their own tokens anyway). A marker must be spelled
 literally: publishing refuses one written with character references (`agnes-&#97;sset:`) with `unknown_asset`. The token (`typ=artasset`) names the artifact, hash, page, revision, share
 generation, password epoch, host and, for a signed-in reader, the credential binding of the session, PAT or embed code
-that opened the page; it lives 12 hours (shorter when the session ends sooner) and is a bearer capability: whoever holds
+that opened the page; for an invited guest it names the guest, their sign-in session, the invitation generation and the
+guest epoch, session expiry and invitation expiry instead. It lives 12 hours (shorter when a signed-in session ends sooner; a guest token is not shortened, its session and invitation expiry are checked on every request) and is a bearer capability: whoever holds
 the URL holds the file until it expires or a check below fails. Every request, with a token or on a direct open,
-re-resolves the artifact (bin, share generation), the reader (account, binding, current level, view-as), the password
+re-resolves the artifact (bin, share generation), the reader (account, binding, current level, view-as; for a guest the
+invitation still live, the session not signed out, guests still on, and a guest cookie on the request, if any, being
+that same guest session; a guest address that fails these checks is still honoured while the public link is active and
+external access is allowed, exactly as an anonymous one would be, so it holds while either the guest or the public link
+does), the password
 epoch (editors excepted) and the reference (a live revision of a page that is not in the bin holds the hash). A direct
 open (the cookie session, no token) is honoured only for a document navigation (`Sec-Fetch-Dest: document`, or the
 header absent for a non-browser client), so a hostile page cannot load assets with the reader's ambient cookies; it needs
@@ -7406,12 +7507,15 @@ idempotently on every boot). Use it when the user wants to share a report,
 diagram or dashboard as a stable link, version it, invite comments, or apply
 a design system to it.
 
-Two companion skills ship in the same plugin: **artifact-live-data**
+Companion skills ship in the same plugin: **artifact-live-data**
 (authoring a `queries.json` bundle) and **artifact-collaboration** (the
 [comment](#comments) loop, both sides: the reviewer reads, discusses with
 their human and posts one document comment; the author lists the open
 comments, publishes the version that incorporates them and marks each one
-addressed in that version).
+addressed in that version). **artifact-outreach** covers sending an artifact
+outside the organisation: [guests](#guests), public and password links, UTM
+links, [visits](#visits-time-and-scroll) and document patterns for proposals,
+SOWs and contracts.
 
 ### `artifacts-assistant` subagent
 
@@ -7663,8 +7767,10 @@ in `src/artifacts/viewer_authors.py`.
   never inherited: exactly `'none'` for the compare modal's plain embed,
   which carries no data token, and exactly the reader host's HTTP(S) origin
   for the docked pane's ask embed (a code minted with `purpose=ask`, opened
-  with `ask=1`) and the viewer's reading canvas (`purpose=view`, `view=1`),
-  never the live-cursor socket. Their `frame-ancestors` names exactly the
+  with `ask=1`) and the viewer's reading canvas (`purpose=view`, `view=1`).
+  The one addition is the live-cursor socket of the same host, named only in
+  a view frame that carries the presence tag (the reader's own code, minted in
+  a browser session, with live cursors on). Their `frame-ancestors` names exactly the
   main Agnes origin. Two documents are framable by the reader host itself
   and nothing else (`frame-ancestors 'self'`): `/p/{s}/review/frame`, for the
   review page, and `/p/{s}/guest/frame`, for the guest reader's page. No
@@ -7692,10 +7798,15 @@ in `src/artifacts/viewer_authors.py`.
   position (held in one process's memory, never stored, and dropped unless the
   reader chose to be shown) and may set that reader's stored choice to `hidden`.
   The token cannot make a reader visible (`403 consent_required`), cannot reach
-  another person's choice or another room, and carries no content; only the
-  trusted page `/p/{s}/presence/choice`, rendered by Agnes outside the sandbox
-  under the reader-host session and CSRF token, makes a reader visible. *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
-  `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`.
+  another person's choice or another room, and carries no content; only two
+  trusted pages make a reader visible: `/p/{s}/presence/choice`, rendered by
+  Agnes outside the sandbox under the reader-host session and CSRF token, and
+  the artifact viewer on the main origin through
+  `PUT /api/me/artifact-live-cursors`, under the person's own browser session
+  and the main origin's CSRF check (a personal access token, an agent, a
+  shared session or a view-as is refused). *Check:* `tests/db_pg/test_artifact_visits_pg.py`,
+  `tests/test_artifacts_engagement.py`, `tests/test_artifacts_presence.py`,
+  `tests/db_pg/test_artifact_viewer_state_pg.py`.
 - **ART-5 — Every artifact owns exactly one home page row, derived from its id.**
   `artifact_pages` holds the home page of each artifact as a `kind = 'home'` row
   whose id is `'ap_' || md5('home:' || artifact_id)`; `artifacts.home_page_id`
@@ -7927,10 +8038,58 @@ sign-in handoff uses, never `*` and never the reader host itself (`'none'`
 when no public URL is set) — and a `connect-src` written whole: exactly
 `'none'` in the plain embed, because that embed is a read-only preview that
 carries no live-data token, and exactly the reader host's HTTP(S) origin in
-ask and view mode, never the live-cursor socket. View mode (`?view=1` with a
-code minted for `purpose: "view"`) is described under *Versions and review*:
-the reading page's live-data tail, `review-helper.js` bound to the main
-origin, and, for a code of the reader's own, the read and the named visit.
+ask and view mode, plus the same host's live-cursor socket only in a view
+frame that carries the presence tag. View mode (`?view=1` with a code minted
+for `purpose: "view"`) is described under *Versions and review*: the reading
+page's live-data tail, `review-helper.js` bound to the main origin, the
+presenter and the frame bridge, and, for a code of the reader's own minted in
+a browser session, the read, the named visit and live cursors.
+
+**The viewer's frame bridge.** `view-bridge.js` runs in the same realm as the
+author's code, so author code can send everything it sends; the viewer takes
+each message only from its own reading frame (its window as the source, and
+the opaque origin `"null"` the sandbox gives it, never a named origin) and
+treats it as a hint, never as a fact to show. The viewer posts to that frame's
+window only, with no origin to target (the frame has none), and its messages
+are triggers that carry nothing secret. The bridge posts only to the main origin and accepts messages
+only from its parent window at the main origin. It sends payload-free hints
+when the document's live data changed, started fetching or disconnected
+(`pub-data`, `pub-data-progress`, `pub-data-disconnected`, at most one of each
+per second), a `pub-bridge` hello, the presenter's state
+(`pub-present-state`: whether slides are showing, and the slide number and
+count the document reports), and `pub-navigate` when the reader clicks (a
+trusted, unmodified primary click) a link to a reader page of this host:
+`/p/{s}`, a version, a Page or a Page version, with no query string, no
+credentials, no `target` of the author's other than `_self` and at most an
+anchor of the allowed shapes; it sends the ids parsed from the link, never
+the link itself, and keeps the link from navigating the frame. A repeat of
+the same destination within a second is dropped. The bridge takes over these
+clicks only after the viewer has said it handles them (`pub-nav-ready`); until
+then every link behaves as before. Any other link to the reader host opens in
+a new tab, never inside the frame, and every other link keeps its own
+behaviour (a new tab, as before). Author code can post `pub-navigate` itself,
+so the viewer does not take it as proof that the reader clicked that link: it
+follows one only while the top document has user activation (any recent
+click or key press in the page, the frame included), asks first where the
+browser cannot report activation, and rebuilds the destination from the ids
+as a relative viewer address (this artifact's Page or version, or
+`/artifacts/open?share=…` for another one), which checks access before it
+opens anything. Whatever the document asks, presenting it starts inside the
+page with the viewer's bar in view; only the viewer's own **Present** asks
+the browser for full screen. In the
+other direction it runs a refresh with the frame's own data token
+(`pub-data-refresh`, at most one per five seconds; the server's cadence and
+token checks decide), asks the live-data helper to re-read `/data`
+(`pub-data-sync`), enters the presenter on a request that carries a request id
+(`pub-present`; with `auto` only when the document does not hide its own
+slides), replays one of seven navigation keys (`pub-present-key`) to the
+focused element of the document, and leaves the presenter
+(`pub-present-stop`, always answered with the presenter's actual state, so a
+presenter that could not leave, its slide list open, says so), and scrolls to a
+section of the document already shown (`pub-anchor`, an id of the allowed
+section shape; a link to a section of another Page or version travels as the
+destination's own `#section`). The presenter in a view frame never starts
+on its own (`data-entry="parent"`: no `start`, no `#present`).
 In **ask
 mode** — `?ask=1` together with a code minted with `purpose: "ask"`; either
 half alone is the plain embed, never an error — the document is rendered
@@ -8112,7 +8271,18 @@ session and never a password-protected artifact. Frames, agents, scripts
 and `?raw=1` keep the document. An anonymous browser that has signed in
 before is sent to `GET /artifacts/open` on the main origin, which sends a
 signed-in member with access on to the viewer and everyone else back to the
-reader with `?reader=1`. `GET /p/{s}/signin` is the guest reader's Sign in
+reader with `?reader=1`. The forward and that check carry the space
+trail (`space`, `space_path`, `space_position`, `space_offset`,
+`space_limit`, `space_q`; dropped unless each has the shape the Space reader
+accepts, and checked against Space membership where the trail is shown) and
+the five `utm_*` tags; a URL fragment rides the redirect as browsers keep it.
+Opening the head document (`/p/{s}`) is followed for the personal artifact
+agent on the forward exactly as the reader followed it before (the same
+`follow_on_open` rules: a person's own top-level click, not a view-as
+session, not an agent), a Space whose home is its index included; a version, a Page, the review page or the viewer's
+own frames never follow. `?reader=once` (the viewer's Print) serves the
+standalone document once, past both the forward and the guest page, and sets
+or renews no `pub_stay` cookie. `GET /p/{s}/signin` is the guest reader's Sign in
 button: it starts the handoff for a stranger and sends a signed-in member
 with access to the viewer. Three reader-host cookies steer this, each
 `__Host-` prefixed over HTTPS:
@@ -8127,10 +8297,12 @@ with access to the viewer. Three reader-host cookies steer this, each
   that artifact stay on the reader; another artifact, in this tab or
   another, is unaffected. It only steers navigation: access is decided
   exactly as without it.
-- `pub_anchor` (5 minutes): the comment thread or `#present` anchor a reader
-  opened before signing in, written by the sign-in gate's script as
-  `<share id>:<anchor>`, honoured only for that share and only for a thread
-  anchor or `present`, and deleted when the handoff returns.
+- `pub_anchor` (5 minutes): the comment thread, `#present[=N]` or section
+  anchor a reader opened before signing in, written by the sign-in gate's
+  script as `<share id>:<anchor>`, honoured only for that share and only for a
+  thread anchor, `present` with an optional slide number or a section id
+  (a letter, then letters, digits, `-` or `_`), and deleted when the handoff
+  returns.
 
 **Admin view-as.** A handoff made while the main-origin session is in admin
 view-as answers as the viewed-as person, so an admin can see what they see.

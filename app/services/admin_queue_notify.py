@@ -359,6 +359,7 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     "issue_reports": {
         "resolved": lambda actor: _by("Resolved", actor),
         "linked": lambda actor: "Sent to the support tracker",
+        "held": lambda actor: "Waiting for an automated answer",
     },
     "semantic_findings": {
         "applied": lambda actor: _by("Approved", actor),

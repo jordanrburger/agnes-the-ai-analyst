@@ -210,7 +210,7 @@ def test_library_index_query_count_is_bounded_not_linear_in_file_count(tmp_path,
         f"expected zero, a folder's files are read only by GET /api/library/folders/{{id}}/files: "
         f"{per_collection_file_fetches[:3]}"
     )
-    batched_count_queries = [s for s in statements if "GROUP BY corpus_id" in s]
+    batched_count_queries = [s for s in statements if "GROUP BY corpus_id" in s and "COUNT(*) AS n" in s]
     assert len(batched_count_queries) == 1, (
         f"expected exactly one batched corpus_files count query, found {len(batched_count_queries)}"
     )

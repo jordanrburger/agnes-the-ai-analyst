@@ -76,3 +76,10 @@ export const commentMeta = (row: CommentThread, importedFirst = false) => {
 
 export const emptyText = (filter: string, scope: string) =>
   `${filter === 'open' ? 'No open comments.' : 'No comments here.'}${scope === 'own' ? ' You see only your own comments.' : ''}`
+
+export function guestDiscussionNote(visibility: string | null | undefined): string | null {
+  if (visibility === 'all') return 'Invited guests can read this discussion, not only members.'
+  if (visibility === 'own')
+    return 'Invited guests can read the threads they start, including the replies in them.'
+  return null
+}

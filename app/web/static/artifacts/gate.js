@@ -11,7 +11,7 @@
   if (!el) { return; }
   var signIn = el.getAttribute("data-sign-in") || "";
   var anchor = window.location.hash.slice(1);
-  if (signIn && /^(rv-thread-[A-Za-z0-9_-]{1,128}|present(=1)?)$/.test(anchor)) {
+  if (signIn && /^(rv-thread-[A-Za-z0-9_-]{1,128}|present(=[1-9][0-9]{0,4})?|[A-Za-z][A-Za-z0-9_-]{0,127})$/.test(anchor)) {
     var https = window.location.protocol === "https:";
     document.cookie = (https ? "__Host-" : "") + "pub_anchor=" +
       (el.getAttribute("data-share") || "") + ":" + anchor +
