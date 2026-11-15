@@ -1010,6 +1010,7 @@ flowchart LR
   e_apiWeb -->|"Page gating [in-process]"| e_apiAccess
   e_apiSharepointAccess -->|"Takes the human caller and the admin bypass from the authenticated request…"| e_apiPatResolver
   e_apiIdentityApi -->|"Deleting a user erases their repository [in-process]"| e_apiKnowledgeRepository
+  e_apiIdentityApi -->|"Administers per-table writer allowances under the policy-write lock [in-process]"| e_apiPolicies
   e_gwChatChannels -->|"Chat access and the package-aware reach of every member [in-process]"| e_apiAccess
   e_gwGrounding -->|"Checks RBAC before linking a document [in-process]"| e_apiAccess
   e_gwGrounding -->|"Accessible tables for the data overview [in-process]"| e_apiGrants
@@ -1133,6 +1134,7 @@ flowchart LR
   e_apiAudit["Audit log<br/>[Component in role: api: Python]"]
   e_apiAccess["Access gates<br/>[Component in role: api: Python]"]
   e_apiGrants["Grant resolution<br/>[Component in role: api: Python]"]
+  e_apiIdentityApi["Users, groups and tokens API<br/>[Component in role: api: FastAPI]"]
   e_apiDuckdbSessions["DuckDB and DuckLake sessions<br/>[Component in role: api: Python, DuckDB]"]
   e_apiSharepointAccess["SharePoint read scope<br/>[Component in role: api: Python]"]
   e_apiBuilders["Builder assistants<br/>[Component in role: api: FastAPI]"]
@@ -1156,6 +1158,7 @@ flowchart LR
   e_wkMirror["Object store and distribution mirror<br/>[Component in role: worker: Python, S3]"]
   e_wkAnonymize["Anonymization<br/>[Component in role: worker: Python]"]
   e_wkKnowledgePackaging["Knowledge packaging and digests<br/>[Component in role: worker: Python]"]
+  e_dataApp["Hosted data app<br/>[Container in Agnes: Docker]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: in-process #124; Redis]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_extracts[("Extracts tree<br/>[Container in Agnes: Filesystem]")]
@@ -1266,6 +1269,9 @@ flowchart LR
   e_apiInstanceAdmin -->|"SLA poll and consistency check [in-process]"| e_apiJiraConnector
   e_apiInstanceAdmin -->|"Validates, probes and compiles access policies at authoring time [in-process]"| e_apiPolicies
   e_apiInstanceAdmin -->|"Gates registry and data-project changes on BigQuery enforcement modes…"| e_apiSourceAccess
+  e_apiIdentityApi -->|"Administers per-table writer allowances under the policy-write lock [in-process]"| e_apiPolicies
+  e_apiPolicies -->|"Runs job policy writes through the shared admin validation and revision path…"| e_apiInstanceAdmin
+  e_dataApp -->|"Writes allowed policies and reads narrow mapping and group context with a…"| e_apiPolicies
   e_gwFileIntake -->|"Jira attachment catalogue [in-process]"| e_apiJiraConnector
   e_gwGrounding -->|"Column schemas and accessible metric definitions for the data overview…"| e_apiCatalog
   e_wkRuntime -->|"data-refresh runs the _run_sync body [in-process]"| e_apiManifest
@@ -1289,10 +1295,12 @@ flowchart LR
   e_spaCatalog -->|"Personal source credentials [HTTPS]"| e_apiSourceConnections
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
+  classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpConnector,e_apiWorkflows,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpConnector,e_apiWorkflows,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
+  class e_dataApp ephemeral
   class e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_googleWorkspace,e_objectStore external
   class e_coordination infra
 ```
@@ -2289,6 +2297,7 @@ flowchart LR
   e_apiChatClient -->|"Posts web-chat journey timings; loads admin session transcripts [HTTPS]"| e_apiUsage
   e_apiChatClient -->|"Telegram link during onboarding [HTTPS]"| e_apiOnboarding
   e_apiWebAssets -->|"Page scripts call the JSON API with the session cookie [HTTPS]"| e_apiInstanceAdmin
+  e_apiPolicies -->|"Runs job policy writes through the shared admin validation and revision path…"| e_apiInstanceAdmin
   e_gwChatApi -->|"Records product events [in-process]"| e_apiProductEvents
   e_gwAgentSessions -->|"Reconciles run costs and usage from scoped physical call records [in-process]"| e_apiLlmObservability
   e_gwChatManager -->|"Hydrates routed turns from actual call records while preserving known usage…"| e_apiLlmObservability

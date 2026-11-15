@@ -1264,8 +1264,8 @@ interactive session and never Admin-group-eligible.
   group with the account as its only member, `409 group_name_taken` when the
   name exists); with it off, `purpose` or `owner_group_id` is `409
   service_accounts_v2_disabled`. `job_scopes` (default `[]`) sets the
-  account's job rights, any of `write:own-groups`, `read:user-lookup` and
-  `write:service-problems`: what the jobs of the apps bound to it may do
+  account's job rights, any of `write:own-groups`, `read:user-lookup`,
+  `write:service-problems` and `write:access-policies`: what the jobs of the apps bound to it may do
   beyond reading data. It needs the `data_app_jobs` switch (`409
   data_app_jobs_disabled`, with `setting_href`); any other value is `422
   job_scope_invalid` (with `allowed`). Audited as
@@ -1410,6 +1410,77 @@ job's problems on the same account.
   account: one account cannot close another's. Audited as
   `service_problem.report`; a report made with a job run token adds
   `data_app_slug` and `job_run_id` to `params`.
+
+### `/api/access-policies` — Access policies written by a job
+
+Machine endpoint of a service app job. The caller must be a service account
+whose token carries the `write:access-policies` token scope (a job right, only
+on a job run's token; anything else is `403 token_scope_required`). Needs the
+`synced_row_rules` switch (`409 synced_row_rules_disabled` while it is off)
+and Postgres app-state.
+
+- `PUT /api/access-policies/{table_id}` — body `{sql, note}`. Replaces the
+  table's access policy through the same code as an admin's `PUT
+  /api/admin/registry/{table_id}`, so every check of that route applies with
+  the same answers: the `access_policies` switch, the policy validation, a
+  required note, a table that is `server_only` or remote
+  (`422 access_policy_requires_undistributed`), the physical-source twin
+  checks, the live probe, the per-table lock and a revision when the policy
+  changed. A blank `sql` is `422`: a job never clears a policy. Under the
+  table's lock the write also needs the job run to be still running (`403
+  job_run_not_running`) and the account to be allowed to write this table
+  (`403 access_policy_writer_required`). Answers `{table_id, updated}`;
+  `updated` is false when the policy and note were already the same. Audited as
+  `update_table` and, when the policy changed, `access_policy.set`, both with
+  `data_app_slug`, `job_run_id`, `deployment_id` and `sha` in `params`; the
+  table's last editor is the service account. One job should write a table:
+  two jobs writing the same table overwrite each other.
+
+
+### Access-policy writer allowances
+
+All allowance endpoints require an admin and Postgres app-state. They remain
+available when `synced_row_rules` is off, so authority can be prepared or revoked.
+
+- `GET /api/admin/service-accounts/{service_account_id}/policy-tables` returns
+  `{data: [{table_id, table_name, granted_at}], has_more: false, next_cursor: null}`.
+- `PUT /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}`
+  takes no body and returns `{table_id, table_name, granted_at}`. Repeating it for
+  the same writer preserves `granted_at`. The table must be remote or server-only.
+- `DELETE /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}`
+  returns `204 No Content`. It waits for any in-flight policy write, then
+  prevents every later write by that account, including already-running jobs.
+
+Only one service account can hold a table's writer allowance. A conflicting PUT
+returns 409 `access_policy_writer_conflict` with `writer_account_id`; remove the
+old allowance before changing the writer. Ineligible tables return 422
+`access_policy_table_ineligible`; inactive accounts return 409
+`access_policy_writer_inactive`. Missing accounts or tables return 404.
+These allowances confer no permission to read data. The account also needs the
+server-minted `write:access-policies` job right. An allowance must predate the
+immutable creation time of the job run, not the later container start or token
+mint. Removing and adding it again does not restore authority to an old run.
+An admin must configure only one writing job per table; several jobs belonging
+to the allowed account are not given a last-writer-wins scheduling guarantee.
+
+`POST /api/access-policies/context` is available only to a running service-app job
+with `write:access-policies`, `synced_row_rules` on, and at least one writer
+allowance valid at run creation. Body:
+`{mapping_table_ids: [table_id], full_access_group: string | null}`. At most 1000
+mapping IDs and one group name of at most 120 characters are accepted. Response:
+`{last_sync: {table_id: UTC_timestamp | null}, full_access_group: {exists, owned_by_caller} | null}`.
+Only registered `policy_mapping=true` tables return a time; missing tables,
+non-mapping tables and absent or invalid times return null. No table rows,
+columns, source settings or group members are returned. A group owned by another
+account or by directory sync may be used: `owned_by_caller=false` is descriptive,
+not a refusal. The caller must not adopt or change that group.
+
+CLI counterparts: `agnes admin service-account policy-tables list|add|remove`.
+The remove command accepts the empty 204 response; its `--json` output acknowledges
+the requested `table_id` without claiming whether an allowance existed.
+The admin authority-provisioning routes and the machine-only job routes are
+intentionally not exposed through MCP.
+
 
 ### `/api/admin/users` — User management
 

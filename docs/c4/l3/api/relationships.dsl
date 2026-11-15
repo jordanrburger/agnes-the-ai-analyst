@@ -592,3 +592,7 @@ apiMcp -> apiKnowledgeRepository "knowledge_repository_search, _read and _links,
 apiMcp -> apiSharedKnowledge "shared_with_me, shared_knowledge_search and _read, listed only for a caller with shared notes" "HTTP"
 apiSharedKnowledge -> appState "knowledge_repository_files, _chunks and _links filtered by effective federation_scope; chat_sessions.shared_reads" "SQL"
 apiSharedKnowledge -> stateDisk "Reads shared notes and live labels at the owner's latest commit" "git"
+
+apiIdentityApi -> apiPolicies "Administers per-table writer allowances under the policy-write lock" "in-process"
+apiPolicies -> apiInstanceAdmin "Runs job policy writes through the shared admin validation and revision path" "in-process"
+dataApp -> apiPolicies "Writes allowed policies and reads narrow mapping and group context with a run-scoped token" "HTTPS"

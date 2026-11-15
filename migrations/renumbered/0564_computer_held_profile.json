@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0564_connector_shares_people"
+    "0564_connector_shares_people",
+    "0565_access_policy_writers"
   ],
-  "stamp": "0565_computer_held_profile"
+  "stamp": "0566_computer_held_profile"
 }

@@ -1184,6 +1184,10 @@ POSTURE: dict[str, str] = {
     "DELETE /api/own-groups/{group_id}": "user_group.deleted",
     "POST /api/users/lookup": "user.lookup",
     "PUT /api/service-problems": "service_problem.report",
+    "PUT /api/access-policies/{table_id}": "access_policy.set",
+    "POST /api/access-policies/context": "access_policy.context.read",
+    "PUT /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": "access_policy.writer.allow",
+    "DELETE /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": "access_policy.writer.remove",
     "POST /api/admin/issue-connectors": "issue_connector.create",
     "PATCH /api/admin/issue-connectors/{connector_id}": "issue_connector.update",
     "POST /api/admin/issue-connectors/{connector_id}/token": "issue_connector.token_rotate",
@@ -2577,6 +2581,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/service-accounts/{service_account_id}": "user.service_account_read",
     "GET /api/admin/service-accounts/{service_account_id}/artifact-audience": "exempt:ui_support",
     "GET /api/admin/service-accounts/{service_account_id}/bound-apps": "exempt:ui_support",
+    "GET /api/admin/service-accounts/{service_account_id}/policy-tables": "exempt:ui_support",
     "GET /api/own-groups": "exempt:self",
     "GET /api/own-groups/{group_id}/members": "exempt:self",
     # -- app.api.users --

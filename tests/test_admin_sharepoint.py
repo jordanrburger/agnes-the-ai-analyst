@@ -2356,6 +2356,7 @@ class TestFactsExtractionTrigger:
         assert "extraction.facts.enabled" in r.json()["detail"]["message"]
 
     def test_409_when_the_facts_surface_is_off(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         monkeypatch.setattr(
             "app.instance_config.get_value",
             _config_get_value({"sharepoint": {"enabled": True}, "extraction": {"facts": {"enabled": True}}}),
@@ -6121,6 +6122,7 @@ class TestFactsExtractionRefusalNamesTheSwitch:
         assert detail["switch"] == "extraction.facts.enabled"
 
     def test_surface_off_names_facts_enabled(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
         monkeypatch.setattr(
             "app.instance_config.get_value",
             _config_get_value({"sharepoint": {"enabled": True}, "extraction": {"facts": {"enabled": True}}}),
