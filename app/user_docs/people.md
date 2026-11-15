@@ -234,7 +234,12 @@ applied at once and the toast offers **Undo**. Everyone else who can see the
 agent reads the list. People search finds an agent by a Responsibility and shows
 the line that matched.
 
-An agent proposes its own. From a scheduled run, or from a chat of someone the
+An agent proposes its own only while agent conversations and agent chat setup
+are on (an admin switches them on in [Instance settings](/admin/server-config)),
+because you confirm a proposal as a setting change on a card in your
+conversation with the agent. Without them the agent cannot propose, and you write
+its Responsibilities and Capabilities yourself on the agent's page; the page
+says so in a short hint. From a scheduled run, or from a chat of someone the
 agent is shared with, it calls `agent_responsibilities_propose` with the full
 list it wants, and `capability_propose` for one Capability. The owner gets a card
 in their conversation with the agent, with the agent's reason, and nothing
@@ -359,7 +364,8 @@ confirmed Capability above a Responsibility line. Capabilities grant nothing
 and change no delegation.
 
 Capabilities come with the **People section**, which an admin switches on in
-[Instance settings](/admin/server-config).
+[Instance settings](/admin/server-config). An agent proposes its own only while
+agent conversations and agent chat setup are on.
 
 ## From the command line and MCP
 

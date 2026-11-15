@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { ListRow, ReorderList, SidePanelSection, type ReorderItem } from '../../patterns'
+import { ListRow, Note, ReorderList, SidePanelSection, type ReorderItem } from '../../patterns'
 import { AGENT_RESPONSIBILITIES_MAX, type AgentResponsibility } from '../people/model'
 import { ResponsibilityDialog } from './ResponsibilityDialog'
 import { provenance, responsibilitiesRefusal, useResponsibilitiesSave } from './responsibilitiesApi'
@@ -11,10 +11,14 @@ export function ResponsibilitiesSection({
   agentId,
   items,
   canEdit,
+  canPropose = true,
+  isAdmin = false,
 }: {
   agentId: string
   items: readonly AgentResponsibility[]
   canEdit: boolean
+  canPropose?: boolean
+  isAdmin?: boolean
 }) {
   const [editing, setEditing] = useState<Editing>(null)
   const save = useResponsibilitiesSave(agentId)
@@ -50,6 +54,16 @@ export function ResponsibilitiesSection({
     <SidePanelSection title="Responsibilities">
       {canEdit ? (
         <>
+          {canPropose ? null : (
+            <Note
+              tone="neutral"
+              action={
+                isAdmin ? { label: 'Open settings', href: '/admin/server-config' } : undefined
+              }
+            >
+              Agents can propose responsibilities once agent conversations are on.
+            </Note>
+          )}
           <ReorderList
             label="Responsibilities"
             items={reorder}

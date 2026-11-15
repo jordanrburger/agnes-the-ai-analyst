@@ -17,6 +17,18 @@ export function peopleAvailable(): boolean {
   }
 }
 
+export function agentProposalsState(): { available: boolean; isAdmin: boolean } {
+  try {
+    const bootstrap = readBootstrap()
+    return {
+      available: bootstrap.flags?.guards.agent_chat_setup !== false,
+      isAdmin: bootstrap.user.is_admin,
+    }
+  } catch {
+    return { available: true, isAdmin: false }
+  }
+}
+
 export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boolean }) {
   const query = useQuery({
     queryKey: placeKey(agentId),
@@ -42,6 +54,7 @@ export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boo
       </SidePanelSection>
     )
   const accountability = query.data.accountability
+  const proposals = agentProposalsState()
   if (!accountability) return null
   return (
     <>
@@ -52,6 +65,8 @@ export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boo
         agentId={agentId}
         items={query.data.responsibilities ?? []}
         canEdit={canEdit}
+        canPropose={proposals.available}
+        isAdmin={proposals.isAdmin}
       />
     </>
   )

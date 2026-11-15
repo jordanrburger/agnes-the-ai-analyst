@@ -3618,7 +3618,9 @@ SWITCHES: tuple[Switch, ...] = (
             "(they answer `409 directory_sync_off` until `directory.sync.enabled` is on). While it is on, every route the "
             "`directory` switch gates is available too, so one switch is enough. Off: those routes answer "
             "`409 people_disabled`, the MCP tools are hidden, nothing is read from any provider, and rows already "
-            "stored stay stored. Postgres only. Read on every request."
+            "stored stay stored. An agent proposes its own Responsibilities and Capabilities only while agent "
+            "conversations and agent chat setup are on, because the owner confirms them as a setting change; "
+            "without them the owner writes those lines. Postgres only. Read on every request."
         ),
     ),
     Switch(

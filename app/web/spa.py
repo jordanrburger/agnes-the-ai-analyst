@@ -312,6 +312,12 @@ def _people_enabled() -> bool:
     return people_enabled()
 
 
+def _agent_chat_setup_available() -> bool:
+    from src.agent_chat_setup.switch import available
+
+    return available()
+
+
 def _directory_enabled() -> bool:
     from src.directory.resolve import directory_enabled
 
@@ -365,6 +371,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "teams_bot": _teams_bot_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
+    "agent_chat_setup": _agent_chat_setup_available,
     "directory": _directory_enabled,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
