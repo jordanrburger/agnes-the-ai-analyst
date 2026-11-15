@@ -384,6 +384,10 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
     else:
         current = primary_email(conn, person_id)
         if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
+            others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
+            if others:
+                flag_unmatched(conn, source, external_id, merged, "email_taken", sorted(others | {person_id}))
+                return Applied("unmatched", reason="email_taken")
             add_identity(conn, person_id, "alias", merged["email"], source)
             merged["email"] = current
         if merged["email"] != current:
@@ -394,8 +398,9 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
             renamed_from = rename_email(conn, person_id, merged["email"])
             touched |= people_referring_to(conn, renamed_from)
     primary = primary_email(conn, person_id)
+    taken = email_holders(conn, [a for a in merged["aliases"] if a and "@" in a and a != primary])
     for alias in merged["aliases"]:
-        if alias and "@" in alias and alias != primary:
+        if alias and "@" in alias and alias != primary and not (taken.get(alias, set()) - {person_id}):
             add_identity(conn, person_id, "alias", alias, source)
     if merged["employee_id"]:
         add_identity(conn, person_id, "employee_id", str(merged["employee_id"]), source)
