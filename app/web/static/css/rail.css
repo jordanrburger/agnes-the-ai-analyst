@@ -309,6 +309,13 @@ html[data-ui-layout="rail"] .rail-logo-mono {
    collapsed). Persistently visible here, in the expanded row — the
    collapsed-strip overrides below (icon mode) are where it goes quiet
    until hover/focus/touch reveals it in the logo's place instead. */
+html[data-ui-layout="rail"] .rail-user,
+html[data-ui-layout="rail"] .rail-toggle {
+    font: inherit;
+    font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13, 1.2);
+}
+
 html[data-ui-layout="rail"] .rail-toggle {
     display: inline-flex;
     align-items: center;
