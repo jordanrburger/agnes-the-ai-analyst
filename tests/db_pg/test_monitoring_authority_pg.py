@@ -79,6 +79,7 @@ def test_shared_run_uses_only_humans_and_rejects_customized_implicit_instruction
     assert selected["id"] == agent["id"]
     assert principal.personal_user_id is None
     assert proof_is_current(row, proof)
+    assert not proof_is_current(row, {"observed_at": proof["observed_at"]})
     from src.monitoring.sources import _metric, build_inputs, caller_can_read_sources
 
     inputs = build_inputs(row, principal, proof)
