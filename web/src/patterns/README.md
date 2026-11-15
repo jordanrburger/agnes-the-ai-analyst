@@ -379,3 +379,7 @@ and the expand/collapse contract in `DetailPage.test.tsx`.
 `FlowDiagram` also supports read-only Space navigation with neutral Space, Artifact, Page and locked glyphs, native `href` cards, dashed optional reference edges and `focusSelected` for a legible initial current-location view. Set `focusSelected="auto"` to fit a readable overview or focus the current node when the layout is too large or narrow. Use `panOnDrag` to keep a navigation canvas pannable independently of its initial focus. See `CollectionNavigation`.
 
 `DetailPage` section descriptors accept `hidden` to retain an inactive view and its form state. Hidden sections are excluded from Expand all and Collapse all. Use URL-backed view tabs and keep the section IDs stable. See `RetainedSections`.
+
+`MetricTile.after` accepts contextual content composed from patterns below the
+value or unavailable state. Use it for a labelled snapshot and its assessment
+time while preserving the main value's independent freshness and actions.

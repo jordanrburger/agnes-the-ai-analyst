@@ -27,6 +27,25 @@ from pathlib import Path
 # entries when they land, do NOT retroactively backfill old endpoints
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
+    "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
+    "/api/v1/monitoring/sets/{set_id}": ("monitoring sets show", "monitoring_set_get"),
+    "/api/v1/monitoring/sets/{set_id}/indicators": ("monitoring indicators add", "monitoring_indicator_save"),
+    "/api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}": (
+        "monitoring indicators update",
+        "monitoring_indicator_save",
+    ),
+    "/api/v1/monitoring/indicators/{indicator_id}": ("monitoring indicators remove", "monitoring_indicator_delete"),
+    "/api/v1/monitoring/selection": ("monitoring selection", "monitoring_selection"),
+    "/api/v1/monitoring/brief": ("monitoring brief", "monitoring_brief"),
+    "/api/v1/monitoring/sets/{set_id}/evaluate": ("monitoring evaluate", "monitoring_evaluate"),
+    "/api/v1/monitoring/evaluations/{evaluation_id}": ("monitoring evaluation", "monitoring_evaluation"),
+    "/api/v1/monitoring/findings": ("monitoring findings list", "monitoring_findings"),
+    "/api/v1/monitoring/findings/{finding_id}/acknowledge": (
+        "monitoring findings acknowledge",
+        "monitoring_acknowledge",
+    ),
+    "/api/v1/monitoring/findings/{finding_id}/snooze": ("monitoring findings snooze", "monitoring_snooze"),
+    "/api/v1/monitoring/deliveries": ("monitoring findings delivered", "monitoring_delivered"),
     # The user guide shipped with the instance (app/user_docs/). The MCP half
     # is the point: it is how the chat agent answers "how do I…?" from the
     # same pages a person reads at /documentation.

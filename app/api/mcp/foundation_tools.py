@@ -37,6 +37,7 @@ from mcp.server.lowlevel.server import Server as LowLevelServer
 from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
+from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitoring_tools
 from app.switches import get_switch
 from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
@@ -553,6 +554,18 @@ def server_instructions() -> str:
     brand = _brand()
     base = _SERVER_INSTRUCTIONS_TEMPLATE.format(brand=brand)
     try:
+        if switch_value("monitored_indicators"):
+            base = (
+                f"{base} Monitored indicators record the person's ongoing business priorities. "
+                "Read server_info at the start of work and use its monitoring digest or monitoring_brief "
+                "to notice new findings, even when the person's main question is about something else. "
+                "Mention important new findings with their sources and age; an assessment is an agent's "
+                "judgment, not metric verification. Reading or mentioning a finding does not acknowledge it. "
+                "Use monitoring tools to change tracking only on the person's instruction."
+            )
+    except Exception:
+        logger.warning("monitoring instructions could not be resolved", exc_info=True)
+    try:
         skill_read_on = bool(switch_value("mcp_skill_read"))
     except Exception:
         logger.warning("mcp_skill_read could not be read; serving the static server instructions", exc_info=True)
@@ -969,6 +982,7 @@ def _compose_access_picture(
 
 
 FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
+    *MONITORING_TOOL_NAMES,
     "server_info",
     "catalog",
     "collections_list",
@@ -2215,6 +2229,7 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: would have hidden the agent tools from every instance that simply never
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
+    (frozenset(MONITORING_TOOL_NAMES), "features", "monitored_indicators", "", False),
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", get_switch("graph").default),
     (
         frozenset({"knowledge_repository_lease"})
@@ -3021,6 +3036,54 @@ def register_foundation_tools(
                     result["is_admin"] = bool(r.json().get("is_admin"))
             except Exception:
                 pass
+            from app.switches import switch_value
+
+            if switch_value("monitored_indicators"):
+                try:
+                    r = await c.get(
+                        f"{base_url}/api/v1/monitoring/brief", params={"limit": 3}, headers=headers_fn(), timeout=10
+                    )
+                    if r.status_code == 200:
+                        brief = r.json()
+                        highlights = [row for row in brief.get("findings", []) if row.get("new")][:3]
+                        result["monitoring"] = {
+                            "available": True,
+                            "origin": "server",
+                            "selected_count": brief.get("selected_count", 0),
+                            "attention_count": brief.get("attention_count", 0),
+                            "new_count": brief.get("new_count", 0),
+                            "priorities": [
+                                {
+                                    "set_id": row["id"],
+                                    "name": row["name"],
+                                    "indicators": [
+                                        {"id": item["id"], "name": item["name"]}
+                                        for item in row.get("indicators", [])[:3]
+                                    ],
+                                }
+                                for row in brief.get("data", [])[:3]
+                            ],
+                            "new_findings": [
+                                {
+                                    key: row.get(key)
+                                    for key in (
+                                        "id",
+                                        "set_id",
+                                        "indicator_id",
+                                        "headline",
+                                        "attention_revision",
+                                        "updated_at",
+                                    )
+                                }
+                                for row in highlights
+                            ],
+                            "has_more": bool(brief.get("has_more")) or brief.get("new_count", 0) > len(highlights),
+                            "next_tool": "monitoring_brief",
+                        }
+                    else:
+                        result["monitoring"] = {"available": False}
+                except Exception:
+                    result["monitoring"] = {"available": False}
         return result
 
     @tool(read_only=True)
@@ -20285,6 +20348,14 @@ def register_foundation_tools(
             requested_name = "" if tool_name in hidden_names else f" {tool_name!r}"
             raise ValueError(f"Unknown tool{requested_name}. Valid tool names: {known}")
         return {"tool": tool_name, "docs": doc}
+
+    register_monitoring_tools(
+        tool,
+        base_url=base_url,
+        headers_fn=headers_fn,
+        client_factory=_self_call_client,
+        raise_for_status=_raise_for_status_with_detail,
+    )
 
     for _old_name, _new_name in RETIRED_TOOL_ALIASES.items():
         _register_retired_alias(mcp, _old_name, locals()[_new_name])

@@ -249,6 +249,7 @@ The /workflows list and the /workflows/{id} page: the saved definition drawn in 
 The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox, agent schedules and runs, the personal artifact agent page with its digests, and the agent panel the chat docks beside an agent conversation, whose tabs the server decides per viewer.
 
 - Uses:
+  - → `apiMonitoring` Monitored indicators — Home's followed indicators, saved assessments and finding actions [HTTPS]
   - → `apiAgentsApi` Agent profiles API — Agent memories, schedules and the agent panel read model [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]
   - → `apiArtifacts` Artifacts API — Personal artifact agent status, settings, digests and missed-change reports [HTTPS]
@@ -563,6 +564,9 @@ The \_REGISTRY plus one \*\_repo() function per repository, resolving on every c
   - → `apiRepositories` App-state repositories — Constructs the class registered for the active backend [in-process]
   - → `apiAppStateSchema` App-state schema models — Postgres repositories get the SQLAlchemy engine [in-process]
   - → `apiDuckdbSessions` DuckDB and DuckLake sessions — DuckDB repositories get a system.duckdb cursor [in-process]
+- Used by:
+  - ← `apiMonitoring` Monitored indicators — Indicator sets, selections, evaluation fences and personal finding state [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Durable evaluations, observations, source proofs and finding revisions [in-process]
 
 ##### App-state repositories — `apiRepositories`
 
@@ -649,6 +653,7 @@ POST /api/query (SELECT and WITH only, per-view RBAC, access-policy substitution
   - ← `apiCatalog` Catalog and table metadata API — Reuses the query guards and quota for sample and scan [in-process]
   - ← `apiWorkflows` Workflows API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — run_catalog_query with RBAC, policies and engine caps [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Resolves and checks metric source dependencies [in-process]
   - ← `cliQuery` Query, catalog and snapshots — Server-side execution: POST /api/query [HTTPS]
   - ← `cliMcp` Stdio MCP server — Query tool [HTTPS]
 
@@ -1041,6 +1046,22 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 
 #### Agents and MCP
 
+##### Monitored indicators — `apiMonitoring`
+
+*Component · FastAPI, Python*
+
+Shared and personal indicator sets, followed priorities and saved contextual assessments through REST, Home, CLI and MCP. Existing and new Home pins select personal monitoring; unpinning stops it. Reuses Your numbers and the universal Inbox. Rechecks current audience, agent scope and source validity before serving stored evidence; acknowledgement, snooze and delivery state belong to each person and material finding revision.
+
+- Uses:
+  - → `apiRepoFactory` Repositories factory — Indicator sets, selections, evaluation fences and personal finding state [in-process]
+  - → `apiAgentAuthority` Agent authority and runs — Current profile and audience reach [in-process]
+  - → `wkMonitoring` Indicator evaluation — Admits durable manual evaluations [job queue]
+  - → `apiNotify` Notifications and operator mirrors — Projects followed findings into the existing Inbox without private assessment text [in-process]
+- Used by:
+  - ← `apiMcp` MCP server — Monitoring tools and bounded initial priority digest with the caller's bearer [HTTP]
+  - ← `cliAgents` Agents, chat and wallet commands — Indicator set management, evaluations and personal attention state [HTTPS]
+  - ← `spaPersonal` Personal pages — Home's followed indicators, saved assessments and finding actions [HTTPS]
+
 ##### Conversational agent creation — `apiConversationalAgents`
 
 *Component · FastAPI*
@@ -1155,8 +1176,10 @@ An agent's effective authority per resource type from its agent_scope rows, each
   - ← `apiConversationalAgents` Conversational agent creation — Verifies the original human turn and live resource grants [in-process]
   - ← `apiAgentsApi` Agent profiles API — Owner grants intersected with the declared scope; trigger verification [in-process]
   - ← `apiBroker` Secret broker — Binds the restricted principal to every brokered request [in-process]
+  - ← `apiMonitoring` Monitored indicators — Current profile and audience reach [in-process]
   - ← `apiMarketplaceServer` Aggregated marketplace server — Narrows an agent caller to its scope [in-process]
   - ← `gwChatChannels` Chat Channels — The channel agent's own resolved authority [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Selected profile and current audience intersection [in-process]
 
 ##### MCP server — `apiMcp`
 
@@ -1166,6 +1189,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
 
 - Uses:
   - → `edgeIdentityProxy` Identity-aware edge proxy — Fetches the public signing keys [HTTPS (JWKS)]
+  - → `apiMonitoring` Monitored indicators — Monitoring tools and bounded initial priority digest with the caller's bearer [HTTP]
   - → `apiAppFactory` App factory and process roles — Foundation tools call the REST API over loopback with the caller's bearer [HTTP]
   - → `apiAuthProviders` Sign-in providers — OAuth 2.1 access tokens [in-process]
   - → `apiPatResolver` Caller resolution — PAT authentication [in-process]
@@ -1351,6 +1375,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - ← `apiVoice` Voice calls — The agent reads artifacts during a call [in-process]
   - ← `apiWeb` Web pages — Artifact list, detail and content-system pages [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the published version to ground a selection [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Reads shared artifact context under the evaluation authority [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Reads version content and records review state [in-process]
 
@@ -1398,6 +1423,7 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - ← `apiArtifactsService` Artifacts service — Validates a version's queries.json at publish [in-process]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the selected queries' results to ground a selection [in-process]
   - ← `wkRuntime` Job runtime — artifacts-refresh under a per-artifact lease [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Refreshes and reads authorized numeric snapshots [in-process]
 
 ##### Artifacts blob store — `apiArtifactsBlobStore`
 
@@ -1518,6 +1544,7 @@ Marketplace browse over curated git marketplaces and community Store uploads, ad
   - ← `apiStackApi` Stack and library API — Library add and remove install Store items and curated plugins [in-process]
   - ← `apiWeb` Web pages — Store page visibility gate, covers and owner display [in-process]
   - ← `apiChatClient` Chat browser client — Saves a chat-built skill to the Store [HTTPS]
+  - ← `wkMonitoring` Indicator evaluation — Reads authorized evaluator skill content [in-process]
   - ← `cliStack` Stack, library and marketplace commands — /api/marketplace and /api/store [HTTPS]
   - ← `cliPublish` Publishing commands — Publishes content systems as Store entities [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Marketplaces, store and contributed skills [HTTPS]
@@ -1539,6 +1566,7 @@ Serves each caller's RBAC-filtered union of registered marketplaces as /marketpl
   - ← `apiMarketplaceApi` Marketplace and Store API — Packages the served per-user marketplace [in-process]
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Lists the caller's skills into CLAUDE.md [in-process]
   - ← `gwWorkspace` Workspace and profile staging — Packages the caller's filtered marketplace for the sandbox [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Resolves the evaluator's currently served skill set [in-process]
   - ← `wkMarketplaceSync` Marketplace sync — Invalidates the served zip and git caches after a sync [in-process]
   - ← `cliStack` Stack, library and marketplace commands — Clone and fetch of the per-user marketplace [git smart HTTP]
 
@@ -1879,6 +1907,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - → `apiConfig` Runtime configuration, switches and secrets — Support intake URL, secret and cutover settings [in-process]
 - Used by:
   - ← `apiDecisions` Company decisions API — Confirmation requests, rejections, retirements, routed and drafted decision requests and their outcomes [in-process]
+  - ← `apiMonitoring` Monitored indicators — Projects followed findings into the existing Inbox without private assessment text [in-process]
   - ← `apiWorkflows` Workflows API — Tells owners, deputies and new owners about consents, deputy actions and handovers [in-process]
   - ← `apiArtifactsService` Artifacts service — Mention and decision notifications [in-process]
   - ← `apiArtifactsSharing` Artifacts sharing — Grantee, access-request and mention notifications [in-process]
@@ -1889,6 +1918,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
   - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Updates stable per-person finding notifications [in-process]
   - ← `wkRuntime` Job runtime — admin-queue-notifications, sharepoint-crawl-watch and service-account-token-expiry [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
@@ -2343,6 +2373,7 @@ Runs a turn of an agent whose runtime is tools without a sandbox, behind the inp
   - → `vertex` Google Vertex AI — Sends the agent's model requests when the chat provider is Vertex [HTTPS]
 - Used by:
   - ← `gwAgentRuns` Agent runs — Runs a tools agent's turn without a sandbox [in-process]
+  - ← `wkMonitoring` Indicator evaluation — Selected-agent evaluation with the monitoring-only read toolset [in-process]
 
 ##### Artifact harvest — `gwArtifacts`
 
@@ -2450,6 +2481,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review, usage and visit-closing jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
+  - → `wkMonitoring` Indicator evaluation — Dispatches sweep and evaluation jobs with current lease claims [in-process]
   - → `gwAgentRuns` Agent runs — Closes agent_runs rows at the terminal seam [in-process]
   - → `gwChatManager` ChatManager — agent_response runs a turn on the live ChatManager [in-process]
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
@@ -2950,6 +2982,26 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
 
 #### Content and analytics
+
+##### Indicator evaluation — `wkMonitoring`
+
+*Component · Python, LLM*
+
+A due-set sweep first reconciles Home pins and admits scheduled evaluations; a fenced job reads metric, published Artifact or governed personal Usage numbers and audience-approved context, then runs the selected agent through an isolated read-only tools runtime without personal history, files or external tools. Atomically publishes observations, evidence and continuing findings after current source and audience checks; stale or unavailable input cannot resolve a concern.
+
+- Uses:
+  - → `apiRepoFactory` Repositories factory — Durable evaluations, observations, source proofs and finding revisions [in-process]
+  - → `apiAgentAuthority` Agent authority and runs — Selected profile and current audience intersection [in-process]
+  - → `gwToolRuntime` Tools runtime — Selected-agent evaluation with the monitoring-only read toolset [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Updates stable per-person finding notifications [in-process]
+  - → `apiArtifactsLiveData` Artifacts live data — Refreshes and reads authorized numeric snapshots [in-process]
+  - → `apiArtifactsService` Artifacts service — Reads shared artifact context under the evaluation authority [in-process]
+  - → `apiQuery` Query API — Resolves and checks metric source dependencies [in-process]
+  - → `apiMarketplaceServer` Aggregated marketplace server — Resolves the evaluator's currently served skill set [in-process]
+  - → `apiMarketplaceApi` Marketplace and Store API — Reads authorized evaluator skill content [in-process]
+- Used by:
+  - ← `apiMonitoring` Monitored indicators — Admits durable manual evaluations [job queue]
+  - ← `wkRuntime` Job runtime — Dispatches sweep and evaluation jobs with current lease claims [in-process]
 
 ##### Corporate memory capture — `wkMemoryCapture`
 
@@ -3884,6 +3936,7 @@ agnes agent (profiles, execution profile, triggers, memories, runs, schedules), 
 
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent profiles, triggers, memories and schedules [HTTPS]
+  - → `apiMonitoring` Monitored indicators — Indicator set management, evaluations and personal attention state [HTTPS]
   - → `gwAgentSessions` Agent sessions API — Responses and multi-turn sessions streamed as AG-UI SSE [HTTPS]
   - → `gwChatApi` Chat API — Chat uploads and sessions [HTTPS]
   - → `apiWalletApi` Agent wallet API — Wallet allowances, mandates, merchants and purchases [HTTPS]
