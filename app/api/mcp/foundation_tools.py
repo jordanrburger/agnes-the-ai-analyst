@@ -71,6 +71,13 @@ def _self_call_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(verify=_self_call_tls())
 
 
+def _with_unmatched_reasons(fn):
+    from src.directory.unmatched import REASONS, words
+
+    fn.__doc__ = (fn.__doc__ or "").replace("{UNMATCHED_REASONS}", words(REASONS))
+    return fn
+
+
 def _with_paid_fetch_guidance(fn):
     from app.chat.runner import PAID_FETCH_GUIDANCE
 
@@ -9334,6 +9341,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    @_with_unmatched_reasons
     async def admin_directory_unmatched(limit: int = 100, cursor: str = "") -> dict:
         """The provider records directory sync could not pair with exactly one person (admin only). A record is paired by the provider's id, then its email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here.
 
@@ -9341,7 +9349,7 @@ def register_foundation_tools(
             limit: Items per page, 1 to 200.
             cursor: ``next_cursor`` of the previous page.
 
-        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider, ``hris:workday``, ``hris:personio`` or ``scim``), ``email``, ``reason`` (``duplicate_email``, ``ambiguous``, ``email_taken`` or ``no_email``), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        Each item has ``id``, ``provider``, ``kind`` (``sync`` for an identity provider, ``hris:workday``, ``hris:personio`` or ``scim``), ``email``, ``reason`` ({UNMATCHED_REASONS}), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
         """
         params: dict[str, str | int] = {"limit": limit}
         if cursor.strip():
