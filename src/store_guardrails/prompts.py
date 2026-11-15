@@ -18,8 +18,6 @@ from src.store_guardrails.content_system_check import carries_payload
 MAX_REVIEW_BYTES = 50 * 1024
 PER_FILE_HEAD_BYTES = 8 * 1024
 CONTENT_SYSTEM_FILE_HEAD_BYTES = MAX_SKILL_MD_BYTES
-LARGE_MAX_REVIEW_BYTES = 256 * 1024
-LARGE_PER_FILE_HEAD_BYTES = 64 * 1024
 MAX_REVIEWED_FILE_BYTES = 256 * 1024
 
 # Marker the pipeline inserts wherever it clipped oversized content.
@@ -337,12 +335,39 @@ def build_review_payload(
     )
 
     parts: List[str] = list(header)
-    used = sum(len(p) for p in parts)
-    budget = LARGE_MAX_REVIEW_BYTES if large else MAX_REVIEW_BYTES
-    file_head = LARGE_PER_FILE_HEAD_BYTES if large else PER_FILE_HEAD_BYTES
+    budget = MAX_REVIEW_BYTES
+    file_head = PER_FILE_HEAD_BYTES
+    max_file_bytes = MAX_REVIEWED_FILE_BYTES
+    if large:
+        from app.instance_config import (
+            get_guardrails_review_max_bytes,
+            get_guardrails_review_max_file_bytes,
+            get_guardrails_review_model,
+            get_guardrails_review_per_file_max_bytes,
+        )
+        from connectors.llm import routing
+        from connectors.llm.factory import _load_ai_config_or_none
+        from src.store_guardrails.llm_review import MAX_RESPONSE_TOKENS, second_opinion_route
+
+        ai_config = _load_ai_config_or_none()
+        enabled = routing.routing_enabled()
+        first_model = routing.resolve_route(
+            "store_guardrails",
+            "llm_review",
+            ai_config=ai_config,
+            legacy_model=get_guardrails_review_model(),
+            enabled=enabled,
+        ).model
+        second_model = second_opinion_route(ai_config, enabled=enabled).model
+        context_tokens = min(routing.context_window(model) or 200_000 for model in (first_model, second_model))
+        budget = min(get_guardrails_review_max_bytes(), (context_tokens - MAX_RESPONSE_TOKENS - 10_000) * 3)
+        file_head = get_guardrails_review_per_file_max_bytes()
+        max_file_bytes = get_guardrails_review_max_file_bytes()
+    measure = _utf8_size if large else len
+    used = sum(measure(p) for p in parts)
     head_bytes = max(CONTENT_SYSTEM_FILE_HEAD_BYTES, file_head) if carries_payload(plugin_dir) else file_head
     truncated = False
-    files, oversized = _ranked_text_files(plugin_dir)
+    files, oversized = _ranked_text_files(plugin_dir, max_file_bytes=max_file_bytes)
     coverage: dict[str, Any] = {
         "total_bytes": sum(_utf8_size(body) for _, body in files) + sum(size for _, size in oversized),
         "reviewed_bytes": 0,
@@ -364,18 +389,19 @@ def build_review_payload(
         # Per-file head clip. Escape BEFORE appending the genuine
         # truncation marker — escaping defuses submitter forgeries of
         # the marker, so the pipeline's own marker must be added after.
-        chunk_body = _escape_sentinels(body[:head_bytes])
-        if len(body) > head_bytes:
-            chunk_body += _pipeline_truncation_marker(len(body) - head_bytes)
+        body_head = body.encode("utf-8")[:head_bytes].decode("utf-8", errors="ignore") if large else body[:head_bytes]
+        chunk_body = _escape_sentinels(body_head)
+        if measure(body) > head_bytes:
+            chunk_body += _pipeline_truncation_marker(measure(body) - measure(body_head))
         chunk = chunk_header + chunk_body
-        if used + len(chunk) > budget:
+        if used + measure(chunk) > budget:
             truncated = True
             coverage["omitted_files"].extend(r for r, _ in files[index:])
             break
         parts.append(chunk)
-        used += len(chunk)
-        coverage["reviewed_bytes"] += _utf8_size(body[:head_bytes])
-        if len(body) > head_bytes:
+        used += measure(chunk)
+        coverage["reviewed_bytes"] += _utf8_size(body_head)
+        if measure(body) > head_bytes:
             coverage["clipped_files"].append(rel)
 
     if truncated and large:
@@ -439,7 +465,9 @@ _PRIORITY_NAMES = {
 _PRIORITY_EXTENSIONS = (".sh", ".py", ".js", ".ts", ".rb", ".go")
 
 
-def _ranked_text_files(plugin_dir: Path) -> tuple[list[tuple[str, str]], list[tuple[str, int]]]:
+def _ranked_text_files(
+    plugin_dir: Path, *, max_file_bytes: int = MAX_REVIEWED_FILE_BYTES
+) -> tuple[list[tuple[str, str]], list[tuple[str, int]]]:
     rows: List[Tuple[int, str, str]] = []
     oversized: list[tuple[str, int]] = []
     for path in plugin_dir.rglob("*"):
@@ -455,7 +483,7 @@ def _ranked_text_files(plugin_dir: Path) -> tuple[list[tuple[str, str]], list[tu
             size = path.stat().st_size
             if size == 0:
                 continue
-            if size > MAX_REVIEWED_FILE_BYTES:
+            if size > max_file_bytes:
                 oversized.append((rel, size))
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")

@@ -79,6 +79,10 @@ guardrails:
   # Or pin a concrete model ID like "claude-haiku-5-5".
   review_model: "haiku"
 
+  review_max_bytes: 262144
+  review_per_file_max_bytes: 65536
+  review_max_file_bytes: 262144
+
   # v30: per-submitter daily cap on inline-blocked uploads. Rejects
   # the upload at the API boundary (HTTP 429) when a single submitter
   # accumulates ≥ N blocked_inline rows in the trailing 24h. Bounds
@@ -218,10 +222,18 @@ Off by default (`features.store_review_gates`). Off, the review is exactly
 the previous one: 50 KB budget (8 KB per file), one call, and the rule
 above. On:
 
-- **Budget.** The review reads up to 256 KB of a bundle (64 KB per file).
+- **Budget.** The review uses a 256 KiB total byte budget by default, reading
+  up to 64 KiB per file. Admins can change `guardrails.review_max_bytes`
+  (65536 to 2952000), `guardrails.review_per_file_max_bytes` (8192 to 2952000),
+  and `guardrails.review_max_file_bytes` (262144 to 2952000) in
+  `/admin/server-config`; the next review uses the saved limits without a
+  restart. Smaller model context windows reduce the effective total budget,
+  reserving 6000 response tokens and 10000 tokens for the system prompt,
+  schema and framing at approximately 3 bytes/token. Unknown context windows
+  use a conservative 200000-token allowance, limiting the total to 552000 bytes.
   The verdict records what it read in `llm_findings.coverage`
   (`total_bytes`, `reviewed_bytes`, `clipped_files`, `omitted_files`; a file
-  over 256 KB, and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`,
+  over `guardrails.review_max_file_bytes` (256 KiB by default), and any archive or compiled file (`.zip`, `.tar`, `.gz`, `.7z`,
   `.pyc`, `.pyo`, `.so`, `.dylib`, `.dll`), is never read and counts as
   omitted).
 - **Unseen content.** The prompt no longer tells the model to answer
@@ -279,7 +291,7 @@ characters per token, ~2k output tokens per call). A 200 KB bundle is about
 $0.05 → $0.13 on Sonnet 5.5, $0.10 → $0.26 on Opus 5.5. A second opinion
 runs only when the first review would block on security and adds one call
 on the next tier: about $0.13 for that 200 KB bundle on Sonnet after Haiku,
-about $0.03 for a 20 KB one. An unchanged resubmission costs nothing.
+about $0.03 for a 20 KB one. An unchanged resubmission costs nothing, unless the earlier review could not read the whole bundle; that one is reviewed again.
 Bundles under 50 KB that pass cost the same either way. Re-uploads (PUT with a
 new bundle) re-run the review; description-only edits do not.
 

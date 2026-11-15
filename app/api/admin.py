@@ -2148,6 +2148,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
         COMPANY_DECISIONS_BOUNDS,
+        GUARDRAILS_REVIEW_BOUNDS,
         MEMORY_CHECK_BUDGET_BOUNDS,
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
@@ -2171,6 +2172,8 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
+    for key, (_default, lo, hi) in GUARDRAILS_REVIEW_BOUNDS.items():
+        rules[("guardrails", key)] = (int, lo, hi)
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
     rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
     for key, (_default, ceiling) in MCP_IMAGE_SETTINGS.items():
@@ -13083,6 +13086,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "review. Haiku is the cheapest and fastest; Sonnet / "
                 "Opus catch subtler prompt-injection + vague descriptions "
                 "at proportionally higher per-upload cost."
+            ),
+        },
+        "review_max_bytes": {
+            "kind": "int",
+            "default": 256 * 1024,
+            "hint": (
+                "Total prompt byte budget while store_review_gates is on. Default 262144 (256 KiB). "
+                "Min 65536, max 2952000. Smaller model context windows reduce the effective budget. "
+                "Read on every review, without a restart."
+            ),
+        },
+        "review_per_file_max_bytes": {
+            "kind": "int",
+            "default": 64 * 1024,
+            "hint": (
+                "Maximum bytes read from each file while store_review_gates is on. Default 65536 (64 KiB). "
+                "Min 8192, max 2952000. The total review budget still applies."
+            ),
+        },
+        "review_max_file_bytes": {
+            "kind": "int",
+            "default": 256 * 1024,
+            "hint": (
+                "Files larger than this are omitted while store_review_gates is on. Default 262144 (256 KiB). "
+                "Min 262144, max 2952000. The per-file head and total review budgets still apply."
             ),
         },
         "blocked_quota_per_day": {

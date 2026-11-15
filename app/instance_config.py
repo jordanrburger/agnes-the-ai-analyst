@@ -3046,6 +3046,34 @@ def get_guardrails_review_model() -> str:
     return resolve_model_tier(raw)
 
 
+GUARDRAILS_REVIEW_MAX_BYTES = 2_952_000
+GUARDRAILS_REVIEW_BOUNDS: dict[str, tuple[int, int, int]] = {
+    "review_max_bytes": (256 * 1024, 64 * 1024, GUARDRAILS_REVIEW_MAX_BYTES),
+    "review_per_file_max_bytes": (64 * 1024, 8 * 1024, GUARDRAILS_REVIEW_MAX_BYTES),
+    "review_max_file_bytes": (256 * 1024, 256 * 1024, GUARDRAILS_REVIEW_MAX_BYTES),
+}
+
+
+def _guardrails_review_bytes(key: str) -> int:
+    default, lo, hi = GUARDRAILS_REVIEW_BOUNDS[key]
+    raw = get_value("guardrails", key, default=default)
+    if not isinstance(raw, int) or isinstance(raw, bool):
+        return default
+    return max(lo, min(hi, raw))
+
+
+def get_guardrails_review_max_bytes() -> int:
+    return _guardrails_review_bytes("review_max_bytes")
+
+
+def get_guardrails_review_per_file_max_bytes() -> int:
+    return _guardrails_review_bytes("review_per_file_max_bytes")
+
+
+def get_guardrails_review_max_file_bytes() -> int:
+    return _guardrails_review_bytes("review_max_file_bytes")
+
+
 def get_mcp_source_url_strict() -> bool:
     """Whether an MCP source's ``url`` must be https to a public address.
 

@@ -5101,12 +5101,43 @@ FIELDS: dict[str, _Field] = {
         "help": "Which AI tier reviews uploads. Haiku is cheapest and fastest. Sonnet "
         "and Opus catch subtler problems at higher cost per upload.",
     },
+    "guardrails.review_max_bytes": {
+        "label": "Upload review byte budget",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Total bytes the AI check can read with the large-upload check enabled. "
+        "Default 262144 (256 KiB), from 65536 to 2952000. Smaller model context windows lower this limit. "
+        "Changes apply to the next review.",
+    },
+    "guardrails.review_per_file_max_bytes": {
+        "label": "Upload review bytes per file",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Bytes read from the start of each file with the large-upload check enabled. "
+        "Default 65536 (64 KiB), from 8192 to 2952000. The total review budget still applies.",
+    },
+    "guardrails.review_max_file_bytes": {
+        "label": "Largest file eligible for upload review",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Files larger than this are omitted with the large-upload check enabled. "
+        "Default 262144 (256 KiB), from 262144 to 2952000. The per-file and total review budgets still apply.",
+    },
     "features.store_review_gates": {
         "label": "Fairer AI check of large uploads",
         "area": "knowledge",
         "group": "Marketplace & Store",
         "tier": "advanced",
-        "help": "The AI check reads up to 256 KB of an upload, sends an upload it could not read in full to an "
+        "help": "The AI check reads up to the configured byte budget (256 KiB by default), sends an upload it could not read in full to an "
         "admin, gets a second opinion before blocking for security, and tells the uploader which check stopped "
         "it. Off by default.",
     },

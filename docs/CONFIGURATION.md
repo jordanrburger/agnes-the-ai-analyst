@@ -447,6 +447,9 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Guardrail block | `guardrails` | `{}` | `get_guardrails_config()` |
 | Pipeline enabled (operator intent) | `guardrails.enabled` | `true` | `get_guardrails_enabled()` |
 | LLM review model tier | `guardrails.review_model` | `haiku` | `get_guardrails_review_model()` |
+| Large-path total byte budget (65536 to 2952000) | `guardrails.review_max_bytes` | `262144` (256 KiB) | `get_guardrails_review_max_bytes()` |
+| Large-path per-file head bytes (8192 to 2952000) | `guardrails.review_per_file_max_bytes` | `65536` (64 KiB) | `get_guardrails_review_per_file_max_bytes()` |
+| Large-path file omission threshold (262144 to 2952000 bytes) | `guardrails.review_max_file_bytes` | `262144` (256 KiB) | `get_guardrails_review_max_file_bytes()` |
 | Per-submitter blocked-row quota / day | `guardrails.blocked_quota_per_day` | `50` | `get_guardrails_blocked_quota_per_day()` |
 | Blocked-bundle byte TTL (days) | `guardrails.blocked_bundle_ttl_days` | `30` | `get_guardrails_blocked_bundle_ttl_days()` |
 | Stuck-review reaper grace (seconds) | `guardrails.stuck_review_grace_seconds` | `1800` | `get_guardrails_stuck_review_grace_seconds()` |
@@ -457,6 +460,17 @@ See [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) for the pipeline these tune.
 | Skill-lint bloat threshold (chars) | `guardrails.lint_max_body_chars` | `8000` | `get_lint_max_body_chars()` |
 | Skill-lint duplicate candidate count | `guardrails.lint_duplicate_top_n` | `5` | `get_lint_duplicate_top_n()` |
 | Skill-lint audit min interval (hours) | `guardrails.lint_audit_min_interval_hours` | `144` | `get_lint_audit_min_interval_hours()` |
+
+The three review byte limits apply only with `features.store_review_gates` on.
+They are read on every review and are editable in `/admin/server-config`
+without a restart. The total budget also respects the smaller context window
+of the first review and its second opinion. At approximately 3 bytes/token,
+the 1,000,000-token Haiku/Sonnet/Opus 5.5 context leaves
+`(1000000 - 6000 response - 10000 prompt overhead) * 3 = 2952000` bytes.
+The overhead reserve covers the system prompt, JSON schema and framing.
+A 200,000-token model, or one with an unknown context window, reduces the
+effective total to 552000 bytes. The default total stays at 256 KiB.
+The switch-off path retains its 50 KiB total, 8 KiB head and 256 KiB file limit.
 
 ### Collections search
 

@@ -1141,6 +1141,14 @@ ai:
 #   # opus   — ~$0.075/review, only for high-stakes deployments
 #   review_model: "haiku"
 #
+#   # Large-path byte limits, live while features.store_review_gates is on.
+#   # Total: 65536 to 2952000; smaller model contexts lower the effective cap.
+#   review_max_bytes: 262144
+#   # Per-file head: 8192 to 2952000 bytes.
+#   review_per_file_max_bytes: 65536
+#   # Larger files are omitted: 262144 to 2952000 bytes.
+#   review_max_file_bytes: 262144
+#
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
 #   # admin-queue spam. Set to 0 to disable. Default 50.
 #   blocked_quota_per_day: 50

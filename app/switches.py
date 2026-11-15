@@ -829,11 +829,11 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The Store's AI review reads up to 256 KB of a bundle (64 KB per file) instead of 50 KB (8 KB per "
+            "The Store's AI review reads up to guardrails.review_max_bytes of a bundle (256 KB and 64 KB per file by default) instead of 50 KB (8 KB per "
             "file) and is told content it was not shown never raises the risk; a bundle it could not read in full "
             "waits for an admin instead of being approved or read as a security block; a security block from the "
             "first model needs a second review on the next tier to stand; an unchanged resubmission reuses the "
-            "earlier verdict; a description that follows an earlier review's rewrite passes; and the submitter "
+            "earlier verdict unless that review could not read the whole bundle; a description that follows an earlier review's rewrite passes; and the submitter "
             "sees which gate blocked (security, size, content quality). Off: the previous single 50 KB review."
         ),
     ),

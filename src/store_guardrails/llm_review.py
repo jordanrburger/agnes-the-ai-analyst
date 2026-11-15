@@ -211,6 +211,7 @@ def reused_verdict(
             and findings.get("review_model") == model
             and not findings.get("error")
             and not (findings.get("second_opinion") or {}).get("error")
+            and not _clipped(findings)
         ):
             return {**findings, "reused_earlier_review": True}
     return None
