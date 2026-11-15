@@ -65,12 +65,17 @@ PHOTOS = """CREATE TABLE directory_photos (
 STASH_DOWNGRADE = """
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM directory_unmatched WHERE person_id IS NOT NULL) THEN
+    IF EXISTS (SELECT 1 FROM directory_unmatched WHERE person_id IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM directory_identities WHERE kind = 'alias' AND (source IS NULL OR source = 'admin')) THEN
         CREATE TABLE IF NOT EXISTS directory_downgrade_stash (
             field varchar NOT NULL, key varchar NOT NULL, value jsonb, PRIMARY KEY (field, key)
         );
         INSERT INTO directory_downgrade_stash (field, key, value)
         SELECT 'unmatched', u.id, to_jsonb(u) FROM directory_unmatched u WHERE u.person_id IS NOT NULL
+        ON CONFLICT DO NOTHING;
+        INSERT INTO directory_downgrade_stash (field, key, value)
+        SELECT 'admin_alias', i.person_id || '|' || lower(i.value), to_jsonb(i)
+        FROM directory_identities i WHERE i.kind = 'alias' AND (i.source IS NULL OR i.source = 'admin')
         ON CONFLICT DO NOTHING;
     END IF;
 END $$
@@ -91,7 +96,14 @@ BEGIN
           AND EXISTS (SELECT 1 FROM org_sources o WHERE o.source = s.value ->> 'source')
           AND EXISTS (SELECT 1 FROM directory_people p WHERE p.id = s.value ->> 'person_id')
         ON CONFLICT (source, external_id) DO UPDATE SET person_id = EXCLUDED.person_id;
-        DELETE FROM directory_downgrade_stash WHERE field = 'unmatched';
+        INSERT INTO directory_identities (person_id, kind, value, source, created_at)
+        SELECT s.value ->> 'person_id', 'alias', s.value ->> 'value', s.value ->> 'source',
+               COALESCE((s.value ->> 'created_at')::timestamptz, now())
+        FROM directory_downgrade_stash s
+        WHERE s.field = 'admin_alias'
+          AND EXISTS (SELECT 1 FROM directory_people p WHERE p.id = s.value ->> 'person_id')
+        ON CONFLICT DO NOTHING;
+        DELETE FROM directory_downgrade_stash WHERE field IN ('unmatched', 'admin_alias');
         IF NOT EXISTS (SELECT 1 FROM directory_downgrade_stash) THEN
             DROP TABLE directory_downgrade_stash;
         END IF;

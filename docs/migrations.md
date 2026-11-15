@@ -1008,6 +1008,12 @@ database that still holds the stash table. Pattern for a new revision: a
 `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, and a round-trip test in
 `tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 
+A rollback below `0569_directory_identity_sync` keeps the aliases an admin added
+(stashed as `admin_alias`, restored by the `0569` upgrade once `0567` has rebuilt
+`directory_identities`) and drops provider data that the next full read brings
+back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
+sync cursors and `last_sweep_at`, and the photo cache.
+
 ## DuckDB → Postgres data migration
 
 `scripts/migrate_duckdb_to_pg/` copies app state from a DuckDB

@@ -79,6 +79,12 @@ def test_hr_and_scim_sources_leave_on_a_downgrade_and_come_back_whole_on_the_upg
             )
         conn.execute(
             sa.text(
+                "INSERT INTO directory_identities (person_id, kind, value, source) "
+                "VALUES ('p-both', 'workday', 'LL-p-both', 'okta-scim')"
+            )
+        )
+        conn.execute(
+            sa.text(
                 "INSERT INTO directory_scim_resources (source, scim_id, person_id, user_name, external_id, meta_version) "
                 "VALUES ('okta-scim', '6f1c2d3e-0000-4000-8000-000000000001', 'p-hr-only', 'bob@x.example', 'ext-9', 4)"
             )
@@ -183,6 +189,13 @@ def test_hr_and_scim_sources_leave_on_a_downgrade_and_come_back_whole_on_the_upg
             conn.execute(sa.text("SELECT count(*) FROM user_org_attributes WHERE email = 'bob@x.example'")).scalar()
             == 1
         )
+        both = conn.execute(
+            sa.text(
+                "SELECT source FROM directory_identities WHERE person_id = 'p-both' AND kind = 'workday' "
+                "ORDER BY source"
+            )
+        ).all()
+        assert [r[0] for r in both] == ["okta-scim", "workday"]
         assert conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar() is None
 
 
