@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app import switches
 from app.auth.token_scopes import ACCESS_POLICIES_PATH, ACCESS_POLICIES_SCOPE, job_audit_context, require_token_scope
-from app.services.access_policy_writers import may_write_access_policy
+from app.services.access_policy_writers import require_writer_at_run_start
 
 SWITCH = "synced_row_rules"
 
@@ -29,25 +31,13 @@ class AccessPolicyWriteResult(BaseModel):
     updated: bool
 
 
-def _refused(code: str, message: str) -> HTTPException:
-    return HTTPException(status_code=403, detail={"code": code, "message": message})
-
-
 def _writer_check(user: dict, table_id: str):
-    from src.repositories import data_app_jobs_repo
+    from src.repositories import access_policy_writers_repo
 
-    run_id = user.get("job_run_id")
-    slug = job_audit_context(user).get("data_app_slug")
+    access_policy_writers_repo()
 
     def check(existing: dict) -> None:
-        run = data_app_jobs_repo().get_run_by_id(str(run_id)) if run_id else None
-        if not run or run.get("status") != "running" or run.get("app_slug") != slug:
-            raise _refused("job_run_not_running", "This job run has ended; the next run writes the policy.")
-        if not may_write_access_policy(user["id"], table_id):
-            raise _refused(
-                "access_policy_writer_required",
-                "An admin has not allowed this service account to write this table's access policy.",
-            )
+        require_writer_at_run_start(user, table_id)
 
     return check
 
@@ -86,3 +76,53 @@ def write_access_policy(
         audit_extra=_audit_extra(user),
     )
     return AccessPolicyWriteResult(table_id=table_id, updated=updated)
+
+
+class AccessPolicyContextRequest(BaseModel):
+    mapping_table_ids: list[str] = Field(default_factory=list, max_length=1000)
+    full_access_group: str | None = Field(None, min_length=1, max_length=120)
+
+
+class AccessPolicyGroupContext(BaseModel):
+    exists: bool
+    owned_by_caller: bool
+
+
+class AccessPolicyContext(BaseModel):
+    last_sync: dict[str, datetime | None]
+    full_access_group: AccessPolicyGroupContext | None
+
+
+@router.post(ACCESS_POLICIES_PATH + "/context", response_model=AccessPolicyContext)
+def access_policy_context(
+    payload: AccessPolicyContextRequest,
+    user: dict = Depends(require_token_scope(ACCESS_POLICIES_SCOPE)),
+):
+    """Read mapping synchronization times and one group's existence and ownership, without rows or members."""
+    if not switches.switch_value(SWITCH):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "synced_row_rules_disabled", "message": "Synced row rules are switched off."},
+        )
+    from src.repositories import sync_state_repo, table_registry_repo, user_groups_repo
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
+
+    require_writer_at_run_start(user)
+    last_sync: dict[str, datetime | None] = {}
+    registry = table_registry_repo()
+    states = sync_state_repo()
+    for table_id in dict.fromkeys(payload.mapping_table_ids):
+        row = registry.get(table_id)
+        value = None
+        if row and row.get("policy_mapping"):
+            state = fetch_sync_state_row_for_registry_row(row, states.get_table_state) or {}
+            value = state.get("last_sync")
+        last_sync[table_id] = value.astimezone(UTC) if isinstance(value, datetime) and value.tzinfo else None
+    group = None
+    if payload.full_access_group is not None:
+        found = user_groups_repo().get_by_name(payload.full_access_group)
+        group = AccessPolicyGroupContext(
+            exists=found is not None,
+            owned_by_caller=found is not None and found.get("owner_id") == user["id"],
+        )
+    return AccessPolicyContext(last_sync=last_sync, full_access_group=group)

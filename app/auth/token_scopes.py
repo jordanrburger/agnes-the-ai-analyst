@@ -48,6 +48,8 @@ def _on_service_problems_surface(method: str, path: str) -> bool:
 
 
 def _on_access_policies_surface(method: str, path: str) -> bool:
+    if method == "POST" and path == ACCESS_POLICIES_PATH + "/context":
+        return True
     table_id = path.removeprefix(ACCESS_POLICIES_PATH + "/")
     return method == "PUT" and table_id != path and bool(table_id) and "/" not in table_id
 

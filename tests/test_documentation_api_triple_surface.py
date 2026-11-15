@@ -2716,6 +2716,18 @@ _EXEMPT: dict[str, str] = {
         "token carrying the Agnes-minted read:user-lookup job right may call it, which a "
         "person, the CLI and MCP never hold"
     ),
+    "/api/admin/service-accounts/{service_account_id}/policy-tables": (
+        "Policy-writer authority provisioning; CLI service-account policy-tables list and admin UI. "
+        "Never MCP-exposed under the admin credential-provisioning exemption."
+    ),
+    "/api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": (
+        "Policy-writer authority provisioning; CLI service-account policy-tables add|remove and admin UI. "
+        "Never MCP-exposed under the admin credential-provisioning exemption."
+    ),
+    "/api/access-policies/context": (
+        "Machine-only context read for an active service app job with the server-minted write:access-policies "
+        "right; no human CLI or MCP credential may hold that right."
+    ),
     "/api/access-policies/{table_id}": (
         "machine endpoint of service app jobs (TEAG-1344 W02): only a service "
         "account token carrying the Agnes-minted write:access-policies job right "

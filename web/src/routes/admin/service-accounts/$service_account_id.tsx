@@ -8,6 +8,7 @@ import { adminUsersApi } from '../../../features/admin-users/api'
 import { refusalText } from '../../../features/admin-users/refusals'
 import type { CreatedToken, TokenKind } from '../../../features/admin-users/types'
 import { serviceAccountApi } from '../../../features/admin-service-account/api'
+import { usePolicyTables } from '../../../features/admin-service-account/policyTables'
 import {
   DeactivateAccountDialog,
   EditDialog,
@@ -52,6 +53,16 @@ function ServiceAccountRoute() {
   const key = ['admin-service-account', service_account_id] as const
   const query = useQuery({ queryKey: key, queryFn: () => client.get(service_account_id) })
   const groups = useQuery({ queryKey: ['admin-users', 'groups'], queryFn: users.groups })
+  const policyTables = usePolicyTables({
+    api,
+    serviceAccountId: service_account_id,
+    account: query.data,
+    jobsEnabled: bootstrap.flags?.guards.data_app_jobs === true,
+    onEditJobRights: () => {
+      setEditError(null)
+      setEditing(true)
+    },
+  })
 
   useEffect(() => {
     if (query.data) document.title = `${accountName(query.data)} — Service account — ${brand}`
@@ -167,19 +178,21 @@ function ServiceAccountRoute() {
           }}
         />
       )}
-      sections={(account) =>
-        accountSections({
+      sections={(account) => [
+        ...accountSections({
           account,
           now,
           busy: revoke.isPending,
           showApps,
           onMint: openMint,
           onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
-        })
-      }
+        }),
+        policyTables.section,
+      ]}
       loading="Loading service account…"
       notFound={<StateView state="not_found" message="This service account no longer exists." />}
     >
+      {policyTables.dialogs}
       {query.data && (
         <EditDialog
           account={query.data}

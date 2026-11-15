@@ -19275,13 +19275,6 @@ def _access_policy_write_lock(table_id: str):
         return access_policy_revisions_repo().policy_write_lock(table_id)
     except RequiresPostgresBackend:
         return contextlib.nullcontext()
-    except Exception as e:  # pragma: no cover - defensive
-        logger.warning(
-            "Could not take the access-policy write lock for %s: %s -- saving unserialized",
-            table_id,
-            e,
-        )
-        return contextlib.nullcontext()
 
 
 @contextlib.contextmanager

@@ -735,3 +735,87 @@ async def get_service_account_artifact_audience(
     return ArtifactAudienceResponse(
         service_account_id=account["id"], group_ids=users_repo().artifact_audience(account["id"])
     )
+
+
+class PolicyTableAllowance(BaseModel):
+    table_id: str
+    table_name: str
+    granted_at: datetime
+
+
+class PolicyTableList(BaseModel):
+    data: list[PolicyTableAllowance]
+    has_more: bool = False
+    next_cursor: str | None = None
+
+
+@router.get("/{service_account_id}/policy-tables", response_model=PolicyTableList)
+def list_policy_tables(service_account_id: str, admin: dict = Depends(require_admin)):
+    """List the tables whose access policy this service account's jobs may write; this grants no data access."""
+    from src.repositories import access_policy_writers_repo
+
+    _get_service_account_or_404(service_account_id)
+    return PolicyTableList(data=access_policy_writers_repo().list_for_account(service_account_id))
+
+
+@router.put("/{service_account_id}/policy-tables/{table_id}", response_model=PolicyTableAllowance)
+def allow_policy_table(service_account_id: str, table_id: str, admin: dict = Depends(require_admin)):
+    """Allow policy writes starting with the next job run; another writer must first be removed."""
+    from app.api.admin import _locked_registry_row
+    from src.repositories import access_policy_writers_repo
+
+    writers = access_policy_writers_repo()
+    with _locked_registry_row(table_id) as table:
+        account = _get_service_account_or_404(service_account_id)
+        if not account.get("active"):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "access_policy_writer_inactive", "message": "The service account is inactive."},
+            )
+        if not table:
+            raise HTTPException(status_code=404, detail="Table not found")
+        if table.get("query_mode") != "remote" and not table.get("server_only"):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "access_policy_table_ineligible",
+                    "message": "Access policies require a remote or server-only table.",
+                },
+            )
+        allowance = writers.grant(table_id, service_account_id)
+        if allowance["account_id"] != service_account_id:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "access_policy_writer_conflict",
+                    "writer_account_id": allowance["account_id"],
+                    "message": "Another service account already writes this table's access policy.",
+                },
+            )
+        log_safe(
+            user_id=admin["id"],
+            action="access_policy.writer.allow",
+            resource=f"table:{table_id}",
+            params={"account_id": service_account_id},
+        )
+        return PolicyTableAllowance(table_id=table_id, table_name=table["name"], granted_at=allowance["granted_at"])
+
+
+@router.delete("/{service_account_id}/policy-tables/{table_id}", status_code=204)
+def remove_policy_table(service_account_id: str, table_id: str, admin: dict = Depends(require_admin)) -> None:
+    """Revoke policy writes immediately, serialized with any in-flight write to the table."""
+    from app.api.admin import _locked_registry_row
+    from src.repositories import access_policy_writers_repo
+
+    writers = access_policy_writers_repo()
+    with _locked_registry_row(table_id) as table:
+        _get_service_account_or_404(service_account_id)
+        if not table:
+            raise HTTPException(status_code=404, detail="Table not found")
+        removed = writers.revoke(table_id, service_account_id)
+        log_safe(
+            user_id=admin["id"],
+            action="access_policy.writer.remove",
+            resource=f"table:{table_id}",
+            params={"account_id": service_account_id, "removed": removed},
+        )

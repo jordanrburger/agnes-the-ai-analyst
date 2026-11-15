@@ -1610,3 +1610,15 @@ The v13→v14 migration adds DuckDB foreign-key constraints to `user_group_membe
 This prevents orphaned member/grant rows pointing at a deleted group. The migration uses RENAME → CREATE-with-FK → INSERT → DROP, wrapped in `BEGIN TRANSACTION` so a partial failure rolls back without leaving the DB at a half-applied schema.
 
 No semantic changes — v14 is backward compatible with v13 application code.
+
+
+### Access-policy writer allowances
+
+A service account's **Access policy tables** are a separate, Postgres-only
+administrative authority, not data-package or group grants. Each table has one
+allowed writer account; its jobs additionally need `write:access-policies`.
+The allowance must exist when the run is created. Revocation and policy writing
+share a per-table lock; removing and re-adding authority cannot revive an older
+run. Admins assign one writing job per table. The same job right admits only the
+narrow `/api/access-policies/context` metadata read in addition to policy writes;
+it adds no table data, schema or group-membership read authority.

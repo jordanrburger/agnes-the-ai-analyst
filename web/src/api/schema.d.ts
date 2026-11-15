@@ -604,6 +604,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/access-policies/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Access Policy Context
+         * @description Read mapping synchronization times and one group's existence and ownership, without rows or members.
+         */
+        post: operations["access_policy_context_api_access_policies_context_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/access-policies/{table_id}": {
         parameters: {
             query?: never;
@@ -8677,6 +8697,50 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/service-accounts/{service_account_id}/policy-tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Policy Tables
+         * @description List the tables whose access policy this service account's jobs may write; this grants no data access.
+         */
+        get: operations["list_policy_tables_api_admin_service_accounts__service_account_id__policy_tables_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Allow Policy Table
+         * @description Allow policy writes starting with the next job run; another writer must first be removed.
+         */
+        put: operations["allow_policy_table_api_admin_service_accounts__service_account_id__policy_tables__table_id__put"];
+        post?: never;
+        /**
+         * Remove Policy Table
+         * @description Revoke policy writes immediately, serialized with any in-flight write to the table.
+         */
+        delete: operations["remove_policy_table_api_admin_service_accounts__service_account_id__policy_tables__table_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -42093,6 +42157,28 @@ export interface components {
             };
             /** Resources */
             resources: components["schemas"]["AccessOverviewResource"][];
+        };
+        /** AccessPolicyContext */
+        AccessPolicyContext: {
+            full_access_group: components["schemas"]["AccessPolicyGroupContext"] | null;
+            /** Last Sync */
+            last_sync: {
+                [key: string]: string | null;
+            };
+        };
+        /** AccessPolicyContextRequest */
+        AccessPolicyContextRequest: {
+            /** Full Access Group */
+            full_access_group?: string | null;
+            /** Mapping Table Ids */
+            mapping_table_ids?: string[];
+        };
+        /** AccessPolicyGroupContext */
+        AccessPolicyGroupContext: {
+            /** Exists */
+            exists: boolean;
+            /** Owned By Caller */
+            owned_by_caller: boolean;
         };
         /** AccessPolicyWrite */
         AccessPolicyWrite: {
@@ -76821,6 +76907,30 @@ export interface components {
             /** Table Id */
             table_id: string;
         };
+        /** PolicyTableAllowance */
+        PolicyTableAllowance: {
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Table Id */
+            table_id: string;
+            /** Table Name */
+            table_name: string;
+        };
+        /** PolicyTableList */
+        PolicyTableList: {
+            /** Data */
+            data: components["schemas"]["PolicyTableAllowance"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** PolicyTranspiled */
         PolicyTranspiled: {
             /** Dialect */
@@ -94922,6 +95032,55 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
+                };
+            };
+        };
+    };
+    access_policy_context_api_access_policies_context_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessPolicyContextRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPolicyContext"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -114379,6 +114538,147 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ServiceAccountBoundApp"][];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_policy_tables_api_admin_service_accounts__service_account_id__policy_tables_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTableList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allow_policy_table_api_admin_service_accounts__service_account_id__policy_tables__table_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyTableAllowance"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_policy_table_api_admin_service_accounts__service_account_id__policy_tables__table_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+                table_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

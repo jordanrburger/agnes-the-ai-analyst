@@ -1436,6 +1436,52 @@ and Postgres app-state.
   table's last editor is the service account. One job should write a table:
   two jobs writing the same table overwrite each other.
 
+
+### Access-policy writer allowances
+
+All allowance endpoints require an admin and Postgres app-state. They remain
+available when `synced_row_rules` is off, so authority can be prepared or revoked.
+
+- `GET /api/admin/service-accounts/{service_account_id}/policy-tables` returns
+  `{data: [{table_id, table_name, granted_at}], has_more: false, next_cursor: null}`.
+- `PUT /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}`
+  takes no body and returns `{table_id, table_name, granted_at}`. Repeating it for
+  the same writer preserves `granted_at`. The table must be remote or server-only.
+- `DELETE /api/admin/service-accounts/{service_account_id}/policy-tables/{table_id}`
+  returns `204 No Content`. It waits for any in-flight policy write, then
+  prevents every later write by that account, including already-running jobs.
+
+Only one service account can hold a table's writer allowance. A conflicting PUT
+returns 409 `access_policy_writer_conflict` with `writer_account_id`; remove the
+old allowance before changing the writer. Ineligible tables return 422
+`access_policy_table_ineligible`; inactive accounts return 409
+`access_policy_writer_inactive`. Missing accounts or tables return 404.
+These allowances confer no permission to read data. The account also needs the
+server-minted `write:access-policies` job right. An allowance must predate the
+immutable creation time of the job run, not the later container start or token
+mint. Removing and adding it again does not restore authority to an old run.
+An admin must configure only one writing job per table; several jobs belonging
+to the allowed account are not given a last-writer-wins scheduling guarantee.
+
+`POST /api/access-policies/context` is available only to a running service-app job
+with `write:access-policies`, `synced_row_rules` on, and at least one writer
+allowance valid at run creation. Body:
+`{mapping_table_ids: [table_id], full_access_group: string | null}`. At most 1000
+mapping IDs and one group name of at most 120 characters are accepted. Response:
+`{last_sync: {table_id: UTC_timestamp | null}, full_access_group: {exists, owned_by_caller} | null}`.
+Only registered `policy_mapping=true` tables return a time; missing tables,
+non-mapping tables and absent or invalid times return null. No table rows,
+columns, source settings or group members are returned. A group owned by another
+account or by directory sync may be used: `owned_by_caller=false` is descriptive,
+not a refusal. The caller must not adopt or change that group.
+
+CLI counterparts: `agnes admin service-account policy-tables list|add|remove`.
+The remove command accepts the empty 204 response; its `--json` output acknowledges
+the requested `table_id` without claiming whether an allowance existed.
+The admin authority-provisioning routes and the machine-only job routes are
+intentionally not exposed through MCP.
+
+
 ### `/api/admin/users` — User management
 
 With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.

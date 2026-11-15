@@ -168,6 +168,29 @@ Job rights belong to the account, not to one app. Two apps bound to the same
 account get the same job rights, so bind an app that should not have them to
 another account.
 
+## Access policy tables
+
+On a service account's page, **Access policy tables** lists the tables whose
+rules its jobs may write. Add a remote or server-only table there, and give the
+account the **Write access policies** job right. Allowing a table does not let
+the account read its data: data-package grants remain separate.
+
+A table has one allowed writer account. Remove that account's allowance before
+assigning another. New allowances apply from the next job run, even if the
+current run has not yet received its token. Removing an allowance takes effect
+as soon as the removal finishes; a write already holding the table lock finishes
+first. Adding it back does not let an old run resume writing.
+
+Configure only one writing job per table. Two apps bound to the same allowed
+account can otherwise overwrite each other's rule. You can prepare or remove
+allowances while **Synced row rules** is off; jobs write only while it is on.
+
+```bash
+agnes admin service-account policy-tables list sync-dw
+agnes admin service-account policy-tables add sync-dw orders
+agnes admin service-account policy-tables remove sync-dw orders
+```
+
 ## Tips
 
 - **One account per automation.** A leaked token then reaches only what one

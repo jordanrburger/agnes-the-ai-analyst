@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 _JOB_COLUMNS = "app_id, name, command, schedule, timeout_s, position, deployment_id, sha, defined_at, updated_at"
 _RUN_COLUMNS = (
-    "id, app_id, app_slug, job_name, deployment_id, started_at, finished_at, status, exit_code, summary, "
+    "id, app_id, app_slug, job_name, deployment_id, created_at, started_at, finished_at, status, exit_code, summary, "
     "triggered_by, container_name, timeout_s, credential_ids"
 )
 _RUN_DETAIL_COLUMNS = f"{_RUN_COLUMNS}, log_tail"
@@ -305,7 +305,9 @@ class DataAppJobsPgRepository:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text("SELECT id, app_id, app_slug, job_name, status FROM data_app_job_runs WHERE id = :id"),
+                    sa.text(
+                        "SELECT id, app_id, app_slug, job_name, status, created_at FROM data_app_job_runs WHERE id = :id"
+                    ),
                     {"id": run_id},
                 )
                 .mappings()
