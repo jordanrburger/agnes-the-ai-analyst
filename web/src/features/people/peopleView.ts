@@ -13,9 +13,11 @@ export type PeopleGroup = (typeof PEOPLE_GROUPS)[number]
 
 export const PEOPLE_VIEW_LABELS: Record<PeopleViewId, string> = {
   chart: 'Reporting lines',
-  list: 'People',
+  list: 'Everyone',
   units: 'Units',
 }
+
+export const NOT_IN_DIRECTORY_PARAM = '!outside'
 
 export const PEOPLE_VIEW_STORAGE_KEY = 'agnes.people.view'
 
@@ -28,6 +30,7 @@ export interface PeopleSearch {
   levels?: number
   layout?: 'chart' | 'focus'
   unit?: string
+  find?: string
   group?: PeopleGroup
 }
 
@@ -81,6 +84,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(levels !== DEFAULT_LEVELS && { levels }),
     ...(layout && { layout }),
     ...(text(raw.unit) && { unit: text(raw.unit) }),
+    ...(text(raw.find) && { find: text(raw.find) }),
     ...(group && { group }),
   }
 }
@@ -97,6 +101,11 @@ export function resolvePeopleView(
 export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
   const next: Record<string, unknown> = { view }
   Object.assign(next, search, { view })
+  if (search.view && search.view !== view) {
+    delete next.q
+    delete next.find
+    if (next.unit === NOT_IN_DIRECTORY_PARAM) delete next.unit
+  }
   return PEOPLE_PATH + stringifySearch(next)
 }
 
@@ -110,4 +119,7 @@ export function peopleCanonicalHref(
 
 export const unitsViewHref = (param: string): string => peopleHref({ unit: param }, 'units')
 
-export const chartViewHref = (search: PeopleSearch): string => peopleHref(search, 'chart')
+export const chartFocusHref = (focus: string, extra: PeopleSearch = {}): string =>
+  peopleHref({ ...extra, focus }, 'chart')
+
+export const chartFromHref = (from: string): string => peopleHref({ from }, 'chart')

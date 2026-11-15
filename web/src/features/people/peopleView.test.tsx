@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  NOT_IN_DIRECTORY_PARAM,
   PEOPLE_VIEW_STORAGE_KEY,
   isLegacyPeopleSearch,
   parsePeopleSearch,
@@ -22,13 +23,26 @@ describe('the People view', () => {
     expect(resolvePeopleView({ view: 'chart' }, 'units')).toBe('chart')
   })
 
-  it('keeps the search and the focus when the view changes', () => {
+  it('keeps the focus when the view changes and drops what the other view would misread', () => {
     const search = parsePeopleSearch({ view: 'chart', q: 'ana', focus: 'ana@x.test', agents: true })
     const href = peopleHref(search, 'list')
     expect(href).toContain('view=list')
-    expect(href).toContain('q=ana')
+    expect(href).not.toContain('q=ana')
     expect(href).toContain('focus=ana%40x.test')
     expect(href).toContain('agents=true')
+  })
+
+  it('drops the unit filter text and the outside-the-directory pick on a switch', () => {
+    const units = parsePeopleSearch({ view: 'units', find: 'data', unit: NOT_IN_DIRECTORY_PARAM })
+    const list = peopleHref(units, 'list')
+    expect(list).not.toContain('find=')
+    expect(list).not.toContain('unit=')
+    const kept = peopleHref(
+      parsePeopleSearch({ view: 'units', find: 'data', unit: 'Sales' }),
+      'units',
+    )
+    expect(kept).toContain('find=data')
+    expect(kept).toContain('unit=Sales')
   })
 
   it('remembers the last view and survives storage that throws', () => {

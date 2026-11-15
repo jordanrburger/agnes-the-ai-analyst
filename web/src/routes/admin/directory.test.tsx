@@ -25,6 +25,38 @@ const SOURCE = {
 
 const OTHER = { ...SOURCE, source: 'lms', rank: 2 }
 
+const PERSONIO_CONFIG = {
+  name: 'personio',
+  kind: 'hris:personio',
+  base_url: null,
+  client_id: 'cid',
+  delivery: 'webhook',
+  daily_check_at: '03:00',
+  secret_set: true,
+  webhook_secret_set: true,
+  show_future_hires: false,
+  row_count: 4,
+  last_sweep_at: '2026-11-14T08:00:00Z',
+  last_error: 'credentials_rejected',
+  last_error_message: 'invalid_client',
+  unmatched: 0,
+  webhook_id: 'wh1',
+  webhook_registered_at: '2026-11-10T08:00:00Z',
+  events_24h: { accepted: 7, duplicate: 1, ignored: 0 },
+}
+
+const SCIM_CONFIG = {
+  name: 'idp',
+  kind: 'scim',
+  secret_set: false,
+  webhook_secret_set: false,
+  show_future_hires: false,
+  row_count: 0,
+  unmatched: 0,
+  scim_users: 0,
+  scim_endpoint: 'https://agnes.example.com/scim/v2',
+}
+
 const CORRECTIONS = { data: [], has_more: false, next_cursor: null, open_count: 0, total: 0 }
 
 const DIFFERENCE = {
@@ -308,5 +340,66 @@ describe('Admin → Directory tabs', () => {
     expect(
       await screen.findByRole('button', { name: 'Remove alias old@example.com' }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('HR and SCIM sources', () => {
+  it('shows an HR source with its own row, the vendor’s error and its webhook', async () => {
+    handlers.set('GET /api/admin/directory/sources', () =>
+      json({
+        sources: [
+          { ...SOURCE, source: 'personio', kind: 'hris:personio', rank: 1 },
+          { ...SOURCE, rank: 2 },
+        ],
+      }),
+    )
+    handlers.set('GET /api/admin/directory/sources/personio', () => json(PERSONIO_CONFIG))
+    handlers.set('POST /api/admin/directory/sources/personio/test', () =>
+      json({
+        name: 'personio',
+        kind: 'hris:personio',
+        ok: true,
+        requests: 2,
+        people: [{ key: 'p1', name: 'Eva Novak', status: 'active', title: 'Analyst' }],
+      }),
+    )
+    mount()
+    expect(await screen.findByText(/a Personio HR source/)).toBeInTheDocument()
+    expect(await screen.findByText(/invalid_client/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for personio' }))
+    expect(screen.queryByRole('menuitem', { name: 'History' })).toBeNull()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Open' }))
+    expect(await screen.findByRole('button', { name: 'Resend events since…' })).toBeInTheDocument()
+    expect(screen.getByText('7 read, 1 repeated, 0 ignored')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+    expect(await screen.findByText('Eva Novak')).toBeInTheDocument()
+  })
+
+  it('issues a SCIM token and warns that it is shown once', async () => {
+    handlers.set('GET /api/admin/directory/sources', () =>
+      json({ sources: [{ ...SOURCE, source: 'idp', kind: 'scim', rank: 1 }] }),
+    )
+    handlers.set('GET /api/admin/directory/sources/idp', () => json(SCIM_CONFIG))
+    handlers.set('POST /api/admin/directory/sources/idp/scim-token', () =>
+      json(
+        {
+          source: 'idp',
+          token: 'tok-123',
+          token_id: 't1',
+          scope: 'directory-scim:idp',
+          expires_at: '2027-11-14T08:00:00Z',
+          scim_endpoint: SCIM_CONFIG.scim_endpoint,
+          note: 'Shown once.',
+        },
+        201,
+      ),
+    )
+    mount(`${PATH}?tab=sources&source=idp`)
+    expect(await screen.findByText(/The token is shown once/)).toBeInTheDocument()
+    expect(screen.getByText(SCIM_CONFIG.scim_endpoint)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Issue a new token and copy it' }))
+    await waitFor(() =>
+      expect(calls.some((call) => call.path.endsWith('/idp/scim-token'))).toBe(true),
+    )
   })
 })
