@@ -22,7 +22,7 @@ def check_capacity(client, requested, reserve, replaced_id=None):
 
     total = 0
     runner_ids = set()
-    for container in client.containers.list(all=True):
+    for container in client.containers.list(all=True, ignore_removed=True):
         try:
             container.reload()
         except docker.errors.NotFound:

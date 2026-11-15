@@ -439,7 +439,9 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     with admission(client, requested, replace_name=name, serialize=True) as old:
         if limit > 0:
             residents = 0
-            for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
+            for container in client.containers.list(
+                all=True, filters={"label": f"{OWNER_LABEL}=1"}, ignore_removed=True
+            ):
                 try:
                     container.reload()
                 except docker.errors.NotFound:
@@ -584,7 +586,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
     gateway's orphan reconciliation sweep."""
     _api()._check_token(x_runner_token)
     rows = []
-    for c in _api()._docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
+    for c in _api()._docker().containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}, ignore_removed=True):
         labels = c.labels or {}
         rows.append(
             {
