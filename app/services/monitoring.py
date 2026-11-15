@@ -328,8 +328,10 @@ def get_evaluation(evaluation_id: str, user: Any) -> dict:
     target = _set(row["set_id"], user)
     fields = ("id", "set_id", "status", "config_revision", "created_at", "started_at", "finished_at", "error_code")
     result = {key: row.get(key) for key in fields}
-    current = row.get("config_revision") == target["config_revision"] and proof_is_current(
-        target, row.get("authority_proof") or {}
+    current = (
+        row.get("result") is not None
+        and row.get("config_revision") == target["config_revision"]
+        and proof_is_current(target, row.get("authority_proof") or {})
     )
     result["result"] = row.get("result") if current else None
     result["outdated"] = bool(row.get("result")) and not current

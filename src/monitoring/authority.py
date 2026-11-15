@@ -216,6 +216,8 @@ def proof_is_current(row: dict, proof: dict) -> bool:
     from src.repositories import table_registry_repo
 
     try:
+        if not proof.get("base_hash"):
+            return False
         principal, current, _agent = resolve_authority(row)
         if current["base_hash"] != proof.get("base_hash"):
             return False
