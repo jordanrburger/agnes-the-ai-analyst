@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -89,6 +90,11 @@ class HrSettings:
     base_url_invalid: bool = False
 
 
+def _tenant(value: object) -> str | None:
+    text = _text(value, 120)
+    return text if text and re.fullmatch(r"[A-Za-z0-9_-]+", text) else None
+
+
 def secret_name(source: str) -> str:
     return f"directory-{source}-secret"
 
@@ -148,7 +154,7 @@ def hr_settings(name: str) -> HrSettings | None:
         name=name,
         kind=block["kind"],
         base_url=url,
-        tenant=_text(block.get("tenant"), 120),
+        tenant=_tenant(block.get("tenant")),
         username=_text(block.get("username"), 200),
         client_id=_text(block.get("client_id"), 200),
         company_id=_text(str(block["company_id"]) if block.get("company_id") is not None else None, 60),
@@ -270,4 +276,6 @@ def validate_source_settings(name: str, settings: object) -> tuple[str, str] | N
             or not str(value).strip()
         ):
             return key, f"{key} must be a short text"
+        if key == "tenant" and not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", str(value)):
+            return key, "tenant may contain only letters, digits, hyphens and underscores"
     return None

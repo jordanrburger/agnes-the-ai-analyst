@@ -119,6 +119,8 @@ class PersonioClient:
         self, method: str, path: str, *, params: dict | None = None, body: dict | None = None
     ) -> httpx.Response:
         url = path if path.startswith("https://") else f"{self.base}{path}"
+        if not url.startswith(f"{self.base.rstrip('/')}/"):
+            raise HrError("bad_response", "Personio pointed to another host; the request was not sent.")
         response = self._send(
             method,
             url,

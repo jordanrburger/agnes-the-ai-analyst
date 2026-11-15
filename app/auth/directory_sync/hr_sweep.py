@@ -85,9 +85,10 @@ def due(settings: HrSettings, header: dict[str, Any] | None, now: datetime) -> b
         slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
         if slot > now:
             slot -= timedelta(days=1)
-        marks = [header.get("last_check_at"), header.get("last_error_at")]
-        anchors = [m for m in marks if m is not None]
-        return not anchors or max(anchors) < slot
+        checked, failed = header.get("last_check_at"), header.get("last_error_at")
+        if failed is not None and (checked is None or failed > checked):
+            return now - failed >= timedelta(minutes=settings.interval_minutes)
+        return checked is None or checked < slot
     marks = [header.get("last_sweep_at"), header.get("last_error_at")]
     anchors = [m for m in marks if m is not None]
     return not anchors or now - max(anchors) >= timedelta(minutes=settings.interval_minutes)

@@ -4,6 +4,7 @@ import json
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 import httpx
@@ -256,7 +257,7 @@ class WorkdayClient:
 
     @property
     def url(self) -> str:
-        return f"{self.settings.base_url}/ccx/service/{self.settings.tenant}/Human_Resources/{VERSION}"
+        return f"{self.settings.base_url}/ccx/service/{quote(self.settings.tenant or '', safe='')}/Human_Resources/{VERSION}"
 
     def post(self, operation: str) -> bytes:
         self.requests += 1
