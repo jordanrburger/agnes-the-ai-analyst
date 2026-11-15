@@ -1,0 +1,301 @@
+# Is the value in Agnes or only in the context? Design of Test A
+
+Status: design, frozen for review on 15 November 2026. Nothing has run on a paid key, and $0 is spent. Each paid stage
+needs Jordan's OK on its exact command, cap and count, sent through the brain coordinator.
+Ticket: [TEAG-2022](https://linear.app/keboola/issue/TEAG-2022/test-a-design-and-cost-is-the-value-in-agnes-or-only-in-the-context).
+Company Brain Blueprint §05, first question.
+
+## Where it stands
+
+| Step | State |
+|---|---|
+| Design | This document. The thresholds and arms are frozen in `tests/fixtures/eval/test_a/protocol.yaml` and `plain_arm.yaml` |
+| Harness for the pilot | Built in the same PR: the plain-Claude arm (`wide_company plain`), right values in the scorer, planted judge controls, the Test A report. Proved end to end on a stub `claude` with zero model calls |
+| Stage 1, pilot | Not run. Needs an OK: plain arm only, 10 answers, cap $45 |
+| Stage 0b, the held-out company and its data layer | Not built. Free, one harness PR, after the pilot |
+| Stage 2, the comparison | Not run. Needs its own OK, re-priced from the pilot's measured cost |
+
+## The question
+
+**Given the same documents, data, metric definitions and approved knowledge, does Agnes get more answers right than
+plain Claude does, and at what cost per right answer?**
+
+If Agnes can't beat Claude holding the same context, the value we sell is context preparation: collecting, governing
+and keeping the documents, data, definitions and knowledge. That is worth knowing, and it changes the pitch.
+
+Test B ([TEAG-1540](https://linear.app/keboola/issue/TEAG-1540)) asks a different question, whether the graph earns its
+place inside Agnes. The two never share a score. Test A treats the graph as one part of the platform, and its result
+never says anything about the graph alone.
+
+## Why not the October design
+
+The October evaluator spec defined Test A as arm `A3r`: Claude given every tool result of the matching Agnes run. That
+hands Claude exactly what Agnes's search and graph found. It measures Agnes's last reasoning step and can't measure the
+platform, because finding the evidence is the platform's job. `A3r` stays in the harness for other uses and is not
+Test A.
+
+Pasting everything into the prompt isn't possible here either. The company below has about 2.5 million tokens of
+documents, so plain Claude has to find things itself, as it would in a real company. On a company small enough to paste,
+the answer is already known: the company-brain benchmark (#4131) had Agnes at 91.7% against 94.4% for Claude with every
+lesson pasted, level within the interval.
+
+## 1. The questions
+
+### Which company
+
+**The wide generated company (`outfitters_wide`), on a new held-out world, plus a small data layer.**
+
+- **It is too big to read whole.** 5,000 documents with a median of about 2,000 characters. On Test B's room check, an
+  agent with search and no graph got 47% of the medium and wide cases at $6 an answer, so there is room both ways.
+- **Its truth is known by construction.** Every answer comes from the truth tables, and the code scorer is proved on it.
+- **Its costs are measured.** Test B paid about $212 to learn what an answer costs on it.
+- **It is messy in recorded ways.** Names written several ways, values superseded, drafts beside finals, money in
+  several formats.
+- **The benchmark company doesn't fit.** Example Outfitters in the company-brain benchmark has about 200 short documents
+  and 36 in-audience questions, already tuned on by the memory checks. It is small enough to paste.
+
+### Held out from both arms
+
+- **A new world.** `wide_company generate` with the first seed from 20261115 upward whose check passes, committed
+  before any build or answer. Test B used 20261105 and holds 20261114 for itself. Seeds fail when a shape has no case
+  in a tier, as 20261112 and 20261113 did on shape 8. The rule takes the first that passes, so nobody picks a seed.
+- **Agnes builds its own ontology.** The build runs the product's ontology step from a sample of the training half and
+  the 16 question shapes, never the cases, and nobody edits it. Test B's stage 2 ontology was edited after its cases
+  failed, so it isn't used.
+- **Plain Claude's instructions are frozen first.** `plain_arm.yaml` is committed in this PR, before the world exists.
+- **The generator itself is known to us.** Test B tuned extraction on this generator's documents (table parts, quote
+  checks). That favours Agnes, and the result names it.
+
+### How many
+
+40 headline cases and 10 guard cases.
+
+| Part | Cases | What it needs | Where from |
+|---|---|---|---|
+| Medium documents | 15 | 5 to 20 documents | The generator's medium tier |
+| Wide documents | 15 | 50 or more documents | The generator's wide tier |
+| Data layer | 10 | A table plus a metric definition, a memory item, or a document | Stage 0b |
+| Narrow guard | 10 | 1 or 2 documents | The generator's narrow tier |
+
+The 16 question shapes are those on record from real customer calls, written generically. Each case has an asker, and
+on 5 cases the asker's true answer differs from the company-wide one because of permissions.
+
+### The data layer (stage 0b)
+
+Agnes's semantic layer and memory have nothing to do on documents alone, so the layer gives them a job. It's generated
+from the same truth tables and seed, so the truth doesn't change:
+
+- **Three tables** a system of record would hold: store sales by month, projects with team, budget and status, and the
+  product catalogue. Each row has the audience of the facts it holds.
+- **Three metric definitions** with a rule that changes the answer: net sales excludes returns and the online store, the
+  average budget counts only active projects, and a supplier's on-time rate counts only final deliveries.
+- **Six approved memory items** that change an answer: a store renamed, a supplier's former name, the fiscal year's
+  start, a superseded price rule, a discontinued product and its successor, a team merger.
+- **Ten cases:** four need a table and a metric definition, three need a memory item to get the current answer rather
+  than the one the documents give, and three need a table and a document fact.
+
+## 2. The arms
+
+Both arms use `claude-sonnet-5-5`, the same question text as the same asker, a $6 limit per answer and a 15-minute
+limit per answer. An answer stopped by either limit counts as no answer, shown separately.
+
+### P: plain Claude with the same context
+
+Claude Code, headless (`claude -p --bare`), run by `wide_company plain` in a folder built for the asker:
+
+| What | How plain Claude gets it |
+|---|---|
+| Documents | `documents/`, one Markdown file each, byte for byte what Agnes ingests, only those the asker may read |
+| Data | `data/*.csv`, only the rows the asker may read, queried through one read-only SQL tool over DuckDB, served to Claude Code over MCP (stage 0b) |
+| Metric definitions | `metrics.yaml`, the same text as Agnes's semantic layer (stage 0b) |
+| Memory items | `memory.md`, the same statements Agnes approved (stage 0b) |
+| Tools | Read, Grep, Glob and its own sub-agents. No shell, no web, no writing |
+| Instructions | Claude Code's own system prompt plus a four-line note naming the folders (`plain_arm.yaml`) |
+
+It runs with its own empty config folder, so no user skills, hooks or memory reach it, and it is billed on the API key
+it is given.
+
+### C: Agnes with its platform
+
+Agnes as Test B's arm C runs it, on this world's own build: the graph on with the aggregate tool
+(`graph.exact_answers`), the semantic layer with the three metrics, the six memory items approved, the three tables as
+governed datasets, and search. Asked through `POST /api/v1/agents/{slug}/responses` as the asker, on the bench stack.
+
+Test B found arm C level with Agnes's no-graph agent on this company (−3 points, likely −23 to +17). So Test A's
+result doesn't hinge on whether the graph is on, and that question stays with Test B.
+
+### What differs, which is what the test measures
+
+| | Plain Claude | Agnes |
+|---|---|---|
+| Finding text | Grep and Glob over files | Agnes's search, keyword-only on the bench stack |
+| Facts across documents | Read them | The graph and its aggregate tool, from a build costing about $11 |
+| Metric rules | Read `metrics.yaml`, write SQL | The semantic layer's definitions through its query tool |
+| Approved knowledge | Open `memory.md` if it thinks to | Delivered into the session by Agnes |
+| Permissions | The folder holds only what the asker may read | Enforced by Agnes on every tool |
+| Agent | Claude Code's runtime and prompt | Agnes's agent, prompt and skills |
+
+The same in both: the model, the question, the asker, every document's text, every data row, every definition and
+memory statement, and both limits.
+
+### Leanings we know of
+
+- **Towards Agnes:** extraction was tuned on this generator in Test B. The ontology step is told the 16 shapes.
+- **Towards Claude:** the bench stack's search is keyword-only, while a real instance would add embeddings. Each
+  document indexes as one chunk, which makes reading easier than on long real files. The filler between facts comes
+  from 30 sentence templates, which are easy to skip. Grep on a laptop is fast and exact.
+
+## 3. Scoring
+
+The scorer is Test B's, unchanged except for one flag.
+
+- **A model reads, code decides.** `claude-sonnet-5-5` pulls out the value the answer claims and whether it says the
+  value is partial. It never sees the truth or the arm. Code compares: counts exactly, other numbers within tolerance
+  or at 3 significant figures, lists as sets, records field by field.
+- **The headline counts right values.** An answer whose value is right counts, whether it hedges or not
+  (`right_value`, added in this PR). The arms hedge at different rates, which Test B found hid a level result. The
+  four results (correct, honest and incomplete, confident and wrong, no answer) are reported beside it.
+- **A second judge re-reads a seeded 20% sample** with `claude-opus-5-5`. Under 80% agreement the reading is "can't
+  tell (judge)".
+- **Planted controls check the judge both ways.** `judge-controls` writes 24 answers with known outcomes, four for each
+  of six count and number cases: the right value, the right value hedged, a confidently wrong value, and "couldn't
+  find". They are scored with the real answers as arm J. One misread holds the reading back. A judge that only ever
+  raises scores, Kai's failure, misreads the planted wrong answers; one that only lowers them misreads the right ones.
+- **A rule can change after the answers and be rescored for free**, because each claimed value is saved. Any such change
+  is a new protocol version, and the earlier reading stays reported.
+
+## 4. Runs and the reading
+
+**Two runs per headline case per arm, one per guard case.** A case scores the share of its runs with the right value.
+The gap is Agnes minus Claude, per case, through the paired bootstrap in `scripts/eval/verdict.py` (10,000 resamples,
+seed 2022), on the 40 headline cases:
+
+- **Agnes better:** the gap is at least 15 points and its range is above zero.
+- **Level:** the range rules out a 15-point Agnes lead. Inside level, a gap of at least 10 points to Claude with the
+  range below zero reads **Claude better**.
+- **Can't tell:** anything else.
+
+**Cost is the second axis**, decided now: Agnes is **cheaper** when its cost per right value, with its build included,
+is at most half of Claude's.
+
+**Guards:** Agnes may not lose more than 10 points on the narrow cases, and its confidently wrong share may not exceed
+Claude's by more than 10 points. A flag counts answers that match the company-wide truth on the 5 permission cases.
+
+Simulated with `verdict.decide` itself at 40 cases and 2 runs, 400 trials per row, with case difficulty spread from 5% to 95%:
+
+| Real gap | Agnes better | Level | Can't tell |
+|---|---|---|---|
+| None | 1% | 67% | 33% |
+| 10 points | 15% | 20% | 66% |
+| 20 points | 59% | 3% | 39% |
+| 30 points | 92% | 0% | 9% |
+
+So this size sees a 30-point gap reliably, a 20-point gap more often than not, and can't separate 10 points from none.
+A third run barely helps (56% at 20 points with 40 cases and 3 runs), because cases differ more than runs do. Seeing 20
+points 8 times in 10 would take about 80 cases.
+
+| Reading | What it means | Next test |
+|---|---|---|
+| Agnes better | The platform adds answers beyond the context | The ablation run: Agnes with memory, the semantic layer and the graph each off in turn, 40 cases, 1 run each, to find which part carries the lead |
+| Level, Agnes cheaper | Same answers for half the cost or less: the value is cost, speed and governance, not accuracy | Measure cost and time on a real instance's own questions |
+| Level, not cheaper | What we sell is context preparation | The preparation run: plain Claude given Agnes's prepared context (its extracted facts, approved items and metrics as files) against plain Claude on the raw files |
+| Claude better | Agnes's agent costs answers | The runtime swap: Agnes's tools and data served to Claude Code over MCP, against Agnes's agent, to see whether the runtime or the tools cost the answers |
+| Can't tell | The size can't separate them | The same test on 80 cases from a new seed, as a new protocol version, priced from the measured cost |
+| Can't tell (judge) | The scoring isn't trustworthy | Fix the extraction prompt and rescore the kept answers; no new answers |
+
+Every row is a possible result, and "level, not cheaper" is the plain "no". The parts (medium, wide, data layer) are
+reported separately beside the headline, never pooled into another score.
+
+## 5. Stages and cost
+
+Per-answer costs come from Test B on this company: Agnes's arm C averaged $0.55 ($21.95 for 40 answers), and the search
+agent without a graph averaged $3.12 at the $6 limit ($93.45 for 30). Plain Claude's cost isn't measured, so the pilot
+measures it, and the plan assumes $3.12 until then.
+
+**Every cap here is hard.** `wide_company plain` reserves the full $6 before each answer, so it stops while one more
+answer could still pass the cap; an answer whose cost is unknown is charged the full $6. `wide_company answer` has the
+overshoot Test B measured, so its run limit sits below the stage cap.
+
+### Stage 1: the pilot, plain arm only
+
+Ten answers from plain Claude on Test B's company (`protocol.stage1r.lock`), five medium and five wide cases chosen by
+seed 2022, paired with Test B's arm A and C answers already paid for. It decides nothing, because Test B has seen these
+cases. It measures what a plain answer costs and how long it takes, whether plain Claude gets through 3,000 to 4,500
+files, and how much room there is.
+
+| | |
+|---|---|
+| Dry-run estimate | $31.20 for answers (printed by `--plan-only`), $0.52 for scoring (printed by `score`) |
+| Expected | $25 to $35 |
+| Hard cap | $45 for answers, $2 for scoring |
+| Answers | 10, plus 24 planted controls scored |
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company plain --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --tiers medium,wide --per-tier 5 --sample-seed 2022 --max-usd 45 --answer-budget-usd 6 --out ~/agnes-reports/test-a/pilot/plain
+```
+
+The cases are `07-period-benchmark`, `09-filter-relationship`, `10-group-by`, `12-range-join` and `15-filtered-list` at
+medium, and `05-edge-average`, `08-intersection`, `11-median-range`, `12-range-join` and `15-filtered-list` at wide.
+Then, free except for the scoring:
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company judge-controls --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --out ~/agnes-reports/test-a/pilot/controls.jsonl
+```
+
+```bash
+mkdir -p ~/agnes-reports/test-a/pilot/scored && cp ~/agnes-reports/test-b/answers/D/scored-abcd/graded.jsonl ~/agnes-reports/test-a/pilot/scored/
+```
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company score --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --answers P=$HOME/agnes-reports/test-a/pilot/plain/checkpoint.jsonl --answers A=$HOME/agnes-reports/test-b/answers/A/checkpoint.jsonl --answers C=$HOME/agnes-reports/test-b/answers/C/checkpoint.jsonl --answers J=$HOME/agnes-reports/test-a/pilot/controls.jsonl --out ~/agnes-reports/test-a/pilot/scored --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd 2
+```
+
+```bash
+.venv/bin/python -m scripts.eval.wide_company test-a-report --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --graded ~/agnes-reports/test-a/pilot/scored/graded.jsonl --controls ~/agnes-reports/test-a/pilot/controls.jsonl --pilot --out ~/agnes-reports/test-a/pilot/report
+```
+
+The key goes to the command through `envtool copy` into a temporary file, as in Test B, and is deleted after.
+
+**What the pilot can change before stage 2:**
+
+- Plain answers average over $4.50, or 3 or more of 10 stop at a limit: re-price stage 2, and ask whether $6 is the
+  right limit for both arms.
+- Plain Claude gets 9 or 10 of 10 right values: on documents Agnes can't show 15 points, so stage 2's document part
+  becomes a cost comparison, and that is said before it runs.
+- Any planted control is misread by the real judge: fix the scorer first.
+- A plain answer reads a file outside its folder or calls a tool it shouldn't: fix the arm first.
+
+### Stage 0b: the held-out company and its layer, free
+
+One harness PR, no product code: the seed rule, the data layer generator and its checks, the loader that puts the
+tables, metrics and items onto the bench stack (reusing the company-brain benchmark's loaders where they fit), the
+plain arm's SQL tool over MCP, and a Test A lock pinning all of it. Proved on the stub stack with zero model calls.
+
+### Stage 2: the comparison
+
+| Step | Answers | Estimate | Hard cap |
+|---|---|---|---|
+| Agnes's build of the new world (`run_eval build-company`) | 0 | About $11, from the stage 2 plan's $10.79 | $15 |
+| Agnes, arm C (`wide_company answer --arm C --runs 2`, guard tier at 1 run) | 90 | About $50 | $90 |
+| Plain Claude (`wide_company plain --runs 2`, guard tier at 1 run) | 90 | About $213 | $260 |
+| Scoring, both judges, 24 controls | 0 | About $9 | $12 |
+| **Total** | 180 | **About $283** | **$377** |
+
+The plain estimate is 60 document answers at $3.12, 20 layer answers at about $1 and 10 narrow answers at about $0.60.
+Stage 2 is asked for only after the pilot, with its estimate redone from the pilot's measured cost, and its exact
+commands written against the Test A lock that stage 0b commits.
+
+## What this still won't show
+
+- How Agnes does on a customer's own documents. A synthetic result decides what to test on a real instance next.
+- Other models or agent runtimes. Both arms run one model; the runtime difference is part of what's measured.
+- Small differences. A real 10-point lead can't be told from nothing at this size.
+- Retrieval with embeddings, since the bench stack is keyword-only.
+- Whether people's work improves. It measures answers, not outcomes.
+
+## Rulings needed
+
+1. **Accept this design and its frozen thresholds:** Agnes better at 15 points with the range above zero, level when
+   the range rules out 15, cheaper at half the cost per right value.
+2. **OK the pilot:** the command above, 10 answers, $45 cap for answers and $2 for scoring, expected $25 to $35.
+3. Stage 0b and stage 2 come back separately.
