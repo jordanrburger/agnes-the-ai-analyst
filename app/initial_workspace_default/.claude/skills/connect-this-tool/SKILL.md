@@ -63,10 +63,14 @@ Client ID* below.
 
 **Claude Desktop, claude.ai or ChatGPT**: skip Step 2. Give them
 `<BASE_URL>/api/mcp/http` as the connector URL, or send them to
-**/home#connect**, which shows it and has the steps for their tool. They add
-it as a custom connector in the client and sign in to Agnes when the client
-asks. No token is involved, so there is nothing to generate and nothing to
-paste. Then go to Step 4.
+**/home#connect**, which shows it and has the steps for their tool.
+`<BASE_URL>` is this instance's public origin, as Step 3 says: if you are
+unsure of it, ask them to read it out of their browser's address bar. They
+add it as a custom connector in the client and sign in to Agnes when the
+client asks. No token is involved, so there is nothing to generate and
+nothing to paste. On a Claude Team or Enterprise plan only a workspace admin
+can add a custom connector; if the button is greyed out, that is why, and
+the admin may already have added Agnes for everyone. Then go to Step 4.
 
 ## Step 2 — send them for a token
 
@@ -133,22 +137,25 @@ for.
 
 ## Gemini, and clients that want a Client ID
 
-Say plainly that it cannot connect to Agnes today, and why. Do not offer the
-header recipe or a workaround, and do not invent a setting.
+Ask what the client's connector form asks for, and answer from that. Do not
+offer the header recipe to a client with no header field, and do not invent
+a setting or a config path.
 
-- **Gemini Enterprise, or any client whose connector form asks for an OAuth
-  Client ID and Client Secret**: such a client expects an administrator to
+- **An OAuth Client ID and Client Secret**: say plainly that it cannot
+  connect to Agnes today, and why. Such a client expects an administrator to
   register it with Agnes by hand and to enter the id and secret it was given.
   Agnes accepts only clients that register themselves when they connect, so
   there is no Client ID or Secret to give them.
-- **The Gemini app**: it can add a server that registers itself, but Google
-  offers that only on a personal Google account (not a Workspace one), in the
-  US, with a Gemini Spark entitlement. That is why Gemini is not in the connector
-  picker at **/home#connect**.
+- **Only a URL, then a sign-in**: give them `<BASE_URL>/api/mcp/http` with no
+  token, as for Claude Desktop. If the sign-in is refused because the
+  redirect is not allowed, that is an admin setting; see *When it does not
+  work*.
+- **The Gemini app** is not in the connector picker at **/home#connect**:
+  Google offers custom servers in it only on some personal Google accounts,
+  not on work (Workspace) accounts, so most people at work cannot add one.
 
-If they can use another client, offer one that works: Claude Desktop,
-claude.ai or ChatGPT with the connector URL, or Claude Code, Cursor or VS Code
-with a token.
+When it cannot connect, offer a client that works: Claude Desktop, claude.ai
+or ChatGPT with the connector URL, or Claude Code, Cursor or VS Code.
 
 ## Step 4 — confirm it actually landed
 
@@ -179,9 +186,18 @@ Ask for the exact error and take it from there. The failures worth knowing:
 
 - **Nothing appears in the client.** Almost always a restart — Claude Code
   and most editors read MCP config at launch.
-- **401 / unauthorized.** The token is wrong, or it was revoked by a later
-  Generate click. Have them generate once more and replace it, remembering
-  the old one dies the moment a new one is made.
+- **401 / unauthorized with a token.** The token is wrong, or it was revoked
+  by a later Generate click. Have them generate once more and replace it,
+  remembering the old one dies the moment a new one is made.
+- **401 / unauthorized on a client that signs in.** The sign-in expired or
+  was never finished. Have them remove the connector, add it again with the
+  connector URL and sign in once more.
+- **Sign-in refused: redirect not allowed.** The client's callback is not on
+  this instance's list. An admin adds it to `mcp.oauth_redirect_uri_allowlist`
+  in the instance settings; this is not something to work around.
+- **"MCP endpoint not found" on `/api/mcp/http`.** This instance does not
+  serve the sign-in connector. Use a client that takes a header, with the
+  `/api/mcp/sse` endpoint and a token from **/mcp-connect**.
 - **Connection refused or a TLS error.** Wrong `<BASE_URL>`, or the instance
   is not reachable from their network. Have them open that URL in a browser
   first — if the page does not load, the editor was never the problem.
