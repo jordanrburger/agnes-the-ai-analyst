@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from connectors.llm.exceptions import TRANSIENT_LLM_ERRORS
-from src.issue_answer_hold import RESOLVE_SWEEP_LIMIT, SWEEP_GRACE_SECONDS, SWEEP_LIMIT, holds
+from src.issue_answer_hold import SWEEP_GRACE_SECONDS, SWEEP_LIMIT, holds
 from src.issue_triage import (
     MOVE_FAILED,
     MOVE_TRIAGE,
@@ -161,9 +161,13 @@ def _resolve_unanswered(issue_ids: list[str]) -> int:
     reports, resolved = issue_reports_repo(), 0
     for issue_id in issue_ids:
         done = reports.resolve_unanswered(issue_id)
-        if done is not None:
-            resolved += 1
+        if done is None:
+            continue
+        resolved += 1
+        try:
             notify_resolved(done, actor_id=None)
+        except Exception:
+            logger.warning("issue %s: resolved after no reply, but its notifications failed", issue_id, exc_info=True)
     return resolved
 
 
@@ -175,7 +179,7 @@ def sweep(payload: dict[str, Any]) -> dict[str, Any]:
             repo.time_out_hold(issue_id)
             for issue_id in repo.overdue_holds(grace_seconds=SWEEP_GRACE_SECONDS, limit=SWEEP_LIMIT)
         )
-        resolved = _resolve_unanswered(repo.overdue_answered(limit=RESOLVE_SWEEP_LIMIT))
+        resolved = _resolve_unanswered(repo.overdue_answered(limit=SWEEP_LIMIT))
         from app.services.issue_responders import reconcile_items
 
         reconcile_items()

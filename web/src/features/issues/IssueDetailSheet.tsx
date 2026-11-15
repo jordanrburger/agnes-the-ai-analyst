@@ -396,7 +396,7 @@ function AnswerHoldNote({
   const staff = hold.answer_by != null
   const answering = hold.state === 'answering'
   if (!staff && !hold.can_escalate) return null
-  if (staff && hold.state !== 'answering' && hold.state !== 'solved') return null
+  if (staff && !answering && hold.state !== 'solved') return null
   const text = staff
     ? answering
       ? 'Held for an automated answer until ' + formatTimestamp(hold.answer_by ?? '') + '.'

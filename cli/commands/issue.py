@@ -309,7 +309,7 @@ def escalate(
     issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Ask for a person on a report waiting for an automated answer, or on you after one."""
+    """Ask for a person on a report held for an automated answer."""
     resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/escalate", headers=_CLIENT_HEADER)
     detail = error_detail_object(resp) if resp.status_code == 404 else None
     if isinstance(detail, dict) and detail.get("error") == "not_found":

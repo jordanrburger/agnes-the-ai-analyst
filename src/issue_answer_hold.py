@@ -13,6 +13,7 @@ MAX_TIMEOUT_MINUTES = 120
 SWEEP_GRACE_SECONDS = 300
 SWEEP_LIMIT = 100
 ACTIVE_STATES = ("answering", "solved")
+REPLY_RULE_STATES = ("solved", "resolved")
 HOLDING_TRIAGE_STATES = ("decided", "failed")
 
 VERDICT_SOLVED = "solved"
@@ -20,7 +21,6 @@ VERDICT_ESCALATE = "escalate"
 VERDICT_RESOLVED = "resolved"
 VERDICT_NONE = "none"
 RESOLVE_AFTER_WORKING_DAYS = 7
-RESOLVE_SWEEP_LIMIT = 100
 
 OUTCOME_TIMED_OUT = "timed_out"
 OUTCOME_STAFF = "staff"
@@ -48,7 +48,6 @@ EFFECT_NONE = "none"
 
 REPLY_NOTE = "Resolved after your reply to the automated answer. Reply here to reopen it."
 SILENCE_NOTE = "Resolved automatically: no reply in 7 working days after the automated answer. Reply here to reopen it."
-REOPENS_AFTER = (OUTCOME_NO_REPLY, OUTCOME_REPORTER_RESOLVED)
 
 THANKS_SECTION = "issue_answer_first"
 THANKS_KEY = "thanks_phrases"
@@ -106,18 +105,22 @@ def thanks_phrases() -> tuple[str, ...]:
 
 
 def _is_emoji(char: str) -> bool:
-    return unicodedata.category(char) in ("So", "Sk", "Cf", "Mn") or char == "\ufe0f"
+    return unicodedata.category(char) in ("So", "Sk", "Cf", "Mn")
 
 
 def _flat(text: str) -> str:
     return " ".join(text.lower().split())
 
 
+def _edge(char: str) -> bool:
+    return char in _EDGE_PUNCTUATION or char.isspace() or _is_emoji(char)
+
+
 def _edges_stripped(text: str) -> str:
     start, end = 0, len(text)
-    while start < end and (text[start] in _EDGE_PUNCTUATION or text[start].isspace() or _is_emoji(text[start])):
+    while start < end and _edge(text[start]):
         start += 1
-    while end > start and (text[end - 1] in _EDGE_PUNCTUATION or text[end - 1].isspace() or _is_emoji(text[end - 1])):
+    while end > start and _edge(text[end - 1]):
         end -= 1
     return text[start:end]
 

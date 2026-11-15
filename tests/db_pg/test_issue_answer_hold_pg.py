@@ -410,7 +410,7 @@ def _solved(env, issue_id: str) -> None:
     assert r.status_code == 200 and r.json()["report"]["status"] == "awaiting_customer", r.text
 
 
-def _report(env, issue_id: str) -> dict:
+def _report(issue_id: str) -> dict:
     return repo().get(issue_id)
 
 
@@ -430,7 +430,7 @@ def test_on_agnes_surfaces_a_thanks_resolves_any_other_reply_routes_and_escalate
 
     r = client.post(f"/api/issues/{thanked}/comments", json={"body": " Thanks! "}, headers=analyst)
     assert r.status_code == 201, r.text
-    report = _report(env, thanked)
+    report = _report(thanked)
     assert (report["status"], report["resolution_note"], report["resolved_by"]) == (
         "resolved",
         REPLY_NOTE,
@@ -446,7 +446,7 @@ def test_on_agnes_surfaces_a_thanks_resolves_any_other_reply_routes_and_escalate
     r = client.post(f"/api/issues/{replied}/comments", json={"body": "Thanks, but it is still blank"}, headers=analyst)
     assert r.status_code == 201, r.text
     hold = _hold(replied)
-    assert (_report(env, replied)["status"], hold["state"], hold["outcome"]) == ("open", "routed", "reporter_replied")
+    assert (_report(replied)["status"], hold["state"], hold["outcome"]) == ("open", "routed", "reporter_replied")
     _route(replied)
     assert _needs_you(replied) == ["member1"]
 
@@ -489,7 +489,7 @@ def test_a_connector_verdict_on_a_reply_decides_a_solved_hold(env, verdict):
     body = {"thread_ref": thread.thread_ref, "message_id": "R1", "poster": ANA, "body": "ok"}
     r = fake._call("post", "/comments", json={**body, "verdict": verdict} if verdict else body)
     assert r.status_code == 201, r.text
-    hold, report = _hold(issue_id), _report(env, issue_id)
+    hold, report = _hold(issue_id), _report(issue_id)
     if verdict == "resolved":
         assert r.json()["verdict_applied"] == "resolved"
         assert (report["status"], hold["state"]) == ("resolved", "resolved")
@@ -548,7 +548,7 @@ def test_silence_resolves_a_solved_hold_and_a_later_reply_reopens_it(env):
         )
 
     assert sweep({})["resolved"] == 1
-    report, hold = _report(env, issue_id), _hold(issue_id)
+    report, hold = _report(issue_id), _hold(issue_id)
     assert (report["status"], report["resolution_note"]) == ("resolved", SILENCE_NOTE)
     assert (hold["state"], hold["outcome"]) == ("resolved", "no_reply")
     [status] = [e for e in fake.poll() if e["type"] == "status.changed"]
@@ -558,10 +558,10 @@ def test_silence_resolves_a_solved_hold_and_a_later_reply_reopens_it(env):
     body = {"thread_ref": thread.thread_ref, "poster": ANA, "body": "ok"}
     kept = fake._call("post", "/comments", json={**body, "message_id": "R1", "verdict": "none"})
     assert kept.status_code == 201 and kept.json()["verdict_applied"] == "none", kept.text
-    assert _report(env, issue_id)["status"] == "resolved"
+    assert _report(issue_id)["status"] == "resolved"
 
     fake.send(thread, ANA, "It broke again")
-    report, hold = _report(env, issue_id), _hold(issue_id)
+    report, hold = _report(issue_id), _hold(issue_id)
     assert (report["status"], report["resolved_at"], report["resolution_note"]) == ("open", None, None)
     assert (hold["state"], hold["outcome"]) == ("routed", "reopened")
     assert [e["type"] for e in fake.poll()].count("responder.changed") == 1

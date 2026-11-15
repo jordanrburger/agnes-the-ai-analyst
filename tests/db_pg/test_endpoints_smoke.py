@@ -4558,13 +4558,13 @@ class TestIssueReportsSmoke:
         s = seeded_app_both
         h = _analyst_headers(s)
         off = s["client"].post("/api/issues/iss_x/escalate", headers=h)
+        if s["backend"] != "pg":
+            _assert_issue_501(off)
+            return
         assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
         real = switches.switch_value
         monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_answer_first" or real(name))
         r = s["client"].post("/api/issues/iss_x/escalate", headers=h)
-        if s["backend"] != "pg":
-            _assert_issue_501(r)
-            return
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
         row = self._file(s).json()
         unheld = s["client"].post(f"/api/issues/{row['id']}/escalate", headers=h)

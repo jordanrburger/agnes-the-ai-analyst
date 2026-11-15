@@ -88,6 +88,8 @@ TRACKER_HOLDS_SQL = (
     f"AND r.created_at >= CAST(:bound_after AS timestamptz) AND {NOT_HELD_FROM_TRACKER_SQL}))"
 )
 
+RESOLVE_DUE_SQL = "state = 'solved' AND resolve_after <= clock_timestamp()"
+
 RESOLVED_SET_SQL = (
     "status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, resolution_note = :note, "
     "updated_at = current_timestamp, last_activity_at = current_timestamp"
@@ -329,7 +331,7 @@ def resolve_held(conn: Connection, issue_id: str, *, outcome: str, note: str) ->
     ).first()
     if found is None:
         return False
-    current = lock_triage(conn, issue_id)
+    lock_triage(conn, issue_id)
     hold = (
         conn.execute(
             sa.text(
@@ -365,18 +367,8 @@ def resolve_held(conn: Connection, issue_id: str, *, outcome: str, note: str) ->
             "outcome": outcome if resolved else OUTCOME_STAFF,
         },
     )
-    if resolved and current is not None and current["responder_id"] is not None:
-        insert_move(
-            conn,
-            issue_id,
-            move=MOVE_RESOLVE,
-            from_responder_id=None,
-            to_id=current["responder_id"],
-            to_kind=current["responder_kind"],
-            confidence=None,
-            reason=OUTCOME_REASONS[outcome],
-            actor_id=None,
-        )
+    if resolved:
+        record_status_move(conn, issue_id, move=MOVE_RESOLVE, reason=OUTCOME_REASONS[outcome])
     return resolved
 
 
@@ -650,8 +642,8 @@ class IssueTriagePgRepository:
             return list(
                 conn.execute(
                     sa.text(
-                        "SELECT issue_id FROM issue_answer_holds WHERE state = 'solved' "
-                        "AND resolve_after <= clock_timestamp() ORDER BY resolve_after LIMIT :limit"
+                        f"SELECT issue_id FROM issue_answer_holds WHERE {RESOLVE_DUE_SQL} "
+                        "ORDER BY resolve_after LIMIT :limit"
                     ),
                     {"limit": limit},
                 ).scalars()

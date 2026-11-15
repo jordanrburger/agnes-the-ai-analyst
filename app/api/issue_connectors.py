@@ -871,6 +871,10 @@ async def add_connector_comment(
     except CapReached:
         raise await run_in_threadpool(_refuse_comment, connector) from None
     except VerdictNotExpected:
+        replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
+        if replay is not None:
+            response.status_code = 200
+            return replay
         raise connector_error(
             409, "verdict_not_expected", "This report is not waiting on its reporter after an automated answer."
         ) from None
@@ -882,8 +886,10 @@ async def add_connector_comment(
                 return replay
         raise
     effect = comment.pop("hold_effect", None)
-    applied = effect if payload.verdict is not None else None
-    verdict_params = {"verdict": payload.verdict, "verdict_applied": applied} if payload.verdict is not None else {}
+    applied, verdict_params = None, {}
+    if payload.verdict is not None:
+        applied = effect
+        verdict_params = {"verdict": payload.verdict, "verdict_applied": applied}
     log_safe(
         user_id=connector["service_account_id"],
         action="issue.connector_comment_added",

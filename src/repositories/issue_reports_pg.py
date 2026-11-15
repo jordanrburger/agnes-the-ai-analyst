@@ -24,6 +24,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.issue_answer_hold import (
     ACTIVE_STATES,
+    REPLY_RULE_STATES,
     EFFECT_NONE,
     EFFECT_REOPENED,
     EFFECT_RESOLVED,
@@ -42,9 +43,7 @@ from src.issue_answer_hold import (
     VERDICT_NONE,
     VERDICT_RESOLVED,
     VERDICT_SOLVED,
-    is_thanks,
     resolve_after,
-    thanks_phrases,
 )
 from src.issue_duplicates import (
     MOVE_DUPLICATE,
@@ -104,6 +103,7 @@ from src.repositories.issue_triage_pg import (
     AUTOMATED_COMMENT_SQL,
     KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
+    RESOLVE_DUE_SQL,
     RESOLVED_SET_SQL,
     TRACKER_HOLDS_SQL,
     end_hold,
@@ -334,70 +334,63 @@ class VerdictNotExpected(Exception):
     pass
 
 
-def _reply_hold(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
+def _reply_hold_state(conn: Connection, issue_id: str) -> str | None:
     hold = conn.execute(sa.text("SELECT state FROM issue_answer_holds WHERE issue_id = :id"), {"id": issue_id}).first()
-    if hold is None or hold[0] not in ("answering", "solved", "resolved"):
+    if hold is None or hold[0] not in ("answering", *REPLY_RULE_STATES):
         return None
     lock_triage(conn, issue_id)
-    row = (
-        conn.execute(
-            sa.text("SELECT state, outcome FROM issue_answer_holds WHERE issue_id = :id FOR UPDATE"),
-            {"id": issue_id},
-        )
-        .mappings()
-        .first()
-    )
-    return dict(row) if row else None
+    row = conn.execute(
+        sa.text(
+            "SELECT h.state, (h.state <> 'resolved' OR (r.status = 'resolved' AND r.resolved_at <= h.ended_at)) "
+            "FROM issue_answer_holds h JOIN issue_reports r ON r.id = h.issue_id "
+            "WHERE h.issue_id = :id FOR UPDATE OF h"
+        ),
+        {"id": issue_id},
+    ).first()
+    return str(row[0]) if row is not None and row[1] else None
 
 
 def _back_to_open(conn: Connection, issue_id: str) -> bool:
     return bool(
         conn.execute(
             sa.text(
-                "UPDATE issue_reports SET status = 'open', updated_at = current_timestamp, "
-                "last_activity_at = current_timestamp WHERE id = :id AND status = 'awaiting_customer'"
+                "UPDATE issue_reports r SET status = 'open', updated_at = current_timestamp, "
+                "last_activity_at = current_timestamp "
+                f"WHERE r.id = :id AND r.status = 'awaiting_customer' AND NOT {TRACKER_HOLDS_SQL}"
             ),
-            {"id": issue_id},
+            {"id": issue_id, "bound_after": None},
         ).rowcount
     )
 
 
-def _ask_for_person(conn: Connection, issue_id: str) -> bool:
+def _ask_for_person(conn: Connection, issue_id: str, *, outcome: str = OUTCOME_REPORTER_ASKED) -> bool:
     moved = _back_to_open(conn, issue_id)
-    end_hold(conn, issue_id, outcome=OUTCOME_REPORTER_ASKED, route=True)
+    end_hold(conn, issue_id, outcome=outcome, route=True)
     return moved
 
 
 def _apply_reply_rule(
-    conn: Connection,
-    issue_id: str,
-    hold: Mapping[str, Any],
-    *,
-    verdict: str | None,
-    body: str,
-    has_files: bool,
-    author_id: str | None,
+    conn: Connection, issue_id: str, state: str, *, verdict: str | None, thanks: bool, author_id: str | None
 ) -> str:
-    if hold["state"] == "solved":
+    if state == "solved":
         if verdict == VERDICT_NONE:
             return EFFECT_NONE
         if verdict == VERDICT_ESCALATE:
             _ask_for_person(conn, issue_id)
             return EFFECT_ROUTED
-        if verdict == VERDICT_RESOLVED or (verdict is None and not has_files and is_thanks(body, thanks_phrases())):
+        if verdict == VERDICT_RESOLVED or (verdict is None and thanks):
             resolved = resolve_held(conn, issue_id, outcome=OUTCOME_REPORTER_RESOLVED, note=REPLY_NOTE)
             return EFFECT_RESOLVED if resolved else EFFECT_NONE
-        _back_to_open(conn, issue_id)
         record_status_move(conn, issue_id, move=MOVE_REPORTER_REPLIED, actor_id=author_id)
-        end_hold(conn, issue_id, outcome=OUTCOME_REPORTER_REPLIED, route=True)
+        _ask_for_person(conn, issue_id, outcome=OUTCOME_REPORTER_REPLIED)
         return EFFECT_ROUTED
     if verdict in (VERDICT_RESOLVED, VERDICT_NONE):
         return EFFECT_NONE
     reopened = conn.execute(
         sa.text(
-            "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, resolution_note = NULL, "
-            "updated_at = current_timestamp, last_activity_at = current_timestamp "
-            "WHERE id = :id AND status = 'resolved'"
+            "UPDATE issue_reports SET status = 'open', resolved_at = NULL, resolved_by = NULL, "
+            "external_resolved_by = NULL, resolution_note = NULL, updated_at = current_timestamp, "
+            "last_activity_at = current_timestamp WHERE id = :id AND status = 'resolved'"
         ),
         {"id": issue_id},
     ).rowcount
@@ -1684,6 +1677,7 @@ class IssueReportsPgRepository:
         reopens_awaiting: bool = False,
         in_transaction: Callable[[Connection, str], None] | None = None,
         verdict: str | None = None,
+        thanks: bool = False,
     ) -> dict[str, Any]:
         """Add one comment to a thread.
 
@@ -1721,8 +1715,9 @@ class IssueReportsPgRepository:
             ):
                 raise IssueRepliesClosed(issue_id)
             replying = author_kind in ("reporter", "participant")
-            hold = _reply_hold(conn, issue_id) if replying else None
-            if verdict is not None and (hold is None or hold["state"] not in ("solved", "resolved")):
+            hold_state = _reply_hold_state(conn, issue_id) if replying else None
+            ruled = hold_state in REPLY_RULE_STATES
+            if verdict is not None and not ruled:
                 raise VerdictNotExpected(issue_id)
             _insert_comment(
                 conn,
@@ -1745,15 +1740,9 @@ class IssueReportsPgRepository:
                 end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=True)
             _touch_activity(conn, issue_id)
             effect = None
-            if hold is not None and hold["state"] in ("solved", "resolved"):
+            if ruled:
                 effect = _apply_reply_rule(
-                    conn,
-                    issue_id,
-                    hold,
-                    verdict=verdict,
-                    body=body,
-                    has_files=attachments_expected > 0,
-                    author_id=author_id,
+                    conn, issue_id, str(hold_state), verdict=verdict, thanks=thanks, author_id=author_id
                 )
             elif reopens_awaiting and replying and report["status"] == "awaiting_customer":
                 reopened = conn.execute(
@@ -1891,10 +1880,7 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id})
             due = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = 'solved' "
-                    "AND resolve_after <= clock_timestamp()"
-                ),
+                sa.text(f"SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND {RESOLVE_DUE_SQL}"),
                 {"id": issue_id},
             ).first()
             if due is None or not resolve_held(conn, issue_id, outcome=OUTCOME_NO_REPLY, note=SILENCE_NOTE):

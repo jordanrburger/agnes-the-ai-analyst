@@ -62,7 +62,7 @@ from app.services.issue_file_links import (
 from app.utils import get_data_dir
 from src import url_safety
 from src.issue_answer_hold import ACTIVE_STATES as ANSWER_HOLD_ACTIVE_STATES
-from src.issue_answer_hold import EFFECT_RESOLVED, answer_first_on
+from src.issue_answer_hold import EFFECT_RESOLVED, answer_first_on, is_thanks, thanks_phrases
 from src.issue_awaiting import awaiting_on
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
@@ -724,7 +724,13 @@ def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
     from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
-        return repo.add_comment(issue_id, replies_on_closed=_follow_up_on(), reopens_awaiting=awaiting_on(), **fields)
+        return repo.add_comment(
+            issue_id,
+            replies_on_closed=_follow_up_on(),
+            reopens_awaiting=awaiting_on(),
+            thanks=not fields.get("attachments_expected") and is_thanks(fields["body"], thanks_phrases()),
+            **fields,
+        )
     except IssueMarkedDuplicate as duplicate:
         raise _marked_duplicate(duplicate.original_number) from None
     except IssueRepliesClosed:
@@ -2360,10 +2366,6 @@ class IssueEscalated(BaseModel):
     report: IssueQueueRow
 
 
-def _answer_first_off() -> HTTPException:
-    return _err(404, "not_found", "Automated answers are switched off on this instance.")
-
-
 def _escalate(repo: Any, issue_id: str, user: Any) -> dict:
     from src.repositories.issue_reports_pg import AnswerRefused
 
@@ -2403,7 +2405,7 @@ async def escalate_issue(
     with a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.
     """
     if not answer_first_on():
-        raise _answer_first_off()
+        raise _err(404, "not_found", "Automated answers are switched off on this instance.")
     return await run_in_threadpool(_escalate, repo, issue_id, user)
 
 
@@ -2632,7 +2634,13 @@ async def add_comment(
 
     from src.audit_helpers import log_safe
 
-    log_safe(user_id=author_id, action="issue.comment", resource=row["id"], params={"author_kind": kind})
+    hold_effect = comment.pop("hold_effect", None)
+    log_safe(
+        user_id=author_id,
+        action="issue.comment",
+        resource=row["id"],
+        params={"author_kind": kind, **({"hold_effect": hold_effect} if hold_effect else {})},
+    )
     uploads = [_store_chat_upload(repo, row["id"], comment["id"], *attachment)] if attachment else []
     for upload in uploads:
         log_safe(
@@ -2642,9 +2650,7 @@ async def add_comment(
             params={"comment_id": comment["id"], "bytes": upload["size_bytes"], "source": "chat_file"},
         )
 
-    await after_comment(
-        background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=comment.pop("hold_effect", None)
-    )
+    await after_comment(background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=hold_effect)
     return {**comment, "uploads": uploads}
 
 
