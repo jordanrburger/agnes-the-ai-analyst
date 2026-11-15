@@ -234,6 +234,21 @@ def test_capacity_reclaim_skips_computer_rows(wired):
     mgr._computer_provider.destroy.assert_not_awaited()
 
 
+def test_capacity_reclaim_skips_refs_of_another_runtime(wired):
+    mgr, *_ = wired
+    mgr._repo.list_paused_sessions = lambda paused_before: [
+        _paused("kai-engine:0b7e", 1),
+        _paused("copilot-gateway:g1", 2),
+        _paused("agnes-chatsbx-chat_b", 3),
+    ]
+    mgr._repo.clear_sandbox_ref = MagicMock()
+    mgr._provider.destroy = AsyncMock()
+
+    assert asyncio.run(mgr._reclaim_oldest_paused_sandbox()) is True
+    mgr._provider.destroy.assert_awaited_once_with(sandbox_id="agnes-chatsbx-chat_b")
+    mgr._repo.clear_sandbox_ref.assert_called_once_with("chat_3")
+
+
 def test_evicting_a_paused_computer_session_destroys_it_in_the_computer(wired):
     mgr, *_ = wired
     mgr._repo.clear_sandbox_ref = MagicMock()
