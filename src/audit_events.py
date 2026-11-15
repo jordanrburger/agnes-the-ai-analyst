@@ -1992,6 +1992,15 @@ CATALOG: dict[str, AuditEvent] = {
     "access_policy.set": AuditEvent(
         "access_policy.set", "mutation", "An admin attached or edited a table access policy."
     ),
+    "access_policy.writer.allow": AuditEvent(
+        "access_policy.writer.allow", "mutation", "An admin allowed a service account to write a table's access policy."
+    ),
+    "access_policy.writer.remove": AuditEvent(
+        "access_policy.writer.remove", "mutation", "An admin revoked a service account's access-policy writer allowance."
+    ),
+    "access_policy.context.read": AuditEvent(
+        "access_policy.context.read", "read", "A job checked mapping synchronization times and a full-access group."
+    ),
     "access_policy.clear": AuditEvent("access_policy.clear", "mutation", "An admin cleared a table's access policy."),
     "data_source.bigquery_connection_test": AuditEvent(
         "data_source.bigquery_connection_test",

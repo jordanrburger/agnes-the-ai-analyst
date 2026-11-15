@@ -123,6 +123,7 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
+from src.models.access_policy_writers import AccessPolicyWriter
 from src.models.data_app_jobs import DataAppJob, DataAppJobRun
 from src.models.data_app_tables import DataAppTable
 from src.models.data_app_path_usage_days import DataAppPathUsageDay
@@ -372,6 +373,7 @@ from src.models.workflows import (
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AccessPolicyWriter",
     "AgentActionTool",
     "AgentConnectionSignIn",
     "AgentSettingsChange",

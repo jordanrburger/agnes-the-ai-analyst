@@ -2015,6 +2015,8 @@ class TestServiceAccountsSmoke:
         lookup = {"by": "email", "values": ["a@example.com"]}
         assert client.post("/api/users/lookup", json=lookup, headers=headers).status_code == 403
         assert client.put("/api/service-problems", json={"problems": []}, headers=headers).status_code == 403
+        policy = {"sql": "SELECT * FROM t WHERE false", "note": "n"}
+        assert client.put("/api/access-policies/t", json=policy, headers=headers).status_code == 403
 
 
 def _issue_connectors_on(tmp_path, monkeypatch, on: bool = True) -> None:
