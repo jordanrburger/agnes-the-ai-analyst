@@ -918,13 +918,21 @@ class ChatShuttingDown(Exception):
 _EXPECTED_START_REFUSALS: tuple[type[BaseException], ...] = (
     ConcurrencyCapHit,
     SessionNotFound,
-    SessionRuntimeUnavailable,
+    SessionPluginsChanged,
     ChatShuttingDown,
     CompanionRefused,
     ChatTurnQuiescing,
     ChatOwnedElsewhere,
     agent_job_turns.TakeoverDeferred,
 )
+
+_CHAT_START_FAILURE_LOG_INTERVAL_SECONDS = 900.0
+
+
+def _is_expected_start_refusal(exc: BaseException) -> bool:
+    if isinstance(exc, _EXPECTED_START_REFUSALS):
+        return True
+    return isinstance(exc, SessionRuntimeUnavailable) and exc.__cause__ is None
 
 
 #: Track C7 (@delegation MVP) — depth-1 only. A session already at this
@@ -1745,6 +1753,7 @@ class ChatManager:
         #: its own.
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
+        self._chat_start_failure_logged_at: dict[str, float] = {}
         self._prewarm_tasks: set[asyncio.Task] = set()
         self._background_tasks: set[asyncio.Task] = set()
         self._prewarm_fast_ids: set[str] = set()
@@ -4468,18 +4477,36 @@ class ChatManager:
     async def _ensure_live_locked(self, chat_id: str) -> LiveSession:
         try:
             return await self._make_live_locked(chat_id)
-        except _EXPECTED_START_REFUSALS:
-            raise
         except Exception as exc:
-            error_type = type(exc).__name__
-            logger.error(
-                "chat_start_failed chat_id=%s error_type=%s error=%s",
-                chat_id,
-                error_type,
-                " ".join(str(exc).split())[:300],
-                extra={"event": "chat_start_failed", "chat_id": chat_id, "error_type": error_type},
-            )
+            self._note_chat_start_failure(chat_id, exc)
             raise
+
+    def _note_chat_start_failure(self, chat_id: str, exc: Exception) -> None:
+        if _is_expected_start_refusal(exc):
+            return
+        now = time.monotonic()
+        logged_at = self._chat_start_failure_logged_at
+        last = logged_at.get(chat_id)
+        if last is not None and now - last < _CHAT_START_FAILURE_LOG_INTERVAL_SECONDS:
+            return
+        for stale in [cid for cid, at in logged_at.items() if now - at >= _CHAT_START_FAILURE_LOG_INTERVAL_SECONDS]:
+            del logged_at[stale]
+        logged_at[chat_id] = now
+        error_type = type(exc).__name__
+        cause_type = type(exc.__cause__).__name__ if exc.__cause__ is not None else None
+        logger.error(
+            "chat_start_failed chat_id=%s error_type=%s cause_type=%s error=%s",
+            chat_id,
+            error_type,
+            cause_type,
+            " ".join(str(exc).split())[:300],
+            extra={
+                "event": "chat_start_failed",
+                "chat_id": chat_id,
+                "error_type": error_type,
+                "cause_type": cause_type,
+            },
+        )
 
     async def _make_live_locked(self, chat_id: str) -> LiveSession:
         """Return a usable, running ``LiveSession`` for ``chat_id`` —
@@ -5221,8 +5248,15 @@ class ChatManager:
             known.pop(next(iter(known)))
         known[chat_id] = fingerprint
 
-    @early_admission.observe_workspace_startup
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
+        try:
+            return await self._spawn_live_unnoted(session)
+        except Exception as exc:
+            self._note_chat_start_failure(session.id, exc)
+            raise
+
+    @early_admission.observe_workspace_startup
+    async def _spawn_live_unnoted(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
         Returns the new LiveSession registered in self._live. Does NOT await
@@ -6149,6 +6183,13 @@ class ChatManager:
             raise SessionPluginsChanged(session.id) from exc
 
     async def _resume_live(self, live: LiveSession) -> None:
+        try:
+            await self._resume_live_unnoted(live)
+        except Exception as exc:
+            self._note_chat_start_failure(live.chat_id, exc)
+            raise
+
+    async def _resume_live_unnoted(self, live: LiveSession) -> None:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
 
         Concurrency: this method is reachable from THREE concurrent call
