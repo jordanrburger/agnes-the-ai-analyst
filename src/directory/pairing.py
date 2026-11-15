@@ -351,10 +351,11 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         current = primary_email(conn, person_id)
         if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
-            if others:
+            if others and not linked:
                 flag_unmatched(conn, source, external_id, merged, "email_taken", sorted(others | {person_id}))
                 return Applied("unmatched", reason="email_taken")
-            add_identity(conn, person_id, "alias", merged["email"], source)
+            if not others:
+                add_identity(conn, person_id, "alias", merged["email"], source)
             merged["email"] = current
         if merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
