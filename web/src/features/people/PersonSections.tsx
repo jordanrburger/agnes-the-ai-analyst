@@ -14,6 +14,7 @@ import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
 import { TeamFocus } from './FocusView'
+import { chartFromHref } from './peopleView'
 import { PersonFace } from './PeopleTable'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
 import type { CapabilityDialogMode } from './CapabilityDialog'
@@ -35,6 +36,7 @@ export interface PersonActions {
   onReportCorrection: () => void
   myCapabilities?: MyCapabilitiesQuery
   onCapabilityDialog?: (mode: CapabilityDialogMode) => void
+  admin?: boolean
 }
 
 export function leadsCount(person: DirectoryPerson): number {
@@ -94,11 +96,19 @@ export function personHeader(person: DirectoryPerson, actions: PersonActions): D
       ...(person.is_self
         ? [{ label: 'Edit job description', onSelect: actions.onEditJobDescription }]
         : []),
+      ...(actions.admin
+        ? [
+            {
+              label: 'Aliases and account',
+              href: `/admin/directory?tab=review&person=${encodeURIComponent(person.email)}`,
+            },
+          ]
+        : []),
       ...(person.reports.length > 0
         ? [
             {
               label: 'Show their reporting line',
-              href: `/people?view=chart&from=${encodeURIComponent(person.email)}`,
+              href: chartFromHref(person.email),
             },
           ]
         : []),

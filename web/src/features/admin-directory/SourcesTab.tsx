@@ -15,6 +15,8 @@ export function SourcesTab({
   query,
   removed,
   peopleOn,
+  opened,
+  onOpen,
   onHistory,
   onRemove,
 }: {
@@ -22,6 +24,8 @@ export function SourcesTab({
   query: QueryLike<SourceRow[]>
   removed: QueryLike<RemovedRow[]>
   peopleOn: boolean
+  opened: string | null
+  onOpen: (source: string) => void
   onHistory: (source: string) => void
   onRemove: (row: SourceRow) => void
 }) {
@@ -58,12 +62,12 @@ export function SourcesTab({
           <StateView
             state="empty"
             size="page"
-            title="No directory imported yet"
+            title="No directory source yet"
             message={
               <>
-                Import one from your HR system or workspace with{' '}
-                <code>agnes admin directory import</code>; it shows here with how many of its people
-                have an account.
+                Add Workday, Personio or SCIM, or import a file from your HR system or workspace
+                with <strong>Add a source</strong> or <code>agnes admin directory import</code>; it
+                shows here with how many of its people have an account.
               </>
             }
           />
@@ -76,9 +80,14 @@ export function SourcesTab({
             move.isPending,
           ),
           rowKey: (row) => row.key,
+          selectedKey: opened,
+          onRowActivate: (row: SourceRow) => {
+            if (row.hr) onOpen(row.key)
+          },
           rowActions: {
             label: (row: SourceRow) => `Actions for ${row.name}`,
             menu: (row: SourceRow) => [
+              ...(row.hr ? [{ label: 'Open', onSelect: () => onOpen(row.key) }] : []),
               ...(row.history ? [{ label: 'History', onSelect: () => onHistory(row.key) }] : []),
               ...(row.removable
                 ? [{ label: 'Remove source', danger: true, onSelect: () => onRemove(row) }]

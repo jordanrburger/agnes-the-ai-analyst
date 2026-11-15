@@ -569,7 +569,8 @@ does), then by the primary email, then by an alias. When it cannot decide, it
 merges nothing. Only the source highest in the source order that knows a person
 sets their primary email; a lower source adds its address as an alias instead, so
 two sources that disagree never rename the person back and forth. The record
-waits in **Unmatched**:
+waits in **Unmatched** (Review shows **Unmatched** and **Left** only while
+Directory sync is on or an HR or SCIM source exists):
 
 - `duplicate_email`: another person already holds this email under a different
   id of the same provider, for example two accounts that share a mailbox.
@@ -604,7 +605,11 @@ address an HR file or a provider uses. A manager named by an alias still links
 to the person, and `GET /api/directory/person` accepts the alias.
 
 In Review, **Aliases and account** in a row's menu opens with the aliases and
-linked provider records already on file, and each can be removed there.
+linked provider records already on file, and each can be removed there. For a
+person who is in none of the lists, use **Look up a person** at the top of
+Review, or **Aliases and account** in the menu on their card. Linking an
+account or a provider record is done with a person picker; there is no email or
+id to type.
 
 ```bash
 agnes admin directory alias add ana@example.com ana.old@example.com
@@ -675,7 +680,51 @@ identity provider can also push people to {{ brand }}. Both are sources like
 an import: they rank in the [source order](#source-order), the first source
 that speaks for a field decides it, an admin edit always wins, and directory
 sync only fills what is left. A new HR source goes **first** in the order, a
-SCIM source **last**. Add one under Admin > Directory, or from the CLI:
+SCIM source **last**.
+
+### In the web
+
+Under Admin > Directory, **Add a source** offers **File import**, **Workday**,
+**Personio** and **SCIM**. Workday and Personio take you through three short
+steps: the connection (the secret goes to the vault and is never shown again),
+for Personio how {{ brand }} follows it (webhooks plus a daily check, or only the
+daily check, and the UTC time of the check), and **Test connection**. The test
+reads five people and shows their names, or shows the vendor's own message and
+what to do next, such as checking the password or granting a scope. The source
+is saved when you leave the first step, so a failed test can be fixed with
+**Back**; remove a source you do not want from its row. A SCIM source takes a
+name, then shows its address and **Issue token**: the token is shown once, so
+copy it before you close the panel.
+
+A source row shows its own description, when it last read and its last error in
+the vendor's words; it has no import History, because nothing was uploaded.
+Click the row, or choose **Open** in its menu, for the source's panel:
+
+- **Connection:** the host, tenant or client, whether the secret is set, **Test
+  connection** and **Replace password** or **Replace secret**.
+- **Sweeps:** the last sweep, the next run, the people read, the people waiting
+  under Review and the last error with its next step; **Sweep now** reads the
+  source in full (it needs Directory sync).
+- **Webhook** (Personio): the delivery mode, whether the webhook is registered,
+  the last event and ping and the events of the last 24 hours (read, repeated,
+  ignored), with **Register webhook**, **Ping**, **Rotate secret**, **Resend
+  events since…** and **Remove webhook**.
+- **Token** (SCIM): the address to copy and **Issue new token**. Issuing a new
+  token revokes the earlier one. {{ brand }} does not show when a token was last
+  used.
+- **Departure policy:** the grace period, with a link to
+  `directory.sync.departure_grace_days`.
+
+The **Sync** tab lists these sources with their last read and last error, next
+to Entra, Okta and Google.
+
+**Remove source** drops the source's people, its settings and its secrets in the
+vault; for Personio it also deletes the webhook at Personio (if Personio cannot
+be reached, delete the webhook there yourself) and for SCIM it revokes the token.
+Unlike an imported file, such a removal cannot be reverted from History. Add the
+source again to read everyone again. Admin edits stay.
+
+### From the CLI
 
 ```bash
 agnes admin directory source add workday --kind workday \
@@ -712,7 +761,7 @@ Add Workday with the **Integration System User** of your tenant. OAuth is not of
    {{ brand }} reads from if your tenant restricts them.
 3. In {{ brand }} enter the web-services host as **base_url** (the host of your
    tenant's data center, with `https://`), the **tenant** name, the **username**
-   as `name@tenant`, and set the **password** with `source secret` (or the form).
+   as `name@tenant`, and set the **password** with `source secret` (or the panel).
 
 #### What is read
 
@@ -782,7 +831,7 @@ Personio asks that data is not polled, so there is no interval setting.
 #### Register the webhook
 
 Set `server.public_url`, then `agnes admin directory source webhook register
-personio` (or the form). {{ brand }} registers
+personio` (or the panel). {{ brand }} registers
 `<public url>/api/directory/sources/personio/webhook` for the person and
 employment events, stores the signing secret in the vault at once and asks
 Personio to ping it. If Personio refuses the address (not HTTPS, or a private

@@ -19,6 +19,8 @@ export const CONFIRMED_LINE =
 function failureText(error: unknown): string {
   if (error instanceof ApiError && error.status === 409)
     return 'An admin already decided this report, so there is nothing left to confirm.'
+  if (error instanceof ApiError && error.code === 'correction_confirm_own_report')
+    return 'You reported this yourself, so someone else has to confirm it.'
   if (error instanceof ApiError && error.status === 403)
     return 'Only the manager of this person can confirm the report.'
   return humanError(error)

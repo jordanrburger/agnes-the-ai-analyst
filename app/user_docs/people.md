@@ -15,85 +15,100 @@ comes only through groups.
 The directory itself, where people sit and whom they report to, is imported by
 an admin from the system that knows the organization, usually HR. A person the
 import does not know appears as **Not in the directory**: they have a card, but
-no unit and no manager. A source that names a person replaces all their fields.
+no unit and no manager. Each field is decided on its own: an admin edit wins,
+then the first source in the source order that speaks for the field, then
+directory sync fills what is still empty.
 
 Everywhere People names a person it uses one name: the name on their Agnes
 account, else the name the directory has for them (an import, the identity
 provider or an admin's correction), else their email.
 
-## Reporting lines, People and Units
+## Reporting lines, Everyone and Units
 
-One page, three views, picked by the tabs under the page title: **Reporting
-lines**, **People** and **Units**. The People list is what opens first; Agnes
-remembers the last view you used in this browser. Switching views keeps your
-search and the person you were looking at, and an old link such as
+One page, three views, picked by the tabs under the page title **People**:
+**Reporting lines**, **Everyone** and **Units**. The Everyone list opens first;
+Agnes remembers the last view you used in this browser. Switching views keeps
+the person you were looking at but not the words you typed in a search box,
+because the list searches people and Units filters units. An old link such as
 `/people/list`, `/people/units` or `/people?focus=…` lands in the right view.
-**Reporting lines** shows who reports to whom as a chart from the top, cards joined by lines, with **Show focus view** for one person at a time (a phone opens the focus view; **Show as chart** switches back). The tree
-holds the people in the directory; a line under it says how many people have an
-account but are not in the directory and opens their list under Units. It opens
-on the top of the company and your own line: the people above you, the
-colleagues who share your manager and the people who report to you, with the
-path down to your card drawn in colour and your card marked **(you)**. If you
-are not in the directory yet, it opens from the top and says so. The chart opens on your line: each person above you and you, in a narrow
-column from the top, with a card such as **+ 7 more here** beside each of them
-in place of their peers, so the top and your card fit on screen together; click
-the card to show those peers. Your own direct reports stay visible. **Expand
-all** and **Collapse all** (which returns to your line) sit above the chart
-with **From:**, which names where the chart starts (× goes back to the top), and
-**Display**, which sets how many levels open (2 to 5, 3
-by default); the **People / People and agents** row above the chart shows or hides agents. **Expand all** opens branches level by level up to about 150 cards,
-keeps the card you were looking at where it was on screen, and then says
-"Showing N of M people" with **Expand more** to continue. The chart is a canvas, never a page that scrolls sideways: drag it to move
+
+**Reporting lines** shows who reports to whom as a chart from the top, cards
+joined by lines, with **Show focus view** for one person at a time (a phone
+opens the focus view; **Show as chart** switches back). The tree holds the
+people in the directory; a line under it says how many people have an account
+but are not in the directory and opens their list under Units.
+
+The chart opens on your line: each person above you and you, in a narrow column
+from the top, with a card such as **+ 7 more here** beside each of them in place
+of their peers, so the top and your card fit on screen together; click the card
+to show those peers. Your own direct reports stay visible, and the path down to
+your card is drawn in colour with your card marked **(you)**. If you are not in
+the directory yet, it opens from the top and says so.
+
+**Expand all** and **Collapse all** (which returns to your line) sit above the
+chart with **From:**, which names where the chart starts (× goes back to the
+top), and **Display**, which sets how many levels open (2 to 5, 3 by default);
+the **People / People and agents** row above the chart shows or hides agents.
+**Expand all** opens branches level by level up to about 150 cards, keeps the
+card you were looking at where it was on screen, and then says "Showing N of M
+people" with **Expand more** to continue.
+
+The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
-**+**, **Fit** (the whole chart), **100%** and **My place** (back to your
-card) above it; the minimap beside the chart shows where you are and a click on
-it moves there. A breadcrumb above the chart names the people on your
-line, and a click on a name opens their line. Four or more people with nobody
-under them stack in a column under their manager, seven or more in two columns
-alongside a line down the middle. **Compact** shrinks the cards for a big
-company, **Colour by unit** edges each card in its unit's colour, and a card
-shows the person's photo when there is one and their initials otherwise.
-**Export PNG** and **Export SVG** save the chart as you see it open, in the
-colours of the current theme; a chart too large to read as a PNG says so and is saved as an SVG instead; to get a PDF, print the SVG. An agent's card says
-"Accountable:" and the person who answers for it. A closed card
-says how many people report to it and, with agents shown, how many agents the person is accountable for that you may
-see, at any depth (agents never count as reports; it is the number on their card),
-or how many sit under it in all; opening it
-loads them, and **Show N more direct reports** under a card loads the rest of a
-branch you only see part of, so a company of any size opens at once. A large
-top of the company comes fifty cards at a time, the biggest branches first, with
-**Show N more at the top**. **Find a person** opens that person's line the same
-way, and Back returns to where you were. The chart is one stop for the Tab key and the arrow keys follow the drawing: Up
+**+**, **Fit** (the whole chart), **100%** and **My place** (back to your card)
+above it; the minimap beside the chart shows where you are and a click on it
+moves there. A breadcrumb above the chart names the people on your line, and a
+click on a name opens their line. Four or more people with nobody under them
+stack in a column under their manager, seven or more in two columns alongside a
+line down the middle. **Compact** shrinks the cards for a big company, **Colour
+by unit** edges each card in its unit's colour, and a card shows the person's
+photo when there is one and their initials otherwise. **Export PNG** and
+**Export SVG** save the chart as you see it open, in the colours of the current
+theme; a chart too large to read as a PNG says so, so export it as an SVG, and
+to get a PDF, print the SVG.
+
+An agent's card says "Accountable:" and the person who answers for it. A closed
+card says how many people report to it and, with agents shown, how many agents
+the person is accountable for that you may see, at any depth (agents never count
+as reports; it is the number on their card), or how many sit under it in all;
+opening it loads them, and **Show N more direct reports** under a card loads the
+rest of a branch you only see part of, so a company of any size opens at once. A
+large top of the company comes fifty cards at a time, the biggest branches
+first, with **Show N more at the top**. **Find a person** opens that person's
+line the same way, and Back returns to where you were.
+
+The chart is one stop for the Tab key and the arrow keys follow the drawing: Up
 goes to the person's manager, Down to the first person who reports to them (it
 opens a closed card first), Left and Right move between colleagues who share a
 manager, Shift+Up closes an open card and Enter opens the person's page. Home
 and End jump to the first and last card, and typing a letter jumps to the next
 name starting with it.
-The focus view shows one person in the middle: their managers above, the
-person, then the people who report to them in a grid and their agents, and
-colleagues who share their manager at the bottom. Click any card to move the
-view to that person; **Open profile** opens their page. A profile's **Team**
-section is the same view. Someone at
-the top whose manager is not in the directory, or whose reporting line loops
-back to them, including someone recorded as their own manager, says so on their
-card. **Show their reporting line** in the ⋯ of a lead's card starts the
-tree from them, **From the top** goes back and **Collapse all** closes every
-card except the open line: yours, or the person you found. The **People and
-agents** view adds each agent under the agent it sits under or the person who
-answers for it, and marks an agent that leads a unit **Agent-led**. A card opens
-the person's page; a wrong line is fixed with **Report a correction** there.
-With nobody in the directory yet, the page says so and an admin finds the way
-to Admin → Directory there.
-**People** is the list of everyone, with search and the Everyone, My unit,
+
+The focus view shows one person in the middle: their managers above, the person,
+then the people who report to them in a grid and their agents, and colleagues
+who share their manager at the bottom. Click any card to move the view to that
+person; **Open profile** opens their page. A profile's **Team** section is the
+same view. Someone at the top whose manager is not in the directory, or whose
+reporting line loops back to them, including someone recorded as their own
+manager, says so on their card. **Show their reporting line** in the ⋯ of a
+lead's card starts the tree from them, **From the top** goes back and **Collapse
+all** closes every card except the open line: yours, or the person you found.
+The **People and agents** view adds each agent under the agent it sits under or
+the person who answers for it, and marks an agent that leads a unit
+**Agent-led**. A card opens the person's page; a wrong line is fixed with
+**Report a correction** there. With nobody in the directory yet, the page says
+so and an admin finds the way to Admin → Directory there.
+
+**Everyone** is the list of everyone, with search and the Everyone, My unit,
 Leads and Agents views. **Units** lists the company's units beside the one you
-open, with **Find a unit** above them; **Open in chart** on a unit shows its line in the chart and **Not in the directory** at the end
-for the accounts the directory does not know yet. **My card** in the header
-opens your own card. A unit's agent count is the ready agents you may run; an
-agent you cannot run is not counted, the same as in the list, and an admin with
-admin rights active sees all of them. A **private
-agents** number shows only on your own card and to an admin with admin rights
-active; on anyone else's card there is none, so nobody learns that a colleague
-has private or draft agents.
+open, with **Find a unit** above them; **Open in chart** on a unit shows a
+person of it in the chart, and **Not in the directory** at the end lists the
+accounts the directory does not know yet. **My card** in the header opens your
+own card. A unit's agent count is the ready agents you may run; an agent you
+cannot run is not counted, the same as in the list, and an admin with admin
+rights active sees all of them. A **private agents** number shows only on your
+own card and to an admin with admin rights active; on anyone else's card there
+is none, so nobody learns that a colleague has private or draft agents.
 
 ## Finding someone
 
@@ -150,15 +165,17 @@ decline it. A manager is given by email address. Reporting the same thing again
 while your first report is still open does not make a second one. You can send
 ten reports a day. When a report is about someone who has a manager in the
 directory, the manager gets it first as an Inbox item and can press
-**Confirm**; the admins then see "Confirmed by ‹manager›" on the report.
-Confirming changes nothing in the directory, and an admin still applies or
-declines the report. A card with no Job Description says
-so under **Responsibilities**.
+**Confirm**; the admins then see "Confirmed by ‹manager›" on the report. The
+manager sees your name and the value you propose; only the admins read your
+note. You cannot confirm a report you sent yourself. Confirming changes nothing
+in the directory, and an admin still applies or declines the report. A card
+with no Job Description says so under **Responsibilities**.
 
 The fields of a card say where they come from. **Report a correction** shows
 under each field, for example "Title comes from the hr import, imported 2 days
-ago" or "Title comes from an admin edit", so you can tell whether to correct it
-here or in the system the directory is imported from.
+ago", "Title comes from the okta sync, read 12 minutes ago" or "Title comes from
+an admin edit", so you can tell whether to correct it here or in the system the
+directory is imported from.
 
 ## Your Job Description
 

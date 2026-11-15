@@ -173,7 +173,7 @@ def confirm_directory_correction(
     user: dict = Depends(require_person_credential),
     _gate: None = Depends(require_people),
 ) -> dict:
-    """Confirm a correction report about someone on your team: the report was offered to you first as their manager, and your confirmation shows on it as "Confirmed by" when the admins decide. Only the manager the directory has for the person the report is about can confirm (`403 correction_confirm_not_manager`), and only a report still open (`409 directory_correction_decided`); confirming twice answers `200` with the same report. Confirming changes nothing in the directory: an admin still applies or declines the report. `404 directory_correction_not_found`. Only a person can confirm, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
+    """Confirm a correction report about someone on your team: the report was offered to you first as their manager, and your confirmation shows on it as "Confirmed by" when the admins decide. Only the manager the directory has for the person the report is about can confirm (`403 correction_confirm_not_manager`), never the person who reported it (`403 correction_confirm_own_report`), and only a report still open (`409 directory_correction_decided`); confirming twice answers `200` with the same report. Confirming changes nothing in the directory: an admin still applies or declines the report. `404 directory_correction_not_found`. Only a person can confirm, not an agent run (`403 person_credential_required`). While the People section is switched off it answers `409 people_disabled`."""
     repo = directory_corrections_repo()
     found = repo.get(correction_id)
     if found is None:
@@ -192,6 +192,14 @@ def confirm_directory_correction(
             detail={
                 "error": "correction_confirm_not_manager",
                 "message": "Only the manager of the person the report is about can confirm it.",
+            },
+        )
+    if str(found.get("reporter_user_id")) == caller:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "correction_confirm_own_report",
+                "message": "You reported this yourself, so someone else has to confirm it.",
             },
         )
     outcome, row = repo.confirm(correction_id, confirmed_by=caller)

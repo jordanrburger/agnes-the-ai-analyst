@@ -19,7 +19,11 @@ export const PERSON_NOT_FOUND = (
 
 export const PERSON_LOADING = 'Loading this person…'
 
-export function usePersonDetail(id: string, back?: { href: string; label: string } | null) {
+export function usePersonDetail(
+  id: string,
+  back?: { href: string; label: string } | null,
+  admin = false,
+) {
   const [editing, setEditing] = useState(false)
   const [reporting, setReporting] = useState(false)
   const [capabilityDialog, setCapabilityDialog] = useState<CapabilityDialogMode | null>(null)
@@ -30,6 +34,7 @@ export function usePersonDetail(id: string, back?: { href: string; label: string
     onReportCorrection: () => setReporting(true),
     myCapabilities,
     onCapabilityDialog: setCapabilityDialog,
+    admin,
   }
   const header = (person: DirectoryPerson): DetailHeader => {
     const base = personHeader(person, actions)

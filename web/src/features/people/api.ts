@@ -45,7 +45,6 @@ export async function call<T>(
 }
 
 export type DirectoryUnit = components['schemas']['DirectoryUnit']
-export type DirectoryUnitMember = components['schemas']['DirectoryPersonCard']
 
 export const PEOPLE_KEY = ['people'] as const
 export const PEOPLE_PAGE = 50

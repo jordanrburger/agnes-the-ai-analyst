@@ -37,7 +37,7 @@ export function usePeopleListPage({
   enabled: boolean
 }): IndexPageBase & IndexPageSingle<PeopleSearchRow> {
   const navigate = useNavigate()
-  const { term, setTerm } = useUrlSearchTerm()
+  const { term, setTerm } = useUrlSearchTerm('q', enabled)
 
   const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled })
   const query = {

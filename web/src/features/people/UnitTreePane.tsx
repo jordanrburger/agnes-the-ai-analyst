@@ -5,10 +5,11 @@ import { BranchItem, BranchList, ListRow, StateView, matchesAllTerms } from '../
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { pluralize } from '../../patterns/pluralize'
 import { isAgentLed, unitHref, unitParam, type UnitNode } from './model'
+import { NOT_IN_DIRECTORY_PARAM, unitsViewHref } from './peopleView'
+
+export { NOT_IN_DIRECTORY_PARAM }
 
 export const NOT_IN_DIRECTORY = 'Not in the directory'
-
-export const NOT_IN_DIRECTORY_PARAM = '!outside'
 
 export function AgentLedBadge() {
   return (
@@ -120,7 +121,7 @@ function OutsideRow({
 }) {
   return (
     <ListRow
-      href={`/people?view=units&unit=${encodeURIComponent(NOT_IN_DIRECTORY_PARAM)}`}
+      href={unitsViewHref(NOT_IN_DIRECTORY_PARAM)}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         if (!plainClick(event)) return
         event.preventDefault()

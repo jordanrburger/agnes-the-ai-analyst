@@ -1,6 +1,6 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import {
   FactList,
@@ -20,7 +20,20 @@ import {
   orphansKey,
   sourcesKey,
 } from '../../features/admin-directory/api'
+import { AddHrSourcePanel } from '../../features/admin-directory/AddHrSourcePanel'
 import { CorrectionsPanel } from '../../features/admin-directory/CorrectionsPanel'
+import { HrSourcePanel } from '../../features/admin-directory/HrSourcePanel'
+import {
+  PERSONIO,
+  SCIM,
+  WORKDAY,
+  hrApi,
+  hrSourceKey,
+  isHrKind,
+  type HrKind,
+  type HrSourceConfig,
+} from '../../features/admin-directory/hrSources'
+import { useUrlParam } from '../../features/admin-directory/useUrlParam'
 import { ImportHistoryPanel } from '../../features/admin-directory/ImportHistoryPanel'
 import { ImportWizard } from '../../features/admin-directory/ImportWizard'
 import type { RevertTarget } from '../../features/admin-directory/revertTarget'
@@ -30,6 +43,7 @@ import {
   CorrectionReports,
   DepartedSection,
   DifferencesSection,
+  PersonLookupSection,
   UnmatchedSection,
 } from '../../features/admin-directory/ReviewTab'
 import { useSettingValues } from '../../features/admin-directory/DirectorySettings'
@@ -91,6 +105,8 @@ function AdminDirectoryRoute() {
   const [removing, setRemoving] = useState<SourceRow | null>(null)
   const [historyOf, setHistoryOf] = useState<string | null>(null)
   const [revertOf, setRevertOf] = useState<RevertTarget | null>(null)
+  const [adding, setAdding] = useState<HrKind | null>(null)
+  const [openedSource, setOpenedSource] = useUrlParam('source')
 
   const sourceList = useQuery({ queryKey: sourcesKey, queryFn: client.sources })
   const sources = useMemo(() => ({ ...sourceList, data: sourceList.data?.sources }), [sourceList])
@@ -115,10 +131,40 @@ function AdminDirectoryRoute() {
   const graceSetting = settings.data?.get('directory.sync.departure_grace_days')
   const graceDays = typeof graceSetting === 'number' ? graceSetting : null
   const { available: canSync, sync } = useSyncNow(syncStatus)
-  const rows = useMemo(
-    () => (sources.data ? directorySourceRows(sources.data, syncStatus, peopleOn) : undefined),
-    [sources.data, syncStatus, peopleOn],
+  const hrNames = useMemo(
+    () =>
+      (sourceList.data?.sources ?? [])
+        .filter((source) => isHrKind(source.kind))
+        .map((s) => s.source),
+    [sourceList.data],
   )
+  const hrQueries = useQueries({
+    queries: hrNames.map((name) => ({
+      queryKey: hrSourceKey(name),
+      queryFn: () => hrApi.get(name),
+      retry: false,
+    })),
+  })
+  const hrConfigs = useMemo(
+    () =>
+      new Map(
+        hrQueries.flatMap((query) =>
+          query.data ? [[query.data.name, query.data] as [string, HrSourceConfig]] : [],
+        ),
+      ),
+    [hrQueries],
+  )
+  const rows = useMemo(
+    () =>
+      sources.data ? directorySourceRows(sources.data, syncStatus, peopleOn, hrConfigs) : undefined,
+    [sources.data, syncStatus, peopleOn, hrConfigs],
+  )
+  useEffect(() => {
+    if (openedSource && sourceList.isSuccess && !hrNames.includes(openedSource))
+      setOpenedSource(null)
+  }, [openedSource, sourceList.isSuccess, hrNames, setOpenedSource])
+  const syncOff = syncState?.off === true
+  const identityLists = !syncOff || hrNames.length > 0
   const sourceRows = { ...sources, data: rows }
 
   const openReports = corrections.data?.pages[0]?.open_count ?? 0
@@ -173,8 +219,28 @@ function AdminDirectoryRoute() {
         subtitle: SUBTITLE,
         menu: [{ label: 'How the directory works', href: DOCS_HREF }],
       }}
-      secondaryAction={{ label: 'Import a file', onClick: () => setImporting(true) }}
-      primaryAction={
+      primaryAction={{
+        label: 'Add a source',
+        menu: [
+          { label: 'File import', hint: 'A CSV or JSON file', onClick: () => setImporting(true) },
+          {
+            label: 'Workday',
+            hint: 'Read through an Integration System User',
+            onClick: () => setAdding(WORKDAY),
+          },
+          {
+            label: 'Personio',
+            hint: 'Webhooks plus a daily check',
+            onClick: () => setAdding(PERSONIO),
+          },
+          {
+            label: 'SCIM',
+            hint: 'Your identity provider pushes people',
+            onClick: () => setAdding(SCIM),
+          },
+        ],
+      }}
+      secondaryAction={
         canSync
           ? {
               label: sync.isPending ? 'Syncing…' : 'Sync now',
@@ -201,6 +267,8 @@ function AdminDirectoryRoute() {
                   query={sourceRows}
                   removed={removedList}
                   peopleOn={peopleOn}
+                  opened={openedSource}
+                  onOpen={setOpenedSource}
                   onHistory={setHistoryOf}
                   onRemove={setRemoving}
                 />
@@ -216,9 +284,10 @@ function AdminDirectoryRoute() {
                       <CorrectionsPanel client={client} query={corrections} />
                     </CorrectionReports>
                   )}
-                  <DifferencesSection />
-                  <UnmatchedSection />
-                  <DepartedSection />
+                  <PersonLookupSection api={api} />
+                  <DifferencesSection api={api} />
+                  <UnmatchedSection shown={identityLists} />
+                  <DepartedSection api={api} shown={identityLists} />
                 </div>
               ),
             },
@@ -227,7 +296,13 @@ function AdminDirectoryRoute() {
                   {
                     id: 'sync',
                     title: 'Sync',
-                    content: <SyncTab state={syncState} graceDays={graceDays} />,
+                    content: (
+                      <SyncTab
+                        state={syncState}
+                        graceDays={graceDays}
+                        hrSources={[...hrConfigs.values()]}
+                      />
+                    ),
                   },
                 ]
               : []),
@@ -262,7 +337,41 @@ function AdminDirectoryRoute() {
         <RemoveSourceDialog
           source={removing.key}
           people={removing.people ?? 0}
+          kind={removing.hr}
           onClose={() => setRemoving(null)}
+        />
+      )}
+      {adding && (
+        <AddHrSourcePanel
+          key={adding}
+          kind={adding}
+          open
+          onOpenChange={(open) => {
+            if (!open) setAdding(null)
+          }}
+        />
+      )}
+      {openedSource && hrNames.includes(openedSource) && (
+        <HrSourcePanel
+          key={openedSource}
+          name={openedSource}
+          syncOff={syncOff}
+          graceDays={graceDays}
+          onClose={() => setOpenedSource(null)}
+          onRemove={(name, people) => {
+            const row = rows?.find((candidate) => candidate.key === name)
+            setRemoving(
+              row ?? {
+                key: name,
+                name,
+                people,
+                precedence: null,
+                what: '',
+                knows: '',
+                updated: null,
+              },
+            )
+          }}
         />
       )}
       {transferring && (
