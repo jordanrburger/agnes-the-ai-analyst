@@ -927,6 +927,7 @@ _EXPECTED_START_REFUSALS: tuple[type[BaseException], ...] = (
     CompanionRefused,
     ChatTurnQuiescing,
     ChatOwnedElsewhere,
+    ActionModeRefused,
     agent_job_turns.TakeoverDeferred,
 )
 
@@ -7373,6 +7374,13 @@ class ChatManager:
             logger.info("companion %s: pending turn not redelivered after respawn (access refused)", live.chat_id)
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
+        try:
+            return await self._spawn_runner_unnoted(session, session_dir, refresh_standing=refresh_standing)
+        except Exception as exc:
+            self._note_chat_start_failure(session.id, exc)
+            raise
+
+    async def _spawn_runner_unnoted(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
         from app.chat.copilot_policy import (
             FAST_CONVERSATION_PROTOCOL_VERSION,
@@ -12758,6 +12766,8 @@ class ChatManager:
 
             reason = await self._pending_refusal_reason(chat_id, row)
             mark_dispatch("pending_authority_complete")
+            if reason == "runner_not_ready":
+                self._note_chat_start_failure(chat_id, TimeoutError("start deadline passed before dispatch"))
             if reason is not None:
                 await self._settle_pending_refusal(chat_id, row, reason)
                 continue
@@ -12765,12 +12775,16 @@ class ChatManager:
             before_live = self._live.get(chat_id)
             was_paused = before_live is not None and before_live.state == SessionState.PAUSED
             try:
-                async with asyncio.timeout(max((deadline - datetime.now(UTC)).total_seconds(), 0.0)):
-                    mark_dispatch("session_lock_wait")
-                    async with self._get_session_lock(chat_id):
-                        mark_dispatch("session_lock_acquired")
-                        live = await self._ensure_live_locked(chat_id)
-                        mark_dispatch("ensure_live_complete")
+                try:
+                    async with asyncio.timeout(max((deadline - datetime.now(UTC)).total_seconds(), 0.0)):
+                        mark_dispatch("session_lock_wait")
+                        async with self._get_session_lock(chat_id):
+                            mark_dispatch("session_lock_acquired")
+                            live = await self._ensure_live_locked(chat_id)
+                            mark_dispatch("ensure_live_complete")
+                except TimeoutError as exc:
+                    self._note_chat_start_failure(chat_id, exc)
+                    raise
                 if live.expected_runner_protocol == 4:
                     with contextlib.suppress(Exception):
                         logger.info(
@@ -12805,8 +12819,7 @@ class ChatManager:
                 continue
             except (ChatOwnedElsewhere, ChatTurnQuiescing, ChatShuttingDown):
                 return
-            except TimeoutError as exc:
-                self._note_chat_start_failure(chat_id, exc)
+            except TimeoutError:
                 await self._settle_pending_refusal(chat_id, row, "runner_not_ready")
             except SessionPluginsChanged:
                 await self._settle_pending_refusal(chat_id, row, "session_plugins_changed")
