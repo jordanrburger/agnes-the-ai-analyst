@@ -786,29 +786,26 @@ function ScimSections({
     proceed: () => void
     cancel: () => void
   } | null>(null)
-  const hasToken = (data.scim_users ?? 0) > 0 || Boolean(pushed) || issuedUntil !== null
-  const obtain = hasToken
-    ? () =>
-        new Promise<string>((resolve, reject) => {
-          setConfirming({
-            proceed: () => {
-              setConfirming(null)
-              issueToken().then(resolve, reject)
-            },
-            cancel: () => {
-              setConfirming(null)
-              reject(new Error('cancelled'))
-            },
-          })
-        })
-    : issueToken
+  const obtain = () =>
+    new Promise<string>((resolve, reject) => {
+      setConfirming({
+        proceed: () => {
+          setConfirming(null)
+          issueToken().then(resolve, reject)
+        },
+        cancel: () => {
+          setConfirming(null)
+          reject(new Error('cancelled'))
+        },
+      })
+    })
   return (
     <>
       <ConfirmAction
         open={confirming !== null}
         tone="primary"
         title="Issue a new token?"
-        body="The current token stops working at once. Your identity provider cannot provision people until you paste the new token into it."
+        body="Any earlier token stops working at once. Your identity provider cannot provision people until you paste the new token into it."
         confirmLabel="Issue new token"
         busy={false}
         onCancel={() => confirming?.cancel()}

@@ -712,9 +712,8 @@ Click the row, or choose **Open** in its menu, for the source's panel:
   ignored, and refused when a delivery was turned away), with **Register webhook**, **Ping**, **Rotate secret**, **Resend
   events since…** and **Remove webhook**.
 - **Token** (SCIM): the address to copy and **Issue a new token and copy it**.
-  Issuing a new token revokes the earlier one, so it asks first when the source
-  already has a token or pushed users; the provider cannot provision people until
-  you paste the new token into it. {{ brand }} does not show when a token was last
+  Issuing a new token revokes the earlier one, so it asks first; the provider
+  cannot provision people until you paste the new token into it. {{ brand }} does not show when a token was last
   used.
 - **Departure policy:** the grace period, with a link to
   `directory.sync.departure_grace_days`.
