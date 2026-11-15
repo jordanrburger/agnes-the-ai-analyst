@@ -223,21 +223,25 @@ function AdminDirectoryRoute() {
         label: 'Add a source',
         menu: [
           { label: 'File import', hint: 'A CSV or JSON file', onClick: () => setImporting(true) },
-          {
-            label: 'Workday',
-            hint: 'Read through an Integration System User',
-            onClick: () => setAdding(WORKDAY),
-          },
-          {
-            label: 'Personio',
-            hint: 'Webhooks plus a daily check',
-            onClick: () => setAdding(PERSONIO),
-          },
-          {
-            label: 'SCIM',
-            hint: 'Your identity provider pushes people',
-            onClick: () => setAdding(SCIM),
-          },
+          ...(peopleOn
+            ? [
+                {
+                  label: 'Workday',
+                  hint: 'Read through an Integration System User',
+                  onClick: () => setAdding(WORKDAY),
+                },
+                {
+                  label: 'Personio',
+                  hint: 'Webhooks plus a daily check',
+                  onClick: () => setAdding(PERSONIO),
+                },
+                {
+                  label: 'SCIM',
+                  hint: 'Your identity provider pushes people',
+                  onClick: () => setAdding(SCIM),
+                },
+              ]
+            : []),
         ],
       }}
       secondaryAction={

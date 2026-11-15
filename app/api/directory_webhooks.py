@@ -79,10 +79,8 @@ def rejection_count(source: str, hours: int = 24) -> int:
     now = int(time.time()) // 3600
     try:
         backend = coordination()
-        return sum(
-            backend.incr(f"directory-rejected:{source}:{now - h}", amount=0, ttl_s=_REJECTION_TTL_SECONDS)
-            for h in range(hours + 1)
-        )
+        counts = backend.kv_get_many([f"directory-rejected:{source}:{now - h}" for h in range(hours + 1)])
+        return sum(int(c) for c in counts if c is not None)
     except Exception:
         return 0
 

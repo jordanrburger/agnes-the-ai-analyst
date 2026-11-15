@@ -15,6 +15,7 @@ from src.directory.sync import (
     clean_profile,
     is_departure,
 )
+from src.directory.unmatched import AMBIGUOUS, DUPLICATE_EMAIL, EMAIL_TAKEN, NO_EMAIL, checked_reason
 from src.user_identity import normalize_email
 
 ROW_COLUMNS = (
@@ -150,7 +151,8 @@ def may_set_primary_email(conn: sa.Connection, person_id: str, source: str) -> b
         r[0]
         for r in conn.execute(
             sa.text(
-                "SELECT source FROM directory_sync_rows WHERE person_id = :p "
+                "SELECT source FROM directory_sync_rows WHERE person_id = :p AND stale_since IS NULL "
+                "AND account_status NOT IN ('disabled', 'deleted') "
                 "UNION SELECT source FROM directory_source_rows WHERE person_id = :p"
             ),
             {"p": person_id},
@@ -263,6 +265,7 @@ def flag_unmatched(
     candidates: list[str],
     extra: dict[str, Any] | None = None,
 ) -> None:
+    checked_reason(reason)
     cards = [{"person_id": c, "email": primary_email(conn, c)} for c in sorted(candidates)]
     conn.execute(
         sa.text(
@@ -312,19 +315,19 @@ def _candidate(
 ) -> tuple[str | None, str | None, list[str]]:
     by_email = email_holders(conn, [merged["email"]]).get(merged["email"], set())
     if len(by_email) > 1:
-        return None, "ambiguous", sorted(by_email)
+        return None, AMBIGUOUS, sorted(by_email)
     chosen = next(iter(by_email)) if by_email else None
     if chosen is None:
         by_alias: set[str] = set()
         for holders in email_holders(conn, list(merged["aliases"])).values():
             by_alias.update(holders)
         if len(by_alias) > 1:
-            return None, "ambiguous", sorted(by_alias)
+            return None, AMBIGUOUS, sorted(by_alias)
         chosen = next(iter(by_alias)) if by_alias else None
     if chosen is None:
         return None, None, []
     if has_other_identity(conn, chosen, provider, external_id, source):
-        return None, "duplicate_email", [chosen]
+        return None, DUPLICATE_EMAIL, [chosen]
     return chosen, None, [chosen]
 
 
@@ -350,8 +353,8 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         return Applied("applied", person_id=person, touched={person} if person else set())
     merged = _merged(user, row)
     if not merged["email"]:
-        flag_unmatched(conn, source, external_id, {**merged, "email": ""}, "no_email", [])
-        return Applied("unmatched", reason="no_email")
+        flag_unmatched(conn, source, external_id, {**merged, "email": ""}, NO_EMAIL, [])
+        return Applied("unmatched", reason=NO_EMAIL)
     person_id = _holder(conn, provider, external_id)
     created = False
     renamed_from = None
@@ -382,8 +385,8 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         if merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
             if others:
-                flag_unmatched(conn, source, external_id, merged, "email_taken", sorted(others | {person_id}))
-                return Applied("unmatched", reason="email_taken")
+                flag_unmatched(conn, source, external_id, merged, EMAIL_TAKEN, sorted(others | {person_id}))
+                return Applied("unmatched", reason=EMAIL_TAKEN)
             renamed_from = rename_email(conn, person_id, merged["email"])
             touched |= people_referring_to(conn, renamed_from)
     primary = primary_email(conn, person_id)
@@ -406,11 +409,11 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
         sa.text(
             """INSERT INTO directory_sync_rows
                  (source, email, user_id, external_id, unit, unit_path, manager_email, title, name, reported_at,
-                  stale_since, person_id, manager_external_id, aliases, account_status)
+                  stale_since, person_id, manager_external_id, aliases, account_status, photo_etag)
                VALUES (:source, :email, (SELECT user_id FROM directory_people WHERE id = :person), :external_id,
                        :unit, CAST(:unit_path AS jsonb), :manager_email, :title, :name, now(),
                        CASE WHEN :departed THEN now() END, :person, :manager_external_id,
-                       CAST(:aliases AS text[]), :status)
+                       CAST(:aliases AS text[]), :status, :photo_etag)
                ON CONFLICT (source, email) DO UPDATE SET
                  user_id = EXCLUDED.user_id,
                  external_id = EXCLUDED.external_id,
@@ -425,7 +428,8 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
                  person_id = EXCLUDED.person_id,
                  manager_external_id = EXCLUDED.manager_external_id,
                  aliases = EXCLUDED.aliases,
-                 account_status = EXCLUDED.account_status"""
+                 account_status = EXCLUDED.account_status,
+                 photo_etag = COALESCE(EXCLUDED.photo_etag, directory_sync_rows.photo_etag)"""
         ),
         {
             "source": source,
@@ -439,10 +443,16 @@ def apply_user(conn: sa.Connection, source: str, user: ListedUser, *, linked: bo
             "name": cleaned.name,
             "departed": departed,
             "manager_external_id": manager_external,
-            "aliases": _array_literal(merged["aliases"]),
+            "aliases": _array_literal([a for a in merged["aliases"] if a != primary]),
             "status": merged["account_status"],
+            "photo_etag": user.photo_etag,
         },
     )
+    if user.photo_etag and user.photo_etag != (row or {}).get("photo_etag"):
+        conn.execute(
+            sa.text("DELETE FROM directory_photos WHERE person_id = :p AND provider = :provider AND content IS NULL"),
+            {"p": person_id, "provider": provider},
+        )
     conn.execute(
         sa.text("DELETE FROM directory_unmatched WHERE source = :s AND external_id = :e AND person_id IS NULL"),
         {"s": source, "e": external_id},
@@ -469,7 +479,7 @@ def recompute_departure(conn: sa.Connection, person_ids: set[str]) -> dict[str, 
                s AS (
                  SELECT person_id,
                         CASE WHEN bool_or(grp = 'hr')
-                             THEN COALESCE(bool_or(gone) FILTER (WHERE grp = 'hr'), false)
+                             THEN COALESCE(bool_and(gone) FILTER (WHERE grp = 'hr'), false)
                              ELSE COALESCE(bool_and(gone) FILTER (WHERE grp = 'sync'), false) END AS gone
                  FROM held GROUP BY person_id)
                UPDATE directory_people p SET

@@ -6,6 +6,7 @@ import { AppLink, ListRow, Note, StateView } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
+import { usePaneSectionTag } from '../../patterns/PaneHost'
 import { SectionCard } from '../../patterns/SectionCard'
 import { useNarrow } from '../../patterns/useNarrow'
 import { peopleApi } from './api'
@@ -86,6 +87,7 @@ export function ReportingTree({
 }) {
   const findId = useId()
   const narrow = useNarrow()
+  const sectionTag = usePaneSectionTag()
   const chart = (layout ?? (narrow ? 'focus' : 'chart')) === 'chart'
   const includeAgents = show === 'agents'
   const {
@@ -254,7 +256,7 @@ export function ReportingTree({
     <SectionCard
       id="reporting-lines"
       title="Reporting lines"
-      titleAs="h2"
+      titleAs={sectionTag}
       description={
         <>
           {first.data.viewer_outside_directory &&

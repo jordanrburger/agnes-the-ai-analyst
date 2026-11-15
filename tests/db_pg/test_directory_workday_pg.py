@@ -206,6 +206,33 @@ def test_an_hr_record_waits_in_the_unmatched_list_and_links_and_unlinks_like_a_p
     back = world.client.get("/api/admin/directory/unmatched", headers=auth).json()["data"]
     assert {i["external_id"] for i in back} == {first.employee_id, second.employee_id}
 
+    from app.api.admin_directory import UnmatchedRecord
+    from src.directory.sources.hr import HrRow
+    from src.directory.unmatched import REASONS
+    from src.repositories import directory_hr_repo
+
+    hr = directory_hr_repo()
+    hr.ensure_source("wd-dup", "hris:workday")
+    hr.apply_rows(
+        "wd-dup",
+        "hris:workday",
+        [
+            HrRow(key="W-1", email="twin.one@x.example", name="Twin", employee_id="E-77"),
+            HrRow(key="W-2", email="twin.two@x.example", name="Twin", employee_id="E-77"),
+        ],
+    )
+    both = world.client.get("/api/admin/directory/unmatched", headers=auth)
+    assert both.status_code == 200, both.text
+    twin = next(i for i in both.json()["data"] if i["external_id"] == "W-2")
+    assert (twin["kind"], twin["reason"]) == ("hris:workday", "duplicate_employee_id")
+    linked = world.client.post(
+        f"/api/admin/directory/people/{holder}/link", json={"unmatched_id": twin["id"]}, headers=auth
+    )
+    assert linked.status_code == 200, linked.text
+    assert [r["external_id"] for r in linked.json()["linked"]] == ["W-2"]
+    for reason in REASONS:
+        assert UnmatchedRecord(**{**twin, "reason": reason}).reason == reason
+
 
 def test_two_workday_sources_that_reuse_a_worker_id_keep_two_people_and_rename_nobody(world):
     from src.directory.sources.hr import HrRow
@@ -271,3 +298,19 @@ def test_a_person_on_leave_in_hr_is_not_departed_when_every_identity_provider_ac
     directory_repo().apply_listed("sync:okta", [listed])
     assert world.row_of("workday", away.email)["employment_status"] == "leave"
     assert world.status_of(away.email) == "active"
+
+
+def test_one_hr_source_saying_terminated_does_not_depart_a_person_another_hr_source_lists_as_active(world):
+    from src.directory.sources.hr import HrRow
+    from src.repositories import directory_hr_repo
+
+    repo = directory_hr_repo()
+    for name in ("wd-a", "wd-b"):
+        repo.ensure_source(name, "hris:workday")
+    email = "moved@x.example"
+    repo.apply_rows("wd-a", "hris:workday", [HrRow(key="1", email=email, name="Moved", status="active")])
+    repo.apply_rows("wd-b", "hris:workday", [HrRow(key="9", email=email, name="Moved", status="active")])
+    repo.apply_rows("wd-a", "hris:workday", [HrRow(key="1", email=email, name="Moved", status="terminated")])
+    assert world.status_of(email) == "active"
+    repo.apply_rows("wd-b", "hris:workday", [HrRow(key="9", email=email, name="Moved", status="terminated")])
+    assert world.status_of(email) == "departed"

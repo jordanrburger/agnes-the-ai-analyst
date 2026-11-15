@@ -40,7 +40,7 @@ describe('CorrectionDialog', () => {
         <CorrectionDialog person={placed} open onClose={vi.fn()} />
       </QueryClientProvider>,
     )
-    expect(screen.getByText(/Manager comes from the hr import, imported/)).toBeTruthy()
+    expect(screen.getByText(/Manager comes from the hr import, updated/)).toBeTruthy()
     expect(sourcePhrase('admin')).toBe('an admin edit')
     expect(sourcePhrase('sync:okta')).toBe('the okta sync')
   })

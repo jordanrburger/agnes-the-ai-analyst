@@ -453,8 +453,8 @@ and when it was imported, so an admin can tell how old the directory is.
 When your instance already reads people's groups from Microsoft Entra, Okta or
 Google Workspace, it can also read the people themselves from the same place,
 without an import. Turn on **Directory sync** (`directory.sync.enabled`, under
-Admin > Settings, next to the People section). While it is off nothing is read,
-and the sync routes, commands and tools answer `409 directory_sync_off`.
+Admin > Settings, next to the People section). While it is off no identity provider, Workday or Personio source is read,
+SCIM pushes are still accepted, and the sync routes, commands and tools answer `409 directory_sync_off`.
 
 A scheduled sweep lists **everyone** the provider has, not only people who
 signed in. People who never signed in appear in the chart with their manager,
@@ -468,8 +468,11 @@ What is read, per provider:
 - **Entra**: `displayName`, the manager, `jobTitle`, `department` as the unit,
   the addresses in `proxyAddresses` and `otherMails` as aliases, and
   `accountEnabled`. Only changes are read after the first sweep (a delta
-  query); when Microsoft expires the stored position, which it does after
-  seven days, the next sweep reads everyone again and loses nothing.
+  query), and everyone once a day; when Microsoft expires the stored position,
+  which it does after seven days, the next sweep reads everyone again and loses
+  nothing. The daily full read is how a change of the sign-in name of a user
+  without a `mail` address is followed, because a change-only item does not say
+  which address is the person's.
 - **Okta**: `displayName` (else the first and last name), the manager by id,
   `title`, `department` as the unit, `secondEmail` as an alias and the status.
   Only people changed since the last sweep are read, and everyone once a day,
@@ -577,6 +580,8 @@ Directory sync is on or an HR or SCIM source exists):
 - `ambiguous`: two people could be meant.
 - `email_taken`: a known person's new email belongs to someone else.
 - `no_email`: the provider gave no email.
+- `duplicate_employee_id`: an HR or SCIM record carries an employee number that
+  another record of the same source already holds. Link it to the person it is.
 
 ```bash
 agnes admin directory unmatched
@@ -627,7 +632,9 @@ or Google (`thumbnailPhotoUrl`) and serves it through {{ brand }} with an
 `ETag`, so a browser never contacts the provider. Okta has no photo. A person
 without one shows their initials. {{ brand }} keeps a fetched photo in the
 database for six hours, shared by every server process, and does not ask the
-provider again about a person it has no photo for for ten minutes. At most four
+provider again about a person it has no photo for for 24 hours (Google reports
+when a photo changes, and the wait ends then). While Directory sync is off the
+photo route answers that there is no photo and does not call a provider. At most four
 provider calls run at once per server process, each stops after 5 seconds or
 512 KB, and a photo the provider cannot give just now (a `429` or a server error)
 answers `404` with `Cache-Control: no-store` and is tried again after a minute
@@ -685,16 +692,17 @@ SCIM source **last**.
 ### In the web
 
 Under Admin > Directory, **Add a source** offers **File import**, **Workday**,
-**Personio** and **SCIM**. Workday and Personio take you through three short
-steps: the connection (the secret goes to the vault and is never shown again),
-for Personio how {{ brand }} follows it (webhooks plus a daily check, or only the
-daily check, and the UTC time of the check), and **Test connection**. The test
+**Personio** and **SCIM**; while **People** is off only **File import** is
+offered. Workday takes you through two short steps: the connection (the secret
+goes to the vault and is never shown again) and **Test connection**. Personio
+adds a step between them for how {{ brand }} follows it (webhooks plus a daily
+check, or only the daily check, and the UTC time of the check). The test
 reads five people and shows their names, or shows the vendor's own message and
 what to do next, such as checking the password or granting a scope. The source
 is saved when you leave the first step, so a failed test can be fixed with
 **Back**; remove a source you do not want from its row. A SCIM source takes a
-name, then shows its address and **Issue token**: the token is shown once, so
-copy it before you close the panel.
+name, then shows its address and **Issue a token and copy it**: the token is
+shown once, so copy it before you close the panel.
 
 A source row shows its own description, when it last read and its last error in
 the vendor's words; it has no import History, because nothing was uploaded.
@@ -707,10 +715,11 @@ Click the row, or choose **Open** in its menu, for the source's panel:
   source in full (it needs Directory sync).
 - **Webhook** (Personio): the delivery mode, whether the webhook is registered,
   the last event and ping and the events of the last 24 hours (read, repeated,
-  ignored), with **Register webhook**, **Ping**, **Rotate secret**, **Resend
+  ignored, and refused when a delivery was turned away), with **Register webhook**, **Ping**, **Rotate secret**, **Resend
   events since…** and **Remove webhook**.
-- **Token** (SCIM): the address to copy and **Issue new token**. Issuing a new
-  token revokes the earlier one. {{ brand }} does not show when a token was last
+- **Token** (SCIM): the address to copy and **Issue a new token and copy it**.
+  Issuing a new token revokes the earlier one, so it asks first; the provider
+  cannot provision people until you paste the new token into it. {{ brand }} does not show when a token was last
   used.
 - **Departure policy:** the grace period, with a link to
   `directory.sync.departure_grace_days`.
