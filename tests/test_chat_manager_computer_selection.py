@@ -236,17 +236,18 @@ def test_capacity_reclaim_skips_computer_rows(wired):
 
 def test_capacity_reclaim_skips_refs_of_another_runtime(wired):
     mgr, *_ = wired
-    mgr._repo.list_paused_sessions = lambda paused_before: [
-        _paused("kai-engine:0b7e", 1),
-        _paused("copilot-gateway:g1", 2),
-        _paused("agnes-chatsbx-chat_b", 3),
-    ]
-    mgr._repo.clear_sandbox_ref = MagicMock()
+    refs = ["kai-engine:0b7e", "copilot-gateway:g1", "agnes-chatsbx-chat_b"]
+    sessions = []
+    for minute, ref in enumerate(refs, start=1):
+        s = mgr._repo.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id=ref, runner_pid=1)
+        mgr._repo.set_sandbox_paused_at(s.id, datetime(2026, 1, 1, 0, minute, tzinfo=UTC))
+        sessions.append(s.id)
     mgr._provider.destroy = AsyncMock()
 
     assert asyncio.run(mgr._reclaim_oldest_paused_sandbox()) is True
     mgr._provider.destroy.assert_awaited_once_with(sandbox_id="agnes-chatsbx-chat_b")
-    mgr._repo.clear_sandbox_ref.assert_called_once_with("chat_3")
+    assert [mgr._repo.get_session(i).sandbox_id for i in sessions] == [*refs[:2], None]
 
 
 def test_evicting_a_paused_computer_session_destroys_it_in_the_computer(wired):
