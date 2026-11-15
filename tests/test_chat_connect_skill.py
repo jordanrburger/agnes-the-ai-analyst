@@ -98,3 +98,13 @@ def test_the_endpoint_and_transport_match_what_the_page_generates(body):
     assert "--transport sse" in page and "--transport sse" in body
     assert "~/.cursor/mcp.json" in page and "~/.cursor/mcp.json" in body
     assert ".vscode/mcp.json" in page and ".vscode/mcp.json" in body
+
+
+def test_the_header_recipe_is_not_offered_as_the_way_to_connect_every_client(body):
+    """TEAG-1892: a client that signs in with OAuth or asks for a client id
+    has no header field, so the SSE plus bearer recipe cannot be universal."""
+    assert "you can connect anything" not in body
+    assert "/api/mcp/http" in body
+    assert "/home#connect" in body
+    assert "Gemini" in body
+    assert "Client ID" in body and "cannot connect" in body

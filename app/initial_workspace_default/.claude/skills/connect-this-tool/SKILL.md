@@ -1,13 +1,13 @@
 ---
 name: connect-this-tool
-description: Connect an outside AI tool — Claude Code, Cursor, VS Code/Copilot, or any MCP client — to this Agnes instance, over chat instead of a page of instructions. Use whenever a chat user asks to connect, hook up, or use Agnes from their editor, terminal, IDE, or another AI client, or says an existing connection stopped working.
+description: Connect an outside AI tool (Claude Code, Cursor, VS Code/Copilot, Claude Desktop or claude.ai, ChatGPT, or another MCP client) to this Agnes instance, over chat instead of a page of instructions. Use whenever a chat user asks to connect, hook up, or use Agnes from their editor, terminal, IDE, or another AI client, or says an existing connection stopped working.
 ---
 
 # Connect this tool
 
 The user wants their own AI tool talking to this Agnes instance. Do it as a
-conversation: find out which tool, hand them the two things that tool needs,
-confirm it landed.
+conversation: find out which tool, hand them what that tool needs, confirm
+it landed.
 
 **This should never take six steps.** If you find yourself building a long
 ladder for someone, the connect path itself is wrong — say so plainly and
@@ -28,23 +28,45 @@ and never through you. This is also why every snippet below puts it in an
 `Authorization` header and never in a URL — a token in a query string lands
 in proxy logs and browser history.
 
-## What every MCP client needs
+## The two ways a client connects
 
-Exactly two things, which is why the matrix of per-tool pages was the wrong
-shape:
+Which one depends on what the client lets the person enter.
 
-1. **The endpoint** — this instance's origin plus `/api/mcp/sse`, over SSE.
+**A client that signs in (OAuth).** Claude Desktop, claude.ai and ChatGPT add
+Agnes as a connector from one URL and then open a sign-in window:
+
+- **The connector URL**: this instance's origin plus `/api/mcp/http`, the
+  same URL the connector picker at **/home#connect** shows.
+- **No token.** The person signs in to Agnes in the window the client opens;
+  the client registers itself, so there is no client id or secret to enter.
+
+**A client that takes a header.** Claude Code, Cursor and VS Code read a
+config with a custom header. They can also use the connector URL and sign
+in, as the guides at **/home#connect** show; the header is the path this
+skill walks, and the one for a setup that cannot finish a browser sign-in:
+
+1. **The endpoint**: this instance's origin plus `/api/mcp/sse`, over SSE.
 2. **An `Authorization: Bearer <token>` header**, using a token they generate
    at **/mcp-connect** (shown once; generating again revokes the previous one).
 
-If you know those two things you can connect anything. The named tools below
-are just where each one keeps its config.
+**A client that asks for an OAuth Client ID and Client Secret** cannot
+connect to Agnes today. See *Gemini, and clients that want a Client ID*
+below; do not hand such a client the header recipe, it has nowhere to put it.
 
 ## Step 1 — ask which tool
 
-Ask, and keep it open: "Which tool are you connecting — Claude Code, Cursor,
-VS Code, something else?" Do not assume Claude. If they name something not
-listed here, that is fine: go to *Any other MCP client* below.
+Ask, and keep it open: "Which tool are you connecting: Claude Code, Cursor,
+VS Code, Claude Desktop, ChatGPT, something else?" Do not assume Claude. If
+they name something not listed here, that is fine: go to *Any other MCP
+client* below. If they name Gemini, go to *Gemini, and clients that want a
+Client ID* below.
+
+**Claude Desktop, claude.ai or ChatGPT**: skip Step 2. Give them
+`<BASE_URL>/api/mcp/http` as the connector URL, or send them to
+**/home#connect**, which shows it and has the steps for their tool. They add
+it as a custom connector in the client and sign in to Agnes when the client
+asks. No token is involved, so there is nothing to generate and nothing to
+paste. Then go to Step 4.
 
 ## Step 2 — send them for a token
 
@@ -97,17 +119,47 @@ claude mcp add --transport sse agnes <BASE_URL>/api/mcp/sse \
 }
 ```
 
-**Any other MCP client** — give them the endpoint, the transport (SSE) and
-the header, and say where such clients usually keep it (a JSON config file,
-or an "add MCP server" dialog). Say plainly that you do not know that tool's
-exact file path rather than inventing one, and offer the shape above as the
-thing to translate.
+**Any other MCP client**: first find out what its "add server" form asks
+for.
+
+- **A URL and a custom header** (a JSON config file, or a dialog with a
+  headers field): give them the endpoint, the transport (SSE) and the header.
+  Say plainly that you do not know that tool's exact file path rather than
+  inventing one, and offer the shape above as the thing to translate.
+- **Only a URL, then a sign-in**: give them `<BASE_URL>/api/mcp/http` with no
+  token, as for Claude Desktop.
+- **An OAuth Client ID and Client Secret**: it cannot connect to Agnes today.
+  Say so, with the reason below, and stop.
+
+## Gemini, and clients that want a Client ID
+
+Say plainly that it cannot connect to Agnes today, and why. Do not offer the
+header recipe or a workaround, and do not invent a setting.
+
+- **Gemini Enterprise, or any client whose connector form asks for an OAuth
+  Client ID and Client Secret**: such a client expects an administrator to
+  register it with Agnes by hand and to enter the id and secret it was given.
+  Agnes accepts only clients that register themselves when they connect, so
+  there is no Client ID or Secret to give them.
+- **The Gemini app**: it can add a server that registers itself, but Google
+  offers that only on a personal Google account (not a Workspace one), in the
+  US, with a Gemini Spark entitlement. That is why Gemini is not in the connector
+  picker at **/home#connect**.
+
+If they can use another client, offer one that works: Claude Desktop,
+claude.ai or ChatGPT with the connector URL, or Claude Code, Cursor or VS Code
+with a token.
 
 ## Step 4 — confirm it actually landed
 
-This is the step that makes it a conversation rather than a leaflet. A token
-records when it was last used, so you can check instead of asking them to
-trust it:
+This is the step that makes it a conversation rather than a leaflet.
+
+**A client that signs in** leaves no token for you to look at. Ask them to
+have the client list its Agnes tools (or run one); tools showing up is the
+proof. If the sign-in window never opened or failed, ask for the exact error.
+
+**A client that takes a header**: a token records when it was last used, so
+you can check instead of asking them to trust it:
 
 ```
 agnes tokens list
