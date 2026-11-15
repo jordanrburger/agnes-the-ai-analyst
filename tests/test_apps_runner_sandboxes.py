@@ -1328,3 +1328,26 @@ def test_old_handle_cleanup_cannot_remove_same_name_replacement(client):
         assert (await actual.status(NAME))["container"] == "absent"
 
     asyncio.run(run())
+
+
+def test_up_skips_a_resident_removed_while_counting_capacity(client):
+    import docker.errors
+
+    c, fake, tmp = client
+
+    def resident(name, vanished=False):
+        container = FakeSandboxContainer(name)
+        container.attrs["NetworkSettings"] = {"Networks": {"agnes-apps": {}}}
+        if vanished:
+
+            def reload():
+                raise docker.errors.NotFound(name)
+
+            container.reload = reload
+        fake.by_name[name] = container
+
+    resident("agnes-chatsbx-kept")
+    resident("agnes-chatsbx-reclaimed", vanished=True)
+
+    r = _up(c, tmp, max_total_sandboxes=2)
+    assert r.status_code == 200, r.text

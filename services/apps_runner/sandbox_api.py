@@ -406,6 +406,8 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     Replaces any container of the same name — the gateway's names are
     deterministic per chat, so this doubles as leftover cleanup.
     """
+    import docker.errors
+
     client = _guard(name, x_runner_token)
     spec = payload["spec"]
     if str(spec.get("name") or "") != name:
@@ -438,7 +440,10 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
         if limit > 0:
             residents = 0
             for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
-                container.reload()
+                try:
+                    container.reload()
+                except docker.errors.NotFound:
+                    continue
                 networks = ((container.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
                 if container.name != name and owned_networks.intersection(networks) and _state(container) != "stopped":
                     residents += 1
