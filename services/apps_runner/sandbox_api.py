@@ -353,7 +353,7 @@ def _guard_exit_detail(status: int) -> str:
 
 
 def _remove_stale_guards(client, guard_name: str) -> None:
-    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}):
+    for container in client.containers.list(all=True, filters={"label": f"{GUARD_LABEL}=1"}, ignore_removed=True):
         with contextlib.suppress(Exception):
             container.reload()
             stale = container.status in _STALE_GUARD_STATES and _age_seconds(container) > 2 * _GUARD_WAIT_SECONDS
