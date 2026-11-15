@@ -2433,11 +2433,11 @@ def _skill_part(skill: dict, body: str, offset: int) -> dict:
 
 
 def _documentation_page_part(page: dict, offset: int) -> dict:
-    from src.mcp_tooling import max_output_chars
+    from src.mcp_tooling import SEARCH_MAX_CHARS_ENV, search_max_chars
 
     markdown = page["markdown"]
     start = min(max(0, offset), len(markdown))
-    link_hint = f"give the user the page's link instead: {page.get('url', '')}"
+    budget = search_max_chars()
 
     def assemble(text: str, next_offset: int | None) -> dict:
         return {
@@ -2449,9 +2449,16 @@ def _documentation_page_part(page: dict, offset: int) -> dict:
             "truncated": next_offset is not None,
         }
 
-    part = fit_text_part(markdown, start, assemble, budget=max_output_chars())
+    part = fit_text_part(markdown, start, assemble, budget=budget)
     if part is None:
-        return ensure_output_size(assemble(markdown[start:], None), "documentation_get", hint=link_hint)
+        return {
+            "error": "budget_too_small",
+            "message": (
+                f"The {budget:,}-character tool output budget ({SEARCH_MAX_CHARS_ENV}) is too small for one "
+                f"character of the page with its fields; raise it, or give the user the page's link: "
+                f"{page.get('url', '')}"
+            ),
+        }
     return part
 
 
@@ -8934,13 +8941,15 @@ def register_foundation_tools(
         this same server (``/library``), which is also where the user should
         go — they work whatever this instance's navigation looks like.
 
-        A page that fits the tool output cap comes whole in one call. A longer
-        one (the admin guide, artifacts) is split into consecutive parts cut
-        at line ends: ``markdown`` holds the part, ``truncated`` is true and
-        ``next_offset`` says where the next part starts; call again with
-        ``offset=next_offset`` until ``next_offset`` is ``null``. The parts
-        concatenate to the whole page. ``headings`` always lists every
-        heading of the whole page.
+        Pages are paged like ``documentation_api``: a short page comes whole
+        in one call, a longer one in consecutive parts of at most ~20k
+        characters, cut after the last line end that fits (mid-line only for
+        a line longer than a part). ``markdown`` holds the part,
+        ``truncated`` is true and ``next_offset`` says where the next part
+        starts; call again with ``offset=next_offset`` until
+        ``next_offset`` is ``null``. The parts concatenate to the whole page,
+        and ``total_chars`` says up front how long it is. ``headings`` always
+        lists every heading of the whole page.
 
         Args:
             slug: The page's slug as ``documentation_search`` reports it
