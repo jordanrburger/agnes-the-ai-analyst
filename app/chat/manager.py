@@ -12730,7 +12730,7 @@ class ChatManager:
             dispatch_options=envelope["dispatch"],
         )
 
-    async def _settle_pending_refusal(self, chat_id: str, row: dict[str, Any], reason: str) -> bool:
+    async def _settle_pending_refusal(self, chat_id: str, row: dict[str, Any], reason: str) -> None:
         applied = await asyncio.to_thread(
             chat_turns_repo().settle_pending,
             chat_id,
@@ -12740,7 +12740,6 @@ class ChatManager:
         )
         if applied:
             await self.publish_admitted_turn_state(chat_id, row["turn_id"])
-        return bool(applied)
 
     async def _dispatch_pending_chat(self, chat_id: str) -> None:
         pending_origin = time.monotonic_ns()
@@ -12768,9 +12767,7 @@ class ChatManager:
             reason = await self._pending_refusal_reason(chat_id, row)
             mark_dispatch("pending_authority_complete")
             if reason is not None:
-                settled = await self._settle_pending_refusal(chat_id, row, reason)
-                if settled and reason == "runner_not_ready":
-                    self._note_chat_start_failure(chat_id, TimeoutError("start deadline passed before dispatch"))
+                await self._settle_pending_refusal(chat_id, row, reason)
                 continue
             deadline = datetime.fromisoformat(row["admission_payload"]["start_deadline_at"])
             before_live = self._live.get(chat_id)
