@@ -434,9 +434,11 @@ def artifact_shares_builder(conn: Connection, start: datetime, end: datetime) ->
         }
 
 
-def _commenter(author_user_id: str | None, email: str | None, kind: str | None) -> Event:
+def _commenter(
+    author_user_id: str | None, email: str | None, kind: str | None, author_guest_id: str | None = None
+) -> Event:
     if author_user_id is None:
-        return {"actor": None, "actor_kind": "anonymous"}
+        return {"actor": None, "actor_kind": "guest" if author_guest_id else "anonymous"}
     return _person(email, kind)
 
 
@@ -444,7 +446,7 @@ def artifact_comments_builder(conn: Connection, start: datetime, end: datetime) 
     threads = _rows(
         conn,
         """
-        SELECT t.id, t.artifact_id, t.created_at, t.author_user_id, u.email, u.kind
+        SELECT t.id, t.artifact_id, t.created_at, t.author_user_id, t.author_guest_id, u.email, u.kind
         FROM artifact_comment_threads t
         LEFT JOIN users u ON u.id = t.author_user_id
         WHERE t.created_at >= :start AND t.created_at < :end
@@ -461,12 +463,12 @@ def artifact_comments_builder(conn: Connection, start: datetime, end: datetime) 
             "client_kind": "web",
             "source_ref": ("artifact_comment", row["id"]),
             "attrs": {"comment_action": "create"},
-            **_commenter(row["author_user_id"], row["email"], row["kind"]),
+            **_commenter(row["author_user_id"], row["email"], row["kind"], row["author_guest_id"]),
         }
     replies = _rows(
         conn,
         """
-        SELECT r.id, t.artifact_id, r.created_at, r.author_user_id, u.email, u.kind
+        SELECT r.id, t.artifact_id, r.created_at, r.author_user_id, r.author_guest_id, u.email, u.kind
         FROM artifact_comment_replies r
         JOIN artifact_comment_threads t ON t.id = r.thread_id
         LEFT JOIN users u ON u.id = r.author_user_id
@@ -484,7 +486,7 @@ def artifact_comments_builder(conn: Connection, start: datetime, end: datetime) 
             "client_kind": "web",
             "source_ref": ("artifact_comment", row["id"]),
             "attrs": {"comment_action": "reply"},
-            **_commenter(row["author_user_id"], row["email"], row["kind"]),
+            **_commenter(row["author_user_id"], row["email"], row["kind"], row["author_guest_id"]),
         }
 
 
@@ -492,7 +494,7 @@ def artifact_reads_builder(conn: Connection, start: datetime, end: datetime) -> 
     rows = _rows(
         conn,
         """
-        SELECT r.artifact_id, r.read_at, r.source, r.anonymous, u.email, u.kind
+        SELECT r.artifact_id, r.read_at, r.source, r.anonymous, r.guest_id, u.email, u.kind
         FROM artifact_reads r
         LEFT JOIN users u ON u.id = r.user_id
         WHERE r.read_at >= :start AND r.read_at < :end
@@ -503,7 +505,8 @@ def artifact_reads_builder(conn: Connection, start: datetime, end: datetime) -> 
     )
     for row in rows:
         known = not row["anonymous"] and row["email"] is not None
-        reader_key = person_id_for(row["email"]) if known else "anon"
+        guest_id = row["guest_id"]
+        reader_key = person_id_for(row["email"]) if known else f"guest-{guest_id}" if guest_id else "anon"
         bucket = int(row["read_at"].timestamp() // READ_BUCKET_SECONDS)
         yield {
             "event": "artifact.opened",
@@ -512,7 +515,11 @@ def artifact_reads_builder(conn: Connection, start: datetime, end: datetime) -> 
             "client_kind": "web",
             "source_ref": ("artifact_read", f"{row['artifact_id']}:{reader_key}:{bucket}"),
             "attrs": _attrs(route=row["source"]),
-            **(_person(row["email"], row["kind"]) if known else {"actor": None, "actor_kind": "anonymous"}),
+            **(
+                _person(row["email"], row["kind"])
+                if known
+                else {"actor": None, "actor_kind": "guest" if guest_id else "anonymous"}
+            ),
         }
 
 

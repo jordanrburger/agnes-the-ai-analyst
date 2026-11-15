@@ -272,6 +272,7 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
             row.get("source_key"),
             row.get("queries_key"),
             row.get("imported_queries_key"),
+            row.get("workbook_key"),
         ):
             if not key:
                 continue

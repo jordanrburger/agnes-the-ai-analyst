@@ -710,6 +710,7 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
@@ -904,6 +905,8 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
+        "sheets": False,
+        "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": True,
         "public_links": False,
@@ -911,6 +914,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "host": "hub.example.com",
         "origin": "https://hub.example.com",
         "apps": False,
+        "viewer": False,
         "metric_governance": False,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")

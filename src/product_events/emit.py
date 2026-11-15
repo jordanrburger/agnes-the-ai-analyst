@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 STUB_ID_PREFIX = "imported-"
 
-_ACTOR_KINDS_WITHOUT_ACTOR = ("schedule", "agent", "system", "anonymous")
+_ACTOR_KINDS_WITHOUT_ACTOR = ("schedule", "agent", "system", "anonymous", "guest")
 
 _AGENT_TOKEN_TYPE = "agent_pat"
 

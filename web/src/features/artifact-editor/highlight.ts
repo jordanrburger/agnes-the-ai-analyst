@@ -138,3 +138,76 @@ export const QuoteHighlight = Extension.create({
     ]
   },
 })
+
+export interface CommentMark extends Located {
+  id: string
+}
+
+interface CommentMarksState {
+  marks: CommentMark[]
+  active: string | null
+}
+
+export const commentMarksKey = new PluginKey<CommentMarksState>('artifactCommentMarks')
+
+const MARK_STYLE = 'background:var(--ds-accent-warn-bg);border-radius:2px;cursor:pointer'
+const ACTIVE_STYLE =
+  'background:var(--ds-accent-warn-bg);border-bottom:2px solid var(--ds-accent-warn-line);box-shadow:0 0 0 2px var(--ds-accent-warn-bg);border-radius:2px;cursor:pointer'
+
+export const CommentMarks = Extension.create<
+  Record<string, never>,
+  { onOpen: ((id: string) => void) | null }
+>({
+  name: 'commentMarks',
+
+  addStorage() {
+    return { onOpen: null }
+  },
+
+  addProseMirrorPlugins() {
+    const storage = this.storage
+    return [
+      new Plugin<CommentMarksState>({
+        key: commentMarksKey,
+        state: {
+          init: () => ({ marks: [], active: null }),
+          apply(tr, value) {
+            const meta = tr.getMeta(commentMarksKey) as CommentMarksState | undefined
+            if (meta !== undefined) return meta
+            if (!tr.docChanged || value.marks.length === 0) return value
+            const marks = value.marks
+              .map((mark) => ({
+                ...mark,
+                from: tr.mapping.map(mark.from, 1),
+                to: tr.mapping.map(mark.to, -1),
+              }))
+              .filter((mark) => mark.to > mark.from)
+            return { ...value, marks }
+          },
+        },
+        props: {
+          decorations(state) {
+            const value = commentMarksKey.getState(state)
+            if (!value || value.marks.length === 0) return null
+            return DecorationSet.create(
+              state.doc,
+              value.marks.map((mark) =>
+                Decoration.inline(mark.from, mark.to, {
+                  'data-comment-id': mark.id,
+                  style: mark.id === value.active ? ACTIVE_STYLE : MARK_STYLE,
+                }),
+              ),
+            )
+          },
+          handleClick(_view, _pos, event) {
+            const target = event.target instanceof Element ? event.target : null
+            const id = target?.closest('[data-comment-id]')?.getAttribute('data-comment-id')
+            if (!id || !storage.onOpen) return false
+            storage.onOpen(id)
+            return false
+          },
+        },
+      }),
+    ]
+  },
+})

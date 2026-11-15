@@ -49,6 +49,10 @@ class DataAppJobRun(Base):
     app_slug: Mapped[str] = mapped_column(sa.String, nullable=False)
     job_name: Mapped[str] = mapped_column(sa.String, nullable=False)
     deployment_id: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    sha: Mapped[str | None] = mapped_column(sa.String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.text("clock_timestamp()")
+    )
     started_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")
     )

@@ -35,7 +35,9 @@ function groupSub(group: AdminGroup): string {
 }
 
 function matches(group: AdminGroup, term: string): boolean {
-  const haystack = foldAccents(`${group.name} ${group.description ?? ''}`)
+  const haystack = foldAccents(
+    `${group.display_name || group.name} ${group.name} ${group.description ?? ''}`,
+  )
   return foldAccents(term)
     .split(/\s+/)
     .filter(Boolean)
@@ -180,7 +182,7 @@ export function InvitePanel({
           {visible.map((group) => (
             <li key={group.id}>
               <Checkbox
-                aria-label={`Join ${group.name}`}
+                aria-label={`Join ${group.display_name || group.name}`}
                 checked={picked.includes(group.id)}
                 description={groupSub(group)}
                 onCheckedChange={(on) =>
@@ -189,7 +191,7 @@ export function InvitePanel({
                   )
                 }
               >
-                {group.name}
+                {group.display_name || group.name}
                 {group.name !== 'Admin' &&
                   ` · ${pluralize(group.grant_count ?? 0, 'resource', 'resources')}`}
               </Checkbox>

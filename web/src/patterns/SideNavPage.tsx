@@ -7,7 +7,8 @@ import { useFooterSlot } from './useFooterSlot'
 export interface SideNavItem {
   id: string
   label: string
-  href: string
+  href?: string
+  hint?: string
   count?: number
   countLabel?: string
   separated?: boolean
@@ -18,9 +19,10 @@ export interface SideNavProps {
   label?: string
   items: SideNavItem[]
   current: string
+  onSelect?: (id: string) => void
 }
 
-export function SideNav({ title, label, items, current }: SideNavProps) {
+export function SideNav({ title, label, items, current, onSelect }: SideNavProps) {
   const router = useRouter()
   return (
     <nav className="sidenav" aria-label={label ?? title}>
@@ -33,8 +35,9 @@ export function SideNav({ title, label, items, current }: SideNavProps) {
           }))}
           value={current}
           onValueChange={(id: string) => {
+            if (onSelect) return onSelect(id)
             const target = items.find((i) => i.id === id)
-            if (target) router.history.push(target.href)
+            if (target?.href) router.history.push(target.href)
           }}
         />
       </div>
@@ -42,19 +45,33 @@ export function SideNav({ title, label, items, current }: SideNavProps) {
       {items.map((i) => (
         <Fragment key={i.id}>
           {i.separated && <hr className="sidenav__sep" />}
-          <AppLink
-            className="sidenav__item"
-            href={i.href}
-            aria-current={i.id === current ? 'page' : undefined}
-          >
-            <span>{i.label}</span>
-            {!!i.count && (
-              <Badge variant="pill" color="amber-inverse">
-                {i.count}
-                <span className="tw:sr-only"> {i.countLabel ?? 'to look at'}</span>
-              </Badge>
-            )}
-          </AppLink>
+          {onSelect ? (
+            <button
+              type="button"
+              className="sidenav__item"
+              aria-current={i.id === current ? 'true' : undefined}
+              onClick={() => onSelect(i.id)}
+            >
+              <span className="sidenav__label">
+                <span>{i.label}</span>
+                {i.hint && <span className="sidenav__hint">{i.hint}</span>}
+              </span>
+            </button>
+          ) : (
+            <AppLink
+              className="sidenav__item"
+              href={i.href ?? '#'}
+              aria-current={i.id === current ? 'page' : undefined}
+            >
+              <span>{i.label}</span>
+              {!!i.count && (
+                <Badge variant="pill" color="amber-inverse">
+                  {i.count}
+                  <span className="tw:sr-only"> {i.countLabel ?? 'to look at'}</span>
+                </Badge>
+              )}
+            </AppLink>
+          )}
         </Fragment>
       ))}
     </nav>

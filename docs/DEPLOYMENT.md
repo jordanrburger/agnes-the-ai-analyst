@@ -2174,6 +2174,10 @@ the chat surfaces to gateway-role upstreams:
   `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
+- `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the
+  artifact viewer's "Reading now" roster and its Show/Hide cursor choice: both
+  read or update the live-cursor rooms, which live in memory in the gateway
+  process that also serves the reader host's `/p/*/presence/*`;
 - the LLM broker the chat sandboxes and the kai-agent engine call through
   the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
   (it resolves the ticket's session through the `ChatManager`); the other

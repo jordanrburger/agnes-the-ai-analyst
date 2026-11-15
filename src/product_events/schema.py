@@ -11,7 +11,7 @@ SCHEMA_VERSION = 1
 
 SECTIONS = ("users", "chat", "artifacts", "agents", "tools", "data", "sessions", "system")
 
-ACTOR_KINDS = ("person", "schedule", "agent", "system", "anonymous")
+ACTOR_KINDS = ("person", "schedule", "agent", "system", "anonymous", "guest")
 
 CLIENT_KINDS = (
     "web",

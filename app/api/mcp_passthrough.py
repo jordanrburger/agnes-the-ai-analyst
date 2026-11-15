@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.mcp_policy import (
     AgentIdentityUnavailable,
@@ -53,12 +53,13 @@ from app.api.mcp_policy import (
     uses_personal_login,
     visible_mcp_source_ids,
 )
-from app.auth.access import _user_group_ids
+from app.auth.access import tool_grant_group_ids
 from app.auth.dependencies import get_current_user
 from app.services.passthrough_call import PassthroughContext, PassthroughOutcome, call_passthrough
 from connectors.mcp.client import call_tool_async
 from src.agent_credentials import AgentCredentialUnavailable
 from src.mcp_catalog import match_catalog_entry, own_display_name
+from src.mcp_images import with_image_summary
 from src.mcp_tooling import cap_passthrough_result
 from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -102,10 +103,16 @@ class InvokeRequest(BaseModel):
     for_model: bool = False
 
 
+class InvokeImage(BaseModel):
+    mime_type: str
+    data: str = Field(repr=False)
+
+
 class InvokeResponse(BaseModel):
     is_error: bool
     text: str
     data: Any | None = None
+    images: list[InvokeImage] = Field(default_factory=list)
 
 
 class SourceToolDTO(BaseModel):
@@ -230,11 +237,6 @@ def _visible_passthrough_tools(
     nothing. The same ``caller_authority`` / ``connection_scope_ids`` pair
     drives ``enforce_passthrough_access``, so this listing can never advertise
     a tool the call seam would refuse (or hide one it would allow).
-
-    Backend-aware: reads tool_registry through the factory and resolves RBAC
-    via ``is_user_admin`` / ``_user_group_ids`` without a connection, so it hits
-    the active backend (was a raw DuckDB-conn read that returned nothing on a
-    Postgres instance — empty tool list / failed passthrough calls).
     """
     authority = caller_authority(user)
     if not authority.user_id:
@@ -250,7 +252,7 @@ def _visible_passthrough_tools(
 
         rows = without_purchased(tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
     else:
-        groups = tuple(sorted(_user_group_ids(authority.user_id)))
+        groups = tuple(sorted(tool_grant_group_ids(authority.user_id)))
         rows = memoized(
             ("passthrough_for_groups", groups), lambda: tools_repo.list_passthrough_for_groups(list(groups))
         )
@@ -298,9 +300,9 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
     from app.switches import switch_value
 
     authority = caller_authority(user)
-    group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
+    group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
     agents_differ = authority.is_admin and bool(switch_value("connection_agent_tool_grants"))
-    agent_group_ids = list(_user_group_ids(authority.user_id)) if agents_differ else []
+    agent_group_ids = list(tool_grant_group_ids(authority.user_id)) if agents_differ else []
     tools_by_source: dict[str, list[dict[str, Any]]] = {}
     for tool in _visible_passthrough_tools(authority):
         allowed = _may_call(tool, authority, group_ids)
@@ -482,4 +484,10 @@ async def invoke_passthrough_tool(
     text, data = outcome.text, outcome.data
     if body.for_model and not outcome.is_error:
         text, data = cap_passthrough_result(text, data, tool_name=outcome.tool["original_name"])
-    return InvokeResponse(is_error=outcome.is_error, text=text, data=data)
+        text = with_image_summary(text, outcome.images, tool_name=outcome.tool["original_name"])
+    return InvokeResponse(
+        is_error=outcome.is_error,
+        text=text,
+        data=data,
+        images=[InvokeImage(**image) for image in outcome.images.wire()],
+    )

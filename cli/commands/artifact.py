@@ -3086,8 +3086,15 @@ def reads(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, 
         return
     summary = body.get("summary") or {}
     typer.echo(f"total={summary.get('total', 0)} unique_readers={summary.get('unique_readers', 0)}")
+    names: dict[str, str] = {}
+    for reader in body.get("readers") or []:
+        key = reader.get("guest_id") or reader.get("user_id")
+        if not key:
+            continue
+        names[key] = reader.get("name") or reader.get("email") or key
     for r in body.get("recent") or []:
-        who = r.get("user_id") or "anonymous"
+        key = r.get("guest_id") or r.get("user_id")
+        who = names.get(key, key) if key else "anonymous"
         typer.echo(f"  {r.get('read_at')} v{r.get('version_number')} {who} ({r.get('source')})")
 
 
@@ -3292,6 +3299,10 @@ from cli.commands.artifact_page import page_app as _page_app
 
 artifact_app.add_typer(_page_app, name="page", rich_help_panel=_SECTION_FIND)
 
+from cli.commands.artifact_sheet import sheet_app as _sheet_app
+
+artifact_app.add_typer(_sheet_app, name="sheet", rich_help_panel=_SECTION_PUBLISH)
+
 from cli.commands.artifact_asset import asset_app as _asset_app
 
 artifact_app.add_typer(_asset_app, name="asset", rich_help_panel=_SECTION_FIND)
@@ -3299,3 +3310,7 @@ artifact_app.add_typer(_asset_app, name="asset", rich_help_panel=_SECTION_FIND)
 from cli.commands.artifact_agent_access import agent_access_app as _agent_access_app
 
 artifact_app.add_typer(_agent_access_app, name="agent-access", rich_help_panel=_SECTION_SHARING)
+
+from cli.commands.artifact_guest import guests_app as _guests_app
+
+artifact_app.add_typer(_guests_app, name="guests", rich_help_panel=_SECTION_SHARING)

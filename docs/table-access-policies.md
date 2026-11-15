@@ -430,3 +430,34 @@ Two known gaps, both fail-closed (nothing here degrades to leaking unfiltered da
 - [`admin/query-modes.md`](admin/query-modes.md) — `query_mode` and `server_only`, the two states a policied table must be in.
 - [`feature-flags.md`](feature-flags.md) — the `access_policies` flag row and the general feature-flag convention.
 - [`superpowers/specs/2026-08-11-table-access-policies-design.md`](superpowers/specs/2026-08-11-table-access-policies-design.md) — full design: the resolver architecture, the BigQuery transpile, the enforcement ratchet, and the decisions behind each rule above.
+
+
+## Service-app policy writers
+
+An admin can delegate writing a table's policy to one service account in
+**Access policy tables** on the account's page, or with
+`agnes admin service-account policy-tables add <account> <table-id>`.
+The account also needs the `write:access-policies` job right. This delegates
+policy authorship, including the ability to allow every row, without granting
+access to the table's data. Only remote or server-only tables are eligible.
+The PG-only allowance is separate from group and data-package grants.
+
+Jobs use `PUT /api/access-policies/{table_id}` with `{sql, note}` and receive
+`{table_id, updated}`. They cannot clear a policy. The operation shares the
+admin validator, table lock, live probe, revision history and audit path.
+Audit provenance stores the deployment and commit on the run itself, so pruning
+deployment history preserves the version responsible for a policy write.
+A stopped run, revoked allowance, changed app identity or inactive
+account is refused. An allowance added after the run was created is refused,
+even when added before its token was minted; revoking and re-adding it never
+revives that run. Revocation takes the same table lock as a policy write.
+An admin remains responsible for configuring one writing job per table.
+The allowance API and the service account's Access policy tables section are
+available only while `synced_row_rules` is on.
+
+The companion `POST /api/access-policies/context` exposes only synchronization
+times for explicitly named mapping tables and existence/ownership of one
+explicitly named full-access group. It grants neither registry/schema access
+nor group membership access. An external full-access group may exist without
+being owned by the writing account; the synchronization must not change it.
+See [API reference](api-reference.md#access-policy-writer-allowances).

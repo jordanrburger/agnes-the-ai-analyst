@@ -1,0 +1,1801 @@
+import { Button, ButtonInline } from '@keboola/design'
+import { MessageSquare } from '@keboola/design/icons'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import {
+  AppLink,
+  ArtifactFrame,
+  AskAgnesButton,
+  copyText,
+  ConfirmAction,
+  StateView,
+  useNarrow,
+  type ViewerPageProps,
+  type ViewerPanel,
+} from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { embedSrc } from './embed'
+import { GuestsDialog } from './GuestsDialog'
+import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
+import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
+import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
+import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
+import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifact-reading/model'
+import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
+import { ShareDialog } from '../share-dialog/ShareDialog'
+import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
+import { NoticeSlot, bannerItems } from './banners'
+import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
+import { CompareView } from './VersionsPanel'
+import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
+import { DecisionsBody } from './DecisionsPanel'
+import {
+  EditTool,
+  editHref,
+  Lead,
+  editLabel,
+  Marks,
+  ShareButton,
+  VersionChip,
+  at,
+  readerHides,
+  viewerGuestsEnabled,
+  viewerMenu,
+} from './bar'
+import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
+import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
+import { changedPages, draftKey } from '../artifact-editor/pages'
+import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
+import { validUntilDate } from '../artifact-detail/settings'
+import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
+import { SpaceHome, useSpaceHome } from './spaceHome'
+import { clearLocal, recordKey } from '../artifact-editor/localStore'
+import { humanError } from '../../api/errorMessages'
+import {
+  arrivalVersion,
+  documentHash,
+  sectionHash,
+  hasArrival,
+  readArrival,
+  stayOnReader,
+  utmTags,
+  withVersion,
+  withoutArrival,
+} from './arrival'
+import { useArtifactSave } from './settings/autosave'
+import { ApiError } from '../../api/errors'
+import {
+  frameMessage,
+  navigateRequest,
+  openHref,
+  openRequest,
+  samePageLink,
+  postToFrame as sendToFrame,
+  requestId,
+  slideOf,
+  SECTION_RE,
+  spaceTrailFor,
+  userActivation,
+  type NavigateRequest,
+} from './bridge'
+import type { DataProgress, DataStatus } from './liveData'
+import { DataMark, heldItems, liveItems, useLiveData } from './liveDataView'
+import { useOfferDecision } from '../ownership-transfer/useOfferDecision'
+import { offerItems } from './offer'
+import type { NoteItem } from '../../patterns'
+import { ReadingNow, cursorItems, usePresence } from './presence'
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+const RETURN_RE = /^\/artifacts(?:[?#]|$)/
+
+function backHref(): string {
+  const target = new URLSearchParams(window.location.search).get('return')
+  return target && RETURN_RE.test(target) ? target : '/artifacts'
+}
+
+function standalone(): boolean {
+  return document.documentElement.hasAttribute('data-standalone')
+}
+
+function editParam(): boolean {
+  const value = new URLSearchParams(window.location.search).get('edit')
+  return value === '1' || value === 'true'
+}
+
+const VIEW_TARGETS: Record<string, string> = {
+  settings: 'pd-sheet',
+  connections: 'pd-related',
+}
+
+function viewTarget(): string | null {
+  return VIEW_TARGETS[new URLSearchParams(window.location.search).get('view') ?? ''] ?? null
+}
+
+function withoutEdit(): string {
+  const params = new URLSearchParams(window.location.search)
+  params.delete('edit')
+  const rest = params.toString()
+  return window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash
+}
+
+function readingVersions(versions: VersionRow[]) {
+  return versions.map((v) => ({
+    number: v.number,
+    note: v.note,
+    summary: v.summary,
+    author: v.author_name,
+    author_user_id: v.author_user_id,
+    at: (v.finalized_at ?? v.reserved_at ?? null) as string | null,
+  }))
+}
+
+const PANEL_HASHES: Record<string, string> = {
+  'pd-comments-section': 'comments',
+  'pd-decisions': 'decisions',
+}
+
+function hashKey(hash: string): string {
+  const raw = hash.replace(/^#/, '')
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+function panelFor(hash: string): string | null {
+  return PANEL_HASHES[hashKey(hash)] ?? null
+}
+
+function leftSection(oldUrl: string): boolean {
+  const hash = URL.canParse(oldUrl) ? new URL(oldUrl).hash : ''
+  return !!hash && !shellHash(hashKey(hash)) && !!sectionHash(hash)
+}
+
+function shellHash(key: string): boolean {
+  return (
+    key in PANEL_HASHES ||
+    key === 'pd-watch' ||
+    key.startsWith('rv-thread-') ||
+    /^present(?:=|$)/.test(key) ||
+    (SHEET_TARGETS as readonly string[]).includes(key)
+  )
+}
+
+function sheetTarget(hash: string): string | null {
+  const key = hashKey(hash)
+  return (SHEET_TARGETS as readonly string[]).includes(key) ? key : null
+}
+
+export interface ArtifactViewerState {
+  page: Omit<ViewerPageProps<ArtifactView>, 'loading' | 'notFound' | 'failed'>
+  overlays: ReactNode
+}
+
+export function useArtifactViewer(
+  api: ApiClient,
+  bootstrap: Bootstrap,
+  id: string,
+  enabled = true,
+  search: SpaceSearch = {},
+): ArtifactViewerState {
+  const client = useMemo(() => viewerApi(api, id), [api, id])
+  const narrow = useNarrow('(max-width: 767px)')
+  const queryClient = useQueryClient()
+  const artifact = useQuery({
+    queryKey: VIEWER_KEYS.artifact(id),
+    queryFn: client.artifact,
+    enabled,
+  })
+  const data = artifact.data
+  const viewer = data?.viewer ?? null
+  const trashed = data?.status === 'trashed'
+  const spaceContext = useQuery({
+    queryKey: DETAIL_KEYS.context(id),
+    queryFn: () => artifactDetailApi(api).context(id),
+    enabled: enabled && !!artifact.data && artifact.data.status !== 'trashed',
+    staleTime: 60_000,
+  })
+  const redesigned = spaceContext.data?.settings_redesign_enabled === true
+  const spacesOn =
+    !!spaceContext.data?.knowledge_spaces_enabled && !!spaceContext.data?.space_reader_enabled
+  const trail = useSpaceTrail(api, id, data?.share_id, search, spacesOn)
+  const spaceHome = useSpaceHome(api, id, spacesOn && !!spaceContext.data?.is_space)
+  const navigationOff =
+    !at(viewer?.level, 'manage') &&
+    (trail.steps.length > 0
+      ? trail.steps[0]!.navigation === false
+      : !!spaceContext.data?.is_space && spaceHome.data?.navigation_enabled === false)
+  const steps = navigationOff ? [] : trail.steps
+  const appearsIn = useQuery({
+    queryKey: ['artifact-detail', id, 'spaces'],
+    queryFn: () => artifactDetailApi(api).spaces(id),
+    enabled: spacesOn && !navigationOff && trail.steps.length === 0 && !spaceContext.data?.is_space,
+    staleTime: 60_000,
+  })
+  const hasContents =
+    !trail.pending &&
+    (!!spaceContext.data?.has_pages ||
+      (spacesOn &&
+        !navigationOff &&
+        (trail.steps.length > 0 ||
+          !!spaceContext.data?.is_space ||
+          (appearsIn.data?.data.length ?? 0) > 0)))
+  const [contentsChoice, setContentsChoice] = useState<boolean | null>(() => {
+    try {
+      const saved = window.sessionStorage.getItem('artifact-viewer:contents')
+      return saved === null ? null : saved === '1'
+    } catch {
+      return null
+    }
+  })
+  const [phoneContents, setPhoneContents] = useState(false)
+  const contentsOpen = narrow ? phoneContents : (contentsChoice ?? hasContents)
+  const setContentsOpen = (open: boolean) => {
+    if (narrow) {
+      setPhoneContents(open)
+      if (open) setPanel(null)
+      return
+    }
+    setContentsChoice(open)
+    try {
+      window.sessionStorage.setItem('artifact-viewer:contents', open ? '1' : '0')
+    } catch {
+      return
+    }
+  }
+  const versions = useQuery({
+    queryKey: VIEWER_KEYS.versions(id),
+    queryFn: client.versions,
+    enabled: data !== undefined,
+  })
+  const versionRows = versions.data?.rows
+  const threads = useQuery({
+    queryKey: VIEWER_KEYS.threads(id),
+    queryFn: client.threads,
+    enabled: data !== undefined && !trashed,
+  })
+  const owner = at(viewer?.level, 'owner')
+  const requests = useQuery({
+    queryKey: VIEWER_KEYS.requests(id),
+    queryFn: client.requests,
+    enabled: owner && !trashed,
+  })
+
+  const head = data?.head_version ?? null
+  const arrival = useRef(readArrival(window.location))
+  const [campaign] = useState(() => utmTags(window.location.search))
+  const pendingPick = useRef<number | null>(null)
+  const [arriving, setArriving] = useState(() => arrival.current.version !== null)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [shownHead, setShownHead] = useState<number | null>(null)
+  useEffect(() => {
+    if (head === null) return
+    setShownHead((prev) => (prev === null || head < prev ? head : prev))
+  }, [head])
+  const current = shownHead ?? head
+  const published =
+    picked === null && head !== null && current !== null && head > current ? head : null
+  const pick = (n: number | null) => {
+    if (n === null || n === head) {
+      setPicked(null)
+      setShownHead(head)
+    } else setPicked(n)
+  }
+  useEffect(() => {
+    if (head === null || arrival.current.version === null) return
+    if (!versionRows) {
+      if (versions.isError) {
+        arrival.current.version = null
+        setArriving(false)
+      }
+      return
+    }
+    const asked = arrivalVersion(
+      arrival.current.version,
+      head,
+      versionRows.map((v) => v.number),
+    )
+    arrival.current.version = null
+    setArriving(false)
+    if (asked === null) return
+    pendingPick.current = asked
+    setPicked(asked)
+  }, [head, versionRows, versions.isError])
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const [embedsOn] = useState(() => artifactEmbedsOn())
+  const player = useEmbedPlayer({ enabled: embedsOn, readerOrigin: readerOrigin(data?.url) })
+  const { frameRef: playerFrame } = player
+  const frameGen = useRef(0)
+  const watched = useRef(new WeakSet<HTMLIFrameElement>())
+  const onFrameLoad = useRef<(node: HTMLIFrameElement) => void>(() => undefined)
+  const frameFor = useMemo(() => {
+    const make = (key: string) => {
+      const register = playerFrame(key)
+      return (node: HTMLIFrameElement | null) => {
+        frameRef.current = node
+        register(node)
+        if (node && !watched.current.has(node)) {
+          watched.current.add(node)
+          node.addEventListener('load', () => onFrameLoad.current(node))
+        }
+      }
+    }
+    return { reading: make('reading'), page: make('page') }
+  }, [playerFrame])
+  const [reloadTick, setReloadTick] = useState(0)
+  const reloadFrame = () => setReloadTick((n) => n + 1)
+  const [ticket, setTicket] = useState<{ key: string; value: string | null } | null>(null)
+  const pendingReveal = useRef<string | null>(null)
+  const revealOnAnchor = useRef<string | null>(null)
+  const anchored = useRef<Set<string>>(new Set())
+  const mayComment = useRef<boolean | undefined>(undefined)
+  const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
+  const showing = picked ?? current
+  const [panel, setPanel] = useState<string | null>(
+    () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
+  )
+  const [lastPanel, setLastPanel] = useState<string | null>(null)
+  useEffect(() => {
+    if (panel) setLastPanel(panel)
+  }, [panel])
+  const [presenting, setPresenting] = useState(false)
+  const [presentMode, setPresentMode] = useState<'full' | 'inline'>('inline')
+  const playing = player.state !== null
+  useEffect(() => {
+    if (playing) setPresenting(false)
+  }, [playing])
+  const [highlight, setHighlight] = useState(false)
+  const [changesShut, setChangesShut] = useState(false)
+  const [dialog, setDialog] = useState<ViewerDialog>(null)
+  const [sharing, setSharing] = useState(false)
+  const [shareExtraDirty, setShareExtraDirty] = useState(false)
+  const [shareGuestDraft, setShareGuestDraft] = useState(false)
+  const [guestsOpen, setGuestsOpen] = useState(false)
+  const detailClient = useMemo(() => artifactDetailApi(api), [api])
+  const [watching, setWatching] = useState(() => hashKey(window.location.hash) === 'pd-watch')
+  const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
+  const closeCompare = useCallback(() => setComparing(null), [])
+  const closeSheet = () => {
+    setSettings(null)
+    if (sheetTarget(window.location.hash))
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
+  const [settings, setSettings] = useState<string | null>(
+    () => sheetTarget(window.location.hash) ?? viewTarget(),
+  )
+  const askedPage = search.page
+  useEffect(() => {
+    anchored.current = new Set()
+    if (!askedPage || askedPage === 'home') return
+    pendingReveal.current = null
+    setPicked(null)
+    setComparing(null)
+    setHighlight(false)
+  }, [askedPage])
+  useEffect(() => {
+    const onHash = (event: HashChangeEvent) => {
+      if (!window.location.hash && leftSection(event.oldURL)) {
+        sendToFrame(frameRef.current, { type: 'pub-top' })
+        return
+      }
+      const next = sheetTarget(window.location.hash)
+      if (next) setSettings(next)
+      const tab = panelFor(window.location.hash)
+      if (tab) setPanel(tab)
+      const section =
+        next || tab || shellHash(hashKey(window.location.hash))
+          ? ''
+          : sectionHash(window.location.hash)
+      if (section) sendToFrame(frameRef.current, { type: 'pub-anchor', anchor: section.slice(1) })
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  const [seen, setSeen] = useState<Seen | null | undefined>(undefined)
+  useEffect(() => {
+    if (!viewer || settings !== 'pd-access') return
+    if (at(viewer.level, 'owner')) {
+      setSettings(null)
+      if (!trashed) setSharing(true)
+    }
+  }, [viewer, settings, trashed])
+
+  useEffect(() => {
+    if (!data) return
+    document.title = `${data.title || 'Untitled artifact'} — ${bootstrap.instance.name}`
+  }, [data, bootstrap.instance.name])
+
+  useEffect(() => {
+    if (!data || seen !== undefined) return
+    const boot = { id, title: '', versions: [], last_read: viewer?.last_read ?? null }
+    setSeen(
+      baseline(
+        {
+          ...boot,
+          last_read: boot.last_read
+            ? { version: boot.last_read.version, at: String(boot.last_read.at ?? '') }
+            : null,
+        },
+        readSeen(id, storage()),
+      ),
+    )
+  }, [data, id, seen, viewer])
+
+  useEffect(() => {
+    if (current === null || trashed || seen === undefined) return
+    writeSeen(id, { version: current, at: new Date().toISOString() }, storage())
+  }, [id, current, trashed, seen])
+
+  const changes = useMemo(() => {
+    if (!data || !versionRows || seen === undefined || seen === null) return null
+    return whatChanged(
+      {
+        id,
+        title: data.title ?? '',
+        url: data.url,
+        head,
+        status: data.status,
+        viewer: bootstrap.user.id,
+        versions: readingVersions(versionRows),
+      },
+      threads.data ?? null,
+      seen,
+    )
+  }, [data, versionRows, threads.data, seen, id, head, bootstrap.user.id])
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+
+  const brand = bootstrap.instance.brand_short || 'Agnes'
+  const router = useRouter()
+  useEffect(() => {
+    if (hasArrival(arrival.current))
+      void router.navigate({ href: withoutArrival(window.location), replace: true })
+  }, [router])
+  useEffect(() => {
+    if (arrival.current.version !== null || head === null) return
+    if (pendingPick.current !== null) {
+      if (picked !== pendingPick.current) return
+      pendingPick.current = null
+    }
+    const current = new URLSearchParams(window.location.search).get('version')
+    if (current === (picked === null ? null : String(picked))) return
+    void router.navigate({ href: withVersion(window.location, picked), replace: true })
+  }, [picked, head, router])
+  const openEditor = useMutation({
+    mutationFn: client.openEditor,
+    meta: { errorShownInline: true, success: { inPlace: true } },
+    onSuccess: (copy) =>
+      void router.navigate({
+        to: '/artifacts/edit/$working_copy_id',
+        params: { working_copy_id: copy.id },
+        search: search.space ? { space: search.space, space_path: search.space_path } : {},
+        viewTransition: true,
+      } as never),
+    onError: (err) => toast.error(humanError(err)),
+  })
+  const mutateEditor = openEditor.mutate
+  const startEdit = () => {
+    if (!openEditor.isPending)
+      mutateEditor(search.page && search.page !== 'home' ? search.page : undefined)
+  }
+  const reopenToEdit = () => setSettings('lifecycle')
+  const saveStatus = useArtifactSave(api, id)
+  const [editAsked] = useState(editParam)
+  const editHandled = useRef(false)
+  useEffect(() => {
+    if (!editAsked || editHandled.current || !data) return
+    editHandled.current = true
+    router.history.replace(withoutEdit())
+    const entry = data.viewer?.edit
+    const href = entry ? editHref(entry, id) : null
+    if (href) window.location.assign(href)
+    else if (entry?.state === 'edit')
+      mutateEditor(search.page && search.page !== 'home' ? search.page : undefined)
+    else if (entry?.state === 'final') {
+      setSettings('lifecycle')
+      toast.info('This page is Final. Reopen it as a draft to edit.')
+    } else
+      toast.error(
+        'This page can’t be edited from here right now. It may be final, or editing may not be available to you.',
+      )
+  }, [editAsked, data, id, mutateEditor, router, search.page])
+
+  const act = useMutation({
+    mutationFn: async (run: { kind: string; call: () => Promise<unknown>; done: string }) => {
+      await run.call()
+      return run
+    },
+    meta: { errorShownInline: true },
+    onSuccess: async (run) => {
+      setDialog(null)
+      if (run.kind === 'trash') setComparing(null)
+      if (run.kind === 'purge') {
+        toast.success(run.done)
+        window.location.assign('/artifacts')
+        return
+      }
+      toast.success(run.done)
+      await refresh()
+    },
+  })
+  const busy = act.isPending
+  const error = act.error ? humanError(act.error) : undefined
+
+  const confirmCalls: Record<ConfirmKind, { call: () => Promise<unknown>; done: string }> = {
+    trash: { call: client.trash, done: 'Moved to trash' },
+    restore: { call: client.restore, done: 'Restored' },
+    purge: { call: client.purge, done: 'Purged' },
+    rotate: { call: client.rotateLink, done: 'Link rotated' },
+    'clear-password': { call: client.clearPassword, done: 'Password cleared' },
+    discard: {
+      call: async () => {
+        const editor = editorApi(api)
+        let cursor: string | undefined
+        let found = false
+        for (let page = 0; page < 20 && !found; page++) {
+          const mine = await editor.mine(cursor)
+          const copy = mine.data.find((c) => c.artifact_id === id)
+          if (copy) {
+            await editor.remove(copy.id, copy.revision)
+            if (bootstrap.user.id)
+              await clearLocal(recordKey(String(bootstrap.user.id), copy.id)).catch(() => undefined)
+            found = true
+          } else if (!mine.has_more || !mine.next_cursor) break
+          else cursor = mine.next_cursor
+        }
+        if (!found) throw new Error('There were no unpublished changes left to discard.')
+        await queryClient.invalidateQueries({ queryKey: EDITOR_KEYS.mine })
+      },
+      done: 'Unpublished changes discarded',
+    },
+  }
+
+  const decide = useMutation({
+    mutationFn: (v: { id: string; decision: 'approve' | 'decline' }) =>
+      client.decide(v.id, v.decision),
+    onSuccess: (_r, v) => {
+      toast.success(v.decision === 'approve' ? 'Approved as Reader' : 'Declined')
+      void queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.requests(id) })
+    },
+  })
+
+  const copy = (text: string, what: string) => {
+    void copyText(text, { copied: `${what} copied` })
+  }
+
+  const showingRow = versionRows?.find((v) => v.number === showing)
+  const manage = at(viewer?.level, 'manage')
+  const hides = readerHides(data, viewer?.level)
+  const presentable = head !== null && data?.presentation !== 'off' && !hides.has('present')
+  const autoPresent = useRef<{ slide: number | null } | null>(null)
+  const autoDecided = useRef(false)
+  useEffect(() => {
+    if (!data || autoDecided.current) return
+    autoDecided.current = true
+    const asked = arrival.current
+    if (asked.present) {
+      asked.present = false
+      if (presentable) autoPresent.current = { slide: asked.slide }
+      return
+    }
+    if (
+      data.presentation === 'start' &&
+      asked.version === null &&
+      !asked.comments &&
+      !asked.thread &&
+      (!askedPage || askedPage === 'home') &&
+      presentable
+    )
+      autoPresent.current = { slide: null }
+  }, [data, presentable, askedPage])
+  const pageList = useQuery({
+    queryKey: ['artifact-viewer', id, 'comment-pages'],
+    queryFn: () => artifactDetailApi(api).pages(id),
+    enabled: enabled && (!!spaceContext.data?.has_pages || !!askedPage),
+    staleTime: 60_000,
+  })
+  const changedList = useQuery({
+    queryKey: EDITOR_KEYS.changed(id),
+    queryFn: () => changedPages(editorApi(api), id),
+    enabled: enabled && !!viewer?.edit && !trashed && hasContents,
+    refetchOnMount: 'always',
+  })
+  const isChanged = (page: string | null) => changedList.data?.has(draftKey(page)) === true
+  const viewedPage = askedPage
+    ? ((pageList.data ?? []).find((p) => p.id === askedPage && p.id !== 'home' && !p.trashed_at) ??
+      null)
+    : null
+  const onPage = !!askedPage && askedPage !== 'home'
+  const shownPage = onPage && viewedPage ? viewedPage.id : null
+  const pageMissing = onPage && pageList.isSuccess && !viewedPage
+  const pageVersion =
+    viewedPage && search.page_version && search.page_version <= (viewedPage.latest_version ?? 0)
+      ? search.page_version
+      : (viewedPage?.head_version ?? null)
+  const homeHref = () => {
+    const params = new URLSearchParams(window.location.search)
+    params.delete('page')
+    params.delete('page_version')
+    const rest = params.toString()
+    return `/artifacts/${encodeURIComponent(id)}${rest ? `?${rest}` : ''}`
+  }
+  const goHome = () => void router.navigate({ href: homeHref() })
+  const pageTitles = useMemo(
+    () =>
+      Object.fromEntries(
+        (pageList.data ?? [])
+          .filter((p) => p.id !== 'home')
+          .map((p) => [p.id, p.title || 'Untitled page']),
+      ),
+    [pageList.data],
+  )
+  const commentsCtx = {
+    api,
+    id: enabled ? id : '',
+    imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
+    pages: pageTitles,
+    onOpenPage: data?.url
+      ? (pageId: string) =>
+          void router.navigate({
+            to: '.',
+            search: (prev: Record<string, unknown>) => ({
+              ...prev,
+              page: pageId,
+              page_version: undefined,
+            }),
+          } as never)
+      : undefined,
+    manage,
+    versions: (versionRows ?? []).map((v) => v.number).sort((a, b) => b - a),
+    head,
+    reviewUrl: data?.review_url ?? null,
+    foldUrl:
+      manage &&
+      data?.share_id &&
+      viewer?.may_start_chat &&
+      data.status !== 'final' &&
+      data.status !== 'trashed'
+        ? `/chat?artifact=${encodeURIComponent(data.share_id)}`
+        : null,
+    onShowVersion: (n: number) => {
+      pick(n)
+      if (onPage) goHome()
+    },
+    onShowPassage: (thread: { id: string; version_number?: number | null }) => {
+      if (onPage) {
+        pendingReveal.current = thread.id
+        pick(thread.version_number || null)
+        goHome()
+        return
+      }
+      if (anchored.current.has(thread.id)) {
+        postToFrame({ type: 'pub-reveal', tid: thread.id })
+        return
+      }
+      if (thread.version_number && thread.version_number !== showing) {
+        pendingReveal.current = thread.id
+        pick(thread.version_number)
+        return
+      }
+      postToFrame({ type: 'pub-reveal', tid: thread.id })
+    },
+  }
+  const comments = useComments(commentsCtx)
+  const anchors = useMemo(
+    () =>
+      (comments.query.data?.data ?? [])
+        .filter(
+          (th) =>
+            th.kind !== 'document' &&
+            th.selector &&
+            (shownPage
+              ? th.page_id === shownPage || th.page_canonical_id === shownPage
+              : !th.page_id || th.page_id === 'home'),
+        )
+        .map((th) => {
+          const s = th.selector as { exact?: string; prefix?: string; suffix?: string }
+          return {
+            tid: th.id,
+            exact: s.exact ?? '',
+            prefix: s.prefix ?? '',
+            suffix: s.suffix ?? '',
+          }
+        })
+        .filter((x) => x.exact),
+    [comments.query.data, shownPage],
+  )
+  mayComment.current = comments.query.data?.may_comment
+  const canComment = comments.query.data?.may_comment === true && !trashed
+  useEffect(() => {
+    postToFrame({ type: 'pub-config', comment: canComment })
+  }, [canComment])
+  const anchorsRef = useRef(anchors)
+  anchorsRef.current = anchors
+  useEffect(() => {
+    postToFrame({ type: 'pub-anchors', anchors })
+  }, [anchors])
+  const commentsCtxRef = useRef(commentsCtx)
+  commentsCtxRef.current = commentsCtx
+  const { setPassage, setActive } = comments
+  const threadList = comments.query.data?.data
+  useEffect(() => {
+    const tid = arrival.current.thread
+    if (!tid || !threadList || head === null) return
+    arrival.current.thread = null
+    const thread = threadList.find((th) => th.id === tid)
+    if (!thread) return
+    setActive(thread.id)
+    if (thread.kind === 'document' || !thread.selector) return
+    const elsewhere = !!thread.version_number && thread.version_number !== showing
+    if (elsewhere || anchored.current.has(thread.id)) commentsCtxRef.current.onShowPassage(thread)
+    else revealOnAnchor.current = thread.id
+  }, [threadList, setActive, head, showing])
+  useEffect(() => {
+    setPassage(null)
+  }, [askedPage, setPassage])
+  useEffect(() => {
+    postToFrame({ type: 'pub-active', tid: comments.active ?? '' })
+  }, [comments.active])
+  useEffect(() => {
+    setPassage(null)
+  }, [showing, setPassage])
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const msg = frameMessage(event, frameRef.current)
+      if (!msg) return
+      if (bridgeRef.current(msg)) return
+      if (
+        (msg.type === 'pub-comment' || msg.type === 'pub-select') &&
+        (msg.page ?? null) !== shownPageRef.current
+      )
+        return
+      if (msg.type === 'pub-ready') {
+        postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
+        postToFrame({ type: 'pub-config', comment: mayComment.current === true })
+        if (pendingReveal.current) {
+          const tid = pendingReveal.current
+          pendingReveal.current = null
+          window.setTimeout(() => postToFrame({ type: 'pub-reveal', tid }), 200)
+        }
+      } else if (msg.type === 'pub-comment') {
+        const exact = typeof msg.exact === 'string' ? msg.exact.trim() : ''
+        if (!exact || exact.length > 2000 || mayComment.current !== true) return
+        setPassage({
+          exact,
+          prefix: typeof msg.prefix === 'string' ? msg.prefix.slice(-64) : '',
+          suffix: typeof msg.suffix === 'string' ? msg.suffix.slice(0, 64) : '',
+        })
+        setPanel('comments')
+      } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
+        anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
+        const waiting = revealOnAnchor.current
+        if (waiting && anchored.current.has(waiting)) {
+          revealOnAnchor.current = null
+          postToFrame({ type: 'pub-reveal', tid: waiting })
+        }
+      } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
+        setActive(msg.tid)
+        setPanel('comments')
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [setPassage, setActive])
+  const shownPageRef = useRef<string | null>(null)
+  shownPageRef.current = shownPage
+  const securityContext = `${bootstrap.user.id ?? ''}`
+  const liveOn =
+    enabled &&
+    !!data &&
+    (data.data_mode ?? 'none') !== 'none' &&
+    !trashed &&
+    !onPage &&
+    !comparing &&
+    showing !== null &&
+    !!data.url &&
+    !locked(data)
+  const ticketValue = ticket && ticket.key === `${showing}` ? ticket.value : null
+  const liveContext = liveOn ? `${securityContext}|${id}|${showing}|${ticketValue ?? ''}` : null
+  const live = useLiveData(liveContext, {
+    readStatus: async (signal) => {
+      const { data: body, response } = await api.GET('/api/artifacts/{artifact_id}/data-status', {
+        params: {
+          path: { artifact_id: id },
+          query: { version: showing!, ...(ticketValue ? { frame: ticketValue } : {}) },
+        },
+        signal,
+      } as never)
+      if (!response.ok) throw new ApiError('data status', response.status)
+      return body as unknown as DataStatus
+    },
+    readProgress: async (signal) => {
+      const { data: body, response } = await api.GET('/api/artifacts/{artifact_id}/data-progress', {
+        params: { path: { artifact_id: id }, query: { version: showing! } },
+        signal,
+      } as never)
+      if (!response.ok) throw new ApiError('data progress', response.status)
+      return body as unknown as DataProgress
+    },
+    post: (message) => {
+      postToFrame(message)
+    },
+  })
+  const liveRef = useRef(live.controller)
+  liveRef.current = live.controller
+  const presenceVersion = onPage ? pageVersion : showing
+  const presence = usePresence(
+    api,
+    id,
+    securityContext,
+    presenceVersion,
+    onPage && viewedPage ? viewedPage.id : null,
+    enabled && !!data && !trashed && !comparing && !!data.url && presenceVersion !== null,
+  )
+  const presentingRef = useRef(presenting)
+  presentingRef.current = presenting
+  const bridgeSeen = useRef(false)
+  const pendingPresent = useRef<{ req: string; gen: number; timer: number } | null>(null)
+  const stopTimer = useRef<number | null>(null)
+  const [stopStuck, setStopStuck] = useState(false)
+  const clearPending = () => {
+    if (pendingPresent.current) window.clearTimeout(pendingPresent.current.timer)
+    pendingPresent.current = null
+  }
+  const askPresent = (opts: { auto: boolean; slide?: number | null }) => {
+    clearPending()
+    const req = requestId()
+    const gen = frameGen.current
+    const timer = window.setTimeout(() => {
+      if (pendingPresent.current?.req === req) pendingPresent.current = null
+    }, 2000)
+    pendingPresent.current = { req, gen, timer }
+    postToFrame({
+      type: 'pub-present',
+      req,
+      ...(opts.auto ? { auto: true } : {}),
+      ...(opts.slide ? { slide: opts.slide } : {}),
+    })
+    if (opts.auto) return
+    setPresentMode('full')
+    setPresenting(true)
+  }
+  const sendStop = () => {
+    if (!bridgeSeen.current) return
+    postToFrame({ type: 'pub-present-stop' })
+    if (stopTimer.current !== null) window.clearTimeout(stopTimer.current)
+    stopTimer.current = window.setTimeout(() => {
+      stopTimer.current = null
+      setStopStuck(true)
+    }, 1500)
+  }
+  const leavePresenting = () => {
+    clearPending()
+    setPresenting(false)
+    sendStop()
+  }
+  const onPresentState = (msg: Record<string, unknown>) => {
+    const req = typeof msg.req === 'string' ? msg.req : null
+    if (msg.active === true) {
+      const waiting = pendingPresent.current
+      if (waiting && req === waiting.req && waiting.gen === frameGen.current) {
+        clearPending()
+        if (!presentingRef.current) setPresentMode('inline')
+        setPresenting(true)
+      }
+      return
+    }
+    if (msg.active !== false) return
+    if (req) {
+      if (pendingPresent.current?.req === req) clearPending()
+      return
+    }
+    if (stopTimer.current !== null) {
+      window.clearTimeout(stopTimer.current)
+      stopTimer.current = null
+    }
+    setStopStuck(false)
+    if (presentingRef.current) setPresenting(false)
+  }
+  const [navigating, setNavigating] = useState(false)
+  const [navConfirm, setNavConfirm] = useState<
+    { kind: 'navigate'; request: NavigateRequest } | { kind: 'open'; url: string } | null
+  >(null)
+  useEffect(() => {
+    const onShow = () => setNavigating(false)
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
+  }, [])
+  const navAt = useRef(0)
+  const followLink = (request: NavigateRequest) => {
+    if (!data) return
+    const anchor = request.anchor
+    const thread = anchor?.startsWith('rv-thread-') ? anchor.slice('rv-thread-'.length) : null
+    const slide = anchor?.startsWith('present')
+      ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
+      : null
+    const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
+    if (presentingRef.current && !slide) leavePresenting()
+    if (request.share !== data.share_id) {
+      const path = trail.pending ? [] : trail.steps.map((step) => step.shareId)
+      const spaces = spaceTrailFor(
+        path,
+        { shareId: data.share_id, isSpace: !!spaceContext.data?.is_space },
+        request.share,
+      )
+      setNavigating(true)
+      window.location.assign(openHref(request, spaces))
+      return
+    }
+    if (thread) {
+      setActive(thread)
+      setPanel('comments')
+    }
+    const inPlace = () => {
+      if (slide) askPresent({ auto: true, slide })
+      else if (section) postToFrame({ type: 'pub-anchor', anchor: section })
+      else if (!thread) {
+        const { pathname, search: query, hash } = window.location
+        if (hash && !shellHash(hashKey(hash)) && sectionHash(hash))
+          window.history.pushState(window.history.state, '', `${pathname}${query}`)
+        postToFrame({ type: 'pub-top' })
+      }
+    }
+    const keepSection = () => {
+      if (!section) return
+      const { pathname, search: query } = window.location
+      window.history.replaceState(window.history.state, '', `${pathname}${query}#${section}`)
+    }
+    if (request.page) {
+      const listed = (pageList.data ?? []).find((p) => p.id === request.page)
+      const wanted = request.pageVersion ?? listed?.head_version ?? null
+      if (
+        onPage &&
+        shownPageRef.current === request.page &&
+        wanted !== null &&
+        wanted === pageVersion
+      ) {
+        inPlace()
+        return
+      }
+      if (slide) autoPresent.current = { slide }
+      setNavigating(true)
+      void router
+        .navigate({
+          to: '.',
+          search: (prev: Record<string, unknown>) => ({
+            ...prev,
+            page: request.page,
+            page_version: request.pageVersion ?? undefined,
+          }),
+          ...(section ? { hash: section } : {}),
+        } as never)
+        .finally(() => setNavigating(false))
+      return
+    }
+    const wanted = request.version ?? head
+    if (!onPage && wanted === showing) {
+      inPlace()
+      return
+    }
+    if (slide) autoPresent.current = { slide }
+    keepSection()
+    pick(request.version && request.version !== head ? request.version : null)
+    setComparing(null)
+    if (onPage) {
+      setNavigating(true)
+      void router
+        .navigate({ href: `${homeHref()}${section ? `#${section}` : ''}` })
+        .finally(() => setNavigating(false))
+    }
+  }
+  const openApp = (url: string) => {
+    const target = new URL(url)
+    const here = window.location
+    if (target.pathname === here.pathname && target.search === here.search) {
+      const link = samePageLink(here.hash, target.hash, shellHash)
+      if (link.kind === 'shell') {
+        if (link.hash !== here.hash) here.hash = link.hash
+      } else if (link.kind === 'section') {
+        if (`#${link.anchor}` !== here.hash) here.hash = link.anchor
+        else postToFrame({ type: 'pub-anchor', anchor: link.anchor })
+      } else if (link.kind === 'clear') {
+        window.history.pushState(null, '', `${here.pathname}${here.search}`)
+        postToFrame({ type: 'pub-top' })
+      }
+      return
+    }
+    setNavigating(true)
+    here.assign(url)
+  }
+  const onNavigate = (msg: Record<string, unknown>) => {
+    const request = navigateRequest(msg as never)
+    const url = request ? null : openRequest(msg as never, window.location.origin)
+    if ((!request && !url) || navigating || navConfirm) return
+    const now = Date.now()
+    if (now - navAt.current < 1000) return
+    const activation = userActivation()
+    if (activation === 'inactive') return
+    navAt.current = now
+    if (activation === 'unknown')
+      setNavConfirm(request ? { kind: 'navigate', request } : { kind: 'open', url: url! })
+    else if (request) followLink(request)
+    else openApp(url!)
+  }
+  onFrameLoad.current = (node) => {
+    if (node !== frameRef.current) return
+    frameGen.current += 1
+    bridgeSeen.current = false
+    clearPending()
+    if (presentingRef.current) setPresenting(false)
+    sendToFrame(node, { type: 'pub-nav-ready' })
+    liveRef.current?.frameLoaded()
+  }
+  const bridgeRef = useRef<(msg: Record<string, unknown> & { type: string }) => boolean>(
+    () => false,
+  )
+  bridgeRef.current = (msg) => {
+    switch (msg.type) {
+      case 'pub-bridge':
+        bridgeSeen.current = true
+        if (autoPresent.current && head !== null) {
+          const slide = autoPresent.current.slide
+          autoPresent.current = null
+          askPresent({ auto: true, slide })
+        }
+        return true
+      case 'pub-data':
+      case 'pub-data-progress':
+      case 'pub-data-disconnected':
+        liveRef.current?.hint(msg.type)
+        return true
+      case 'pub-present-state':
+        onPresentState(msg)
+        return true
+      case 'pub-navigate':
+      case 'pub-app-link':
+        onNavigate(msg)
+        return true
+      default:
+        return false
+    }
+  }
+  const pageUrl = (a: ArtifactView, pageId: string) =>
+    `${String(a.url ?? '').replace(/\/+$/, '')}/pages/${encodeURIComponent(pageId)}`
+  const shownUrl = (a: ArtifactView) => {
+    const base = String(a.url ?? '').replace(/\/+$/, '')
+    if (onPage && viewedPage)
+      return `${pageUrl(a, viewedPage.id)}${search.page_version && pageVersion ? `/v/${pageVersion}` : ''}`
+    return showing !== null && head !== null && showing !== head ? `${base}/v/${showing}` : base
+  }
+  const offerDecision = useOfferDecision(api, id)
+  const stopItems: NoteItem[] = stopStuck
+    ? [
+        {
+          id: 'present-stop',
+          tone: 'warn',
+          title: 'The document may still be showing slides.',
+          action: {
+            label: 'Stop slides',
+            onClick: () => {
+              setStopStuck(false)
+              sendStop()
+            },
+          },
+        },
+      ]
+    : []
+  const liveActions = {
+    brand,
+    onReload: reloadFrame,
+    supportHref: bootstrap.instance.support?.find((part) => part.href)?.href ?? null,
+  }
+  const versionsCtx = {
+    api,
+    id,
+    url: data?.url ?? null,
+    manage,
+    trashed,
+    head,
+    readerVersion: manage ? (versions.data?.readerVersion ?? null) : null,
+    showing,
+    versions: versionRows ?? [],
+    onView: (n: number) => {
+      pick(n)
+      setComparing(null)
+      if (onPage) goHome()
+    },
+    onCompare: (from: number, to: number) => {
+      setComparing({ from, to })
+      if (onPage) goHome()
+    },
+  }
+  const allPanels: ViewerPanel[] = [
+    {
+      value: 'comments',
+      label: 'Comments',
+      count: comments.counts?.open || undefined,
+      body: <CommentsBody ctx={commentsCtx} state={comments} />,
+      footer:
+        head === null ? undefined : (
+          <CommentComposer
+            state={comments}
+            head={head}
+            showing={showing}
+            trashed={trashed}
+            page={
+              viewedPage
+                ? { id: viewedPage.id, title: viewedPage.title, version: pageVersion }
+                : null
+            }
+            artifactId={id}
+            imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
+          />
+        ),
+    },
+    {
+      value: 'decisions',
+      label: 'Decisions',
+      body: (
+        <DecisionsBody
+          ctx={{
+            api,
+            id,
+            canWrite: manage && !trashed,
+            aiAvailable: viewer?.ai_available === true,
+            versions: versionsCtx.versions.map((v) => v.number).sort((a, b) => b - a),
+            head,
+            pages: pageTitles,
+          }}
+        />
+      ),
+    },
+  ]
+
+  const page: ArtifactViewerState['page'] = {
+    query: artifact,
+    panel,
+    onPanelChange: (next: string | null) => {
+      if (narrow && next) setPhoneContents(false)
+      setPanel(next)
+    },
+    lastPanel,
+    leading: (a) =>
+      hasContents
+        ? {
+            label: 'Contents',
+            body: (
+              <Contents
+                api={api}
+                id={id}
+                title={a.title || 'Untitled artifact'}
+                url={a.url}
+                shareId={a.share_id}
+                isSpace={!navigationOff && !!spaceContext.data?.is_space}
+                trail={steps}
+                pageId={search.page}
+                changed={changedList.data ? isChanged : undefined}
+                spaces={spacesOn && !navigationOff}
+              />
+            ),
+          }
+        : null,
+    leadingOpen: contentsOpen,
+    onLeadingChange: setContentsOpen,
+    presenting,
+    onPresentingChange: (next: boolean) => {
+      if (next) askPresent({ auto: false })
+      else leavePresenting()
+    },
+    onPresentKey: (key: string) => postToFrame({ type: 'pub-present-key', key }),
+    presentMode,
+    presentNotes: () => <NoticeSlot items={heldItems(live.state, liveActions)} />,
+    bar: (a) => ({
+      back: standalone()
+        ? { onClick: () => window.location.assign(backHref()), label: 'Back to Artifacts' }
+        : { href: backHref(), label: 'Back to Artifacts' },
+      crumbs:
+        trail.pending || navigationOff
+          ? undefined
+          : onPage
+            ? [...trail.crumbs, { label: a.title || 'Untitled artifact', href: homeHref() }]
+            : trail.crumbs,
+      lead: <Lead />,
+      title: onPage
+        ? (viewedPage?.title ?? (pageMissing ? 'Page not found' : ''))
+        : a.title || 'Untitled artifact',
+      marks: (
+        <>
+          {!onPage && (
+            <VersionChip
+              versions={versionRows ?? []}
+              head={head}
+              showing={showing}
+              readerVersion={versionsCtx.readerVersion}
+              fresh={!!changes && changes.items.length > 0}
+              onPick={(n) => {
+                pick(n)
+                setHighlight(false)
+                setComparing(null)
+              }}
+              onCompare={(from, to) => setComparing({ from, to })}
+              onAll={() => setSettings('pd-versions')}
+            />
+          )}
+          <Marks
+            artifact={a}
+            sharing={!at(a.viewer?.level, 'owner') || trashed}
+            reader={!at(a.viewer?.level, 'manage')}
+            publicLinks={bootstrap.artifacts?.public_links !== false}
+            instanceName={bootstrap.instance.name}
+            data={
+              <DataMark
+                state={live.state}
+                onRefresh={() => void live.controller?.refresh()}
+                onRetry={() => void live.controller?.read()}
+              />
+            }
+            status={
+              at(a.viewer?.level, 'manage') && !trashed
+                ? {
+                    setStatus: (next) =>
+                      void saveStatus({ status: next }).catch((e: unknown) =>
+                        toast.error(humanError(e)),
+                      ),
+                    openReviewDate: () => setSettings('lifecycle'),
+                    validUntil: a.expires_at ? validUntilDate(a.expires_at) : null,
+                  }
+                : undefined
+            }
+          />
+        </>
+      ),
+      titleMenu: true,
+      secondaryAction: <ReadingNow presence={presence} />,
+      assistant:
+        a.viewer?.ask_url && !trashed ? (
+          <AskAgnesButton
+            look="pill"
+            href={
+              showing !== null && showing !== head
+                ? `${a.viewer.ask_url}?v=${showing}`
+                : a.viewer.ask_url
+            }
+            label={`Ask ${brand}`}
+          />
+        ) : undefined,
+      tools:
+        trashed || !a.viewer?.edit ? undefined : (
+          <EditTool
+            edit={a.viewer?.edit}
+            artifactId={id}
+            brand={brand}
+            busy={openEditor.isPending}
+            onEdit={startEdit}
+            onReopen={reopenToEdit}
+          />
+        ),
+      panelEntry: {
+        tab: 'comments',
+        text: 'Comments',
+        icon: <MessageSquare aria-hidden size={16} />,
+        count: comments.counts?.open || undefined,
+      },
+      present: false,
+      primaryAction: trashed ? (
+        at(a.viewer?.level, 'manage') ? (
+          <Button size="small" onClick={() => setDialog({ kind: 'confirm', action: 'restore' })}>
+            Restore
+          </Button>
+        ) : undefined
+      ) : at(a.viewer?.level, 'owner') ? (
+        <ShareButton
+          artifact={a}
+          publicLinks={bootstrap.artifacts?.public_links !== false}
+          instanceName={bootstrap.instance.name}
+          onClick={() => setSharing(true)}
+        />
+      ) : undefined,
+      menu: viewerMenu(a, a.viewer, {
+        brand,
+        narrow,
+        xlsxVersion: showing,
+        present:
+          !comparing && head !== null && a.presentation !== 'off' && !hides.has('present')
+            ? () => askPresent({ auto: false })
+            : undefined,
+        cursor: presence.roster
+          ? presence.roster.visibility === 'visible'
+            ? {
+                label: 'Hide my cursor',
+                onSelect: () => presence.choose('hidden'),
+                disabled: presence.busy,
+              }
+            : {
+                label: 'Show my cursor',
+                onSelect: () => presence.choose('visible'),
+                disabled: presence.busy,
+              }
+          : undefined,
+        shownUrl: shownUrl(a),
+        presentUrl: onPage && viewedPage ? pageUrl(a, viewedPage.id) : a.url,
+        printUrl: a.url ? `${shownUrl(a)}?reader=once` : null,
+        chatHref:
+          a.viewer?.may_start_chat && !a.viewer.ask_url && !onPage && !trashed && a.share_id
+            ? `/chat?artifact=${encodeURIComponent(a.share_id)}`
+            : null,
+        edit: a.viewer?.edit
+          ? editHref(a.viewer.edit, id)
+            ? { label: editLabel(a.viewer.edit, brand), href: editHref(a.viewer.edit, id)! }
+            : {
+                label: editLabel(a.viewer.edit, brand),
+                onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
+              }
+          : undefined,
+        settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
+        space: spacesOn
+          ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
+          : undefined,
+        copy,
+        watch: () => setWatching(true),
+        rename: () => setDialog({ kind: 'rename' }),
+        versions: () => setSettings('pd-versions'),
+        rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
+        setPassword: () => setDialog({ kind: 'password' }),
+        clearPassword: () => setDialog({ kind: 'confirm', action: 'clear-password' }),
+        trash: () => setDialog({ kind: 'confirm', action: 'trash' }),
+        purge: () => setDialog({ kind: 'confirm', action: 'purge' }),
+      }),
+    }),
+    banners: (a) =>
+      comparing ? null : (
+        <NoticeSlot
+          items={[
+            ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
+            ...bannerItems({
+              draftBar:
+                !at(a.viewer?.level, 'manage') &&
+                a.status === 'draft' &&
+                a.viewer?.status_bars?.draft_mode === 'full'
+                  ? `Draft · by ${a.viewer.owner_name || 'its author'}`
+                  : null,
+              trashed: trashed,
+              showing: onPage ? head : showing,
+              head: head,
+              showingNote: onPage ? undefined : showingRow?.note,
+              onBackToCurrent: () => pick(null),
+              published:
+                onPage || published === null
+                  ? null
+                  : { version: published, onShow: () => pick(null) },
+              onCompareOlder: (n) => head !== null && setComparing({ from: n, to: head }),
+              changes: changesShut || onPage ? null : changes,
+              highlight: highlight,
+              onHighlight: setHighlight,
+              onDismissChanges: () => setChangesShut(true),
+              onOpenComments: () => setPanel('comments'),
+              onCompare: (from, to) => setComparing({ from, to }),
+              requests: requests.data ?? [],
+              onDecide: (rid, decision) => decide.mutate({ id: rid, decision }),
+              draftSavedAt:
+                !trashed && !onPage && a.viewer?.edit?.state === 'edit'
+                  ? a.viewer.edit.draft_saved_at
+                  : null,
+              pageDraft:
+                !trashed && viewedPage && isChanged(viewedPage.id)
+                  ? { title: viewedPage.title || 'this page', onContinue: startEdit }
+                  : null,
+              onDiscardDraft: () => setDialog({ kind: 'confirm', action: 'discard' }),
+              checks: redesigned ? (spaceContext.data?.reach?.checks ?? []) : [],
+              validUntil: spaceContext.isPending
+                ? null
+                : validityNote(a, redesigned, a.viewer?.status_bars?.expiry_warning_days),
+              onReviewData: at(a.viewer?.level, 'manage')
+                ? () => setSettings('pd-data')
+                : undefined,
+              onReviewValidity: at(a.viewer?.level, 'manage')
+                ? () => setSettings('lifecycle')
+                : undefined,
+            }),
+            ...liveItems(live.state, liveActions),
+            ...stopItems,
+            ...cursorItems(presence),
+          ]}
+        />
+      ),
+    canvas: (a) =>
+      navigating ? (
+        <StateView size="page" state="loading" message="Opening the link…" />
+      ) : onPage && !trashed ? (
+        viewedPage && pageVersion && a.url && locked(a) ? (
+          <Unlock
+            href={stayOnReader(
+              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
+            )}
+          />
+        ) : viewedPage && pageVersion && a.url ? (
+          <ArtifactFrame
+            key={viewedPage.id}
+            sandbox={READING_FRAME_SANDBOX}
+            onFrame={frameFor.page}
+            bare
+            title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
+            seed={`${a.id}:${viewedPage.id}`}
+            openHref={stayOnReader(
+              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
+            )}
+            loadKey={`${viewedPage.id}:${pageVersion}:${reloadTick}`}
+            load={() =>
+              embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
+                pageId: viewedPage.id,
+                reading: true,
+                utm: campaign,
+                hash: documentHash(window.location.hash),
+              })
+            }
+          />
+        ) : pageList.isError ? (
+          <StateView
+            size="page"
+            state="failed"
+            title="The page couldn’t be loaded"
+            message="Check your connection and try again."
+            action={<ButtonInline onClick={() => void pageList.refetch()}>Try again</ButtonInline>}
+          />
+        ) : pageMissing || (viewedPage && !pageVersion) ? (
+          <StateView
+            size="page"
+            state="empty"
+            title={pageMissing ? 'This page isn’t here' : 'Nothing published on this page yet'}
+            message={
+              pageMissing
+                ? 'It may have been moved or deleted.'
+                : 'It shows here once a version is published.'
+            }
+            action={
+              <ButtonInline onClick={() => void router.navigate({ href: homeHref() })}>
+                Open {a.title || 'the home page'}
+              </ButtonInline>
+            }
+          />
+        ) : (
+          <StateView size="page" state="loading" title="Loading the page…" />
+        )
+      ) : comparing && !trashed && a.url ? (
+        <CompareView
+          key={`${comparing.from}-${comparing.to}`}
+          ctx={versionsCtx}
+          pair={comparing}
+          onClose={closeCompare}
+        />
+      ) : !trashed &&
+        showing !== null &&
+        picked === null &&
+        !arriving &&
+        spaceHome.data?.home_mode === 'index' ? (
+        <SpaceHome
+          api={api}
+          id={id}
+          shareId={a.share_id}
+          trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
+          first={spaceHome.data}
+          summary={a.head_summary}
+          onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
+        />
+      ) : arriving && !trashed ? (
+        <StateView size="page" state="loading" title="Loading the version…" />
+      ) : trashed || showing === null || !a.url ? (
+        <StateView
+          size="page"
+          state="empty"
+          title={trashed ? 'Hidden while it’s in the trash' : 'Nothing published yet'}
+          message={
+            trashed
+              ? at(a.viewer?.level, 'manage')
+                ? 'Restore it to show it here and at its link again.'
+                : 'The owner or an editor can restore it.'
+              : 'The first version shows here once it’s published.'
+          }
+        />
+      ) : locked(a) ? (
+        <Unlock href={stayOnReader(String(a.url))} />
+      ) : (
+        <ArtifactFrame
+          sandbox={READING_FRAME_SANDBOX}
+          onFrame={frameFor.reading}
+          bare
+          title={`${a.title || 'Untitled artifact'}, version ${showing}`}
+          seed={a.id}
+          openHref={a.url ? stayOnReader(a.url) : a.url}
+          loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}:${reloadTick}`}
+          load={() =>
+            embedSrc(
+              api,
+              { id: a.id, url: a.url },
+              showing,
+              highlight && showing === head ? (changes?.compare?.from ?? null) : null,
+              {
+                reading: true,
+                utm: campaign,
+                hash: documentHash(window.location.hash),
+                onTicket: (value) => setTicket({ key: `${showing}`, value }),
+              },
+            )
+          }
+        />
+      ),
+    panels: () => allPanels,
+  }
+
+  const overlays = data ? (
+    <>
+      <EmbedPlayerDialog player={player} />
+      {navConfirm && (
+        <ConfirmAction
+          open
+          tone="primary"
+          title="Open this link?"
+          body={
+            navConfirm.kind === 'open'
+              ? `The document asks to open another page of ${brand} here.`
+              : navConfirm.request.share !== data.share_id
+                ? 'The document asks to open another artifact here.'
+                : navConfirm.request.page
+                  ? 'The document asks to open one of its Pages here.'
+                  : navConfirm.request.version
+                    ? `The document asks to open version ${navConfirm.request.version} here.`
+                    : 'The document asks to open its first page here.'
+          }
+          confirmLabel="Open"
+          busy={false}
+          onCancel={() => setNavConfirm(null)}
+          onConfirm={() => {
+            const intent = navConfirm
+            setNavConfirm(null)
+            if (intent.kind === 'open') openApp(intent.url)
+            else followLink(intent.request)
+          }}
+        />
+      )}
+      {dialog?.kind === 'confirm' && (
+        <ConfirmDialog
+          action={dialog.action}
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            act.reset()
+            setDialog(null)
+          }}
+          onConfirm={() => act.mutate({ kind: dialog.action, ...confirmCalls[dialog.action] })}
+        />
+      )}
+      {dialog?.kind === 'rename' && (
+        <TextDialog
+          title="Rename artifact"
+          label="Title"
+          initial={data.title ?? ''}
+          submitLabel="Rename"
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            act.reset()
+            setDialog(null)
+          }}
+          onSubmit={(title) =>
+            act.mutate({ kind: 'rename', call: () => client.rename(title), done: 'Renamed' })
+          }
+        />
+      )}
+      {dialog?.kind === 'password' && (
+        <TextDialog
+          title={data.has_password ? 'Change the password' : 'Set a password'}
+          label="Password readers must enter to open the link"
+          password
+          submitLabel="Save"
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            act.reset()
+            setDialog(null)
+          }}
+          onSubmit={(password) =>
+            act.mutate({
+              kind: 'password',
+              call: () => client.setPassword(password),
+              done: 'Password set',
+            })
+          }
+        />
+      )}
+      {sharing && (
+        <ShareDialog
+          api={api}
+          request={{
+            resourceType: 'artifact',
+            resourceId: id,
+            title: data.title || 'Untitled artifact',
+            editPeople: true,
+          }}
+          extraDirty={shareExtraDirty}
+          draftNote={shareGuestDraft ? 'Guest invitation not sent yet.' : undefined}
+          onClose={() => {
+            setShareExtraDirty(false)
+            setShareGuestDraft(false)
+            setSharing(false)
+          }}
+          onDeclinesSeen={() => undefined}
+          onSaved={() => void refresh()}
+          extra={(people) => (
+            <AccessExtras
+              client={detailClient}
+              artifact={data}
+              brand={bootstrap.instance.name}
+              publicLinks={bootstrap.artifacts?.public_links !== false}
+              people={people}
+              onDirtyChange={setShareExtraDirty}
+              guests={viewerGuestsEnabled(spaceContext.data, data.viewer?.level, trashed)}
+              onGuestDraftChange={setShareGuestDraft}
+              onCommentSettings={
+                at(data.viewer?.level, 'manage')
+                  ? () => {
+                      setShareExtraDirty(false)
+                      setShareGuestDraft(false)
+                      setSharing(false)
+                      setSettings('pd-comments')
+                    }
+                  : undefined
+              }
+            />
+          )}
+        />
+      )}
+      {guestsOpen && (
+        <GuestsDialog client={detailClient} artifactId={id} onClose={() => setGuestsOpen(false)} />
+      )}
+      {settings && !(settings === 'pd-access' && !viewer) && (
+        <SettingsSheet
+          api={api}
+          id={id}
+          me={bootstrap.user.id}
+          target={settings}
+          onClose={closeSheet}
+          canManage={manage}
+          spacePath={trail.steps.map((s) => s.shareId)}
+          page={search.page}
+          onShare={() => setSharing(true)}
+          onGuests={
+            viewerGuestsEnabled(spaceContext.data, viewer?.level, trashed) &&
+            !at(viewer?.level, 'owner')
+              ? () => setGuestsOpen(true)
+              : undefined
+          }
+          ownership={{
+            rename: () => setDialog({ kind: 'rename' }),
+            rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
+            setPassword: () => setDialog({ kind: 'password' }),
+            clearPassword: () => setDialog({ kind: 'confirm', action: 'clear-password' }),
+            trash: () => setDialog({ kind: 'confirm', action: 'trash' }),
+            restore: () => setDialog({ kind: 'confirm', action: 'restore' }),
+            purge: () => setDialog({ kind: 'confirm', action: 'purge' }),
+          }}
+          details={
+            data
+              ? {
+                  api,
+                  artifact: data,
+                  viewer,
+                  manage,
+                  head,
+                  onShowDecisions: () => {
+                    closeSheet()
+                    setPanel('decisions')
+                  },
+                }
+              : undefined
+          }
+          versions={{
+            ctx: {
+              ...versionsCtx,
+              onView: (n: number) => {
+                versionsCtx.onView(n)
+                closeSheet()
+              },
+              onCompare: (from: number, to: number) => {
+                versionsCtx.onCompare(from, to)
+                closeSheet()
+              },
+            },
+            count: versionsCtx.versions.length,
+            head,
+          }}
+        />
+      )}
+
+      {watching && (
+        <WatchChannelDialog
+          open
+          quick
+          onOpenChange={setWatching}
+          client={api}
+          agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+          canManage={manage}
+          artifact={{ id, title: data.title || 'Untitled artifact' }}
+          onWatched={() => toast.success('Watching')}
+        />
+      )}
+    </>
+  ) : null
+
+  return { page, overlays }
+}
+
+export function ViewerFailed() {
+  return (
+    <StateView
+      size="page"
+      state="failed"
+      message="This artifact couldn’t be loaded."
+      action={
+        <Button variant="secondary" onClick={() => window.location.reload()}>
+          Try again
+        </Button>
+      }
+    />
+  )
+}
+
+const EXPIRY_WARNING_DAYS = 14
+
+function validityNote(
+  a: {
+    status?: string | null
+    expires_at?: string | null
+    effective_expiry_reminder_days?: number | null
+  },
+  redesigned: boolean,
+  warningDays?: number | null,
+): { date: string; ended: boolean } | null {
+  if (a.status === 'trashed' || !a.expires_at) return null
+  if (!redesigned && a.status !== 'final') return null
+  const expires = Date.parse(a.expires_at)
+  if (!Number.isFinite(expires)) return null
+  const remaining = expires - Date.now()
+  const days = redesigned
+    ? (a.effective_expiry_reminder_days ?? 0)
+    : (warningDays ?? EXPIRY_WARNING_DAYS)
+  if (remaining > days * 86_400_000) return null
+  return { date: validUntilDate(a.expires_at), ended: remaining <= 0 }
+}
+
+function locked(a: ArtifactView): boolean {
+  return !at(a.viewer?.level, 'manage') && a.has_password === true && a.visibility === 'public'
+}
+
+function Unlock({ href }: { href: string }) {
+  return (
+    <StateView
+      size="page"
+      state="blocked"
+      title="This artifact is password-protected"
+      message="Open it on its own page and enter the password to read it."
+      action={
+        <Button variant="secondary" asChild>
+          <AppLink href={href} external>
+            Open to unlock
+          </AppLink>
+        </Button>
+      }
+    />
+  )
+}
