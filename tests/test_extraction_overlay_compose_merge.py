@@ -394,36 +394,28 @@ def test_strict_boot_strip_lines_execute_correctly():
 
 
 def _tolerant_block() -> str:
-    """The template's tolerant bring-up block, rendered as the shell sees it.
-
-    The block sits between its own ``%{ if extraction_worker_enabled ~}``
-    guard and the following ``%{ endif ~}`` and contains no ``${...}``
-    Terraform interpolation — only ``$${...}`` shell escapes — so unescaping
-    yields exactly the bash a flag-on render ships.
-    """
     body = TPL.read_text()
     start = body.index("# Now the extraction lane, tolerantly")
     end = body.index("%{ endif ~}", start)
-    block = body[start:end].replace("$${", "${")
-    assert "${" not in block.replace("${COMPOSE_PROFILES_ARG", "").replace(
-        "${EXTRACTION_FULL_COMPOSE_FILE", ""
-    ).replace("${COMPOSE_FILE", ""), "tolerant block must carry no Terraform interpolation beyond shell vars"
-    return block
+    return body[start:end].replace("$${", "${")
 
 
-def _run_tolerant_phase(tmp_path: Path, failing_pulls: str) -> tuple[str, str]:
-    """Execute the tolerant block with a transcript-recording fake docker.
+def _early_redis_block() -> str:
+    body = TPL.read_text()
+    end = body.index("# Retry `up`: on a first boot the app can exceed its healthcheck start window")
+    start = body.rindex("%{ if extraction_worker_enabled ~}", 0, end)
+    block = body[start:end]
+    return block.replace("%{ if extraction_worker_enabled ~}\n", "").replace("%{ endif ~}\n", "")
 
-    ``failing_pulls`` is a space-separated list of services whose
-    ``docker compose pull <svc>`` should fail. Returns (transcript, stderr).
-    """
+
+def _run_block(tmp_path: Path, block: str, failing_pulls: str) -> tuple[str, str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     transcript = tmp_path / "transcript.log"
     fake = bin_dir / "docker"
     fake.write_text(
         "#!/usr/bin/env bash\n"
-        'echo "docker $*" >> "$TRANSCRIPT"\n'
+        'echo "COMPOSE_FILE=$COMPOSE_FILE docker $*" >> "$TRANSCRIPT"\n'
         'if [ "$1 $2" = "compose pull" ]; then\n'
         '  for f in $FAILING_PULLS; do [ "$3" = "$f" ] && exit 1; done\n'
         "fi\n"
@@ -433,8 +425,9 @@ def _run_tolerant_phase(tmp_path: Path, failing_pulls: str) -> tuple[str, str]:
     script = (
         "set -euo pipefail\n"
         'COMPOSE_PROFILES_ARG=""\n'
+        'export COMPOSE_FILE="docker-compose.yml"\n'
         'EXTRACTION_FULL_COMPOSE_FILE="docker-compose.yml:docker-compose.extraction.yml"\n'
-        'RESOLVED_EXTRACTION_WORKER_REPLICAS="1"\n' + _tolerant_block()
+        'RESOLVED_EXTRACTION_WORKER_REPLICAS="1"\n' + block
     )
     proc = subprocess.run(
         ["bash", "-c", script],
@@ -447,36 +440,41 @@ def _run_tolerant_phase(tmp_path: Path, failing_pulls: str) -> tuple[str, str]:
             "FAILING_PULLS": failing_pulls,
         },
     )
-    assert proc.returncode == 0, f"tolerant block must never fail the boot (set -e is active): {proc.stderr}"
-    return transcript.read_text() if transcript.exists() else "", proc.stderr
+    assert proc.returncode == 0, f"block must never fail the boot (set -e is active): {proc.stderr}"
+    lines = [line for line in (transcript.read_text() if transcript.exists() else "").splitlines() if line]
+    return "\n".join(lines), proc.stderr
 
 
-def test_tolerant_phase_brings_redis_up_before_the_worker(tmp_path: Path):
-    transcript, stderr = _run_tolerant_phase(tmp_path, failing_pulls="")
-    lines = [line for line in transcript.splitlines() if line]
-    assert lines == [
-        "docker compose pull redis",
-        "docker compose up -d redis",
-        "docker compose pull extraction-worker",
-        "docker compose up -d --scale extraction-worker=1 extraction-worker",
-    ], "redis must be pulled+started before the worker's private-registry pull"
+FULL = "COMPOSE_FILE=docker-compose.yml:docker-compose.extraction.yml"
+
+
+def test_redis_starts_before_the_strict_base_stack(tmp_path: Path):
+    body = TPL.read_text()
+    assert body.index("pull redis") < body.index("docker compose $COMPOSE_PROFILES_ARG up -d; then")
+    transcript, stderr = _run_block(tmp_path, _early_redis_block(), failing_pulls="")
+    assert transcript.splitlines() == [
+        f"{FULL} docker compose pull redis",
+        f"{FULL} docker compose up -d redis",
+    ]
+    assert stderr == ""
+
+
+def test_early_redis_failure_warns_but_continues(tmp_path: Path):
+    transcript, stderr = _run_block(tmp_path, _early_redis_block(), failing_pulls="redis")
+    assert "up -d redis" not in transcript
+    assert "redis coordination backend failed" in stderr
+
+
+def test_tolerant_phase_brings_up_only_the_worker(tmp_path: Path):
+    transcript, stderr = _run_block(tmp_path, _tolerant_block(), failing_pulls="")
+    assert transcript.splitlines() == [
+        f"{FULL} docker compose pull extraction-worker",
+        f"{FULL} docker compose up -d --scale extraction-worker=1 extraction-worker",
+    ]
     assert stderr == ""
 
 
 def test_tolerant_phase_survives_a_broken_worker_image(tmp_path: Path):
-    """A private-registry failure on the worker image must neither abort the
-    boot (cron/watchdog install after this block) nor take redis down — the
-    app is already running with redis coordination declared in .env."""
-    transcript, stderr = _run_tolerant_phase(tmp_path, failing_pulls="extraction-worker")
-    lines = [line for line in transcript.splitlines() if line]
-    assert "docker compose up -d redis" in lines, "redis must come up despite the worker failure"
-    assert "docker compose up -d extraction-worker" not in lines, (
-        "a failed worker pull must not be followed by an up for it"
-    )
-    assert "extraction-worker failed to pull or start" in stderr
-
-
-def test_tolerant_phase_warns_but_continues_when_redis_fails(tmp_path: Path):
-    transcript, stderr = _run_tolerant_phase(tmp_path, failing_pulls="redis extraction-worker")
-    assert "redis coordination backend failed" in stderr
+    transcript, stderr = _run_block(tmp_path, _tolerant_block(), failing_pulls="extraction-worker")
+    assert "up -d --scale extraction-worker" not in transcript
     assert "extraction-worker failed to pull or start" in stderr

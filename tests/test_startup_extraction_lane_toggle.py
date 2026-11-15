@@ -129,9 +129,9 @@ def _matching_endif(body: str, if_pos: int) -> int:
 def test_tpl_gates_everything_on_the_flag():
     body = (MODULE / "startup-script.sh.tpl").read_text()
     guard = "%{ if extraction_worker_enabled ~}"
-    assert body.count(guard) == 4, (
-        "expected exactly four guarded blocks: overlay write + COMPOSE_FILE "
-        "append, .env lines, strict-boot strip, tolerant bring-up"
+    assert body.count(guard) == 5, (
+        "expected exactly five guarded blocks: overlay write + COMPOSE_FILE "
+        "append, .env lines, strict-boot strip, early redis start, tolerant bring-up"
     )
     for needle in (
         'COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.extraction.yml"',
