@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 API = "/api/issue-connector/v1"
+ANSWER = "Try refreshing the table."
 
 
 @dataclass
@@ -20,6 +21,7 @@ class Thread:
     report_id: str
     messages: list[Message] = field(default_factory=list)
     status: str | None = None
+    responder: str | None = None
 
 
 class FakeConnector:
@@ -29,6 +31,9 @@ class FakeConnector:
         self.threads: dict[str, Thread] = {}
         self.delivered: dict[str, dict] = {}
         self.resyncs = 0
+        self.verdict: str | None = None
+        self.by_report = False
+        self.answers: dict[str, dict] = {}
         self._ids = itertools.count(1)
         self.cursor = self._head()
 
@@ -56,9 +61,13 @@ class FakeConnector:
         self.threads[thread_ref] = thread
         return thread
 
-    def send(self, thread: Thread, poster: dict, body: str, message_id: str | None = None) -> dict:
+    def send(
+        self, thread: Thread, poster: dict, body: str, message_id: str | None = None, verdict: str | None = None
+    ) -> dict:
         message_id = message_id or self._append(thread, poster["name"], body, "M")
         payload = {"thread_ref": thread.thread_ref, "message_id": message_id, "poster": poster, "body": body}
+        if verdict is not None:
+            payload["verdict"] = verdict
         r = self._call("post", "/comments", json=payload)
         assert r.status_code in (200, 201), r.text
         return r.json()
@@ -105,24 +114,35 @@ class FakeConnector:
         again = True
         while again:
             page = self.links()
+            answers = page["answer_requests"]
             requests = [self._open_thread(r) for r in page["thread_requests"]]
-            again = self._ack(requests) or page["thread_requests_more"]
+            again = (
+                self._ack(requests)
+                or page["thread_requests_more"]
+                or (page["answer_requests_more"] and self.verdict is not None)
+            )
             while True:
                 for link in page["data"]:
                     ref, report = link["thread_ref"], link["report"]
                     thread = self.threads.setdefault(ref, Thread(ref, report["id"]))
                     thread.status = report["status"]
+                    thread.responder = link["responder"] and link["responder"]["name"]
                     self._catch_up(thread, link["pending_comments"])
                     again = again or link["pending_more"]
                 if not page["has_more"]:
                     break
                 page = self.links(page["next_cursor"])
+            for request in answers:
+                self._answer(request)
 
     def _deliver(self, event: dict) -> dict | None:
         if event["event_id"] in self.delivered:
             return self.delivered[event["event_id"]]
         if event["type"] == "thread.requested":
             return self._open_thread(event)
+        if event["type"] == "answer.requested":
+            self._answer(event)
+            return None
         thread = self.threads.get(event["thread_ref"])
         data = event["data"]
         if thread is None:
@@ -131,8 +151,9 @@ class FakeConnector:
             author, text = data["author"]["name"], data["body"]
         elif event["type"] == "status.changed":
             thread.status = data["to"]
-            author, text = "Agnes", f"Status: {data['to']}"
+            author, text = "Agnes", f"Status: {data['to']}" + (f" ({data['note']})" if data["note"] else "")
         elif event["type"] == "responder.changed":
+            thread.responder = data["responder"]["name"]
             author, text = "Agnes", f"Responder: {data['responder']['name']}"
         else:
             return None
@@ -149,6 +170,28 @@ class FakeConnector:
         ack = {"event_id": request["event_id"], "message_id": message_id, "thread_ref": thread.thread_ref}
         self.delivered[request["event_id"]] = ack
         return ack
+
+    def _answer(self, request: dict) -> None:
+        report_id = request["report"]["id"]
+        if self.verdict is None or report_id in self.answers:
+            return
+        thread = self.threads.get(request["thread_ref"]) or next(
+            (t for t in self.threads.values() if t.report_id == report_id), None
+        )
+        target = {"report_id": report_id} if self.by_report or thread is None else {"thread_ref": thread.thread_ref}
+        body = {**target, "verdict": self.verdict}
+        if self.verdict == "solved":
+            body.update(message_id=self._id("A"), body=ANSWER)
+        r = self._call("post", "/answer", json=body)
+        result = r.json()
+        refused = r.status_code == 409 and result["detail"]["error"] in ("not_held", "already_answered")
+        assert refused or (r.status_code == 200 and result["replayed"] is False), r.text
+        self.answers[report_id] = result
+        if thread is None or refused:
+            return
+        thread.status = result["report"]["status"]
+        if self.verdict == "solved":
+            thread.messages.append(Message(body["message_id"], "Automated answer", ANSWER))
 
     def _catch_up(self, thread: Thread, comments: list[dict]) -> None:
         self._ack(
@@ -167,6 +210,7 @@ class FakeConnector:
         for link in result["links"]:
             thread = self.thread_for(link["report_id"])
             thread.status = link["status"]
+            thread.responder = link["responder"] and link["responder"]["name"]
             self._catch_up(thread, link["pending_comments"])
         return any(link["pending_more"] for link in result["links"])
 
