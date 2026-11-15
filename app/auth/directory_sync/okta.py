@@ -46,8 +46,6 @@ def reset_clients() -> None:
 
 
 def _profile_client(cfg: OktaConfig, signing_key: str) -> OktaClient:
-    if not cfg.group_centric:
-        return okta._client(cfg, signing_key)
     from src.directory.sync import source_settings
 
     base_url = source_settings("okta").base_url

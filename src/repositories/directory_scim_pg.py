@@ -22,6 +22,87 @@ def _row(found: Any) -> dict[str, Any]:
     return row
 
 
+def insert_in(
+    conn: sa.Connection,
+    source: str,
+    scim_id: str,
+    person_id: str,
+    *,
+    external_id: str | None,
+    user_name: str,
+    active: bool,
+    raw: dict[str, Any],
+) -> dict[str, Any]:
+    found = (
+        conn.execute(
+            sa.text(
+                f"""INSERT INTO directory_scim_resources
+                      (source, scim_id, person_id, external_id, user_name, active, raw)
+                    VALUES (:s, CAST(:i AS uuid), :p, :e, :u, :a, CAST(:raw AS jsonb))
+                    RETURNING {COLUMNS}"""
+            ),
+            {
+                "s": source,
+                "i": scim_id,
+                "p": person_id,
+                "e": external_id,
+                "u": user_name,
+                "a": active,
+                "raw": json.dumps(raw),
+            },
+        )
+        .mappings()
+        .one()
+    )
+    return _row(found)
+
+
+def update_in(
+    conn: sa.Connection,
+    source: str,
+    scim_id: str,
+    person_id: str,
+    *,
+    external_id: str | None,
+    user_name: str,
+    active: bool,
+    raw: dict[str, Any],
+) -> dict[str, Any]:
+    found = (
+        conn.execute(
+            sa.text(
+                f"""UPDATE directory_scim_resources SET
+                      person_id = :p, external_id = :e, user_name = :u, active = :a,
+                      raw = CAST(:raw AS jsonb), meta_version = meta_version + 1, updated_at = now()
+                    WHERE source = :s AND scim_id = CAST(:i AS uuid)
+                    RETURNING {COLUMNS}"""
+            ),
+            {
+                "s": source,
+                "i": scim_id,
+                "p": person_id,
+                "e": external_id,
+                "u": user_name,
+                "a": active,
+                "raw": json.dumps(raw),
+            },
+        )
+        .mappings()
+        .one()
+    )
+    return _row(found)
+
+
+def delete_in(conn: sa.Connection, source: str, scim_id: str) -> str | None:
+    found = conn.execute(
+        sa.text(
+            "DELETE FROM directory_scim_resources WHERE source = :s AND scim_id = CAST(:i AS uuid) RETURNING person_id"
+        ),
+        {"s": source, "i": scim_id},
+    ).first()
+    return found[0] if found else None
+
+
 class DirectoryScimPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -95,30 +176,18 @@ class DirectoryScimPgRepository:
     ) -> dict[str, Any]:
         try:
             with self._engine.begin() as conn:
-                found = (
-                    conn.execute(
-                        sa.text(
-                            f"""INSERT INTO directory_scim_resources
-                                  (source, scim_id, person_id, external_id, user_name, active, raw)
-                                VALUES (:s, CAST(:i AS uuid), :p, :e, :u, :a, CAST(:raw AS jsonb))
-                                RETURNING {COLUMNS}"""
-                        ),
-                        {
-                            "s": source,
-                            "i": scim_id,
-                            "p": person_id,
-                            "e": external_id,
-                            "u": user_name,
-                            "a": active,
-                            "raw": json.dumps(raw),
-                        },
-                    )
-                    .mappings()
-                    .one()
+                return insert_in(
+                    conn,
+                    source,
+                    scim_id,
+                    person_id,
+                    external_id=external_id,
+                    user_name=user_name,
+                    active=active,
+                    raw=raw,
                 )
         except IntegrityError as exc:
             raise DuplicateUserName(user_name) from exc
-        return _row(found)
 
     def update(
         self,
@@ -133,41 +202,22 @@ class DirectoryScimPgRepository:
     ) -> dict[str, Any]:
         try:
             with self._engine.begin() as conn:
-                found = (
-                    conn.execute(
-                        sa.text(
-                            f"""UPDATE directory_scim_resources SET
-                                  person_id = :p, external_id = :e, user_name = :u, active = :a,
-                                  raw = CAST(:raw AS jsonb), meta_version = meta_version + 1, updated_at = now()
-                                WHERE source = :s AND scim_id = CAST(:i AS uuid)
-                                RETURNING {COLUMNS}"""
-                        ),
-                        {
-                            "s": source,
-                            "i": scim_id,
-                            "p": person_id,
-                            "e": external_id,
-                            "u": user_name,
-                            "a": active,
-                            "raw": json.dumps(raw),
-                        },
-                    )
-                    .mappings()
-                    .one()
+                return update_in(
+                    conn,
+                    source,
+                    scim_id,
+                    person_id,
+                    external_id=external_id,
+                    user_name=user_name,
+                    active=active,
+                    raw=raw,
                 )
         except IntegrityError as exc:
             raise DuplicateUserName(user_name) from exc
-        return _row(found)
 
     def delete(self, source: str, scim_id: str) -> str | None:
         with self._engine.begin() as conn:
-            found = conn.execute(
-                sa.text(
-                    "DELETE FROM directory_scim_resources WHERE source = :s AND scim_id = CAST(:i AS uuid) RETURNING person_id"
-                ),
-                {"s": source, "i": scim_id},
-            ).first()
-        return found[0] if found else None
+            return delete_in(conn, source, scim_id)
 
     def count(self, source: str) -> int:
         with self._engine.connect() as conn:

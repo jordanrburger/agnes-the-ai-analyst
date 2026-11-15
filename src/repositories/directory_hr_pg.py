@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+import json
 from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.directory.derive import derive, lock_all
-from src.directory.hr_pairing import _merged, pair_person, resolve_manager, write_source_row
-from src.directory.pairing import flag_unmatched, recompute_departure
+from src.directory.hr_pairing import _merged, flag_row, pair_person, resolve_manager, write_source_row
+from src.directory.pairing import VENDOR_IDENTITY_KINDS, recompute_departure
 from src.directory.sources.hr import HR_KINDS, SCIM_KIND, HrRow, clean_row_text
 from src.directory.sync import departure_grace_days
+from src.repositories.directory_scim_pg import delete_in, insert_in, update_in
+from src.repositories.jobs_pg import insert_job_row, notify_job_waiters, select_live_job_by_key
 from src.repositories.directory_pg import (
     _RANKED_KINDS_SQL,
     _ranked_imports,
@@ -25,6 +28,67 @@ SOURCE_COLUMNS = (
     "last_event_at, last_ping_at, last_check_at"
 )
 EVENT_RETENTION_DAYS = 35
+
+
+FOLLOW_UP_DELAY_SECONDS = 20
+
+
+def enqueue_person_read(conn: sa.Connection, source: str, person: str, max_attempts: int) -> str:
+    now = datetime.now(UTC)
+    payload = {"source": source, "person": person}
+    key = f"directory-person:{source}:{person}"
+    inserted = insert_job_row(
+        conn,
+        kind="directory-source-event",
+        payload=payload,
+        priority=0,
+        run_after=None,
+        max_attempts=max_attempts,
+        idempotency_key=key,
+        created_at=now,
+    )
+    if inserted is not None:
+        return "queued"
+    live = select_live_job_by_key(conn, key)
+    if live is None:
+        insert_job_row(
+            conn,
+            kind="directory-source-event",
+            payload=payload,
+            priority=0,
+            run_after=None,
+            max_attempts=max_attempts,
+            idempotency_key=key,
+            created_at=now,
+        )
+        return "queued"
+    if live["status"] != "running":
+        return "queued"
+    insert_job_row(
+        conn,
+        kind="directory-source-event",
+        payload={**payload, "follow_up": True},
+        priority=0,
+        run_after=now + timedelta(seconds=FOLLOW_UP_DELAY_SECONDS),
+        max_attempts=max_attempts,
+        idempotency_key=f"directory-person-next:{source}:{person}",
+        created_at=now,
+    )
+    return "follow_up"
+
+
+def _new_tally() -> dict[str, Any]:
+    return {
+        "read": 0,
+        "created": 0,
+        "updated": 0,
+        "unmatched": 0,
+        "renamed": 0,
+        "departed": [],
+        "returned": [],
+        "seen": set(),
+        "people": {},
+    }
 
 
 class DirectoryHrPgRepository:
@@ -107,46 +171,104 @@ class DirectoryHrPgRepository:
                 batch[row.key] = row.email
                 for value in row.external_ids.values():
                     batch[value] = row.email
-        tally: dict[str, Any] = {
-            "read": 0,
-            "created": 0,
-            "updated": 0,
-            "unmatched": 0,
-            "renamed": 0,
-            "departed": [],
-            "returned": [],
-            "seen": set(),
-            "people": {},
-        }
+        tally = _new_tally()
         for start in range(0, max(len(cleaned), 1), batch_size):
             chunk = cleaned[start : start + batch_size]
             with self._engine.begin() as conn:
                 lock_all(conn)
-                touched: set[str] = set()
-                for row in chunk:
-                    tally["read"] += 1
-                    tally["seen"].add(row.key)
-                    manager = resolve_manager(conn, source, row, batch)
-                    merged = _merged(row, manager)
-                    if row.email in ambiguous:
-                        flag_unmatched(conn, source, row.key, merged, "duplicate_email", [])
-                        tally["unmatched"] += 1
-                        continue
-                    applied = pair_person(conn, source, kind, row, merged)
-                    if applied.outcome != "applied" or applied.person_id is None:
-                        tally["unmatched"] += 1
-                        continue
-                    write_source_row(conn, source, applied.person_id, row, manager)
-                    tally["people"][row.key] = applied.person_id
-                    touched |= applied.touched
-                    tally["created"] += int(applied.created)
-                    tally["renamed"] += int(applied.renamed_from is not None)
-                flips = recompute_departure(conn, touched)
-                tally["departed"] += [p for p, s in flips.items() if s == "departed"]
-                tally["returned"] += [p for p, s in flips.items() if s == "active"]
-                changed = derive(conn, touched, locked=True)
-                tally["updated"] += len(changed)
+                self._apply_chunk(conn, source, kind, chunk, batch, ambiguous, tally)
         return tally
+
+    @staticmethod
+    def _apply_chunk(
+        conn: sa.Connection,
+        source: str,
+        kind: str,
+        chunk: Sequence[HrRow],
+        batch: dict[str, str],
+        ambiguous: set[str],
+        tally: dict[str, Any],
+    ) -> None:
+        touched: set[str] = set()
+        for row in chunk:
+            tally["read"] += 1
+            tally["seen"].add(row.key)
+            manager = resolve_manager(conn, source, row, batch)
+            merged = _merged(row, manager)
+            if row.email in ambiguous:
+                flag_row(conn, source, row, merged, "duplicate_email", [])
+                tally["unmatched"] += 1
+                continue
+            applied = pair_person(conn, source, kind, row, merged)
+            if applied.outcome != "applied" or applied.person_id is None:
+                tally["unmatched"] += 1
+                continue
+            write_source_row(conn, source, applied.person_id, row, manager)
+            tally["people"][row.key] = applied.person_id
+            touched |= applied.touched
+            tally["created"] += int(applied.created)
+            tally["renamed"] += int(applied.renamed_from is not None)
+        flips = recompute_departure(conn, touched)
+        tally["departed"] += [p for p, s in flips.items() if s == "departed"]
+        tally["returned"] += [p for p, s in flips.items() if s == "active"]
+        changed = derive(conn, touched, locked=True)
+        tally["updated"] += len(changed)
+
+    def scim_write(
+        self,
+        source: str,
+        row: HrRow,
+        *,
+        existing: bool,
+        external_id: str | None,
+        user_name: str,
+        active: bool,
+        raw: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        tally = _new_tally()
+        with self._engine.begin() as conn:
+            lock_all(conn)
+            cleaned = clean_row_text(row)
+            batch = {cleaned.key: cleaned.email} if cleaned.email else {}
+            self._apply_chunk(conn, source, SCIM_KIND, [cleaned], batch, set(), tally)
+            person_id = tally["people"].get(cleaned.key)
+            if person_id is None:
+                conn.execute(
+                    sa.text(
+                        "UPDATE directory_unmatched SET profile = profile || CAST(:p AS jsonb) "
+                        "WHERE source = :s AND external_id = :e AND person_id IS NULL"
+                    ),
+                    {
+                        "s": source,
+                        "e": cleaned.key,
+                        "p": json.dumps(
+                            {"scim": {"user_name": user_name, "external_id": external_id, "active": active, "raw": raw}}
+                        ),
+                    },
+                )
+                return None
+            fields = {"external_id": external_id, "user_name": user_name, "active": active, "raw": raw}
+            if existing:
+                return update_in(conn, source, row.key, person_id, **fields)
+            return insert_in(conn, source, row.key, person_id, **fields)
+
+    def scim_remove(self, source: str, scim_id: str) -> None:
+        with self._engine.begin() as conn:
+            lock_all(conn)
+            person_id = delete_in(conn, source, scim_id)
+            if person_id is None:
+                return
+            conn.execute(
+                sa.text("DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p"),
+                {"s": source, "p": person_id},
+            )
+            conn.execute(
+                sa.text("DELETE FROM directory_identities WHERE kind = 'scim' AND source = :s AND value = :v"),
+                {"s": source, "v": scim_id},
+            )
+            recompute_departure(conn, {person_id})
+            derive(conn, {person_id}, locked=True)
+            _write_import_counts(conn, source)
 
     def finish(self, source: str, *, cursor: str | None, seen: set[str] | None, check: bool = True) -> dict[str, Any]:
         result: dict[str, Any] = {"gone": 0, "departed": [], "returned": [], "expired": 0}
@@ -218,7 +340,7 @@ class DirectoryHrPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    """UPDATE org_sources SET imported_at = now(), last_error = :code, last_error_at = now(),
+                    """UPDATE org_sources SET last_error = :code, last_error_at = now(),
                               missing_scope = :scope, last_error_detail = :detail WHERE source = :s"""
                 ),
                 {"s": source, "code": code, "scope": missing_scope, "detail": detail},
@@ -241,22 +363,6 @@ class DirectoryHrPgRepository:
             derive(conn, people, locked=True)
             _write_import_counts(conn, source)
         return bool(marked)
-
-    def remove_person_row(self, source: str, person_id: str, identity_value: str | None = None) -> None:
-        with self._engine.begin() as conn:
-            lock_all(conn)
-            conn.execute(
-                sa.text("DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p"),
-                {"s": source, "p": person_id},
-            )
-            if identity_value:
-                conn.execute(
-                    sa.text("DELETE FROM directory_identities WHERE kind = 'scim' AND value = :v"),
-                    {"v": identity_value},
-                )
-            recompute_departure(conn, {person_id})
-            derive(conn, {person_id}, locked=True)
-            _write_import_counts(conn, source)
 
     def stored_keys(self, source: str) -> set[str]:
         with self._engine.connect() as conn:
@@ -282,11 +388,15 @@ class DirectoryHrPgRepository:
             people = {r[0] for r in removed}
             recompute_departure(conn, people)
             derive(conn, people, locked=True)
+            conn.execute(
+                sa.text("DELETE FROM directory_identities WHERE source = :s AND kind = ANY(:k)"),
+                {"s": source, "k": sorted(VENDOR_IDENTITY_KINDS)},
+            )
             conn.execute(sa.text("DELETE FROM org_sources WHERE source = :s"), {"s": source})
             _renumber_imports(conn, _ranked_imports(conn))
         return {"source": source, "kind": found[0], "removed_emails": sorted(r[1] for r in removed)}
 
-    def record_event(
+    def accept_event(
         self,
         source: str,
         *,
@@ -296,7 +406,10 @@ class DirectoryHrPgRepository:
         person_ref: str | None,
         key_ids: str | None,
         outcome: str,
-    ) -> bool:
+        refresh: bool,
+        max_attempts: int,
+    ) -> str | None:
+        queued: str | None = None
         with self._engine.begin() as conn:
             inserted = conn.execute(
                 sa.text(
@@ -317,23 +430,21 @@ class DirectoryHrPgRepository:
                     "out": outcome,
                 },
             ).scalar_one()
-            if inserted:
-                conn.execute(
-                    sa.text(
-                        "UPDATE org_sources SET last_event_at = now()"
-                        + (", last_ping_at = now()" if event_name == "ping" else "")
-                        + " WHERE source = :s"
-                    ),
-                    {"s": source},
-                )
-        return bool(inserted)
-
-    def forget_event(self, source: str, body_sha256: str) -> None:
-        with self._engine.begin() as conn:
+            if not inserted:
+                return None
             conn.execute(
-                sa.text("DELETE FROM directory_source_events WHERE source = :s AND body_sha256 = :h"),
-                {"s": source, "h": body_sha256},
+                sa.text(
+                    "UPDATE org_sources SET last_event_at = now()"
+                    + (", last_ping_at = now()" if event_name == "ping" else "")
+                    + " WHERE source = :s"
+                ),
+                {"s": source},
             )
+            if refresh and person_ref:
+                queued = enqueue_person_read(conn, source, person_ref, max_attempts)
+        if queued:
+            notify_job_waiters(self._engine)
+        return queued or "none"
 
     def event_counts(self, source: str, hours: int = 24) -> dict[str, int]:
         with self._engine.connect() as conn:

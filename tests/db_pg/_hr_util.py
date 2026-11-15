@@ -96,7 +96,7 @@ def hr_world_fixture(
     http = mock_client(mock)
     for name, value in secrets.items():
         system_secrets_repo().upsert(name, value)
-    hr.set_http_factory(lambda: http)
+    monkeypatch.setattr(hr, "http_client", lambda: (http, False))
     personio.clear_unit_cache()
     sleeps: list[float] = []
     monkeypatch.setattr(hr_sweep, "SLEEP", sleeps.append)
@@ -106,7 +106,6 @@ def hr_world_fixture(
 @pytest.fixture
 def hr_reset():
     yield
-    from src.directory.sources import hr, personio
+    from src.directory.sources import personio
 
-    hr.set_http_factory(None)
     personio.clear_unit_cache()

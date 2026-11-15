@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
 
 import sqlalchemy as sa
@@ -13,6 +14,8 @@ from src.directory.pairing import (
     canonical_email,
     email_holders,
     flag_unmatched,
+    has_other_identity,
+    may_set_primary_email,
     people_referring_to,
     primary_email,
     rename_email,
@@ -20,6 +23,65 @@ from src.directory.pairing import (
 from src.directory.sources.hr import HrRow
 
 IDENTITY_KIND = {"hris:workday": "workday", "hris:personio": "personio", "scim": "scim"}
+
+
+def hr_row_to_json(row: HrRow) -> dict[str, Any]:
+    return {
+        "key": row.key,
+        "email": row.email,
+        "name": row.name,
+        "title": row.title,
+        "unit_path": list(row.unit_path) if row.unit_path else None,
+        "manager_ids": dict(row.manager_ids),
+        "employee_id": row.employee_id,
+        "status": row.status,
+        "start_date": row.start_date.isoformat() if row.start_date else None,
+        "end_date": row.end_date.isoformat() if row.end_date else None,
+        "external_ids": dict(row.external_ids),
+        "present": sorted(row.present),
+        "manager_email": row.manager_email,
+        "aliases": list(row.aliases),
+    }
+
+
+def hr_row_from_profile(external_id: str, profile: dict[str, Any]) -> HrRow:
+    held = profile.get("hr_row")
+    if isinstance(held, dict):
+        path = held.get("unit_path")
+        return HrRow(
+            key=held.get("key") or external_id,
+            email=held.get("email"),
+            name=held.get("name"),
+            title=held.get("title"),
+            unit_path=tuple(path) if path else None,
+            manager_ids=dict(held.get("manager_ids") or {}),
+            employee_id=held.get("employee_id"),
+            status=held.get("status") or "active",
+            start_date=date.fromisoformat(held["start_date"]) if held.get("start_date") else None,
+            end_date=date.fromisoformat(held["end_date"]) if held.get("end_date") else None,
+            external_ids=dict(held.get("external_ids") or {}),
+            present=frozenset(held.get("present") or ()),
+            manager_email=held.get("manager_email"),
+            aliases=tuple(held.get("aliases") or ()),
+        )
+    path = profile.get("unit_path")
+    return HrRow(
+        key=external_id,
+        email=profile.get("email") or None,
+        name=profile.get("name"),
+        title=profile.get("title"),
+        unit_path=tuple(path) if path else None,
+        employee_id=profile.get("employee_id"),
+        status="terminated" if profile.get("account_status") in ("deleted", "disabled") else "active",
+        manager_email=profile.get("manager_email"),
+        aliases=tuple(profile.get("aliases") or ()),
+    )
+
+
+def flag_row(
+    conn: sa.Connection, source: str, row: HrRow, merged: dict[str, Any], reason: str, candidates: list[str]
+) -> None:
+    flag_unmatched(conn, source, row.key, merged, reason, candidates, extra={"hr_row": hr_row_to_json(row)})
 
 
 def _merged(row: HrRow, manager_email: str | None) -> dict[str, Any]:
@@ -36,30 +98,26 @@ def _merged(row: HrRow, manager_email: str | None) -> dict[str, Any]:
     }
 
 
-def pair_person(conn: sa.Connection, source: str, kind: str, row: HrRow, merged: dict[str, Any]) -> Applied:
+def pair_person(
+    conn: sa.Connection, source: str, kind: str, row: HrRow, merged: dict[str, Any], *, linked: bool = False
+) -> Applied:
     identity = IDENTITY_KIND[kind]
-    person_id = _holder(conn, identity, row.key)
+    person_id = _holder(conn, identity, row.key, source)
     created = False
     renamed_from: str | None = None
     if person_id is None and row.employee_id:
         person_id = _holder(conn, "employee_id", row.employee_id)
         if person_id:
-            bound = conn.execute(
-                sa.text(
-                    "SELECT 1 FROM directory_identities WHERE person_id = :p AND kind = :k AND lower(value) <> lower(:v)"
-                ),
-                {"p": person_id, "k": identity, "v": row.key},
-            ).first()
-            if bound:
-                flag_unmatched(conn, source, row.key, merged, "duplicate_employee_id", [person_id])
+            if has_other_identity(conn, person_id, identity, row.key, source):
+                flag_row(conn, source, row, merged, "duplicate_employee_id", [person_id])
                 return Applied("unmatched", reason="duplicate_employee_id")
     if person_id is None:
         if not merged["email"]:
-            flag_unmatched(conn, source, row.key, {**merged, "email": ""}, "no_email", [])
+            flag_row(conn, source, row, {**merged, "email": ""}, "no_email", [])
             return Applied("unmatched", reason="no_email")
-        person_id, reason, candidates = _candidate(conn, identity, row.key, merged)
+        person_id, reason, candidates = _candidate(conn, identity, row.key, merged, source)
         if reason:
-            flag_unmatched(conn, source, row.key, merged, reason, candidates)
+            flag_row(conn, source, row, merged, reason, candidates)
             return Applied("unmatched", reason=reason)
         if person_id is None:
             from src.repositories.directory_pg import _person_for_email
@@ -68,10 +126,12 @@ def pair_person(conn: sa.Connection, source: str, kind: str, row: HrRow, merged:
             created = True
     if merged["email"]:
         current = primary_email(conn, person_id)
-        if merged["email"] != current:
+        if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
+            add_identity(conn, person_id, "alias", merged["email"], source)
+        elif merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}
             if others:
-                flag_unmatched(conn, source, row.key, merged, "email_taken", sorted(others | {person_id}))
+                flag_row(conn, source, row, merged, "email_taken", sorted(others | {person_id}))
                 return Applied("unmatched", reason="email_taken")
             renamed_from = rename_email(conn, person_id, merged["email"])
     add_identity(conn, person_id, identity, row.key, source)

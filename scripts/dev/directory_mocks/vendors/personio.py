@@ -193,6 +193,10 @@ def _persons(mock: Mock, query: dict[str, str], base: str) -> Response:
 
 def _employments(mock: Mock, person: Person, query: dict[str, str], base: str, single: str | None) -> Response:
     rows = [render_employment(mock.world, person)]
+    stamp = parse_time(query["updated_at.gt"]) if query.get("updated_at.gt") else None
+    employment_changed = getattr(person, "employment_updated", None) or person.updated
+    if stamp is not None and not employment_changed > stamp:
+        rows = []
     if single is not None:
         if single != person.employment_id:
             return problem(404, "Not Found", "Employment not found")

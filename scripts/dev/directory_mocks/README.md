@@ -43,7 +43,7 @@ All calls need the header `X-Control-Secret`.
 | `token_expired` | The next authenticated call answers `401` and every issued token is revoked | `count` |
 | `duplicate_email` | Two people share one work email (Entra `mail`, Okta `profile.email`, Google `aliases`) | `person`, `other` |
 
-Points the vendor documentation does not settle, so the mock's shape is a best reading: the exact JSON of Entra `manager@delta`, and the Google error for a rejected page token.
+Entra delta reads follow the Microsoft Graph delta query documentation (https://learn.microsoft.com/en-us/graph/delta-query-overview and https://learn.microsoft.com/en-us/graph/api/user-delta): an incremental item carries `id` plus only the attributes that changed among the selected ones, and the manager relationship annotation `manager@delta` is an array (empty when the manager was removed). Points the vendor documentation does not settle, so the mock's shape is a best reading: the exact JSON of an Entra `manager@delta` entry, and the Google error for a rejected page token.
 
 ## Endpoints
 

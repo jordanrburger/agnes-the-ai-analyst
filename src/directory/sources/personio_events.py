@@ -12,7 +12,7 @@ TOLERANCE = timedelta(minutes=5)
 TIMESTAMP_HEADER = "x-personio-webhook-timestamp"
 SIGNATURE_HEADER = "x-personio-webhook-signature"
 KEY_IDS_HEADER = "x-personio-webhook-signature-key-ids"
-ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+ID_PATTERN = re.compile(r"^(?!\.+$)[A-Za-z0-9_.:-]{1,64}$")
 HEX_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 REFRESH_EVENTS = frozenset(
     {

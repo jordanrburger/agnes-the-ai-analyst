@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, Field, StringConstraints
 
 from app.api.directory import require_directory
+from app.api.people_gate import require_people
 from app.auth.access import require_admin
 from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from src.audit_helpers import log_safe
@@ -56,7 +57,8 @@ class DirectoryImport(BaseModel):
         default=None, description="The text of a CSV file with a header row, read on the server like `rows`."
     )
     columns: dict[str, str | None] | None = Field(
-        default=None, description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out."
+        default=None,
+        description="Map from a CSV header to a field, or to `null` to leave the column out; the source's saved map when left out.",
     )
     unit_path_separator: str | None = Field(
         default=None, max_length=8, description="Splits a `unit_path` cell of the CSV into levels; `/` when left out."
@@ -94,7 +96,8 @@ class DirectorySource(BaseModel):
     )
     version: int = Field(default=0, description="How many times the source was imported.")
     columns: dict[str, str | None] | None = Field(
-        default=None, description="The saved map from a file header to a field (`null`: left out), used when an upload names none."
+        default=None,
+        description="The saved map from a file header to a field (`null`: left out), used when an upload names none.",
     )
     stale_after_hours: int | None = Field(
         default=None, description="Hours after the last import when the source counts as stale; `null` means never."
@@ -292,16 +295,28 @@ class DirectorySourcePatch(BaseModel):
         le=100,
         description="Percent of the source's people an import may remove before it is refused.",
     )
-    base_url: str | None = Field(default=None, max_length=300, description="HR source: HTTPS address of the vendor's API.")
+    base_url: str | None = Field(
+        default=None, max_length=300, description="HR source: HTTPS address of the vendor's API."
+    )
     tenant: str | None = Field(default=None, max_length=120, description="Workday source: the tenant name.")
-    username: str | None = Field(default=None, max_length=200, description="Workday source: the Integration System User, `name@tenant`.")
+    username: str | None = Field(
+        default=None, max_length=200, description="Workday source: the Integration System User, `name@tenant`."
+    )
     client_id: str | None = Field(default=None, max_length=200, description="Personio source: the API client id.")
     company_id: str | None = Field(default=None, max_length=60, description="Personio source: the company id.")
-    interval_minutes: int | None = Field(default=None, ge=5, le=10080, description="Workday source: minutes between reads.")
-    delivery: Literal["webhook", "daily"] | None = Field(default=None, description="Personio source: `webhook` or `daily`.")
-    daily_check_at: str | None = Field(default=None, max_length=5, description="Personio source: the UTC time of the daily check.")
+    interval_minutes: int | None = Field(
+        default=None, ge=5, le=10080, description="Workday source: minutes between reads."
+    )
+    delivery: Literal["webhook", "daily"] | None = Field(
+        default=None, description="Personio source: `webhook` or `daily`."
+    )
+    daily_check_at: str | None = Field(
+        default=None, max_length=5, description="Personio source: the UTC time of the daily check."
+    )
     show_future_hires: bool | None = Field(default=None, description="HR source: show people before their start date.")
-    request_budget: int | None = Field(default=None, ge=10, le=1000000, description="HR source: most requests one read may use.")
+    request_budget: int | None = Field(
+        default=None, ge=10, le=1000000, description="HR source: most requests one read may use."
+    )
 
 
 def _capped(emails: list[str]) -> tuple[list[str], bool]:
@@ -410,8 +425,9 @@ def get_directory_person_record(
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
+    _people: None = Depends(require_people),
 ) -> DirectoryPersonOut:
-    """One person's directory record as an admin sees it: the `record` the directory shows now, all their admin `edits`, their `aliases` and the provider records linked to them (`linked`: `id`, `source`, `external_id`, `email`), in the same shape `PATCH /api/admin/directory/people/{person}` and the link and alias routes answer. `{person}` is an email or a person id; `404 directory_person_not_found` when nobody in the directory has it. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """One person's directory record as an admin sees it: the `record` the directory shows now, all their admin `edits`, their `aliases` and the provider records linked to them (`linked`: `id`, `source`, `external_id`, `email`), in the same shape `PATCH /api/admin/directory/people/{person}` and the link and alias routes answer. `{person}` is an email or a person id; `404 directory_person_not_found` when nobody in the directory has it. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     found = _find_person(person, create=False)
     log_safe(
         user_id=user.get("id"),
@@ -477,7 +493,10 @@ class UnmatchedCandidate(BaseModel):
 
 class UnmatchedRecord(BaseModel):
     id: str = Field(description="Pass it as `unmatched_id` to link this record to a person.")
-    provider: Literal["entra", "okta", "google"]
+    provider: Literal["entra", "okta", "google", "workday", "personio", "scim"]
+    kind: Literal["sync", "idp:entra", "idp:okta", "idp:google", "hris:workday", "hris:personio", "scim"] = Field(
+        description="What the record comes from: an identity provider (`sync`), an HR system (`hris:workday`, `hris:personio`) or a SCIM push (`scim`)."
+    )
     source: str
     external_id: str = Field(description="The provider's own id for this record.")
     email: str
@@ -546,8 +565,9 @@ def list_unmatched_people(
     cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
+    _people: None = Depends(require_people),
 ) -> DirectoryUnmatched:
-    """The provider records directory sync could not pair with exactly one person, by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """The records directory sync could not pair with exactly one person, from an identity provider, an HR system or a SCIM push (`kind`), by email, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`. A record is paired by the provider's own id, then its primary email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here. Each item says why (`reason`), what the provider reported and who it might be (`candidates`). Decide with `POST /api/admin/directory/people/{person}/link` and the item's `id` as `unmatched_id`; undo with `DELETE` on the same path. A record that is paired by a later sweep leaves the list by itself. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     try:
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:
@@ -569,8 +589,9 @@ def link_directory_person(
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
+    _people: None = Depends(require_people),
 ) -> DirectoryPersonOut:
-    """Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Tell the directory who someone is. `user_id` (an account id or its email) links the Agnes account to this person, whatever email it has; the account's address becomes an alias of the person when nobody holds it. `unmatched_id` pairs a provider record from `GET /unmatched` with this person: the provider's id is bound to the person from now on, its values fill what imports and admin edits leave empty, and a different email of the record becomes an alias instead of renaming the person. Send either or both. `{person}` is an email or a person id (an email nobody in the directory has is accepted when an account has it, otherwise `404 directory_person_not_found`). `404 directory_user_not_found`, `409 directory_user_already_linked` (another person holds that account), `404 directory_unmatched_not_found`, `409 directory_identity_taken` (the provider id belongs to another person), `422 directory_link_nothing_to_set`. Answers the person with their `aliases` and `linked` records. Undo with `DELETE /api/admin/directory/people/{person}/link`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     if not body.user_id and not body.unmatched_id:
         raise _invalid("directory_link_nothing_to_set", "Send user_id, unmatched_id or both.")
     found = _find_person(person, create=True)
@@ -637,8 +658,9 @@ def unlink_directory_person(
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
+    _people: None = Depends(require_people),
 ) -> DirectoryPersonOut:
-    """Undo a link. Without `unmatched_id` the Agnes account is unlinked from the person (an alias that came from it stays; remove it with `DELETE /api/admin/directory/people/{person}/aliases/{email}`). With `unmatched_id` the provider record is unbound from the person, the values it supplied are dropped from them and the record goes back to `GET /unmatched`. `404 directory_person_not_found`, `404 directory_link_not_found` when there is nothing of that kind linked. Answers the person. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Undo a link. Without `unmatched_id` the Agnes account is unlinked from the person (an alias that came from it stays; remove it with `DELETE /api/admin/directory/people/{person}/aliases/{email}`). With `unmatched_id` the provider record is unbound from the person, the values it supplied are dropped from them and the record goes back to `GET /unmatched`. `404 directory_person_not_found`, `404 directory_link_not_found` when there is nothing of that kind linked. Answers the person. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     found = _find_person(person, create=False)
     repo = directory_repo()
     done = repo.unlink_unmatched(found["id"], unmatched_id) if unmatched_id else repo.unlink_account(found["id"])
@@ -664,8 +686,9 @@ def add_directory_alias(
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
+    _people: None = Depends(require_people),
 ) -> DirectoryPersonOut:
-    """Add an address that reaches this person: a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases after the provider id and the primary email, a manager given by an alias resolves to the person, and `GET /api/directory/person` accepts the alias. `{person}` is an email or a person id. `422 directory_alias_invalid` when it is not an email, `409 directory_alias_taken` when the address already belongs to another person; adding an address the person already has is not an error. Answers the person with their `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Add an address that reaches this person: a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases after the provider id and the primary email, a manager given by an alias resolves to the person, and `GET /api/directory/person` accepts the alias. `{person}` is an email or a person id. `422 directory_alias_invalid` when it is not an email, `409 directory_alias_taken` when the address already belongs to another person; adding an address the person already has is not an error. Answers the person with their `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     found = _find_person(person, create=True)
     address = normalize_email(body.email)
     if not is_email_address(address):
@@ -695,8 +718,9 @@ def remove_directory_alias(
     ),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
+    _people: None = Depends(require_people),
 ) -> DirectoryPersonOut:
-    """Remove one alias of a person. The primary email is not an alias and stays. `404 directory_person_not_found`, `404 directory_alias_not_found` when the person has no such alias. Answers the person with their remaining `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """Remove one alias of a person. The primary email is not an alias and stays. `404 directory_person_not_found`, `404 directory_alias_not_found` when the person has no such alias. Answers the person with their remaining `aliases`. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     found = _find_person(person, create=False)
     if not directory_repo().remove_alias(found["id"], email):
         raise HTTPException(
@@ -718,8 +742,9 @@ def list_departed_people(
     cursor: str | None = Query(default=None, description="`next_cursor` of the previous page."),
     user: dict = Depends(require_admin),
     _gate: None = Depends(require_directory),
+    _people: None = Depends(require_people),
 ) -> DirectoryDeparted:
-    """The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`."""
+    """The people the identity providers report as having left, newest first, a page of `limit` (at most 200) paged by `cursor` from `next_cursor`: those still inside the grace period (`past_grace: false`, still in the chart) and those past it (`past_grace: true`, out of the chart, counts and search). `grace_ends_at` is `departed_at` plus `directory.sync.departure_grace_days`. `providers` lists what each provider says about the person. Nothing is deleted: the records, admin edits and Job Description stay, and a person who comes back is the same person. While the directory is switched off on the instance it answers `409 directory_disabled`. While the People section is off it answers `409 people_disabled`."""
     try:
         after = decode_key_cursor(cursor, parts=2)
     except ValueError:
