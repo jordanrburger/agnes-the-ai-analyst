@@ -48,9 +48,9 @@ const fail = (status: number, detail: string) => ({
   response: new Response('{}', { status }),
 })
 
-function renderIn(api: unknown) {
+function renderIn(api: unknown, data: SettingsResponse = DATA) {
   const ui: ReactNode = (
-    <AreaConnections api={api as never} data={DATA} area="access" client={client} />
+    <AreaConnections api={api as never} data={data} area="access" client={client} />
   )
   const rootRoute = createRootRoute({ component: () => <>{ui}</> })
   const router = createRouter({
@@ -459,9 +459,14 @@ describe('signOn connections', () => {
   })
 
   it('hides the Google card while its switch is off', async () => {
-    renderIn(apiWith({ [`GET ${SSO}`]: PG, [`GET ${OKTA}`]: PG }))
+    const api = apiWith({ [`GET ${SSO}`]: PG, [`GET ${OKTA}`]: PG })
+    renderIn(api, {
+      ...DATA,
+      settings: [{ key: 'features.google_group_source', value: false }],
+    } as unknown as SettingsResponse)
     await waitFor(() => expect(screen.getAllByText('Not available on this server')).toHaveLength(3))
     expect(document.getElementById('card-google-group-source-section')).toBeNull()
+    expect(api.GET).not.toHaveBeenCalledWith(GOOGLE)
   })
 
   it('shows Google settings from the environment and states what switching off removes', async () => {
