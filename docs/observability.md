@@ -1268,18 +1268,19 @@ colour and tracebacks instead.
   because a size is the part that explains a cost or a latency. For per-turn
   cost as a measurement rather than a sample, use *Chat cost* above.
 - **Chat start failures** — when a chat cannot be made live (spawning,
-  resuming or taking over its sandbox fails), `app.chat.manager` logs one
-  ERROR record with `event: chat_start_failed`, `chat_id`, `error_type` (for
-  example `SandboxCapacityError`) and `cause_type`, whichever surface asked:
-  the web chat, a channel, an agent job. A chat logs at most one such record
-  per 15 minutes per process, so a dispatcher retrying the same message does
-  not multiply it and a count over that window approximates the number of
-  chats that could not start. Refusals that belong to one user or one
-  conversation are not logged this way: the per-user concurrency cap, a
-  missing session, changed plugins, a shutdown in progress, a refused
-  companion, and a runtime-unavailable refusal that does not wrap an
-  underlying error. Alert on a count of these records over a short window to
-  learn that users cannot start chats.
+  resuming or taking over its sandbox fails, or a waiting message passes its
+  start deadline), `app.chat.manager` logs one ERROR record with `event:
+  chat_start_failed`, `chat_id`, `error_type` (for example
+  `SandboxCapacityError` or `TimeoutError`) and `cause_type`, whichever
+  surface asked: the web chat, a channel, an agent job. One record per failed
+  attempt: a waiting message whose start keeps failing is retried and writes
+  a record each time. Refusals that belong to one user or one conversation
+  are not logged this way: the per-user concurrency cap, a missing session, a
+  conversation the runtime refuses to run (changed plugins, awaiting import,
+  a managed agent outside its workflow step), a shutdown in progress, a
+  refused companion. Speculative pre-warming is covered only for native
+  runtimes. Alert on a count of these records over a short window to learn
+  that users cannot start chats.
 
 ### Splitting traffic by environment
 

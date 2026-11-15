@@ -825,6 +825,10 @@ class SessionRuntimeUnavailable(RuntimeError):
     client_msg_id: str | None = None
 
 
+class SessionRuntimeInfrastructureFailure(SessionRuntimeUnavailable):
+    pass
+
+
 class SessionPluginsChanged(SessionRuntimeUnavailable):
     code = "session_plugins_changed"
 
@@ -918,7 +922,7 @@ class ChatShuttingDown(Exception):
 _EXPECTED_START_REFUSALS: tuple[type[BaseException], ...] = (
     ConcurrencyCapHit,
     SessionNotFound,
-    SessionPluginsChanged,
+    SessionRuntimeUnavailable,
     ChatShuttingDown,
     CompanionRefused,
     ChatTurnQuiescing,
@@ -926,13 +930,13 @@ _EXPECTED_START_REFUSALS: tuple[type[BaseException], ...] = (
     agent_job_turns.TakeoverDeferred,
 )
 
-_CHAT_START_FAILURE_LOG_INTERVAL_SECONDS = 900.0
-
 
 def _is_expected_start_refusal(exc: BaseException) -> bool:
-    if isinstance(exc, _EXPECTED_START_REFUSALS):
-        return True
-    return isinstance(exc, SessionRuntimeUnavailable) and exc.__cause__ is None
+    from src.workflows.agent_claims import ManagedSessionRefused
+
+    if isinstance(exc, SessionRuntimeInfrastructureFailure):
+        return False
+    return isinstance(exc, (*_EXPECTED_START_REFUSALS, ManagedSessionRefused))
 
 
 #: Track C7 (@delegation MVP) — depth-1 only. A session already at this
@@ -1753,7 +1757,6 @@ class ChatManager:
         #: its own.
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
-        self._chat_start_failure_logged_at: dict[str, float] = {}
         self._prewarm_tasks: set[asyncio.Task] = set()
         self._background_tasks: set[asyncio.Task] = set()
         self._prewarm_fast_ids: set[str] = set()
@@ -4482,16 +4485,10 @@ class ChatManager:
             raise
 
     def _note_chat_start_failure(self, chat_id: str, exc: Exception) -> None:
-        if _is_expected_start_refusal(exc):
+        if getattr(exc, "_chat_start_failure_noted", False) or _is_expected_start_refusal(exc):
             return
-        now = time.monotonic()
-        logged_at = self._chat_start_failure_logged_at
-        last = logged_at.get(chat_id)
-        if last is not None and now - last < _CHAT_START_FAILURE_LOG_INTERVAL_SECONDS:
-            return
-        for stale in [cid for cid, at in logged_at.items() if now - at >= _CHAT_START_FAILURE_LOG_INTERVAL_SECONDS]:
-            del logged_at[stale]
-        logged_at[chat_id] = now
+        with contextlib.suppress(AttributeError):
+            exc._chat_start_failure_noted = True  # type: ignore[attr-defined]
         error_type = type(exc).__name__
         cause_type = type(exc.__cause__).__name__ if exc.__cause__ is not None else None
         logger.error(
@@ -6594,7 +6591,7 @@ class ChatManager:
             await client.rm(sandbox_id)
             logger.info("runtime handoff: released docker sandbox %s of %s", sandbox_id, session.id)
         except Exception as exc:
-            raise SessionRuntimeUnavailable(
+            raise SessionRuntimeInfrastructureFailure(
                 "The previous native sandbox must be stopped before switching runtimes"
             ) from exc
         return None
@@ -7796,7 +7793,7 @@ class ChatManager:
             if history_md:
                 await stage(SANDBOX_CONTEXT_HISTORY, history_md)
         except Exception as exc:
-            raise SessionRuntimeUnavailable(
+            raise SessionRuntimeInfrastructureFailure(
                 "Conversation history could not be restored; retry the conversation"
             ) from exc
         try:
@@ -12808,7 +12805,8 @@ class ChatManager:
                 continue
             except (ChatOwnedElsewhere, ChatTurnQuiescing, ChatShuttingDown):
                 return
-            except TimeoutError:
+            except TimeoutError as exc:
+                self._note_chat_start_failure(chat_id, exc)
                 await self._settle_pending_refusal(chat_id, row, "runner_not_ready")
             except SessionPluginsChanged:
                 await self._settle_pending_refusal(chat_id, row, "session_plugins_changed")
@@ -12987,15 +12985,18 @@ class ChatManager:
                         self._note_accepted(chat_id, client_msg_id)
                         return message_id
                     # Post-restart: no LiveSession in memory, but repo row may have sandbox refs.
-                    await self._durable.prepare(chat_id)
-                    session = self._repo.get_session(chat_id)
-                    if session is not None and session.sandbox_id is not None and session.runner_pid is not None:
-                        live = await self._resume_from_row(session)
-                        if live is None:
-                            # _resume_from_row cleared refs; try a fresh spawn
-                            session = self._repo.get_session(chat_id)
-                            if session is not None:
-                                live = await self._spawn_live(session)
+                    try:
+                        await self._durable.prepare(chat_id)
+                        session = self._repo.get_session(chat_id)
+                        if session is not None and session.sandbox_id is not None and session.runner_pid is not None:
+                            live = await self._resume_from_row(session)
+                            if live is None:
+                                session = self._repo.get_session(chat_id)
+                                if session is not None:
+                                    live = await self._spawn_live(session)
+                    except Exception as exc:
+                        self._note_chat_start_failure(chat_id, exc)
+                        raise
                     # After recovery attempt, re-fetch from _live
                     live = self._live.get(chat_id)
         elif live.state == SessionState.PAUSED:
