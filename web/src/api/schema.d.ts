@@ -23198,8 +23198,11 @@ export interface paths {
          * Add Connector Comment
          * @description Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat
          *     answers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with
-         *     `echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or
-         *     is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`.
+         *     `echo: true` and stores nothing. `verdict` says what a reporter's or participant's reply to an automated answer
+         *     means, and `verdict_applied` what it did. `404 unknown_thread`, `409 message_id_taken` (the id is on another report,
+         *     or is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `403 verdict_not_allowed` (the poster
+         *     is not the reporter or a participant), `409 verdict_not_expected` (the report is not waiting after an automated
+         *     answer or resolved by one), `429 rate_limited`.
          */
         post: operations["add_connector_comment_api_issue_connector_v1_comments_post"];
         delete?: never;
@@ -23688,6 +23691,30 @@ export interface paths {
          *     duplicates on (`404 not_found`).
          */
         post: operations["mark_duplicate_api_issues__issue_id__duplicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/escalate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Escalate Issue
+         * @description Ask for a person: send a report held for an automated answer to its responder at once.
+         *
+         *     For the reporter or a participant, while the report waits for an automated answer or on its reporter after one;
+         *     a report waiting on its reporter returns to open. `409 not_held` (with the hold's `outcome`) once the report is
+         *     with a person; `404 not_found` while automated answers are off or for a report the caller cannot ask about.
+         */
+        post: operations["escalate_issue_api_issues__issue_id__escalate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -54977,6 +55004,11 @@ export interface components {
              * @default false
              */
             replayed: boolean;
+            /**
+             * Verdict Applied
+             * @description What the `verdict` did; null without one.
+             */
+            verdict_applied?: ("resolved" | "routed" | "reopened" | "none") | null;
         };
         /** ConnectorCommentCreate */
         ConnectorCommentCreate: {
@@ -54995,6 +55027,11 @@ export interface components {
             report_id?: string | null;
             /** Thread Ref */
             thread_ref?: string | null;
+            /**
+             * Verdict
+             * @description What a reporter's or participant's reply to an automated answer means, on a report waiting after that answer or resolved by it. Without it the instance's own rule applies.
+             */
+            verdict?: ("resolved" | "escalate" | "none") | null;
         };
         /** ConnectorCommentView */
         ConnectorCommentView: {
@@ -66028,6 +66065,37 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * IssueAnswerHold
+         * @description The report's automated-answer hold. `state` and `can_escalate` are for everyone who sees the report; the
+         *     rest is for its responders and admins.
+         */
+        IssueAnswerHold: {
+            /** Answer By */
+            answer_by?: string | null;
+            /**
+             * Can Escalate
+             * @description Whether the caller can ask for a person now (`POST /api/issues/{id}/escalate`): the reporter or a participant, while the report waits for an automated answer or on its reporter after one.
+             */
+            can_escalate: boolean;
+            connector?: components["schemas"]["IssueAnswerHoldConnector"] | null;
+            /** Outcome */
+            outcome?: string | null;
+            /** Resolve After */
+            resolve_after?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "answering" | "solved" | "routed" | "resolved" | "closed";
+        };
+        /** IssueAnswerHoldConnector */
+        IssueAnswerHoldConnector: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** IssueAssignedAwaitingReporter */
         IssueAssignedAwaitingReporter: {
             /**
@@ -66335,6 +66403,8 @@ export interface components {
          *     the report's responders and admins.
          */
         IssueDetail: {
+            /** @description The report's automated-answer hold, while automated answers are on; null without one. */
+            answer_hold?: components["schemas"]["IssueAnswerHold"] | null;
             /**
              * Awaiting Reporter
              * @description What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.
@@ -66517,6 +66587,10 @@ export interface components {
              * @description The support tracker key the duplicate was withdrawn from, when it was.
              */
             withdrawn_key?: string | null;
+        };
+        /** IssueEscalated */
+        IssueEscalated: {
+            report: components["schemas"]["IssueQueueRow"];
         };
         /** IssueExternalReporter */
         IssueExternalReporter: {
@@ -144267,6 +144341,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueDuplicateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    escalate_issue_api_issues__issue_id__escalate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueEscalated"];
                 };
             };
             /** @description Not authenticated */

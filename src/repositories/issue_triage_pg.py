@@ -25,6 +25,7 @@ from src.issue_triage import (
     MOVE_FAILED,
     MOVE_REASSIGN,
     MOVE_RELINK,
+    MOVE_RESOLVE,
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
@@ -85,6 +86,13 @@ TRACKER_HOLDS_SQL = (
     f"AND ((t.responder_kind = 'support_tracker' AND NOT {ANSWER_HELD_SQL}) OR t.state = 'waiting')) "
     "OR (CAST(:bound_after AS timestamptz) IS NOT NULL AND r.external_key IS NULL AND r.external_error IS NULL "
     f"AND r.created_at >= CAST(:bound_after AS timestamptz) AND {NOT_HELD_FROM_TRACKER_SQL}))"
+)
+
+RESOLVE_DUE_SQL = "state = 'solved' AND resolve_after <= clock_timestamp()"
+
+RESOLVED_SET_SQL = (
+    "status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, resolution_note = :note, "
+    "updated_at = current_timestamp, last_activity_at = current_timestamp"
 )
 
 
@@ -314,6 +322,54 @@ def end_hold(
         _enqueue_issue_job(conn, ROUTE_JOB_KIND, issue_id)
         conn.execute(sa.text("NOTIFY agnes_jobs"))
     return True
+
+
+def resolve_held(conn: Connection, issue_id: str, *, outcome: str, note: str) -> bool:
+    found = conn.execute(
+        sa.text("SELECT 1 FROM issue_answer_holds WHERE issue_id = :id AND state = ANY(:states)"),
+        {"id": issue_id, "states": list(ACTIVE_STATES)},
+    ).first()
+    if found is None:
+        return False
+    lock_triage(conn, issue_id)
+    hold = (
+        conn.execute(
+            sa.text(
+                "SELECT h.state, COALESCE(c.name, a.author_display_name) AS answered_by FROM issue_answer_holds h "
+                "LEFT JOIN issue_connectors c ON c.id = h.connector_id "
+                "LEFT JOIN issue_comments a ON a.id = h.answer_comment_id "
+                "WHERE h.issue_id = :id FOR UPDATE OF h"
+            ),
+            {"id": issue_id},
+        )
+        .mappings()
+        .first()
+    )
+    if hold is None or hold["state"] not in ACTIVE_STATES:
+        return False
+    resolved = bool(
+        conn.execute(
+            sa.text(
+                f"UPDATE issue_reports r SET {RESOLVED_SET_SQL} "
+                f"WHERE r.id = :id AND r.status <> 'resolved' AND NOT {TRACKER_HOLDS_SQL}"
+            ),
+            {"id": issue_id, "by": hold["answered_by"], "note": note, "bound_after": None},
+        ).rowcount
+    )
+    conn.execute(
+        sa.text(
+            "UPDATE issue_answer_holds SET state = :state, outcome = :outcome, ended_at = clock_timestamp() "
+            "WHERE issue_id = :id"
+        ),
+        {
+            "id": issue_id,
+            "state": "resolved" if resolved else "closed",
+            "outcome": outcome if resolved else OUTCOME_STAFF,
+        },
+    )
+    if resolved:
+        record_status_move(conn, issue_id, move=MOVE_RESOLVE, reason=OUTCOME_REASONS[outcome])
+    return resolved
 
 
 def _enqueue_triage(conn: Connection, issue_id: str) -> bool:
@@ -578,6 +634,18 @@ class IssueTriagePgRepository:
                         "ORDER BY answer_by LIMIT :limit"
                     ),
                     {"grace": grace_seconds, "limit": limit},
+                ).scalars()
+            )
+
+    def overdue_answered(self, *, limit: int) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        f"SELECT issue_id FROM issue_answer_holds WHERE {RESOLVE_DUE_SQL} "
+                        "ORDER BY resolve_after LIMIT :limit"
+                    ),
+                    {"limit": limit},
                 ).scalars()
             )
 

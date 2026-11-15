@@ -78,7 +78,7 @@ from src.issue_connectors import (
 )
 from src.repositories import access_token_repo, issue_connectors_repo, user_groups_repo, users_repo
 from src.repositories.issue_connectors_pg import AckRefused, AnswersFirstTaken, ConnectorNameTaken
-from src.repositories.issue_reports_pg import AnswerRefused
+from src.repositories.issue_reports_pg import AnswerRefused, VerdictNotExpected
 from src.service_accounts import SERVICE_ACCOUNT_EMAIL_DOMAIN, default_token_ttl_days
 
 SERVICE_ACCOUNT_PURPOSE = "Issue Connector"
@@ -528,12 +528,20 @@ class ConnectorCommentCreate(BaseModel):
     )
     poster: ConnectorPoster
     body: str = Field(min_length=1, max_length=BODY_MAX_LENGTH)
+    verdict: Literal["resolved", "escalate", "none"] | None = Field(
+        default=None,
+        description="What a reporter's or participant's reply to an automated answer means, on a report waiting "
+        "after that answer or resolved by it. Without it the instance's own rule applies.",
+    )
 
 
 class ConnectorCommentAdded(BaseModel):
     comment_id: str | None = None
     replayed: bool = False
     echo: bool = False
+    verdict_applied: Literal["resolved", "routed", "reopened", "none"] | None = Field(
+        default=None, description="What the `verdict` did; null without one."
+    )
 
 
 def _issues_repo() -> Any:
@@ -800,8 +808,11 @@ async def add_connector_comment(
 ) -> ConnectorCommentAdded:
     """Add one thread message to the report its thread is linked to. `message_id` is the idempotency key: a repeat
     answers 200 with `replayed: true`, and the id of a message the connector posted from Agnes answers 200 with
-    `echo: true` and stores nothing. `404 unknown_thread`, `409 message_id_taken` (the id is on another report, or
-    is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `429 rate_limited`."""
+    `echo: true` and stores nothing. `verdict` says what a reporter's or participant's reply to an automated answer
+    means, and `verdict_applied` what it did. `404 unknown_thread`, `409 message_id_taken` (the id is on another report,
+    or is a report's first message), `409 replies_closed`, `409 marked_duplicate`, `403 verdict_not_allowed` (the poster
+    is not the reporter or a participant), `409 verdict_not_expected` (the report is not waiting after an automated
+    answer or resolved by one), `429 rate_limited`."""
     from app.api.issues import _add_comment, _clean, _responder_team, after_comment
 
     if (payload.thread_ref is None) == (payload.report_id is None):
@@ -820,6 +831,10 @@ async def add_connector_comment(
     if body is None:
         raise _invalid("body is required.")
     matched, kind = await run_in_threadpool(_comment_author, connector, link, row, payload)
+    if payload.verdict is not None and kind not in ("reporter", "participant"):
+        raise connector_error(
+            403, "verdict_not_allowed", "A verdict reads a reply from the reporter or a participant, not this poster."
+        )
     may_join = await run_in_threadpool(_may_join, row, matched, kind)
     joined: list[str] = []
 
@@ -848,12 +863,21 @@ async def add_connector_comment(
             author_display_name=None if matched else payload.poster.name,
             body=body,
             in_transaction=write,
+            verdict=payload.verdict,
         )
 
     try:
         comment = await run_in_threadpool(add)
     except CapReached:
         raise await run_in_threadpool(_refuse_comment, connector) from None
+    except VerdictNotExpected:
+        replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
+        if replay is not None:
+            response.status_code = 200
+            return replay
+        raise connector_error(
+            409, "verdict_not_expected", "This report is not waiting on its reporter after an automated answer."
+        ) from None
     except IntegrityError as exc:
         if violates(exc, "pk_issue_connector_messages"):
             replay = await run_in_threadpool(_comment_replay, connector, payload.message_id, row["id"])
@@ -861,11 +885,16 @@ async def add_connector_comment(
                 response.status_code = 200
                 return replay
         raise
+    effect = comment.pop("hold_effect", None)
+    applied, verdict_params = None, {}
+    if payload.verdict is not None:
+        applied = effect
+        verdict_params = {"verdict": payload.verdict, "verdict_applied": applied}
     log_safe(
         user_id=connector["service_account_id"],
         action="issue.connector_comment_added",
         resource=row["id"],
-        params={"connector_id": connector["id"], "comment_id": comment["id"], "author_kind": kind},
+        params={"connector_id": connector["id"], "comment_id": comment["id"], "author_kind": kind, **verdict_params},
     )
     for participant_id in joined:
         from app.services.issue_reply_notify import notify_participant_added
@@ -879,8 +908,8 @@ async def add_connector_comment(
         )
         background.add_task(notify_participant_added, row, participant_id)
         background.add_task(send_pending_participants, issue_id=row["id"])
-    await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"])
-    return ConnectorCommentAdded(comment_id=comment["id"])
+    await after_comment(background, repo, row, comment, kind=kind, author_id=comment["author_id"], hold_effect=effect)
+    return ConnectorCommentAdded(comment_id=comment["id"], verdict_applied=applied)
 
 
 class ConnectorResolve(BaseModel):

@@ -2261,8 +2261,12 @@ The one Issue Connector on an instance that answers each triaged report before i
 _Avoid_: Bot, auto-reply connector, deflection
 
 **Answer hold**:
-The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
+The time between triage choosing a report's responder and the report being routed, while the answer-first connector answers and, after a solved answer, while the report waits on its reporter. A held report gets no Needs you item, is not sent to the support tracker, and its responder change does not reach the connector feed until the hold ends.
 _Avoid_: Parked, deflection, pending (unqualified)
+
+**Ask for a person**:
+The reporter's or a participant's request to send a held report to its responder at once; `escalate` in the API, the CLI and the MCP tool, the same word as the automated answer's verdict that passes a report on.
+_Avoid_: Escalate (in the web label), hand off, talk to a human
 
 **Automated answer**:
 The answer-first connector's one answer to a held report, stored as a staff comment named after the connector and marked automated, with a verdict: solved (the report waits on its reporter) or escalate (the report is routed).

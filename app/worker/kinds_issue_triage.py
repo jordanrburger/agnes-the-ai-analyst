@@ -155,6 +155,22 @@ def time_out(payload: dict[str, Any]) -> dict[str, Any]:
 STALE_SECONDS = 600
 
 
+def _resolve_unanswered(issue_ids: list[str]) -> int:
+    from app.services.issue_reply_notify import notify_resolved
+
+    reports, resolved = issue_reports_repo(), 0
+    for issue_id in issue_ids:
+        done = reports.resolve_unanswered(issue_id)
+        if done is None:
+            continue
+        resolved += 1
+        try:
+            notify_resolved(done, actor_id=None)
+        except Exception:
+            logger.warning("issue %s: resolved after no reply, but its notifications failed", issue_id, exc_info=True)
+    return resolved
+
+
 def sweep(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         repo = issue_triage_repo()
@@ -163,9 +179,10 @@ def sweep(payload: dict[str, Any]) -> dict[str, Any]:
             repo.time_out_hold(issue_id)
             for issue_id in repo.overdue_holds(grace_seconds=SWEEP_GRACE_SECONDS, limit=SWEEP_LIMIT)
         )
+        resolved = _resolve_unanswered(repo.overdue_answered(limit=SWEEP_LIMIT))
         from app.services.issue_responders import reconcile_items
 
         reconcile_items()
-        return {"requeued": requeued, "timed_out": timed_out}
+        return {"requeued": requeued, "timed_out": timed_out, "resolved": resolved}
     except RequiresPostgresBackend:
         return {"skipped": "requires_postgres_backend"}

@@ -1370,6 +1370,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "resolve_assigned_issue": "Close Assigned Issue Report",
     "issue_reassign": "Reassign Issue Report",
     "issue_await_reporter": "Mark Issue Report Waiting on Reporter",
+    "issue_escalate": "Ask for a Person on Issue Report",
     "assigned_issue_awaiting_reporter": "Mark Assigned Issue Report Waiting on Reporter",
     "issue_mark_duplicate": "Mark Issue Report as Duplicate",
     # An agent run's generated output files (TEAG-234) — "files" and

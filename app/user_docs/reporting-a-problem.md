@@ -42,6 +42,10 @@ notification with the same words, under **Needs you** in the [Inbox](/inbox),
 until one of you replies or the report stops waiting. When the team or an admin
 asked, a reply from any of you sets it back to Open.
 
+A report may first get an automated answer: a thanks closes it, and any other
+reply or **Ask for a person** sends it to the team at once. With no reply it is
+resolved after 7 working days, and a reply reopens it.
+
 You can't close your own report. If the problem is sorted, reply and say so.
 
 You can attach up to five files to a comment, each up to 50 MB (3.5 MB on an
