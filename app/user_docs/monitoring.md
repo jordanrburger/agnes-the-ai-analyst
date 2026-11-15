@@ -30,6 +30,9 @@ owner can also choose **Evaluate now**. Reading Home or asking for the latest
 result reads the saved assessment and its age, without starting another run.
 Missing data, old data and a failed evaluation are shown explicitly.
 
+If several sets follow the same number, Home shows one card using the freshest
+saved source observation. Each set keeps its own assessment and its age.
+
 A shared set uses a common value and context available to its whole group
 audience. Following it does not give you access to its sources. If a number
 differs according to each person's row access and no common source is
@@ -63,6 +66,9 @@ External agents can discover your followed priorities and new findings when
 they start working with {{ brand }}. They can manage monitoring on your
 instruction through the `monitoring_*` MCP tools. Merely reading or mentioning
 a finding never acknowledges it on your behalf.
+After telling you about a finding, an external agent should record that exact
+revision as delivered. This avoids repeating the same update; it does not
+acknowledge or snooze the concern. Reading a finding alone is not delivery.
 
 Use your own sign-in, personal access token or personal MCP connection for
 personal monitoring. A chat with an agent you own can manage it when that
