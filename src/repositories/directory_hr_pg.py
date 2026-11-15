@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 import json
 from typing import Any
 
@@ -14,6 +14,7 @@ from src.directory.pairing import VENDOR_IDENTITY_KINDS, recompute_departure
 from src.directory.sources.hr import HR_KINDS, SCIM_KIND, HrRow, clean_row_text
 from src.directory.sync import departure_grace_days
 from src.repositories.directory_scim_pg import delete_in, insert_in, update_in
+from src.repositories.jobs_pg import insert_job_row, notify_job_waiters, select_live_job_by_key
 from src.repositories.directory_pg import (
     _RANKED_KINDS_SQL,
     _ranked_imports,
@@ -27,6 +28,53 @@ SOURCE_COLUMNS = (
     "last_event_at, last_ping_at, last_check_at"
 )
 EVENT_RETENTION_DAYS = 35
+
+
+FOLLOW_UP_DELAY_SECONDS = 20
+
+
+def enqueue_person_read(conn: sa.Connection, source: str, person: str, max_attempts: int) -> str:
+    now = datetime.now(UTC)
+    payload = {"source": source, "person": person}
+    key = f"directory-person:{source}:{person}"
+    inserted = insert_job_row(
+        conn,
+        kind="directory-source-event",
+        payload=payload,
+        priority=0,
+        run_after=None,
+        max_attempts=max_attempts,
+        idempotency_key=key,
+        created_at=now,
+    )
+    if inserted is not None:
+        return "queued"
+    live = select_live_job_by_key(conn, key)
+    if live is None:
+        insert_job_row(
+            conn,
+            kind="directory-source-event",
+            payload=payload,
+            priority=0,
+            run_after=None,
+            max_attempts=max_attempts,
+            idempotency_key=key,
+            created_at=now,
+        )
+        return "queued"
+    if live["status"] != "running":
+        return "queued"
+    insert_job_row(
+        conn,
+        kind="directory-source-event",
+        payload={**payload, "follow_up": True},
+        priority=0,
+        run_after=now + timedelta(seconds=FOLLOW_UP_DELAY_SECONDS),
+        max_attempts=max_attempts,
+        idempotency_key=f"directory-person-next:{source}:{person}",
+        created_at=now,
+    )
+    return "follow_up"
 
 
 def _new_tally() -> dict[str, Any]:
@@ -348,7 +396,7 @@ class DirectoryHrPgRepository:
             _renumber_imports(conn, _ranked_imports(conn))
         return {"source": source, "kind": found[0], "removed_emails": sorted(r[1] for r in removed)}
 
-    def record_event(
+    def accept_event(
         self,
         source: str,
         *,
@@ -358,7 +406,10 @@ class DirectoryHrPgRepository:
         person_ref: str | None,
         key_ids: str | None,
         outcome: str,
-    ) -> bool:
+        refresh: bool,
+        max_attempts: int,
+    ) -> str | None:
+        queued: str | None = None
         with self._engine.begin() as conn:
             inserted = conn.execute(
                 sa.text(
@@ -379,23 +430,21 @@ class DirectoryHrPgRepository:
                     "out": outcome,
                 },
             ).scalar_one()
-            if inserted:
-                conn.execute(
-                    sa.text(
-                        "UPDATE org_sources SET last_event_at = now()"
-                        + (", last_ping_at = now()" if event_name == "ping" else "")
-                        + " WHERE source = :s"
-                    ),
-                    {"s": source},
-                )
-        return bool(inserted)
-
-    def forget_event(self, source: str, body_sha256: str) -> None:
-        with self._engine.begin() as conn:
+            if not inserted:
+                return None
             conn.execute(
-                sa.text("DELETE FROM directory_source_events WHERE source = :s AND body_sha256 = :h"),
-                {"s": source, "h": body_sha256},
+                sa.text(
+                    "UPDATE org_sources SET last_event_at = now()"
+                    + (", last_ping_at = now()" if event_name == "ping" else "")
+                    + " WHERE source = :s"
+                ),
+                {"s": source},
             )
+            if refresh and person_ref:
+                queued = enqueue_person_read(conn, source, person_ref, max_attempts)
+        if queued:
+            notify_job_waiters(self._engine)
+        return queued or "none"
 
     def event_counts(self, source: str, hours: int = 24) -> dict[str, int]:
         with self._engine.connect() as conn:

@@ -99,7 +99,7 @@ class DirectorySourceConfig(BaseModel):
     last_ping_at: datetime | None = None
     events_24h: dict[str, int] = Field(
         default_factory=dict,
-        description="Webhook deliveries of the last 24 hours: `accepted`, `duplicate` and `ignored`.",
+        description="Webhook deliveries of the last 24 hours: `accepted`, `duplicate`, `ignored` and `rejected` (refused for a bad signature, a stale timestamp, a wrong company or a malformed body, counted across all workers).",
     )
     scim_users: int | None = Field(
         default=None, description="SCIM sources: how many users the identity provider pushed."
@@ -233,7 +233,9 @@ def config_out(name: str) -> DirectorySourceConfig:
         last_ping_at=header.get("last_ping_at"),
     )
     if kind == "hris:personio":
-        out["events_24h"] = repo.event_counts(name)
+        from app.api.directory_webhooks import rejection_count
+
+        out["events_24h"] = {**repo.event_counts(name), "rejected": rejection_count(name)}
     if kind == SCIM_KIND:
         from src.repositories import directory_scim_repo
 
