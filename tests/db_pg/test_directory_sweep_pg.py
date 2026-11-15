@@ -476,6 +476,22 @@ def test_a_manager_given_by_an_alias_address_still_links(world):
     assert world.scalar("SELECT count(*) FROM directory_sync_rows WHERE manager_email LIKE '%lumenlabs.example'") == 0
 
 
+def test_a_lower_ranked_source_never_gives_a_person_another_persons_address_as_an_alias(world):
+    world.sweep("entra")
+    world.sweep("okta")
+    victim = world.member("platform", 2)
+    owner = world.member("platform", 0)
+    world.mock.scenario("duplicate_email", params={"person": victim.key, "other": owner.key})
+    world.sweep("okta")
+    taken = owner.email.lower()
+    holders = world.rows(
+        "SELECT person_id FROM directory_identities WHERE kind IN ('email', 'alias') AND lower(value) = :e", e=taken
+    )
+    assert [h["person_id"] for h in holders] == [_person_id(world, taken)]
+    flagged = world.rows("SELECT reason FROM directory_unmatched WHERE source = 'sync:okta'")
+    assert [f["reason"] for f in flagged] == ["email_taken"]
+
+
 def test_two_records_with_one_email_wait_for_an_admin_until_linked_and_unlinked(world):
     world.mock.scenario(
         "duplicate_email", params={"person": world.member("platform", 2).key, "other": world.member("platform", 0).key}
