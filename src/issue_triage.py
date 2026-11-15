@@ -23,6 +23,7 @@ DEFAULT_RESPONDER_NAME = "Coordinators"
 
 REASON_WITHHELD = "withheld from outside services"
 REASON_RESTRICTED = "filed from a page that needs a right, so it goes to the coordinators"
+REASON_REPORTER_ALONE = "the reporter is the only member of the picked group, so it goes to the coordinators"
 REASON_CLASSIFIER_FAILED = "triage failed"
 REASON_RESPONDER_GONE = "the chosen responder is gone"
 REASON_NO_RESPONDERS = "the rubric names no responder"

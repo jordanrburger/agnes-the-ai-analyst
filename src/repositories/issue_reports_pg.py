@@ -2011,10 +2011,12 @@ class IssueReportsPgRepository:
                 if row["held"]:
                     raise IssueExternallyManaged(row["external_key"] or "")
                 raise IssueStatusNotMovable(issue_id, status=row["status"])
+            current = lock_triage(conn, issue_id)
+            if triage_version is not None and (current is None or current["version"] != triage_version):
+                raise IssueChangedMeanwhile(issue_id)
             end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=True)
             move = MOVE_AWAIT_REPORTER if waiting else MOVE_AWAIT_UNDONE
-            if not record_status_move(conn, issue_id, move=move, actor_id=actor_id, version=triage_version):
-                raise IssueChangedMeanwhile(issue_id)
+            record_status_move(conn, issue_id, move=move, actor_id=actor_id)
         return self.get(issue_id)
 
     def apply_external_change(

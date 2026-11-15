@@ -634,6 +634,10 @@ responds to the reports assigned to that responder. The coordinators also take
 reports whose responder left the rubric or whose group is gone, the same
 fallback triage uses. Membership is read on every request, so adding a person
 to the group is enough. Admins respond to every report.
+When the reporter is the only member of the group triage picks who may see
+the report, it goes to the default responder instead, with the reason in its
+history; a reporter gets no Needs you item for their own report unless a
+person assigns it to a group they alone are in.
 
 **The queue.** `/me/issues` gets a second scope, **Assigned to my teams**, for
 anyone who responds to at least one responder (`GET /api/issues/assigned`;
