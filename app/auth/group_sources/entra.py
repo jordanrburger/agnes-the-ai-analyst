@@ -62,24 +62,13 @@ def reset_clients() -> None:
 
 
 def _client(cfg: EntraConfig, secret: str) -> GraphClient:
-    from src.directory.sync import source_settings
-
-    endpoints = source_settings("entra")
-    key = (
-        cfg.tenant_id,
-        cfg.client_id,
-        hashlib.sha256(secret.encode()).hexdigest()[:16],
-        endpoints.base_url,
-        endpoints.login_url,
-    )
+    key = (cfg.tenant_id, cfg.client_id, hashlib.sha256(secret.encode()).hexdigest()[:16])
     with _lock:
         client = _clients.get(key)
         if client is None:
             _close_all_clients()
             build = _factory or GraphClient
             client = build(cfg.tenant_id, cfg.client_id, secret)
-            if endpoints.base_url or endpoints.login_url:
-                client.set_endpoints(endpoints.base_url, endpoints.login_url)
             _clients[key] = client
         return client
 

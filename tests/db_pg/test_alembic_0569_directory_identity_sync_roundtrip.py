@@ -74,9 +74,16 @@ def test_existing_sync_rows_become_identities_and_a_downgrade_keeps_what_the_pre
             )
         )
 
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE directory_unmatched SET person_id = 'p1' WHERE id = 'u1'"))
+
     command.downgrade(cfg, _PREV)
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT to_regclass('directory_unmatched')")).scalar() is None
+        assert conn.execute(sa.text("SELECT to_regclass('directory_photos')")).scalar() is None
+        assert conn.execute(sa.text("SELECT key FROM directory_downgrade_stash WHERE field = 'unmatched'")).all() == [
+            ("u1",)
+        ]
         columns = {
             r[0]
             for r in conn.execute(
@@ -89,3 +96,10 @@ def test_existing_sync_rows_become_identities_and_a_downgrade_keeps_what_the_pre
 
     command.upgrade(cfg, _THIS)
     assert len(_identities(pg_engine)) == 2
+    with pg_engine.connect() as conn:
+        restored = conn.execute(
+            sa.text("SELECT source, external_id, person_id, reason FROM directory_unmatched WHERE id = 'u1'")
+        ).one()
+        assert tuple(restored) == ("sync:entra", "oid2", "p1", "duplicate_email")
+        assert conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar() is None
+        assert conn.execute(sa.text("SELECT to_regclass('directory_photos')")).scalar() is not None

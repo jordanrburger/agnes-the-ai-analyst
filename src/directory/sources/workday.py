@@ -9,7 +9,8 @@ from xml.sax.saxutils import escape
 import httpx
 from defusedxml import ElementTree
 
-from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings, http_client
+from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings
+from src.directory.sources import hr as _hr
 
 VERSION = "v45.0"
 PAGE_SIZE = 100
@@ -245,7 +246,7 @@ class WorkdayClient:
 
     def _client(self) -> httpx.Client:
         if self._http is None:
-            self._http, self._owns = http_client()
+            self._http, self._owns = _hr.http_client()
         return self._http
 
     def close(self) -> None:

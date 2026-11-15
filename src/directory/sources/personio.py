@@ -9,7 +9,8 @@ from typing import Any
 
 import httpx
 
-from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings, http_client
+from src.directory.sources.hr import HrError, HrListing, HrRow, HrSettings
+from src.directory.sources import hr as _hr
 
 DEFAULT_BASE_URL = "https://api.personio.de"
 PERSONS_LIMIT = 50
@@ -75,7 +76,7 @@ class PersonioClient:
 
     def _client(self) -> httpx.Client:
         if self._http is None:
-            self._http, self._owns = http_client()
+            self._http, self._owns = _hr.http_client()
         return self._http
 
     def close(self) -> None:

@@ -15,6 +15,7 @@ from src.directory.pairing import (
     email_holders,
     flag_unmatched,
     has_other_identity,
+    may_set_primary_email,
     people_referring_to,
     primary_email,
     rename_email,
@@ -125,7 +126,7 @@ def pair_person(
             created = True
     if merged["email"]:
         current = primary_email(conn, person_id)
-        if merged["email"] != current and linked:
+        if merged["email"] != current and (linked or not may_set_primary_email(conn, person_id, source)):
             add_identity(conn, person_id, "alias", merged["email"], source)
         elif merged["email"] != current:
             others = email_holders(conn, [merged["email"]]).get(merged["email"], set()) - {person_id}

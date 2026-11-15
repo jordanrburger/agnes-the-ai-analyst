@@ -226,7 +226,7 @@ def get_person_photo(
     user: Any = Depends(get_current_user),
     _people: None = Depends(require_people),
 ) -> Response:
-    """A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`."""
+    """A person's photo, fetched from the identity provider that reports them (Microsoft Entra ID through Graph `/users/{id}/photo/$value`, which needs `ProfilePhoto.Read.All`; Google Workspace through `thumbnailPhotoUrl`; Okta has no photo) and served through here so a browser never needs the provider. The answer is the image with an `ETag`, cached privately for an hour; send `If-None-Match` to get `304`. Fetched photos are kept in the database for six hours and a provider that has none is not asked again for ten minutes, so a page of many people does not call the provider for each one; at most four provider calls run at once per server process, each stopping after 5 seconds and 512 KB, and a photo that cannot be fetched just now answers `404` with `Cache-Control: no-store` and is asked for again after a minute. `{person}` is an email or a directory person id. `404 directory_photo_not_found` when the person has no photo or no provider can give it, and `404 directory_person_not_found` for an unknown person or one the admin keeps out of the People listing (`people.hidden_groups`). While the People section is off it answers `409 people_disabled`."""
     from app.auth.directory_sync import photos
 
     repo = directory_repo()
@@ -237,13 +237,24 @@ def get_person_photo(
     hidden = hidden_people()
     if is_hidden(card, hidden) and not _is_self(card, user):
         raise _person_not_found()
-    photo = photos.remembered(found["id"])
-    if photo is None:
+    try:
         photo = photos.load(found["id"], repo.photo_sources(found["id"]))
+    except photos.Unavailable:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "directory_photo_not_found",
+                "message": "The identity provider could not give this photo just now; try again in a minute.",
+            },
+            headers={"Cache-Control": "no-store"},
+        ) from None
     if photo is None:
         raise HTTPException(
             status_code=404,
-            detail={"error": "directory_photo_not_found", "message": "No identity provider has a photo for this person."},
+            detail={
+                "error": "directory_photo_not_found",
+                "message": "No identity provider has a photo for this person.",
+            },
         )
     headers = {"ETag": f'"{photo.etag}"', "Cache-Control": "private, max-age=3600"}
     wanted = {t.strip().removeprefix("W/").strip('"') for t in request.headers.get("If-None-Match", "").split(",")}

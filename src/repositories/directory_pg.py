@@ -1387,6 +1387,65 @@ class DirectoryPgRepository:
                 {"e": etag, "s": source, "x": external_id},
             )
 
+    def photo_cache(self, person_id: str) -> dict[str, dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT provider, etag, content_type, content, fetched_at FROM directory_photos "
+                        "WHERE person_id = :p"
+                    ),
+                    {"p": person_id},
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            r["provider"]: {**r, "content": bytes(r["content"]) if r["content"] is not None else None} for r in rows
+        }
+
+    def photo_store(
+        self, person_id: str, provider: str, *, etag: str | None, content_type: str | None, content: bytes | None
+    ) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO directory_photos (person_id, provider, etag, content_type, content, fetched_at)
+                       SELECT CAST(:p AS varchar), CAST(:provider AS varchar), CAST(:etag AS varchar), CAST(:ctype AS varchar),
+                              CAST(:content AS bytea), now()
+                       WHERE EXISTS (SELECT 1 FROM directory_people WHERE id = :p)
+                       ON CONFLICT (person_id, provider) DO UPDATE SET
+                         etag = EXCLUDED.etag, content_type = EXCLUDED.content_type,
+                         content = EXCLUDED.content, fetched_at = now()"""
+                ),
+                {"p": person_id, "provider": provider, "etag": etag, "ctype": content_type, "content": content},
+            )
+
+    def photo_possible(self, emails: list[str], missing_seconds: int) -> set[str]:
+        wanted = sorted({e.lower() for e in emails if e})
+        if not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT DISTINCT lower(r.email) FROM directory_sync_rows r
+                       WHERE lower(r.email) = ANY(:emails)
+                         AND r.source IN ('sync:entra', 'sync:google')
+                         AND r.stale_since IS NULL
+                         AND NOT EXISTS (
+                           SELECT 1 FROM directory_photos ph
+                           WHERE ph.person_id = r.person_id AND ph.provider = substr(r.source, 6)
+                             AND ph.content IS NULL
+                             AND ph.fetched_at > now() - make_interval(secs => :missing))"""
+                ),
+                {"emails": wanted, "missing": missing_seconds},
+            ).all()
+        return {r[0] for r in rows}
+
+    def photo_cache_clear(self) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM directory_photos"))
+
     def record_sync_profile(self, source: str, *, email: str, user_id: str, profile: OrgProfile) -> list[str]:
         if source not in SYNC_SOURCES:
             raise ValueError(f"{source!r} is not a directory sync source")

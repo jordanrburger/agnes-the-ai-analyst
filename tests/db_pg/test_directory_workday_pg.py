@@ -232,3 +232,25 @@ def test_two_workday_sources_that_reuse_a_worker_id_keep_two_people_and_rename_n
     repo.remove_source("wd-b")
     assert world.scalar("SELECT count(*) FROM directory_identities WHERE source = 'wd-b'") == 0
     assert world.scalar("SELECT count(*) FROM directory_identities WHERE source = 'wd-a' AND value = '1001'") == 1
+
+
+def test_a_workday_and_an_okta_record_that_disagree_on_the_email_do_not_rename_the_person_back_and_forth(world):
+    from src.directory.sync import ListedUser
+    from src.repositories import directory_repo
+
+    world.sweep("workday")
+    person = world.member("platform")
+    listed = ListedUser(
+        external_id="00uOktaAda", email="ada.other@lumen-labs.example", employee_id=person.employee_id, title="Engineer"
+    )
+    for _ in range(2):
+        directory_repo().apply_listed("sync:okta", [listed])
+        assert world.sweep("workday", force_full=True)["failed"] == 0
+        emails = [r["primary_email"] for r in world.rows("SELECT primary_email FROM directory_people")]
+        assert person.email in emails and "ada.other@lumen-labs.example" not in emails
+    assert (
+        world.scalar(
+            "SELECT count(*) FROM directory_identities WHERE kind = 'alias' AND lower(value) = 'ada.other@lumen-labs.example'"
+        )
+        == 1
+    )
