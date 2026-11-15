@@ -114,10 +114,13 @@ class FakeConnector:
         again = True
         while again:
             page = self.links()
+            answers = page["answer_requests"]
             requests = [self._open_thread(r) for r in page["thread_requests"]]
-            again = self._ack(requests) or page["thread_requests_more"] or page["answer_requests_more"]
-            for request in page["answer_requests"]:
-                self._answer(request)
+            again = (
+                self._ack(requests)
+                or page["thread_requests_more"]
+                or (page["answer_requests_more"] and self.verdict is not None)
+            )
             while True:
                 for link in page["data"]:
                     ref, report = link["thread_ref"], link["report"]
@@ -129,6 +132,8 @@ class FakeConnector:
                 if not page["has_more"]:
                     break
                 page = self.links(page["next_cursor"])
+            for request in answers:
+                self._answer(request)
 
     def _deliver(self, event: dict) -> dict | None:
         if event["event_id"] in self.delivered:

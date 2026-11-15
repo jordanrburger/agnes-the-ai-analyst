@@ -200,18 +200,27 @@ def _drain(fake) -> list[dict]:
     return events
 
 
-def _answered_solved(env, monkeypatch, *titles: str, by_report: bool = False):
+def _answered_solved(env, monkeypatch, *titles: str, by_report: bool = False, restarted: bool = False):
     _responders_on(env, monkeypatch, answer_first=True)
     fake = env["fake"]
     fake.verdict, fake.by_report = "solved", by_report
     threads = [fake.file(ANA, title) for title in titles]
     for thread in threads:
         assert run_triage(thread.report_id)["held"] is True
-    assert sorted(_types(_drain(fake))) == ["answer.requested"] * len(threads) + ["status.changed"] * len(threads)
+    if restarted:
+        fake.threads.clear()
+        path = f"/api/admin/issue-connectors/{env['connector']['id']}/resync"
+        assert env["client"].post(path, headers=env["admin"]).status_code == 200
+        assert fake.poll() == [] and fake.resyncs == 1
+        threads = [fake.thread_for(thread.report_id) for thread in threads]
+        assert _types(_drain(fake)) == ["status.changed"] * len(threads)
+    else:
+        expected = ["answer.requested"] * len(threads) + ["status.changed"] * len(threads)
+        assert sorted(_types(_drain(fake))) == expected
     for thread in threads:
         assert fake.answers[thread.report_id]["report"]["status"] == "awaiting_customer"
         assert thread.status == "awaiting_customer" and answer_hold(thread.report_id)["state"] == "solved"
-        assert fake.bodies(thread)[1:] == [ANSWER, "Status: awaiting_customer"]
+        assert fake.bodies(thread)[-2:] == [ANSWER, "Status: awaiting_customer"]
     return threads
 
 
@@ -311,7 +320,7 @@ def test_silence_resolves_an_answered_report_and_an_escalate_verdict_reopens_it(
     from src.issue_answer_hold import SILENCE_NOTE
 
     fake = env["fake"]
-    (thread,) = _answered_solved(env, monkeypatch, "Numbers off", by_report=True)
+    (thread,) = _answered_solved(env, monkeypatch, "Numbers off", restarted=True)
     issue_id = thread.report_id
     backdate_hold(issue_id, "resolve_after")
 
