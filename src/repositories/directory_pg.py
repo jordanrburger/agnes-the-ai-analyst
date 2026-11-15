@@ -34,6 +34,7 @@ from src.directory.pairing import (
     provider_of,
     recompute_departure,
 )
+from src.directory.unmatched import provider_for
 from src.directory.hr_pairing import (
     IDENTITY_KIND,
     _merged,
@@ -1074,7 +1075,7 @@ class DirectoryPgRepository:
             items.append(
                 {
                     "id": item["id"],
-                    "provider": IDENTITY_KIND.get(item["kind"]) or provider_of(item["source"]),
+                    "provider": provider_for(item["kind"], item["source"]),
                     "kind": item["kind"],
                     "source": item["source"],
                     "external_id": item["external_id"],

@@ -33,3 +33,30 @@ def test_a_workday_tenant_with_a_path_is_refused():
     base = {"kind": "hris:workday", "base_url": "https://wd5.example", "username": "u@t"}
     assert validate_source_settings("w", {**base, "tenant": "../x"}) is not None
     assert validate_source_settings("w", {**base, "tenant": "lumen_1-a"}) is None
+
+
+def test_every_provider_and_kind_a_writer_can_produce_is_one_the_unmatched_model_knows():
+    import asyncio
+
+    from src.directory import hr_pairing, sync
+    from src.directory.sources import hr
+    from src.directory.unmatched import KINDS, PROVIDERS, REASONS, checked_listing, provider_for
+
+    assert set(hr_pairing.IDENTITY_KIND) | set(hr.HR_KINDS) | {hr.SCIM_KIND, "sync"} <= set(KINDS)
+    assert {provider_for(kind, "any") for kind in hr_pairing.IDENTITY_KIND} <= set(PROVIDERS)
+    assert {provider_for("sync", source) for source in sync.SYNC_SOURCES} == set(sync.PROVIDERS)
+    assert set(sync.PROVIDERS) <= set(PROVIDERS)
+    with pytest.raises(ValueError):
+        checked_listing("hris:bamboo", "bamboo")
+    with pytest.raises(ValueError):
+        checked_listing("sync", "sync:jumpcloud")
+
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+
+    from app.api.mcp.foundation_tools import TOOL_DOCS
+
+    asyncio.run(mcp_http.mcp.list_tools())
+    described = TOOL_DOCS["admin_directory_unmatched"]
+    assert "{UNMATCHED_REASONS}" not in described
+    assert all(f"``{reason}``" in described for reason in REASONS)

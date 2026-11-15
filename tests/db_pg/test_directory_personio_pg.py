@@ -295,3 +295,26 @@ def test_the_access_token_is_reused_by_later_jobs_within_its_lifetime(world):
     hr_sweep.refresh_person("personio", person.personio_id)
     hr_sweep.refresh_person("personio", person.personio_id)
     assert len(world.mock.tokens["personio"]) == 1
+
+
+def test_a_queued_follow_up_for_one_person_never_absorbs_an_event_for_a_person_whose_id_it_starts_with(world):
+    import sqlalchemy as sa
+
+    from src.repositories.directory_hr_pg import enqueue_person_read
+
+    def keys() -> list[tuple[str, str]]:
+        return [
+            (r["idempotency_key"], r["status"])
+            for r in world.rows(
+                "SELECT idempotency_key, status FROM jobs WHERE kind = 'directory-source-event' ORDER BY created_at"
+            )
+        ]
+
+    with world.engine.begin() as conn:
+        assert enqueue_person_read(conn, "personio", "123", 3) == "queued"
+        assert enqueue_person_read(conn, "personio", "12", 3) == "queued"
+        conn.execute(sa.text("UPDATE jobs SET status = 'running' WHERE kind = 'directory-source-event'"))
+        assert enqueue_person_read(conn, "personio", "123", 3) == "follow_up"
+        assert enqueue_person_read(conn, "personio", "12", 3) == "follow_up"
+    queued = [key for key, status in keys() if status == "queued"]
+    assert sorted(queued) == ["directory-person-next:personio:12", "directory-person-next:personio:123"]

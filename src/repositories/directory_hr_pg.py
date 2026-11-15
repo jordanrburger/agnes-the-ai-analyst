@@ -70,7 +70,7 @@ def enqueue_person_read(conn: sa.Connection, source: str, person: str, max_attem
     queued = conn.execute(
         sa.text(
             "SELECT 1 FROM jobs WHERE kind = 'directory-source-event' AND status = 'queued' "
-            "AND starts_with(idempotency_key, :prefix) LIMIT 1"
+            "AND (idempotency_key = :prefix OR starts_with(idempotency_key, :prefix || ':')) LIMIT 1"
         ),
         {"prefix": prefix},
     ).first()
