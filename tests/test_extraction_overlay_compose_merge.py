@@ -395,7 +395,7 @@ def test_strict_boot_strip_lines_execute_correctly():
 
 def _tolerant_block() -> str:
     body = TPL.read_text()
-    start = body.index("# Now the extraction lane, tolerantly")
+    start = body.index("# --scale threads RESOLVED_EXTRACTION_WORKER_REPLICAS")
     end = body.index("%{ endif ~}", start)
     block = body[start:end].replace("$${", "${")
     assert "${" not in block.replace("${COMPOSE_PROFILES_ARG", "").replace(

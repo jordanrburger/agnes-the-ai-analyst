@@ -2620,12 +2620,6 @@ if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
 fi
 %{ endif ~}
 %{ if extraction_worker_enabled ~}
-# Now the extraction lane, tolerantly (same posture as the kai engine
-# above). The worker's own
-# pull is where a private-registry failure would land; on failure the .env
-# keeps the FULL list, so the next auto-upgrade tick (and any operator
-# `docker compose up -d`) retries with no state to repair.
-#
 # --scale threads RESOLVED_EXTRACTION_WORKER_REPLICAS through so a VM whose
 # operator raised extraction_worker_replicas boots with that many containers
 # from the start, not one recreate later (TCRD-296 gap #76). The recurring
