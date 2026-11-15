@@ -57,7 +57,7 @@ lesson pasted, level within the interval.
 ### Held out from both arms
 
 - **A new world.** `wide_company generate` with the first seed from 20261115 upward whose check passes, committed
-  before any build or answer. Test B used 20261105 and holds 20261114 for itself. Seeds fail when a shape has no case
+  before any build or answer. Test B used 20261105 and holds 20261114 for its own next build, whose ontology carries edits made after misses on 20261105, so neither suits Test A. Seeds fail when a shape has no case
   in a tier, as 20261112 and 20261113 did on shape 8. The rule takes the first that passes, so nobody picks a seed.
 - **Agnes builds its own ontology.** The build runs the product's ontology step from a sample of the training half and
   the 16 question shapes, never the cases, and nobody edits it. Test B's stage 2 ontology was edited after its cases
@@ -209,8 +209,10 @@ reported separately beside the headline, never pooled into another score.
 ## 5. Stages and cost
 
 Per-answer costs come from Test B on this company: Agnes's arm C averaged $0.55 ($21.95 for 40 answers), and the search
-agent without a graph averaged $3.12 at the $6 limit ($93.45 for 30). Plain Claude's cost isn't measured, so the pilot
-measures it, and the plan assumes $3.12 until then.
+agent without a graph averaged $3.12 at the $6 limit ($93.45 for 30). Within that, medium answers averaged $2.33 and wide
+$3.90, and 7 of 30 hit the $6 limit, 6 of them wide, so wide would cost more without it. Finished wide answers took a
+median of 134 tool calls and 194 s. Plain Claude's cost isn't measured, so the pilot measures it, and the plan assumes
+Test B's figures until then.
 
 **Every cap here is hard.** `wide_company plain` reserves the full $6 before each answer, so it stops while one more
 answer could still pass the cap; an answer whose cost is unknown is charged the full $6. `wide_company answer` has the
@@ -254,11 +256,13 @@ mkdir -p ~/agnes-reports/test-a/pilot/scored && cp ~/agnes-reports/test-b/answer
 .venv/bin/python -m scripts.eval.wide_company test-a-report --lock tests/fixtures/eval/outfitters_wide/protocol.stage1r.lock --graded ~/agnes-reports/test-a/pilot/scored/graded.jsonl --controls ~/agnes-reports/test-a/pilot/controls.jsonl --pilot --out ~/agnes-reports/test-a/pilot/report
 ```
 
-The key goes to the command through `envtool copy` into a temporary file, as in Test B, and is deleted after.
+The key goes to the command through `envtool copy` into a temporary file, as in Test B, and is deleted after. The pilot
+needs no Docker stack. Keep the laptop awake while it runs, since sleep stalls a background run.
 
 **What the pilot can change before stage 2:**
 
-- Plain answers average over $4.50, or 3 or more of 10 stop at a limit: re-price stage 2, and ask whether $6 is the
+- Plain answers average over $4.50, or more than 3 of 10 stop at a limit (Test B's search agent hit the limit on 7 of
+  30): re-price stage 2, and ask whether $6 is the
   right limit for both arms.
 - Plain Claude gets 9 or 10 of 10 right values: on documents Agnes can't show 15 points, so stage 2's document part
   becomes a cost comparison, and that is said before it runs.
