@@ -76,6 +76,12 @@ def test_existing_sync_rows_become_identities_and_a_downgrade_keeps_what_the_pre
 
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE directory_unmatched SET person_id = 'p1' WHERE id = 'u1'"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO directory_identities (person_id, kind, value, source) "
+                "VALUES ('p1', 'alias', 'ada.old@x.example', 'admin'), ('p1', 'alias', 'ada.sync@x.example', 'sync:entra')"
+            )
+        )
 
     command.downgrade(cfg, _PREV)
     with pg_engine.connect() as conn:
@@ -92,10 +98,10 @@ def test_existing_sync_rows_become_identities_and_a_downgrade_keeps_what_the_pre
         }
         assert not columns & {"aliases", "account_status", "manager_external_id", "photo_etag"}
         assert conn.execute(sa.text("SELECT count(*) FROM directory_sync_rows")).scalar() == 3
-    assert len(_identities(pg_engine)) == 2
+    assert len(_identities(pg_engine)) == 4
 
     command.upgrade(cfg, _THIS)
-    assert len(_identities(pg_engine)) == 2
+    assert len(_identities(pg_engine)) == 4
     with pg_engine.connect() as conn:
         restored = conn.execute(
             sa.text("SELECT source, external_id, person_id, reason FROM directory_unmatched WHERE id = 'u1'")
@@ -103,3 +109,43 @@ def test_existing_sync_rows_become_identities_and_a_downgrade_keeps_what_the_pre
         assert tuple(restored) == ("sync:entra", "oid2", "p1", "duplicate_email")
         assert conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar() is None
         assert conn.execute(sa.text("SELECT to_regclass('directory_photos')")).scalar() is not None
+
+
+def test_a_rollback_below_the_directory_tables_keeps_the_aliases_an_admin_added(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _THIS)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO directory_people (id, primary_email) VALUES ('p1', 'ada@x.example')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO directory_identities (person_id, kind, value, source) VALUES "
+                "('p1', 'email', 'ada@x.example', NULL), ('p1', 'alias', 'ada.old@x.example', 'admin'), "
+                "('p1', 'alias', 'ada.sync@x.example', 'sync:entra')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO org_sources (source, generated_at, row_count, matched_count, unmatched_count, kind) "
+                "VALUES ('import', now(), 1, 1, 0, 'import')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_org_attributes (email, source, unit, manager_email, title) "
+                "VALUES ('ada@x.example', 'import', 'Platform', NULL, 'Engineer')"
+            )
+        )
+
+    command.downgrade(cfg, "0566_directory_names")
+    command.upgrade(cfg, _THIS)
+
+    with pg_engine.connect() as conn:
+        person = conn.execute(sa.text("SELECT id FROM directory_people WHERE primary_email = 'ada@x.example'")).scalar()
+        aliases = conn.execute(
+            sa.text("SELECT value, source FROM directory_identities WHERE person_id = :p AND kind = 'alias'"),
+            {"p": person},
+        ).all()
+        assert [tuple(a) for a in aliases] == [("ada.old@x.example", "admin")]
+        assert conn.execute(sa.text("SELECT to_regclass('directory_downgrade_stash')")).scalar() is None

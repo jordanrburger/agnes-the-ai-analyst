@@ -5211,6 +5211,7 @@ button.resource-chip:active {
 .note__item-title {
   margin: 0;
   color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
 }
 
 .note__item-text {
@@ -5223,6 +5224,8 @@ button.resource-chip:active {
 
 .note__item-detail {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ds-text-secondary);
   font-size: var(--fs-13, 13px);
   line-height: var(--lhr-13);

@@ -997,7 +997,8 @@ Rolling back to `0559_issue_connector_filing` or any revision between it and
 rewrites into the table `directory_downgrade_stash (field, key, value jsonb)`:
 job descriptions, help records, directory corrections, Capabilities and their
 evidence, agent units, agent placement (`unit_path`, `parent_agent_id`), the
-contact flags and the correction field `name`. The matching upgrade restores
+contact flags and the correction field `name`. `0571` stashes the managers'
+confirmations of corrections (`confirmed_by`, `confirmed_at`) the same way. The matching upgrade restores
 them with the same ids, so references such as `directory_admin_edits.report_id`
 and `help_records.capability_id` come back. A row whose user, agent or holder was
 deleted while the database was rolled back is skipped, and each upgrade drops
@@ -1007,6 +1008,12 @@ database that still holds the stash table. Pattern for a new revision: a
 `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, and a round-trip test in
 `tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`. `0572` stashes
 the agents' approved Responsibilities (with who proposed and approved each) the same way.
+
+A rollback below `0569_directory_identity_sync` keeps the aliases an admin added
+(stashed as `admin_alias`, restored by the `0569` upgrade once `0567` has rebuilt
+`directory_identities`) and drops provider data that the next full read brings
+back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
+sync cursors and `last_sweep_at`, and the photo cache.
 
 ## DuckDB → Postgres data migration
 

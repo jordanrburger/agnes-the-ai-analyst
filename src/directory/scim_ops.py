@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.directory import scim
 from src.directory.scim import ScimError
+from src.directory.unmatched import DUPLICATE_EMPLOYEE_ID
 
 
 def _repos():
@@ -34,7 +35,7 @@ def _store(source: str, scim_id: str, raw: dict[str, Any], *, existing: dict[str
         raise ScimError(409, f"A user named {raw['userName']!r} already exists.", "uniqueness")
     row = scim.to_row(scim_id, raw)
     try:
-        stored = hr.scim_write(
+        stored, reason = hr.scim_write(
             source,
             row,
             existing=existing is not None,
@@ -46,9 +47,10 @@ def _store(source: str, scim_id: str, raw: dict[str, Any], *, existing: dict[str
     except IntegrityError as exc:
         raise ScimError(409, f"A user named {raw['userName']!r} already exists.", "uniqueness") from exc
     if stored is None:
+        subject = "employee number" if reason == DUPLICATE_EMPLOYEE_ID else "email"
         raise ScimError(
             409,
-            "The email of this user belongs to more than one person; an admin resolves it under Review > Unmatched.",
+            f"The {subject} of this user belongs to more than one person; an admin resolves it under Review > Unmatched.",
             "uniqueness",
         )
     return stored
