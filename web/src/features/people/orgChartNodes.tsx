@@ -121,7 +121,8 @@ function chartNode(
       </>
     ),
     avatar: <Mark node={node} />,
-    photoUrl: node.kind === 'person' && node.email ? photoHref(node.email) : undefined,
+    photoUrl:
+      node.kind === 'person' && node.has_photo && node.email ? photoHref(node.email) : undefined,
     unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,

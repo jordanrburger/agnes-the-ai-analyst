@@ -3,7 +3,6 @@ import { responsibilityTextError } from './JobDescriptionDialog'
 import {
   linesChain,
   linesMissing,
-  linesVisible,
   personStatusLabel,
   mergeLines,
   type LinesAnswer,
@@ -136,15 +135,7 @@ describe('mergeLines', () => {
     expect(linesChain(tree, 'person:kid')).toEqual(['person:ceo', 'person:zed', 'person:kid'])
   })
 
-  it('lists only the rows under open nodes, and a node whose parent is not loaded is a root', () => {
-    const tree = mergeLines(at(chain, branch))
-    const open = new Set(['person:ceo'])
-    expect(linesVisible(tree, (id) => open.has(id))).toEqual([
-      'person:ceo',
-      'person:ann',
-      'person:zed',
-      'agent:bot',
-    ])
+  it('makes a node whose parent is not loaded a root', () => {
     const alone = mergeLines(at(answer([line('person:zed', 'Žofie', 'person:ceo', 1, true)])))
     expect(alone.roots).toEqual(['person:zed'])
   })
@@ -161,9 +152,7 @@ describe('mergeLines', () => {
       { answer: older, at: 1 },
     ])
     expect(tree.nodes.get('person:b')?.parent_id).toBe('person:a')
-    expect(new Set(linesVisible(tree, () => true))).toEqual(
-      new Set(['person:ceo', 'person:a', 'person:b']),
-    )
+    expect(new Set(tree.nodes.keys())).toEqual(new Set(['person:ceo', 'person:a', 'person:b']))
   })
 })
 

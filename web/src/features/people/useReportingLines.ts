@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { linesKey, reportingLines, type LinesQuery } from './api'
 import { linesChain, linesOpenByDefault, mergeLines, type LinesNode } from './model'
 
@@ -80,7 +80,10 @@ export function useReportingLines({
     }),
   )
   const lastPage = pages[pages.length - 1]
-  const isOpen = (id: string) => toggled[id] ?? linesOpenByDefault(tree, id)
+  const isOpen = useCallback(
+    (id: string) => toggled[id] ?? linesOpenByDefault(tree, id),
+    [toggled, tree],
+  )
   const request = (node: Pick<LinesNode, 'id'>) => {
     const index = loadAll.indexOf(node.id)
     if (index === -1) setLoadAll((prev) => (prev.includes(node.id) ? prev : [...prev, node.id]))
@@ -97,7 +100,7 @@ export function useReportingLines({
   }
   const focusId = first.data?.focus_id ?? undefined
   const you = viewer ? personId(viewer) : undefined
-  const path = new Set(linesChain(tree, focusId ?? you))
+  const path = useMemo(() => new Set(linesChain(tree, focusId ?? you)), [tree, focusId, you])
   return {
     first,
     tree,
