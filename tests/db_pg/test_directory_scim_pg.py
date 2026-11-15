@@ -168,6 +168,26 @@ def test_errors_use_the_scim_schema_and_the_token_works_nowhere_else(scim):
     assert scim.call("GET", "/Schemas").json()["totalResults"] == 2
     assert scim.call("GET", "/ResourceTypes").json()["Resources"][0]["id"] == "User"
 
+    import yaml
+
+    from app import instance_config
+
+    settings = scim.tmp_path / "state" / "instance.yaml"
+    kept = settings.read_text()
+    settings.write_text(yaml.dump({"features": {"people": False}}))
+    instance_config._instance_config = None
+    off = scim.call("GET", "/Groups")
+    assert off.status_code == 503
+    assert off.json() == {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+        "status": "503",
+        "detail": "The People section is switched off on this instance.",
+    }
+    assert scim.client.get(SCIM + "/Groups", headers={"Authorization": "Bearer nonsense"}).status_code == 401
+    settings.write_text(kept)
+    instance_config._instance_config = None
+    assert scim.call("GET", "/Groups").status_code == 200
+
 
 def test_a_rate_limit_per_token_answers_in_the_scim_error_schema(scim):
     scim.add_source("limited-scim")
@@ -218,7 +238,7 @@ def test_a_scim_user_with_a_taken_email_waits_for_an_admin_and_links_with_its_re
     for name in ("ada@x.example", "cleo@x.example"):
         assert scim.call("POST", "/Users", body(name, name)).status_code == 201
     clash = scim.call("POST", "/Users", body("ada.second@x.example", "ada@x.example"))
-    assert clash.status_code == 409
+    assert clash.status_code == 409 and "email" in clash.json()["detail"]
 
     auth = {"Authorization": f"Bearer {scim.admin_token}"}
     listed = scim.admin("GET", "/api/admin/directory/unmatched")
@@ -243,3 +263,29 @@ def test_a_scim_user_with_a_taken_email_waits_for_an_admin_and_links_with_its_re
     assert scim.call("GET", f"/Users/{item['external_id']}").status_code == 404
     assert scim.scalar("SELECT count(*) FROM directory_scim_resources WHERE source = 'okta-scim'") == 2
     assert [i["id"] for i in scim.admin("GET", "/api/admin/directory/unmatched").json()["data"]] == [item["id"]]
+
+
+def test_a_duplicate_employee_number_is_named_and_every_write_records_when_it_happened(scim):
+    scim.add_source("hr-scim")
+    enterprise = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
+
+    def body(name):
+        return {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": name,
+            "emails": [{"value": name, "primary": True}],
+            "active": True,
+            enterprise: {"employeeNumber": "N-1"},
+        }
+
+    shown = scim.admin("GET", "/api/admin/directory/sources/hr-scim").json()
+    assert shown["last_event_at"] is None
+    assert scim.call("POST", "/Users", body("dora@x.example")).status_code == 201
+    stamped = scim.admin("GET", "/api/admin/directory/sources/hr-scim").json()["last_event_at"]
+    assert stamped is not None
+    twin = scim.call("POST", "/Users", body("dora.twin@x.example"))
+    assert twin.status_code == 409 and "employee number" in twin.json()["detail"]
+    assert scim.scalar("SELECT reason FROM directory_unmatched WHERE source = 'hr-scim'") == "duplicate_employee_id"
+    created = scim.call("GET", "/Users", params={"filter": 'userName eq "dora@x.example"'}).json()["Resources"][0]
+    assert scim.call("DELETE", f"/Users/{created['id']}").status_code == 204
+    assert scim.admin("GET", "/api/admin/directory/sources/hr-scim").json()["last_event_at"] >= stamped

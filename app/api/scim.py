@@ -68,8 +68,10 @@ def _authenticate(request: Request) -> Caller:
     from src.people.switch import people_enabled
     from src.repositories import use_pg
 
-    if not use_pg() or not people_enabled():
+    if not use_pg():
         raise ScimError(401, "The token is not valid for SCIM.")
+    if not people_enabled():
+        raise ScimError(503, "The People section is switched off on this instance.")
     settings = hr_settings(source)
     if settings is None or settings.kind != "scim":
         raise ScimError(401, "The token is not valid for SCIM.")

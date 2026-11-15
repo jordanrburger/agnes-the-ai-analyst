@@ -236,7 +236,7 @@ class DirectoryHrPgRepository:
         user_name: str,
         active: bool,
         raw: dict[str, Any],
-    ) -> dict[str, Any] | None:
+    ) -> tuple[dict[str, Any] | None, str | None]:
         tally = _new_tally()
         with self._engine.begin() as conn:
             lock_all(conn)
@@ -245,10 +245,10 @@ class DirectoryHrPgRepository:
             self._apply_chunk(conn, source, SCIM_KIND, [cleaned], batch, set(), tally)
             person_id = tally["people"].get(cleaned.key)
             if person_id is None:
-                conn.execute(
+                reason = conn.execute(
                     sa.text(
                         "UPDATE directory_unmatched SET profile = profile || CAST(:p AS jsonb) "
-                        "WHERE source = :s AND external_id = :e AND person_id IS NULL"
+                        "WHERE source = :s AND external_id = :e AND person_id IS NULL RETURNING reason"
                     ),
                     {
                         "s": source,
@@ -257,12 +257,16 @@ class DirectoryHrPgRepository:
                             {"scim": {"user_name": user_name, "external_id": external_id, "active": active, "raw": raw}}
                         ),
                     },
-                )
-                return None
+                ).scalar()
+                return None, reason
             fields = {"external_id": external_id, "user_name": user_name, "active": active, "raw": raw}
-            if existing:
-                return update_in(conn, source, row.key, person_id, **fields)
-            return insert_in(conn, source, row.key, person_id, **fields)
+            stored = (
+                update_in(conn, source, row.key, person_id, **fields)
+                if existing
+                else insert_in(conn, source, row.key, person_id, **fields)
+            )
+            conn.execute(sa.text("UPDATE org_sources SET last_event_at = now() WHERE source = :s"), {"s": source})
+            return stored, None
 
     def scim_remove(self, source: str, scim_id: str) -> None:
         with self._engine.begin() as conn:
@@ -270,6 +274,7 @@ class DirectoryHrPgRepository:
             person_id = delete_in(conn, source, scim_id)
             if person_id is None:
                 return
+            conn.execute(sa.text("UPDATE org_sources SET last_event_at = now() WHERE source = :s"), {"s": source})
             conn.execute(
                 sa.text("DELETE FROM directory_source_rows WHERE source = :s AND person_id = :p"),
                 {"s": source, "p": person_id},
