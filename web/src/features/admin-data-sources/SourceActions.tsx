@@ -360,7 +360,8 @@ export function useSourceActions(
       async () => {
         const lines: string[] = []
         for (const groupId of picked) {
-          const groupName = groups.data?.find((g) => g.id === groupId)?.name ?? groupId
+          const group = groups.data?.find((g) => g.id === groupId)
+          const groupName = group ? group.display_name || group.name : groupId
           const r = await client.grantChatTools(sourceId, groupId)
           const parts = [`${groupName}: granted ${r.granted} of ${r.total} tools`]
           if (r.already_granted) parts.push(`${r.already_granted} already granted`)

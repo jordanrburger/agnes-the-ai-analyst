@@ -89,6 +89,12 @@ def _gate_claude_enterprise_analytics() -> bool:
     return bool(switch_value("claude_enterprise_analytics"))
 
 
+def _gate_monitored_indicators() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("monitored_indicators"))
+
+
 def _gate_issue_reports() -> bool:
     from app.web.nav_availability import issue_reporting_available
 
@@ -495,6 +501,7 @@ def _gate_teams_bot() -> bool:
 
 
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
+    "monitored_indicators": _gate_monitored_indicators,
     "teams_bot": _gate_teams_bot,
     "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,

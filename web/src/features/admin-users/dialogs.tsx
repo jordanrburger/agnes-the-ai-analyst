@@ -184,7 +184,7 @@ export function AudienceDialog({
                 checked={checked.includes(group.id)}
                 onCheckedChange={(on) => toggle(group.id, on === true)}
               >
-                {group.name}
+                {group.display_name || group.name}
               </Checkbox>
             </li>
           ))}

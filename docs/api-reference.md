@@ -368,10 +368,13 @@ curl -s -X POST \
   -H "Content-Type: application/json" \
   -d '{}'
 # {"rows_total": 4200,
-#  "groups": [{"group": "Finance", "rows_visible": 1200, "error": null},
-#             {"group": "Everyone", "rows_visible": 0, "error": null}],
+#  "groups": [{"group": "Finance", "label": "Finance", "rows_visible": 1200, "error": null},
+#             {"group": "okta:00g1abcd", "label": "Sales", "rows_visible": 0, "error": null}],
 #  "mapping_warning": null}
 ```
+
+`group` is the key `$user_groups` holds; `label` is the name to show (for a group synced
+from Okta or Entra, its directory name without the source's prefix).
 
 #### `POST /api/admin/registry/{table_id}/policy/preview-matrix`
 
@@ -1109,6 +1112,76 @@ for path, methods in spec['paths'].items():
 
 ---
 
+## Monitored indicators
+
+The `monitored_indicators` rollout switch enables shared and personal indicator
+sets on Postgres-backed instances. Every route requires authentication and
+checks the current caller's access. A set's owner manages its configuration;
+following it grants no access to its numeric sources or context. The same
+saved observations and contextual assessment are used by Home, CLI and MCP.
+Existing and future Home pins automatically select personal monitoring.
+Removing a pin stops its monitoring. The personal set created for pins keeps
+the owner's chosen cadence, context and evaluator; synchronization does not
+overwrite those settings. Its origin-bound sources expose `home_pin_id` for
+clients but do not accept a caller-supplied origin. Existing Usage numbers
+can appear as managed `usage` sources with their canonical `key`.
+Personal sets accept a person's own session, personal token or authenticated
+MCP connection. Chat credentials must remain bound to an owned session and a
+currently unrestricted owned agent. Restricted
+agent credentials can use permitted shared sets but receive
+`403 monitoring_personal_credential_required` for their owner's personal sets.
+
+Set settings contain `name`, `scope` (`personal` or `shared`), `group_ids`,
+optional `agent_id`, `context` (`text`, `collection_ids`, `artifact_ids`),
+`cadence` (`schedule`, for example `daily 07:00`, `every 2h` or `cron 0 7 * * *`,
+and `timezone`, default daily 07:00 UTC),
+and `enabled`. Replacing settings requires the current `revision`; conflicting
+updates return `409`. An indicator references either
+`{kind: metric, metric_id}` or `{kind: artifact, artifact_id, query_name}`.
+An unapproved definition can be monitored, with its verification made explicit.
+Each set accepts at most 100 indicators; an additional insertion returns
+`409 monitoring_indicator_limit`. Existing indicators can still be updated.
+Numeric results contain a single value column, optionally with `unit`, `period`,
+`target` or `previous`, or a time series with distinct dated `period` values.
+The numeric column may use its business name. Unsupported or unavailable
+sources are reported per indicator without blocking other usable sources.
+
+- `/api/v1/monitoring/sets` — `GET` lists readable sets (`query`, `limit`, `cursor`); `POST` creates a set.
+- `/api/v1/monitoring/sets/{set_id}` — `GET` reads settings, sources, the current authorized assessment in `evaluation` and the latest run in `latest_evaluation`; `PUT` replaces settings with their revision; `DELETE` removes an owned set.
+- `/api/v1/monitoring/sets/{set_id}/indicators` — `POST` adds a named numeric source.
+- `/api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}` — `PUT` replaces a source with its revision.
+- `/api/v1/monitoring/indicators/{indicator_id}` — `DELETE` removes a source, with `revision`.
+- `/api/v1/monitoring/selection` — `GET` reads followed sets and indicators; `PUT` follows or unfollows one `set_id` or `indicator_id` with `selected`.
+- `/api/v1/monitoring/brief` — `GET` reads followed indicators, saved observations and findings (`query`, `limit`, `cursor`, `client_id`). `query` searches the full authorized selection by set or indicator name before pagination, ignoring case and accents. Reads start no evaluation and acknowledge nothing.
+- `/api/v1/monitoring/sets/{set_id}/evaluate` — `POST` requests a manual evaluation, returning `202` with `evaluation_id` and `job_id`. Optional `request_id` identifies a retry of the same request; retries retain their accepted evaluation even when the request joined another running evaluation.
+- `/api/v1/monitoring/evaluations/{evaluation_id}` — `GET` reads evaluation status and currently authorized result. Invalidated results are withheld, with `outdated` and an explicit unavailable state.
+- `/api/v1/monitoring/findings` — `GET` lists readable findings (`set_id`, `limit`, `cursor`).
+- `/api/v1/monitoring/findings/{finding_id}/acknowledge` — `POST {attention_revision}` acknowledges that material revision for the caller.
+- `/api/v1/monitoring/findings/{finding_id}/snooze` — `PUT {attention_revision, until}` suppresses that revision until a future time including its time zone.
+- `/api/v1/monitoring/deliveries` — `POST {client_id, findings: [{finding_id, attention_revision}]}` records which revisions a client mentioned. It neither acknowledges nor resolves them.
+
+Listings return `data`, `total`, `has_more` and `next_cursor`. Finding reads
+can use `finding_id` to open one currently authorized finding from the Inbox.
+Removing or unfollowing a pin-managed number also removes its Home pin.
+Results identify their
+server origin. Follow `next_cursor` while `has_more` is true. Verification,
+source freshness, run failure and the agent's business judgment are separate.
+A shared set requires a common numeric value and context available to its
+whole current audience. Sources with unresolved per-user row visibility are
+unavailable for shared evaluation and can be followed personally instead.
+The owner must remain a current human member of a shared audience
+(`monitoring_owner_not_in_audience` otherwise). Artifact sources also require
+the existing `agent_artifact_reach` policy and appropriate Artifact sharing.
+
+CLI: `agnes monitoring sets list|show|create|update|delete`,
+`indicators add|update|remove`, `selection`, `follow|unfollow`, `brief [term]`,
+`evaluate`, `evaluation`, and `findings list|acknowledge|snooze|delivered`.
+Write settings use a JSON `--file`; reads support `--json`.
+MCP exposes the corresponding `monitoring_*` tools. `server_info` includes a
+bounded priority and new-finding digest while the switch is on; clients can
+read `monitoring_brief` for details and mention important new findings during
+their next interaction. No read runs a model or records acknowledgement.
+
 ## 9. Endpoint inventory
 
 Generated from `app.openapi()['paths']` at build time. Every `/api/*` path in the
@@ -1504,7 +1577,7 @@ With super admin mode on: `…/activity` needs Audit log access; `…/sessions` 
 
 With super admin mode on, adding or removing members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access (`…/members`, `/api/admin/users/{user_id}/memberships`), and renaming or deleting such a group, need a super admin (`403 super_admin_required`). The group name "Super Admin" is reserved, in any letter case, in both states: creating or renaming a group to it is `409`.
 
-- /api/admin/groups
+- /api/admin/groups — `GET` lists the groups ordered by `display_name`, the name people see; `name` is the stored group key, and `directory_name` is the group's full name in Okta or Microsoft Entra ID for a group synced from there (otherwise null).
 - /api/admin/groups/reach
 - /api/admin/groups/member-search
 - /api/admin/groups/{group_id}
@@ -2435,6 +2508,10 @@ conversation. A dry run, the default, stores nothing; `dry_run=false` stores the
 ### `/api/admin/activity` — Activity feed
 
 With super admin mode on, these routes need Audit log access (`403 audit_log_access_required`); with it off they are admin-only.
+
+A row whose `resource`, `params`, `params_before` or `result_payload` holds an Okta or Entra
+group key (`okta:<id>`, `entra:<id>`) also carries `group_labels`, a map from each key to the
+group's shown name; the stored values themselves are unchanged.
 
 - /api/admin/activity
 - /api/admin/activity/health
@@ -8335,7 +8412,7 @@ previous owner added — and is never refused (`422 conflicting_group` when
 the same group is also kept). Every successful artifact share (levels
 included) bumps `share_generation`, invalidating outstanding data tokens.
 Artifacts are never granted through `POST /api/admin/grants`
-(`422 use_artifact_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use.
+(`422 use_artifact_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use. Each entry's `name` is the name to show (an Okta or Entra group's directory name) and `key` the group's stored name; a share resolver given a name matches `key` first, then a `name` only one group has.
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
@@ -12510,7 +12587,7 @@ fanned out into group members' installs and cannot be uninstalled
 
 - /api/otlp/v1/{signal} — `POST`: OTLP/HTTP protobuf export from Claude Code and Codex (`logs`, `traces`; `metrics` accepted and discarded). A person's sign-in session token, a person's or a service account's personal access token, or a `telemetry`-scoped token (which works only here); a chat, MCP-OAuth, agent or data-app credential gets `401`. 8 MB after decompression, 8 concurrent requests per process; a request that finds no free slot within 4 s gets `503` + `Retry-After: 1`, so the exporter's retry fits inside its 10-second export timeout. Postgres only (`501` on DuckDB). With the `otlp_store_first` switch on, the request is answered after one insert into the telemetry inbox (a synchronous commit, no session, event, identity or owner work): `200` with the empty export response, also for a body that is not valid gzip or protobuf (it is kept as a failed inbox row for seven days, not answered `400`) and for `metrics`, which are not stored; `413` and `415` are unchanged; `503` + `Retry-After: 1` while pending inbox rows hold more than the inbox limit (`session_telemetry.inbox_limit_mib`, 512 MiB by default). The worker's `ingest` lane then processes the row with its received time and removes it in the same transaction. Off: the request does that work itself, as before. An optional `X-Agnes-Folder` header carries a fingerprint of the folder the session runs in: the first 32 lowercase hex characters of SHA-256 over `agnes-folder-v1:` followed by the folder's path in UTF-8, the path taken as the operating system reports it, with trailing `/` removed (except a root), and for a Windows path (drive letter or `\\`) `\` turned into `/` and ASCII letters lowercased (`src/session_telemetry/folder.py`). The first valid value a session sends is stored on it; anything else in the header is ignored. Projects on `/home` (`GET /api/me/home-stats`) counts these fingerprints together with the same fingerprint of the `cwd` of uploaded sessions; `projects_covered` is how many of the window's `sessions` have a known folder.
 - /api/admin/telemetry/ingest — `GET` (admin): `{last_received_at, sessions: {total, last_24h}, batches_last_24h, unassigned_sessions, claimed_sessions, identities: {total, unassigned}, duplicate_summaries, store_first, inbox: {pending_rows, pending_bytes, oldest_pending_at, newest_pending_at, oldest_pending_age_seconds, failed}}`. `last_received_at` is the latest arrival, a processed session's or a batch still waiting in the inbox. `store_first` is the `otlp_store_first` switch; `inbox` is the telemetry inbox of batches stored but not yet processed: pending rows and bytes, when the oldest and the newest pending row were received and how many seconds ago the oldest was (`null` when none is pending), and `failed`, the failed rows by reason (`undecodable`, `error`, `unavailable`, `abandoned`; `{}` when none). `duplicate_summaries` counts sessions that still have a second summary row, never a merged session. CLI `agnes admin telemetry ingest-status`; MCP `admin_telemetry_ingest_status`.
-- /api/admin/telemetry/required — `GET` (admin) `?stale_after_days=<1-365>` (default 7) → `{stale_after_days, groups: [{name, found, members}], members: [{user_id, email, name, groups, last_telemetry_at, telemetry_token, stale}], stale_members}`: the active human members of the groups named by `session_telemetry.required_for_groups`, with when telemetry for one of their sessions last arrived (`client_sessions.last_telemetry_at`, advanced by every telemetry batch for the session and never by an uploaded transcript or a merge) and whether they hold an active telemetry token; `stale` when no session arrived within the window, stale rows first. A group that does not exist on the instance is listed with `found: false`. Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes admin telemetry required`; MCP `admin_telemetry_required`.
+- /api/admin/telemetry/required — `GET` (admin) `?stale_after_days=<1-365>` (default 7) → `{stale_after_days, groups: [{name, label, found, members}], members: [{user_id, email, name, groups, last_telemetry_at, telemetry_token, stale}], stale_members}`: the active human members of the groups named by `session_telemetry.required_for_groups`, with when telemetry for one of their sessions last arrived (`client_sessions.last_telemetry_at`, advanced by every telemetry batch for the session and never by an uploaded transcript or a merge) and whether they hold an active telemetry token; `stale` when no session arrived within the window, stale rows first. A group that does not exist on the instance is listed with `found: false`. Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes admin telemetry required`; MCP `admin_telemetry_required`.
 - /api/admin/telemetry/quiet — `GET` (admin) → `{quiet_after_hours, token_holders, members: [{user_id, email, name, token_minted_at, last_received_at, last_upload_at}]}`: the people whose session telemetry went quiet. A member holds an active telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 1-720, default 24; with several tokens, the oldest), had a Claude Code or Codex session transcript uploaded within that window (`last_upload_at`; CLI use alone does not count) and no telemetry for any session they own arrived in it (`last_received_at`, from `client_sessions.last_telemetry_at`; `null` when none ever did). `token_holders` counts every active person with a telemetry token. Nothing is stored for it. `404 quiet_telemetry_disabled` while the `quiet_telemetry` switch is off; Postgres-only (`501` on a DuckDB app-state backend). Audited `telemetry.quiet.read`. CLI `agnes admin telemetry quiet`; MCP `admin_telemetry_quiet`.
 - /api/admin/telemetry/health — `GET` (admin) `?window=<1h|24h|7d|30d>` (default `24h`) → `{window, generated_at, period: {since, until, minutes}, ledger: {counting_since, covers_period, flush_interval_seconds, retention_days}, verdict: {state, loss_measured, headline, detail, evidence: [{code, count, text}]}, requests: {total, refused, by_outcome: [{outcome, requests, share}], by_signal: [{signal, requests}]}, series: [{bucket, outcomes: {<outcome>: n}, utilisation, wait_ms_max, lock_waiters}], headroom: {slots_per_process, wait_limit_ms, thresholds, requests_per_minute: {mean, peak}, utilisation: {peak, peak_at}, hot_minutes, busy_share, lock_waits: {peak_waiters, longest_ms, minutes, peak_at}, wait: {measured, mean_ms, p95_ms, p95_over, max_ms}, ingest: {…}, week: {utilisation_peak, wait_ms_max, ingest_ms_max, requests_per_minute_peak}}, freshness: {sessions_behind, oldest_behind_received_at, reports_current_until, lag_seconds, queued_jobs, running_jobs, overdue_seconds, failed_jobs_in_period, thresholds, behind}, coverage: {required: {setting, configured, groups, people, sent, never_sent, quiet, never_sent_people, quiet_people}, senders: {sent, new_senders}, sessions_without_account: {sessions_in_period, sessions_total, sessions_in_period_without_identity, identities}, rejected: {tokens: [{token_id, token_name, user_id, user_email, reason, reason_text, scheme, user_agent, user_agents, requests, first_seen_at, last_seen_at}], by_reason: [{reason, reason_text, requests}], identified_requests, anonymous_requests}}, blind_spots: [{title, text}]}`: session telemetry health for one period. Every figure covers the same minutes (`period`) except `freshness`, which is the state now. `verdict.state` is `refusing` (the receiver refused requests in the period, `unauthorized` ones included; the headline counts every `unauthorized` refusal split by reason, and `evidence` carries it as `unauthorized`), `missing_events` (batches stored by the `otlp_store_first` receiver that could not be processed and wait in the telemetry inbox now, counted in `evidence` as `processing_failed` / `processing_undecodable` and never in `requests`; like `freshness` this is the state now, not the period, so a batch processed on a later try or expired drops out; later also event completeness), `near_limit` (slots at least 60 % busy or a request waiting over 1 s for a slot in three or more minutes, projection jobs for the usage reports more than two minutes past their scheduled time, or stored batches waiting with the inbox at least half full or the oldest received over two minutes ago) or `ok`; `verdict.loss_measured` is `false` until event completeness is measured, so `ok` never means nothing was lost. The receiver counts each answer in memory per process and writes the counts every 10 seconds into `otlp_outcome_minutes` (kept 30 days), whatever the switch says; nothing is written per request. The same flush samples how many database backends wait on a lock (`lock_waits`; minutes with none are not stored). `freshness.overdue_seconds` is how long the oldest due projection job has waited past its `run_after`, so the deliberate delay of large sessions is not late. Each `unauthorized` refusal is also counted into `otlp_rejected_token_minutes` by reason (`no_header`: no `Authorization` header; `malformed_header`: a header that is not `Bearer <token>`, the scheme word read in any letter case; `invalid_token`, `pat_expired` and the other token reasons; `no_token` only on rows written before the split), the scheme word of a `malformed_header` (`scheme`: a known scheme such as `Basic`, `other`, or empty for a bare value; `null` for every other reason; never the header value) and the client's `User-Agent` (`user_agent`, printable ASCII, at most 120 characters, up to 20 distinct values per minute and process, the rest as `(other)`; `null` when none was sent). `coverage.rejected.tokens` lists the 30 largest groups, one per token, owner, reason and scheme (and per user agent when no token was read), with the user agent that sent most of them and `user_agents`, how many distinct ones did; `by_reason` totals the period. Once a process holds 500 distinct cells in memory, further ones are counted per reason with no token or user agent, in at most 50 more cells; past that they are dropped, and the headline names the requests left without a recorded reason. `404 telemetry_health_disabled` while the `telemetry_health` switch is off; Postgres-only (`501` on a DuckDB app-state backend). Audited `telemetry.health.read`. CLI `agnes admin telemetry health`; MCP `admin_telemetry_health`.
 - /api/me/telemetry — `GET` (any signed-in caller, about themselves) → `{telemetry_token, token_minted_at, last_received_at, quiet, quiet_after_hours}`: when session telemetry for one of the caller's sessions last arrived (`null` when none ever did), whether they hold an active telemetry token (`token_minted_at` is the oldest one's), and `quiet` by the same rule as `/api/admin/telemetry/quiet`. `404 quiet_telemetry_disabled` while the `quiet_telemetry` switch is off; Postgres-only (`501` on a DuckDB app-state backend). CLI `agnes telemetry status`; MCP `telemetry_status`.

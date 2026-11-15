@@ -998,6 +998,7 @@ from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
+from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
@@ -4417,6 +4418,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_computer_router)
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
+    app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
     app.include_router(home_brief_router)

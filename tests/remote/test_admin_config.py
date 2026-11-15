@@ -171,6 +171,10 @@ class SweptFlag:
 
 
 SWEEP: dict[str, SweptFlag] = {
+    "monitored_indicators": SweptFlag(
+        ("features", "monitored_indicators"),
+        (StatusProbe("analyst_a", "/api/v1/monitoring/sets", (404,), (200, 501)),),
+    ),
     "access_policy_native_preview": SweptFlag(("access_policies", "native_preview_enabled")),
     "knowledge": SweptFlag(
         ("features", "knowledge_enabled"),

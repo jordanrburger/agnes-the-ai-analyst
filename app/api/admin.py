@@ -39,6 +39,7 @@ from app.api.server_config_settings import ServerConfigSettingsResponse, ServerC
 from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
+from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
@@ -20567,6 +20568,7 @@ def _policy_preview_matrix_personas(
 
     if families in ("group_sets", "both"):
         group_sets, truncated = _policy_preview_group_set_personas(table_id, max_group_sets=max_group_sets)
+        set_labels = group_labels.labels_for(g for groups in group_sets for g in groups)
         for groups in group_sets:
             key = tuple(groups)
             if key in seen_group_tuples:
@@ -20575,18 +20577,26 @@ def _policy_preview_matrix_personas(
             personas.append(
                 {
                     "kind": "group_set",
-                    "label": ", ".join(groups) if groups else "(no groups)",
+                    "label": ", ".join(set_labels.get(g, g) for g in groups) if groups else "(no groups)",
                     "groups": list(groups),
                 }
             )
 
     if families in ("policy_groups", "both"):
-        for literal_group in _policy_preview_referenced_group_literals(policy_sql):
+        literal_groups = list(_policy_preview_referenced_group_literals(policy_sql))
+        literal_labels = group_labels.labels_for(literal_groups)
+        for literal_group in literal_groups:
             key = (literal_group,)
             if key in seen_group_tuples:
                 continue
             seen_group_tuples.add(key)
-            personas.append({"kind": "policy_group", "label": literal_group, "groups": [literal_group]})
+            personas.append(
+                {
+                    "kind": "policy_group",
+                    "label": literal_labels.get(literal_group, literal_group),
+                    "groups": [literal_group],
+                }
+            )
         if () not in seen_group_tuples:
             seen_group_tuples.add(())
             personas.append({"kind": "policy_group", "label": "(no groups)", "groups": []})
@@ -20925,6 +20935,7 @@ class PolicyPreviewResponse(BaseModel):
 
 class PolicyGroupPreview(BaseModel):
     group: str
+    label: str | None = None
     rows_visible: int | None = None
     error: str | None = None
     row_verdict: PolicyRowVerdict | None = None
@@ -21163,7 +21174,7 @@ def preview_table_policy(
         from app.api.access_policy_native_preview import NativePersona
 
         persona = NativePersona(
-            label=request.as_user or ", ".join(persona_groups),
+            label=request.as_user or ", ".join(group_labels.group_label(g) for g in persona_groups),
             user_id=persona_user_id,
             user_email=persona_user_email,
             groups=persona_groups,
@@ -21377,7 +21388,9 @@ def preview_table_policy_all_groups(
             detail=f"policy_preview_remote_unsupported: {preview_unavailable}",
         )
 
-    group_names = [g["name"] for g in user_groups_repo().list_all()]
+    group_rows = user_groups_repo().list_all()
+    group_names = [g["name"] for g in group_rows]
+    shown = {g["name"]: group_labels.group_label(g) for g in group_rows}
 
     native = _policy_preview_native(row, user, bq, policy_sql, referenced)
     if native is not None:
@@ -21409,6 +21422,7 @@ def preview_table_policy_all_groups(
             "groups": [
                 {
                     "group": g,
+                    "label": shown.get(g, g),
                     "rows_visible": None if r.error is not None else int(r.rows_visible or 0),
                     "error": (
                         _policy_preview_failed_detail(r.error, table_id=table_id, group=g)
@@ -21454,12 +21468,20 @@ def preview_table_policy_all_groups(
                 results.append(
                     {
                         "group": group_name,
+                        "label": shown.get(group_name, group_name),
                         "rows_visible": None,
                         "error": _policy_preview_failed_detail(exc, table_id=table_id, group=group_name),
                     }
                 )
                 continue
-            results.append({"group": group_name, "rows_visible": int(rows_visible), "error": None})
+            results.append(
+                {
+                    "group": group_name,
+                    "label": shown.get(group_name, group_name),
+                    "rows_visible": int(rows_visible),
+                    "error": None,
+                }
+            )
     finally:
         analytics_conn.close()
 

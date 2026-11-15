@@ -17,6 +17,7 @@ from app.auth.access import (
     require_wallet_spending_enabled,
 )
 from app.auth.dependencies import require_human_credential
+from app.auth.group_sources import group_labels
 from app.instance_config import get_compact_agent_panel_enabled, get_value
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
@@ -274,7 +275,7 @@ def _spender_names(rows: list[dict]) -> dict[tuple[str, str], tuple[str | None, 
             names[key] = (person.get("name") or person.get("email"), person.get("email"))
         else:
             group = user_groups_repo().get(r["principal_id"])
-            names[key] = (group["name"] if group else None, None)
+            names[key] = (group_labels.group_label(group) if group else None, None)
     return names
 
 

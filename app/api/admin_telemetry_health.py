@@ -139,6 +139,7 @@ class HealthFreshness(BaseModel):
 
 class RequiredGroup(BaseModel):
     name: str
+    label: str | None = None
     found: bool
     members: int
 

@@ -456,13 +456,14 @@ def _change_rows(
 
 
 def _group_name(group_id: str) -> str:
+    from app.auth.group_sources import group_labels
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import user_groups_repo
 
     if group_id == EVERYONE_TARGET_ID:
         return EVERYONE_TARGET_LABEL
     group = user_groups_repo().get(group_id)
-    return str((group or {}).get("name") or group_id)
+    return group_labels.group_label(group or {}) or group_id
 
 
 def _trigger_rows(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
@@ -944,7 +945,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
             for item in _available(agent, _instance_uses_engine(request, agent))
         ],
         "action_policy": action_tool_choices(agent),
-        "sharing": [{"id": t, "name": name} for t, name in (_share_targets(owner_id).items() if human else [])],
+        "sharing": [{"id": t["id"], "name": t["name"]} for t in (_share_targets(owner_id) if human else [])],
         "knowledge": [
             {"id": str(item["id"]), "name": item["name"], "kind": item["kind"]}
             for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])

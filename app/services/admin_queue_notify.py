@@ -240,7 +240,9 @@ def _verification_card(row: dict) -> dict:
 
 
 def _share_card(row: dict) -> dict:
-    name = row.get("group_name")
+    from app.auth.group_sources import group_labels
+
+    name = group_labels.group_label(row.get("group_name"))
     group = "a group" if not name else name if name == "Everyone" else f"“{name}”"
     template = row.get("resource_type") == "store_entity"
     return {
