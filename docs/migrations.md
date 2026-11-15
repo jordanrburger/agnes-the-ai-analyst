@@ -1005,7 +1005,8 @@ the stash table once it is empty. Main's code at `0559` runs on a rolled-back
 database that still holds the stash table. Pattern for a new revision: a
 `STASH_DOWNGRADE` that runs first in `downgrade()`, a `RESTORE_FROM_STASH` and a
 `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, and a round-trip test in
-`tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
+`tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`. `0572` stashes
+the agents' approved Responsibilities (with who proposed and approved each) the same way.
 
 ## DuckDB → Postgres data migration
 
