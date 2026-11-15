@@ -185,6 +185,7 @@ def test_outside_owner_cannot_read_shared_agent_findings_or_personal_context(sta
     from src.agent_scope_intersection import reach_resolver, resolve_agent_authority
     from src.monitoring.authority import may_manage_set, may_read_set, proof_is_current, resolve_authority
     from src.monitoring.schemas import MonitoringRefused
+    from src.request_memo import request_memo
     from src.repositories import (
         agents_repo,
         file_corpora_repo,
@@ -241,10 +242,15 @@ def test_outside_owner_cannot_read_shared_agent_findings_or_personal_context(sta
     assert not may_read_set(row, reader)
     assert row["id"] not in {entry["id"] for entry in list_sets(owner)["data"]}
     user_group_members_repo().add_member(owner["id"], group["id"], source="admin")
-    principal, proof, agent = resolve_authority(row)
-    assert collection in principal.intersection["collection"]
-    assert agent["id"] == "group-monitoring-evaluator"
-    assert proof_is_current(row, proof)
+    with request_memo():
+        principal, proof, agent = resolve_authority(row)
+        assert collection in principal.intersection["collection"]
+        assert agent["id"] == "group-monitoring-evaluator"
+        assert proof_is_current(row, proof)
+        resource_grants_repo().delete_by_resource("collection", collection)
+        assert not proof_is_current(row, proof)
+        resource_grants_repo().ensure_grant(group["id"], "collection", collection)
+        assert proof_is_current(row, proof)
     assert may_read_set(row, owner)
     user_group_members_repo().remove_member(owner["id"], group["id"])
     assert not proof_is_current(row, proof)
