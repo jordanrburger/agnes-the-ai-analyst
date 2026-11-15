@@ -7,18 +7,46 @@ import { provenance, responsibilitiesRefusal, useResponsibilitiesSave } from './
 
 type Editing = { index: number } | 'new' | null
 
+export type ProposalSetting = 'conversations' | 'chat_setup'
+
+const PROPOSAL_SETTINGS: Record<ProposalSetting, { name: string; verb: string; href: string }> = {
+  conversations: {
+    name: 'agent conversations',
+    verb: 'are',
+    href: '/admin/server-config/server#setting-features-agent-conversations-enabled',
+  },
+  chat_setup: {
+    name: 'agent chat setup',
+    verb: 'is',
+    href: '/admin/server-config/ai#setting-features-agent-chat-setup',
+  },
+}
+
+function proposalHint(missing: readonly ProposalSetting[]): string {
+  const [only] = missing
+  if (only === undefined) return 'Agents cannot propose responsibilities on this instance.'
+  if (missing.length === 1) {
+    const setting = PROPOSAL_SETTINGS[only]
+    return `Agents can propose responsibilities once ${setting.name} ${setting.verb} on.`
+  }
+  const names = missing.map((setting) => PROPOSAL_SETTINGS[setting].name).join(' and ')
+  return `Agents can propose responsibilities once ${names} are on.`
+}
+
 export function ResponsibilitiesSection({
   agentId,
   items,
   canEdit,
   canPropose = true,
   isAdmin = false,
+  missing = [],
 }: {
   agentId: string
   items: readonly AgentResponsibility[]
   canEdit: boolean
   canPropose?: boolean
   isAdmin?: boolean
+  missing?: readonly ProposalSetting[]
 }) {
   const [editing, setEditing] = useState<Editing>(null)
   const save = useResponsibilitiesSave(agentId)
@@ -58,15 +86,12 @@ export function ResponsibilitiesSection({
             <Note
               tone="neutral"
               action={
-                isAdmin
-                  ? {
-                      label: 'Open settings',
-                      href: '/admin/server-config/ai#setting-features-agent-chat-setup',
-                    }
+                isAdmin && missing[0]
+                  ? { label: 'Open settings', href: PROPOSAL_SETTINGS[missing[0]].href }
                   : undefined
               }
             >
-              Agents can propose responsibilities once agent conversations are on.
+              {proposalHint(missing)}
             </Note>
           )}
           <ReorderList

@@ -4,7 +4,7 @@ import { call } from '../people/api'
 import type { AgentAccountability, AgentResponsibility } from '../people/model'
 import { PlaceSection } from '../people/PlaceSection'
 import { readBootstrap } from '../../bootstrap'
-import { ResponsibilitiesSection } from './ResponsibilitiesSection'
+import { ResponsibilitiesSection, type ProposalSetting } from './ResponsibilitiesSection'
 import { responsibilitiesKey } from './responsibilitiesApi'
 
 export const placeKey = responsibilitiesKey
@@ -17,15 +17,24 @@ export function peopleAvailable(): boolean {
   }
 }
 
-export function agentProposalsState(): { available: boolean; isAdmin: boolean } {
+export function agentProposalsState(): {
+  available: boolean
+  isAdmin: boolean
+  missing: ProposalSetting[]
+} {
   try {
     const bootstrap = readBootstrap()
+    const guards = bootstrap.flags?.guards
+    const missing: ProposalSetting[] = []
+    if (guards?.agent_conversations === false) missing.push('conversations')
+    if (guards?.agent_chat_setup_switch === false) missing.push('chat_setup')
     return {
-      available: bootstrap.flags?.guards.agent_chat_setup !== false,
+      available: guards?.agent_chat_setup !== false,
       isAdmin: bootstrap.user.is_admin,
+      missing,
     }
   } catch {
-    return { available: true, isAdmin: false }
+    return { available: true, isAdmin: false, missing: [] }
   }
 }
 
@@ -67,6 +76,7 @@ export function PlaceAbout({ agentId, canEdit }: { agentId: string; canEdit: boo
         canEdit={canEdit}
         canPropose={proposals.available}
         isAdmin={proposals.isAdmin}
+        missing={proposals.missing}
       />
     </>
   )
