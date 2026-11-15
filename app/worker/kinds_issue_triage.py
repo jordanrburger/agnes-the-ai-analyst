@@ -103,10 +103,10 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
     )
     if not assigned:
         return {"skipped": "not_waiting"}
-    responder = assigned.responder
     if assigned.held:
         _refresh_admin_queue()
         return {"state": state, "responder_id": responder.id, "held": True}
+    responder = redirect or responder
     _route(report, responder, assigned.version)
     return {"state": state, "responder_id": responder.id}
 

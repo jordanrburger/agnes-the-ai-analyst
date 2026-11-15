@@ -316,11 +316,15 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     }
 
 
-def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
+def _members_who_see(responder: Responder, row: Mapping[str, Any]) -> list[str]:
     from app.notifications import admin_recipients
 
-    skipped = {str(r["id"]) for r in admin_recipients()} | {_reporter(row)}
-    return [member_id for member_id in _holders(group_id, row) if member_id not in skipped]
+    holders = list(_holders(responder.group_id, row))
+    skipped = {str(r["id"]) for r in admin_recipients()}
+    reporter = _reporter(row)
+    if reporter in holders and (len(holders) > 1 or responder.id == DEFAULT_RESPONDER_ID):
+        skipped.add(reporter)
+    return [member_id for member_id in holders if member_id not in skipped]
 
 
 def _payload(row: Mapping[str, Any], kind: str, key: str, title: str) -> dict[str, Any]:
@@ -388,7 +392,7 @@ def _holders_of(rubric: Rubric | None, assignee: tuple[str | None, str | None], 
     responder_id, kind = assignee
     if rubric is None or responder_id is None or kind != "group":
         return []
-    return _members_who_see(resolve_responder(rubric, responder_id).group_id, row)
+    return _members_who_see(resolve_responder(rubric, responder_id), row)
 
 
 def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
@@ -476,7 +480,7 @@ def _settle_assignment_items(row: Mapping[str, Any], responder: Responder, paylo
             return []
         envelope = inbox_envelope(payload)
         announced = responder.kind == "group" and envelope is not None and active_rubric() is not None
-        members = _members_who_see(responder.group_id, row) if announced else []
+        members = _members_who_see(responder, row) if announced else []
         with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
             current = _current_key(issue_id, state)
             inbox.resolve_target_on(conn, KIND, TARGET_TYPE, issue_id, MOVED_ON, except_event_key=current)

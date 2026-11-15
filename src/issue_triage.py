@@ -153,7 +153,6 @@ class InitialTriage:
 class Assigned:
     version: int
     held: bool
-    responder: Responder
 
 
 @dataclass(frozen=True)

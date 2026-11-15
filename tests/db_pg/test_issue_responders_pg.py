@@ -1752,6 +1752,7 @@ def test_a_reporter_is_never_handed_their_own_report(env):
     moved = _reassign(env, alone["id"], env["coordinator"], to="data", reason="theirs", version=version)
     assert moved.status_code == 200, moved.text
     assert triage.get(alone["id"])["responder_id"] == "data"
+    assert [i["target_id"] for i in _open_items("member1")] == [alone["id"]]
 
     _people(1)
     group_id = load_rubric().responder("data").group_id
@@ -1762,7 +1763,7 @@ def test_a_reporter_is_never_handed_their_own_report(env):
     _invite(env, shared["id"], env["member"], "coord@test.com")
     add_comment(env["client"], shared["id"], env["coordinator"], "seen it too")
     assert _reply_items("dup0") == [(shared["id"], None)]
-    assert _open_items("member1") == [] and _reply_items("member1") == []
+    assert [i["target_id"] for i in _open_items("member1")] == [alone["id"]] and _reply_items("member1") == []
 
     env["picks"].responder_id = "default"
     coordinated = _filed_by(env, env["coordinator"])
