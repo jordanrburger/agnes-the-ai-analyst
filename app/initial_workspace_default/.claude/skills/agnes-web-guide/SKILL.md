@@ -76,7 +76,8 @@ and answer from the page rather than from memory:
 1. `documentation_search` with the user's words (or `agnes docs list <words>`
    here in chat) — it returns ranked pages with a slug and a URL.
 2. `documentation_get` with the slug (or `agnes docs show <slug> --raw`) —
-   the page as Markdown.
+   the page as Markdown. A long page comes in parts: while `next_offset` is
+   not null, call again with `offset=next_offset`.
 3. Answer from it, in your own words, and link the page's URL so they can
    read the rest.
 
