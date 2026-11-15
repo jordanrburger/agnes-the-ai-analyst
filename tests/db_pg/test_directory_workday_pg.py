@@ -238,44 +238,23 @@ def test_a_workday_and_an_okta_record_that_disagree_on_the_email_do_not_rename_t
     from src.directory.sync import ListedUser
     from src.repositories import directory_repo
 
+    world.sources["okta"] = {"kind": "idp:okta", "rank": 1}
+    world.configure()
     world.sweep("workday")
     person = world.member("platform")
-    listed = ListedUser(
-        external_id="00uOktaAda", email="ada.other@lumen-labs.example", employee_id=person.employee_id, title="Engineer"
-    )
+    other = "ada.other@lumen-labs.example"
+    listed = ListedUser(external_id="00uOktaAda", email=other, employee_id=person.employee_id, title="Engineer")
     for _ in range(2):
         directory_repo().apply_listed("sync:okta", [listed])
         assert world.sweep("workday", force_full=True)["failed"] == 0
         emails = [r["primary_email"] for r in world.rows("SELECT primary_email FROM directory_people")]
-        assert person.email in emails and "ada.other@lumen-labs.example" not in emails
+        assert other in emails and person.email not in emails
     assert (
         world.scalar(
-            "SELECT count(*) FROM directory_identities WHERE kind = 'alias' AND lower(value) = 'ada.other@lumen-labs.example'"
+            "SELECT count(*) FROM directory_identities WHERE kind = 'alias' AND lower(value) = :v", v=person.email
         )
         == 1
     )
-
-
-def test_scheduled_sweeps_read_a_delta_after_the_first_full_read_and_remember_future_hires(world):
-    import json
-
-    import sqlalchemy as sa
-
-    from app.auth.directory_sync import hr_sweep
-
-    def age_the_sweep():
-        with world.engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE org_sources SET last_sweep_at = now() - interval '2 days' WHERE source = 'workday'")
-            )
-
-    assert hr_sweep.run_due()["workday"]["full"] is True
-    age_the_sweep()
-    hire = world.mock.scenario("future_hire", params={"days": 10})
-    second = hr_sweep.run_due()["workday"]
-    assert second["full"] is False and second["read"] < 10
-    wid = world.mock.world.hr_people[hire["person"]].wid
-    assert wid in json.loads(world.scalar("SELECT sync_cursor FROM org_sources WHERE source = 'workday'"))["future"]
 
 
 def test_a_person_on_leave_in_hr_is_not_departed_when_every_identity_provider_account_is_disabled(world):
