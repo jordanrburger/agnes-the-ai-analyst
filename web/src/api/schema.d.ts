@@ -4242,7 +4242,7 @@ export interface paths {
         head?: never;
         /**
          * Update Issue Connector
-         * @description Change a connector's name, enabled, opens_threads, email domains, caps, answers_first or
+         * @description Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or
          *     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
          *     `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning
          *     answers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off.
@@ -56671,6 +56671,12 @@ export interface components {
              */
             opens_threads: boolean;
             /**
+             * Shares People
+             * @description Add `people` (name and email) and `people_more` to every group responder served to this connector.
+             * @default false
+             */
+            shares_people: boolean;
+            /**
              * Token Expires In Days
              * @description Days until the token expires; left out, the service account token default applies.
              */
@@ -66324,6 +66330,11 @@ export interface components {
             service_account_email?: string | null;
             /** Service Account Id */
             service_account_id: string;
+            /**
+             * Shares People
+             * @description Whether this connector is told the people of each group responder.
+             */
+            shares_people: boolean;
             /**
              * Unacked Events
              * @description Events in the connector's feed it has not acked yet; on list and show only.
@@ -90765,6 +90776,11 @@ export interface components {
              * @default false
              */
             resume_filing: boolean;
+            /**
+             * Shares People
+             * @description Add `people` (name and email) and `people_more` to every group responder served to this connector.
+             */
+            shares_people?: boolean | null;
         };
         /** UpdateKnowledgeDigestRequest */
         UpdateKnowledgeDigestRequest: {

@@ -10684,7 +10684,8 @@ def register_foundation_tools(
     @tool(read_only=True, title="List Issue Connectors")
     async def issue_connector_list() -> dict:
         """Issue Connectors registered on this instance (admin only): each one's name, service account, settings
-        (enabled, opens threads, email domains, filing and comment caps) and health (filing paused, last feed read).
+        (enabled, opens threads, shares people, email domains, filing and comment caps) and health (filing paused,
+        last feed read).
 
         Mirrors ``GET /api/admin/issue-connectors`` and ``agnes admin issue connector list``.
         Hidden while the ``issue_connectors`` switch is off.

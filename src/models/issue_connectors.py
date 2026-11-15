@@ -40,6 +40,7 @@ class IssueConnector(Base):
     comment_cap_per_min: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("120"))
     answers_first: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     answer_timeout_minutes: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("15"))
+    shares_people: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     filing_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     filing_paused_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     cursor_epoch: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))

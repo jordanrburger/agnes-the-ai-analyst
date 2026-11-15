@@ -160,6 +160,8 @@ Name the email domains whose posters should be recognised as users with
 an external reporter.
 Add `--opens-threads` to have the connector open a thread for each report
 filed in Agnes.
+Add `--shares-people` to tell the connector the names and email addresses of
+the people in the team that holds each report.
 With triage and **Automated answers** (`issue_answer_first`) on,
 `agnes admin issue connector update <name> --answers-first` has that connector
 answer each report before it reaches its responder, and
