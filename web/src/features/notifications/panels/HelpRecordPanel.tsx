@@ -200,7 +200,7 @@ export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
   return (
     <OutcomeView
       mark={<AgentAvatar seed={record.agent.id} size={64} />}
-      title={`${firstName(record.helper)}’s agent says it helped you`}
+      title={`Did ${record.agent.name} help you?`}
       description={
         <>
           {record.agent.name} · <Timestamp value={record.recorded_at} now={now} />
@@ -213,7 +213,7 @@ export function HelpRecordPanel({ item, recordId, now }: HelpRecordPanelProps) {
               Yes
             </Button>
             <Button variant="secondary" disabled={busy} onClick={() => answer.mutate('decline')}>
-              No
+              Not really
             </Button>
             <Tooltip tooltip="Hide" triggerAsChild>
               <Button

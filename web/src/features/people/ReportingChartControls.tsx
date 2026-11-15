@@ -23,22 +23,18 @@ export function StartChip({
 export function ReportingChartControls({
   startLabel,
   fromTop,
-  show,
   levels,
   onTop,
   onExpandAll,
   onCollapseAll,
-  onShow,
   onLevels,
 }: {
   startLabel: string
   fromTop: boolean
-  show: 'people' | 'agents'
   levels: number
   onTop: () => void
   onExpandAll: () => void
   onCollapseAll: () => void
-  onShow: (show: 'people' | 'agents') => void
   onLevels: (levels: number) => void
 }) {
   const choices = Array.from({ length: MAX_LEVELS - MIN_LEVELS + 1 }, (_, index) => {
@@ -52,21 +48,14 @@ export function ReportingChartControls({
       onCollapseAll={onCollapseAll}
       display={
         <DisplayMenu
-          fields={{
-            label: 'Show',
-            items: [{ key: 'agents', label: 'Agents' }],
-            shown: show === 'agents' ? ['agents'] : [],
-            onChange: (shown) => onShow(shown.includes('agents') ? 'agents' : 'people'),
-          }}
           grouping={{
             label: 'Levels shown',
             items: choices,
             value: String(levels),
             onChange: (value) => onLevels(Number(value)),
           }}
-          changed={show === 'agents' || levels !== DEFAULT_LEVELS}
+          changed={levels !== DEFAULT_LEVELS}
           onReset={() => {
-            onShow('people')
             onLevels(DEFAULT_LEVELS)
           }}
         />

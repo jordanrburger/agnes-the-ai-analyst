@@ -1203,18 +1203,30 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "directory_unit",
     "admin_directory_sync_status",
     "admin_directory_sync_run",
+    "admin_directory_source_test",
+    "admin_directory_source_sweep",
+    "admin_directory_source_webhook_ping",
+    "admin_directory_source_webhook_redeliver",
     "directory_search",
     "directory_units",
     "directory_reporting_lines",
     "directory_job_description",
     "directory_job_description_set",
     "directory_correction_report",
+    "directory_correction_confirm",
     "admin_directory_corrections",
     "admin_directory_correction_decide",
     "admin_directory_orphans",
     "admin_directory_person_set",
     "admin_directory_person_release",
+    "admin_directory_person_get",
     "admin_directory_differences",
+    "admin_directory_unmatched",
+    "admin_directory_link",
+    "admin_directory_unlink",
+    "admin_directory_alias_add",
+    "admin_directory_alias_remove",
+    "admin_directory_departed",
     "admin_directory_source_rank",
     "admin_directory_source_update",
     "admin_directory_import_plan",
@@ -2249,6 +2261,7 @@ PEOPLE_TOOL_NAMES = frozenset(
         "directory_job_description",
         "directory_job_description_set",
         "directory_correction_report",
+        "directory_correction_confirm",
         "admin_directory_corrections",
         "admin_directory_correction_decide",
         "admin_directory_orphans",
@@ -2256,7 +2269,14 @@ PEOPLE_TOOL_NAMES = frozenset(
         "capability_propose",
         "admin_directory_person_set",
         "admin_directory_person_release",
+        "admin_directory_person_get",
         "admin_directory_differences",
+        "admin_directory_unmatched",
+        "admin_directory_link",
+        "admin_directory_unlink",
+        "admin_directory_alias_add",
+        "admin_directory_alias_remove",
+        "admin_directory_departed",
         "admin_directory_source_rank",
         "admin_directory_source_update",
         "admin_directory_import_plan",
@@ -2269,7 +2289,16 @@ PEOPLE_TOOL_NAMES = frozenset(
     }
 )
 DIRECTORY_TOOL_NAMES = frozenset({"directory_person", "directory_unit"})
-DIRECTORY_SYNC_TOOL_NAMES = frozenset({"admin_directory_sync_status", "admin_directory_sync_run"})
+DIRECTORY_SYNC_TOOL_NAMES = frozenset(
+    {
+        "admin_directory_sync_status",
+        "admin_directory_sync_run",
+        "admin_directory_source_test",
+        "admin_directory_source_sweep",
+        "admin_directory_source_webhook_ping",
+        "admin_directory_source_webhook_redeliver",
+    }
+)
 CAPABILITIES_TOOL_NAMES = frozenset(
     {
         "record_help",
@@ -9077,11 +9106,11 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def admin_directory_sync_status() -> dict:
-        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last read and its counts.
+        """The state of directory sync per identity provider (admin only): whether its Group Source is configured, whether the read permission is granted and which one to grant, the last sweep and its counts.
 
-        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_error`` and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``).
+        Each provider lists ``configured``, ``scope`` (``ok``, ``missing`` or ``unknown``), ``missing_scope`` and ``hint``, ``last_run_at``, ``last_success_at``, ``last_sweep_at``, ``interval_minutes``, ``cursor_age_seconds``, ``last_error`` with ``last_error_message`` (the provider's own words) and ``counts`` (``people``, ``stale``, ``owned``, ``filled``, ``shadowed``, ``departures_pending``, ``unmatched``).
 
-        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_unavailable`` until reading from an identity provider is released.
+        Mirrors ``GET /api/admin/directory/sync`` and ``agnes admin directory sync status``. 409 ``people_disabled`` while the People section is off, 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
         """
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/admin/directory/sync", headers=headers_fn(), timeout=30)
@@ -9090,18 +9119,88 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def admin_directory_sync_run(provider: str = "", limit: int = 100, email: str = "") -> dict:
-        """Read up to ``limit`` signed-in people's name, manager, title and unit from the identity provider now (admin only). It never overwrites what an admin edit or an import holds; it fills only empty fields.
+        """Sweep the identity provider now (admin only): every person it lists is read, new people are added, renames and departures are followed and people are paired by the provider's id, then email, then alias. It never overwrites what an admin edit or an import holds; it fills only empty fields.
 
         Args:
             provider: ``entra``, ``okta`` or ``google``; empty for every configured one.
-            limit: How many people to read per provider, 1 to 500.
-            email: Re-read this one person now, even when they were read in the last fifteen minutes; empty reads whoever is due.
+            limit: Accepted for older callers; it no longer limits anything.
+            email: Re-read this one person now; empty sweeps the whole provider.
 
-        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``not_eligible``, ``remaining``, ``blocked`` (people whose read failed on a missing permission, not counted as remaining), ``recently_read`` (people skipped because they were read in the last fifteen minutes), ``missing_scope`` (the permission to grant) and ``message`` (the next step, for example how to connect a provider that is not configured); run it again while ``remaining`` is above zero. 404 ``directory_sync_person_unknown`` for an ``email`` no active account has. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
+        Each provider answers ``read``, ``updated``, ``unchanged``, ``gone``, ``failed``, ``blocked`` (the sweep failed on a missing permission), ``missing_scope`` (the permission to grant) and ``message`` (the provider's words or the next step, for example how to connect a provider that is not configured). 404 ``directory_sync_person_unknown`` for an ``email`` that no active account and no directory person has; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off. Mirrors ``POST /api/admin/directory/sync/run`` and ``agnes admin directory sync run``.
         """
         body = {"provider": provider.strip() or None, "limit": limit, "email": email.strip() or None}
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}/api/admin/directory/sync/run", headers=headers_fn(), json=body, timeout=90)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_test(source: str) -> dict:
+        """Try an HR or SCIM directory source without storing anything (admin only): five people are read from the HR system, or a SCIM source answers its endpoint and how many users were pushed.
+
+        Args:
+            source: The name of the Workday, Personio or SCIM source.
+
+        Answers ``ok``; ``people`` (``key``, ``name``, ``email``, ``title``, ``unit``, ``status``, ``start_date``, ``end_date``) and ``requests``; on a failure ``ok`` is false and ``error`` carries ``code``, ``message`` (the vendor's own words) and ``missing_scope`` (the permission to grant). Mirrors ``POST /api/admin/directory/sources/{source}/test`` and ``agnes admin directory source test``. 404 ``directory_source_not_found`` for an unknown source. Adding a source, setting its secret, issuing a SCIM token and registering a webhook are not tools: they handle secrets, so use the web page or the CLI.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/test", headers=headers_fn(), timeout=90
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_sweep(source: str) -> dict:
+        """Read an HR directory source in full now, outside its schedule (admin only): everyone is read, new people are added, renames, leavers, leave and future hires are followed, and people are paired by employee id, then work email, then alias; ambiguous ones wait under Review > Unmatched.
+
+        Args:
+            source: The name of the Workday or Personio source.
+
+        Answers ``read``, ``created``, ``updated``, ``unchanged``, ``unmatched``, ``gone``, ``departed``, ``failed``, ``blocked`` (a missing permission), ``missing_scope`` and ``message`` (the vendor's words). Mirrors ``POST /api/admin/directory/sources/{source}/sweep`` and ``agnes admin directory source sweep``. 404 ``directory_source_not_found`` for a source that is not an HR source; 409 ``directory_sync_off`` while ``directory.sync.enabled`` is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/sweep", headers=headers_fn(), timeout=120
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_webhook_ping(source: str) -> dict:
+        """Ask Personio to ping the webhook receiver of an HR source (admin only) and answer whether it was delivered.
+
+        Args:
+            source: The name of the Personio source.
+
+        Answers ``is_delivered`` and ``status_code``. Mirrors ``POST /api/admin/directory/sources/{source}/webhook/ping`` and ``agnes admin directory source webhook ping``. 409 ``webhook_missing`` when no webhook is registered. Registering, rotating and removing the webhook handle secrets, so they are not tools.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/webhook/ping",
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_source_webhook_redeliver(source: str, since: str) -> dict:
+        """Ask Personio to resend the webhook events since a time (admin only); events already applied are absorbed as duplicates.
+
+        Args:
+            source: The name of the Personio source.
+            since: An ISO 8601 time, at most 30 days back.
+
+        Answers ``redelivery_id`` and ``total``. Mirrors ``POST /api/admin/directory/sources/{source}/webhook/redeliver`` and ``agnes admin directory source webhook redeliver --since``. 422 ``since_too_old`` beyond 30 days; 409 ``webhook_missing``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/sources/{quote(source.strip(), safe='')}/webhook/redeliver",
+                headers=headers_fn(),
+                json={"since": since.strip()},
+                timeout=60,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -9122,6 +9221,24 @@ def register_foundation_tools(
             body["note"] = note.strip()
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}/api/directory/corrections", headers=headers_fn(), json=body, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def directory_correction_confirm(correction_id: str) -> dict:
+        """Confirm a correction report about someone on your team, when the person you work for says so. The report was offered to you first as their manager; your confirmation shows on it as "Confirmed by" when an admin decides. Nothing changes in the directory until then.
+
+        Args:
+            correction_id: The report's id.
+
+        Only the manager the directory has for the person the report is about can confirm (``correction_confirm_not_manager``); a report already decided answers ``directory_correction_decided``; confirming twice returns the same report. Only a person can confirm, not an agent run (``person_credential_required``). Mirrors ``POST /api/directory/corrections/{correction_id}/confirm`` and ``agnes directory correction-confirm``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/directory/corrections/{quote(correction_id.strip(), safe='')}/confirm",
+                headers=headers_fn(),
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -9243,6 +9360,22 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def admin_directory_person_get(email: str) -> dict:
+        """One person's directory record (admin only): the ``record`` the directory shows now, their admin ``edits``, their ``aliases`` and the provider records linked to them in ``linked`` (``id``, ``source``, ``external_id``, ``email``).
+
+        Args:
+            email: The person's email, or their directory person id.
+
+        Mirrors ``GET /api/admin/directory/people/{person}`` and ``agnes admin directory person show``. 404 ``directory_person_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def admin_directory_differences(limit: int = 100, cursor: str = "") -> dict:
         """The admin edits whose value differs from what the sources alone would give (admin only), by email and field. Each item has the person, the ``field``, the ``admin_value``, the ``source_value`` (``null`` when no source speaks for the field) and the ``source`` that gives it. Release an edit with ``admin_directory_person_release`` to take the source value.
 
@@ -9259,6 +9392,124 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/admin/directory/differences", headers=headers_fn(), params=params, timeout=30
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_unmatched(limit: int = 100, cursor: str = "") -> dict:
+        """The provider records directory sync could not pair with exactly one person (admin only). A record is paired by the provider's id, then its email, then an alias; when two people could be meant, or the email belongs to a person the provider already knows under another id, nothing is merged and the record waits here.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has ``id``, ``provider``, ``email``, ``reason`` (``duplicate_email``, ``ambiguous``, ``email_taken`` or ``no_email``), what the provider reported and the ``candidates`` it might be. Decide with ``admin_directory_link`` and the item's ``id`` as ``unmatched_id``. Mirrors ``GET /api/admin/directory/unmatched`` and ``agnes admin directory unmatched``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/unmatched", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_link(email: str, user_id: str = "", unmatched_id: str = "") -> dict:
+        """Tell the directory who someone is (admin only): link an Agnes account, or an unmatched provider record, to a person. This is a write to the directory, gated and audited like ``POST /api/admin/directory/people/{person}/link``, so do it only when the admin you work for says so.
+
+        Args:
+            email: The person's email, or their directory person id.
+            user_id: The Agnes account that is this person, by account id or email.
+            unmatched_id: An item's ``id`` from ``admin_directory_unmatched``: the provider's id is bound to the person and its values fill what imports and admin edits leave empty.
+
+        Pass either or both. Answers the person with their ``aliases`` and ``linked`` records. Undo with ``admin_directory_unlink``. Mirrors ``POST /api/admin/directory/people/{person}/link`` and ``agnes admin directory link``. 404 ``directory_person_not_found``, ``directory_user_not_found``, ``directory_unmatched_not_found``; 409 ``directory_user_already_linked``, ``directory_identity_taken``; 422 ``directory_link_nothing_to_set``.
+        """
+        body = {"user_id": user_id.strip() or None, "unmatched_id": unmatched_id.strip() or None}
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                json=body,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_unlink(email: str, unmatched_id: str = "") -> dict:
+        """Undo a link (admin only): the Agnes account of a person, or with ``unmatched_id`` a provider record, which goes back to ``admin_directory_unmatched``. Gated and audited like ``DELETE /api/admin/directory/people/{person}/link``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            unmatched_id: The provider record to unlink; empty unlinks the account.
+
+        Answers the person. Mirrors ``DELETE /api/admin/directory/people/{person}/link`` and ``agnes admin directory unlink``. 404 ``directory_person_not_found`` and ``directory_link_not_found``.
+        """
+        params = {"unmatched_id": unmatched_id.strip()} if unmatched_id.strip() else None
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/link",
+                headers=headers_fn(),
+                params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def admin_directory_alias_add(email: str, alias: str) -> dict:
+        """Add an address that reaches a person (admin only): a former email, or a second address an HR file or a provider uses. Pairing falls back to aliases, and a manager given by an alias resolves to the person. Gated and audited like ``POST /api/admin/directory/people/{person}/aliases``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The address to add.
+
+        Answers the person with their ``aliases``. Mirrors ``POST /api/admin/directory/people/{person}/aliases`` and ``agnes admin directory alias add``. 404 ``directory_person_not_found``; 409 ``directory_alias_taken``; 422 ``directory_alias_invalid``.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases",
+                headers=headers_fn(),
+                json={"email": alias.strip()},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, idempotent=True)
+    async def admin_directory_alias_remove(email: str, alias: str) -> dict:
+        """Remove one alias address of a person (admin only). The primary email stays. Gated and audited like ``DELETE /api/admin/directory/people/{person}/aliases/{email}``.
+
+        Args:
+            email: The person's email, or their directory person id.
+            alias: The alias to remove.
+
+        Answers the person with their remaining ``aliases``. Mirrors ``DELETE /api/admin/directory/people/{person}/aliases/{email}`` and ``agnes admin directory alias remove``. 404 ``directory_person_not_found`` and ``directory_alias_not_found``.
+        """
+        async with _self_call_client() as c:
+            r = await c.delete(
+                f"{base_url}/api/admin/directory/people/{_path_segment(email)}/aliases/{_path_segment(alias)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def admin_directory_departed(limit: int = 100, cursor: str = "") -> dict:
+        """The people the identity providers report as having left (admin only), newest first: those still inside the grace period (``past_grace`` false, still in the chart) and those past it (out of the chart, counts and search). Nothing is deleted.
+
+        Args:
+            limit: Items per page, 1 to 200.
+            cursor: ``next_cursor`` of the previous page.
+
+        Each item has the person, ``departed_at``, ``grace_ends_at``, ``past_grace`` and what each provider says in ``providers``. Mirrors ``GET /api/admin/directory/departed`` and ``agnes admin directory departed``.
+        """
+        params: dict[str, str | int] = {"limit": limit}
+        if cursor.strip():
+            params["cursor"] = cursor.strip()
+        async with _self_call_client() as c:
+            r = await c.get(f"{base_url}/api/admin/directory/departed", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

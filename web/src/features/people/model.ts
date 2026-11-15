@@ -273,6 +273,8 @@ export interface CorrectionOut {
   state: CorrectionState
   decided_by: PersonRef | null
   decided_at: string | null
+  confirmed_by?: PersonRef | null
+  confirmed_at?: string | null
   created_at: string
 }
 
@@ -336,7 +338,7 @@ export function unitLabel(path: readonly string[] | null | undefined): string {
 }
 
 export function unitHref(path: readonly string[]): string {
-  return `/people/units?unit=${encodeURIComponent(unitParam(path))}`
+  return `/people?view=units&unit=${encodeURIComponent(unitParam(path))}`
 }
 
 export function unitPathOf(text: string): string[] {

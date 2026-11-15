@@ -3,6 +3,7 @@ import type { NotificationItem } from '../api'
 import { AgentSharedPanel } from './AgentSharedPanel'
 import { CapabilityEvidencePanel } from './CapabilityEvidencePanel'
 import { CapabilityProposalPanel } from './CapabilityProposalPanel'
+import { CorrectionConfirmPanel } from './CorrectionConfirmPanel'
 import { DeclinesPanel } from './DeclinesPanel'
 import { HelpRecordPanel } from './HelpRecordPanel'
 import { MentionPanel } from './MentionPanel'
@@ -115,7 +116,25 @@ export function KindPanel({
     return <HelpRecordPanel key={item.id} item={item} recordId={panel.recordId} now={now} />
   }
   if (panel.name === 'capability_evidence') {
-    return <CapabilityEvidencePanel key={item.id} item={item} evidenceKey={panel.key} now={now} />
+    return (
+      <CapabilityEvidencePanel
+        key={item.id}
+        item={item}
+        evidenceKey={panel.key}
+        now={now}
+        onHide={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'correction_confirm') {
+    return (
+      <CorrectionConfirmPanel
+        key={item.id}
+        item={item}
+        correctionId={panel.correctionId}
+        onOpenPage={onOpenPage}
+      />
+    )
   }
   if (panel.name === 'capability_proposal') {
     return (

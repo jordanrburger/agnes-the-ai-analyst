@@ -120,7 +120,7 @@ function OutsideRow({
 }) {
   return (
     <ListRow
-      href={`/people/units?unit=${encodeURIComponent(NOT_IN_DIRECTORY_PARAM)}`}
+      href={`/people?view=units&unit=${encodeURIComponent(NOT_IN_DIRECTORY_PARAM)}`}
       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
         if (!plainClick(event)) return
         event.preventDefault()

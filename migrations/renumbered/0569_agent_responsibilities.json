@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0569_directory_identity_sync",
+    "0570_directory_source_kinds",
+    "0571_correction_manager_confirm"
+  ],
+  "stamp": "0572_agent_responsibilities"
+}

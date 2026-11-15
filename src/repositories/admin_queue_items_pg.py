@@ -158,7 +158,7 @@ _QUEUES: dict[str, _Queue] = {
         item_id="c.id",
         since="c.created_at",
         waiting="c.state = 'open'",
-        display="c.about_email AS what, c.field AS field",
+        display=f"c.about_email AS what, c.field AS field, {_actor('c.confirmed_by')} AS confirmed_by",
         state=f"c.state AS state, {_actor('c.decided_by')} AS actor, {_actor_id('c.decided_by')} AS actor_id",
     ),
     "orphaned_agents": _Queue(

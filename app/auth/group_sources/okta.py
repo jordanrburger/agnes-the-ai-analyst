@@ -24,7 +24,7 @@ GONE_STATUSES = frozenset({"SUSPENDED", "DEPROVISIONED"})
 
 _lock = threading.Lock()
 _factory: Callable[[str, str, str], OktaClient] | None = None
-_clients: dict[tuple[str, str, str, bool], OktaClient] = {}
+_clients: dict[tuple, OktaClient] = {}
 _retired: list[OktaClient] = []
 _RETRY_SECONDS = 60
 
@@ -103,14 +103,18 @@ def reset_clients() -> None:
 
 def _client(cfg: OktaConfig, signing_key: str) -> OktaClient:
     from app.auth.group_sources import okta_keys
+    from src.directory.sync import source_settings
 
-    key = (cfg.domain, cfg.client_id, okta_keys.public_jwk(signing_key)["kid"], cfg.group_centric)
+    base_url = source_settings("okta").base_url
+    key = (cfg.domain, cfg.client_id, okta_keys.public_jwk(signing_key)["kid"], cfg.group_centric, base_url)
     with _lock:
         client = _clients.get(key)
         if client is None:
             _discard_clients()
             build = _factory or OktaClient
             client = build(cfg.domain, cfg.client_id, signing_key)
+            if base_url:
+                client.set_base_url(base_url)
             _clients[key] = client
         if cfg.group_centric:
             client.set_scope(GROUPS_SCOPE)

@@ -262,6 +262,8 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
         "/api/admin/directory/sources/{source}",
         "/api/admin/directory/people/{person}/edits/{field}",
+        "/api/admin/directory/people/{person}/link",
+        "/api/admin/directory/people/{person}/aliases/{email}",
         # Library membership remove returns the row's authoritative,
         # post-removal `access` block (spec §5.2: "never the request's own
         # optimistic guess") — the same reason `agnes library remove` prints
@@ -404,6 +406,7 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (app/api/sharepoint_webhooks.py). Mirrors app/main.py's
         # own _PUBLIC_API_PATHS.
         "/api/webhooks/sharepoint/{connection_id}",
+        "/api/directory/sources/{name}/webhook",
         # Inbound agent-trigger receiver — an external system is the caller,
         # admitted by the trigger's HMAC signature, gated by
         # agents.inbound_triggers.enabled (app/api/agent_triggers.py).

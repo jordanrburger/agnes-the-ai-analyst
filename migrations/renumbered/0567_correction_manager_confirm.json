@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0558_issue_connectors",
+    "0559_issue_connector_filing",
+    "0569_directory_identity_sync",
+    "0570_directory_source_kinds"
+  ],
+  "stamp": "0571_correction_manager_confirm"
+}
