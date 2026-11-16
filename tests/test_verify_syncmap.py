@@ -630,6 +630,15 @@ def test_openapi_property_named_description_still_blocks():
     assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
 
 
+def test_openapi_description_of_a_property_named_like_a_keyword_needs_no_regeneration():
+    def described(description: str) -> str:
+        field = {"type": "string", "description": description}
+        schema = {"type": "object", "properties": {"default": field, "title": dict(field)}}
+        return _snapshot(components={"schemas": {"Prompt": schema}})
+
+    assert check_openapi_spa_types(["tests/snapshots/openapi.json"], described("before"), described("after")) == []
+
+
 def test_openapi_discriminator_mapping_keyed_title_still_blocks():
     def mapped(target: str) -> str:
         union = {"oneOf": [], "discriminator": {"propertyName": "kind", "mapping": {"title": target}}}

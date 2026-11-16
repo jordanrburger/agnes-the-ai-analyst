@@ -232,21 +232,46 @@ NON_TYPE_BEARING_TEXT_KEYWORDS = frozenset({"description", "summary", "title"})
 
 VERBATIM_VALUE_KEYWORDS = frozenset({"mapping", "default", "example", "examples", "const", "enum"})
 
+NAME_MAP_KEYWORDS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "$defs",
+        "definitions",
+        "dependentSchemas",
+        "schemas",
+        "paths",
+        "responses",
+        "content",
+        "headers",
+        "parameters",
+        "requestBodies",
+        "securitySchemes",
+        "callbacks",
+        "links",
+        "webhooks",
+    }
+)
 
-def _without_bounds(node: object) -> object:
-    if isinstance(node, dict):
-        node_type = node.get("type")
-        bounds = (
-            NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
-        )
-        return {
-            key: value if key in VERBATIM_VALUE_KEYWORDS else _without_bounds(value)
-            for key, value in node.items()
-            if key not in bounds and not (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str))
-        }
+
+def _without_bounds(node: object, *, names: bool = False) -> object:
     if isinstance(node, list):
         return [_without_bounds(item) for item in node]
-    return node
+    if not isinstance(node, dict):
+        return node
+    if names:
+        return {key: _without_bounds(value) for key, value in node.items()}
+    node_type = node.get("type")
+    bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
+    kept: dict[str, object] = {}
+    for key, value in node.items():
+        if key in bounds or (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str)):
+            continue
+        if key in VERBATIM_VALUE_KEYWORDS:
+            kept[key] = value
+        else:
+            kept[key] = _without_bounds(value, names=key in NAME_MAP_KEYWORDS and isinstance(value, dict))
+    return kept
 
 
 def _type_bearing(snapshot: str) -> object | None:
