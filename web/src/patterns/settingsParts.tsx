@@ -483,8 +483,10 @@ function OptionChipsControl({ item, id, value, disabled, onChange }: ControlProp
       allowCreate
       selectableGroups
       collapsibleGroups
-      createSeparator={/[,\s]+/}
-      canCreate={(query: string) => !byValue.has(query.trim())}
+      createSeparator=","
+      canCreate={(query: string) =>
+        !byValue.has(query.trim()) && (!item.accepts || item.accepts.test(query.trim()))
+      }
       queryToCreateValue={(query: string) => query.trim()}
       queryToCreateLabel={(query: string) => `Add “${query}”`}
       filter={(v: string, query: string) => {

@@ -33,6 +33,7 @@ import {
   OWN_WORK_MODEL,
   SHOWS_IN,
   TOOL_LISTS,
+  TOOL_NAME,
   TOOL_NOT_SERVED,
   UPLOADS,
 } from './copy'
@@ -170,6 +171,7 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       emptyLabel: EMPTY_LABELS[s.key],
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
+    if (TOOL_LISTS.includes(s.key)) item.accepts = TOOL_NAME
     if (GROUP_LISTS[s.key]) {
       item.allowNone = true
       const same = savedAs(s, Object.keys(s.option_labels ?? {}))

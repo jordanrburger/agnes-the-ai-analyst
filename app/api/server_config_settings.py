@@ -171,7 +171,7 @@ _TOOL_LIST_SETTINGS = frozenset({"mcp_edge_identity.tool_allowlist"})
 TOOL_GROUP_READS = "Agnes tools that only read"
 TOOL_GROUP_CHANGES = "Agnes tools that change things"
 TOOL_GROUP_ADMIN = "Admin tools"
-_TOOL_SUMMARY_MAX = 200
+_TOOL_SUMMARY_MAX = 160
 
 
 def _tool_summary(text: object) -> str:
@@ -189,7 +189,7 @@ def _tool_option_labels() -> dict[str, list[str]]:
     try:
         foundation = mcp_http.mcp._tool_manager.list_tools()
         hidden = feature_hidden_tool_names()
-        labels: dict[str, list[str]] = {}
+        grouped: dict[str, list[list[str]]] = {TOOL_GROUP_READS: [], TOOL_GROUP_CHANGES: [], TOOL_GROUP_ADMIN: []}
         for tool in sorted(foundation, key=lambda t: t.name):
             if tool.name in hidden:
                 continue
@@ -199,7 +199,8 @@ def _tool_option_labels() -> dict[str, list[str]]:
                 group = TOOL_GROUP_READS
             else:
                 group = TOOL_GROUP_CHANGES
-            labels[tool.name] = [tool.name, _tool_summary(tool.description), group]
+            grouped[group].append([tool.name, _tool_summary(tool.description), group])
+        labels = {entry[0]: entry for entries in grouped.values() for entry in entries}
         catalog = passthrough_catalog(lambda name: name in labels)
         for name, row in sorted(catalog.serveable.items()):
             source_id = str(row.get("source_id") or "")
