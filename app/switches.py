@@ -5948,26 +5948,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="table_connection_edit",
-        purpose="rollout",
-        issue=7394,
-        introduced="2026-11-13",
-        config_keys=("features", "table_connection_edit"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Choose a table's source connection: the Connection field in the Edit panel of a Keboola table "
-            "on Admin > Tables, the `connection_id` argument of the MCP tool `admin_register_table` and the "
-            "MCP tool `admin_update_table`. Off: the field is not shown, the MCP tool is hidden from "
-            "`tools/list` and `connection_id` is refused over MCP; `PUT /api/admin/registry/{id}`, "
-            "`POST /api/admin/register-table` and the CLI keep accepting `connection_id`. Read on every request."
-        ),
-    ),
-    Switch(
         name="graph_merge_tools",
         purpose="rollout",
         issue=6288,
