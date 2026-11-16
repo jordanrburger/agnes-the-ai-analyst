@@ -14,7 +14,7 @@ import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
-import { IconButton, Note, OverflowMenu, PersonAvatar } from '../../patterns'
+import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
   addGroup,
   addPerson,
@@ -819,12 +819,13 @@ export function ShareDialog({
                         focusAfter.current = null
                         setModel((m) => (m ? { ...m, levels: { ...m.levels, [r.id]: level } } : m))
                       }}
-                      menu={Boolean(findPeople)}
+                      unified={Boolean(findPeople)}
                       endLabel={
-                        findPeople && datable(r) && dating !== r.id
-                          ? model.groupEnds[endKey(model, r.id)]
-                            ? 'Change end date…'
-                            : 'Add end date…'
+                        findPeople &&
+                        datable(r) &&
+                        dating !== r.id &&
+                        !model.groupEnds[endKey(model, r.id)]
+                          ? 'Add end date'
                           : undefined
                       }
                       onEnd={() => setDating(r.id)}
@@ -967,7 +968,7 @@ function ShareRow({
   levelOptions,
   onAct,
   onLevel,
-  menu = false,
+  unified = false,
   endLabel,
   onEnd,
   end,
@@ -976,7 +977,7 @@ function ShareRow({
   levelOptions: readonly (readonly [string, string])[]
   onAct: (a: Act) => void
   onLevel: (level: string) => void
-  menu?: boolean
+  unified?: boolean
   endLabel?: string
   onEnd?: () => void
   end?: ReactNode
@@ -986,7 +987,7 @@ function ShareRow({
   return (
     <li
       data-group-id={r.id}
-      className={`share-row tw:grid tw:gap-x-3 tw:py-2.5 ${menu ? 'tw:items-center' : 'tw:items-start'}`}
+      className={`share-row tw:grid tw:gap-x-3 tw:py-2.5 ${unified ? 'tw:items-center' : 'tw:items-start'}`}
       style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto', rowGap: 6 }}
     >
       <span
@@ -1033,28 +1034,27 @@ function ShareRow({
         )}
       </span>
       <span className="tw:flex tw:min-h-8 tw:items-center tw:gap-1">
+        {endLabel && onEnd && (
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            aria-label={`Add an access end date for ${r.name}`}
+            onClick={onEnd}
+          >
+            {endLabel}
+          </Button>
+        )}
         {r.level && (
           <Select
-            aria-label={menu ? `Role for ${r.name}` : `Access for ${r.name}`}
+            aria-label={unified ? `Role for ${r.name}` : `Access for ${r.name}`}
             items={levelOptions.map(([value, label]) => ({ value, label }))}
             value={r.level}
             onValueChange={(v) => v && onLevel(v)}
           />
         )}
-        {menu && (endLabel || r.actions.some((a) => a.label === 'Remove')) && (
-          <OverflowMenu
-            label={`More for ${r.name}`}
-            variant="invisible"
-            items={[
-              ...(endLabel && onEnd ? [{ label: endLabel, onSelect: onEnd }] : []),
-              ...r.actions
-                .filter((a) => a.label === 'Remove')
-                .map((a) => ({ label: 'Remove', danger: true, onSelect: () => onAct(a.act) })),
-            ]}
-          />
-        )}
         {r.actions.map((a) =>
-          menu && a.label === 'Remove' ? null : a.label === 'Remove' ? (
+          a.label === 'Remove' ? (
             <span key={a.act} className="share-row__remove">
               <IconButton
                 label={`Remove ${r.name}`}

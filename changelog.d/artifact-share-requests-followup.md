@@ -17,7 +17,7 @@
 ### Changed
 - **Artifact Share is one field and one list.** "Add people or groups" finds groups and people in one
   place (people from two typed characters, with Groups and People sections). "Who has access" lists the
-  owner first, then groups and people, each with a role and a ⋯ menu holding "Add end date…" and Remove.
+  owner first, then groups and people, each with a quiet "Add end date" button, a role and a remove × that shows on hover.
   End dates show only once set or asked for, including for General access (a calendar button next to the
   select). The comment-rules line left Share; comment rules live in Settings › Access. A request row with
   one role reads "Share as Reader".

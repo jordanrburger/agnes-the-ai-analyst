@@ -1,7 +1,8 @@
-import { Badge, Select } from '@keboola/design'
+import { Badge, Button, Select } from '@keboola/design'
+import { XIcon } from '@keboola/design/icons'
 import {
+  IconButton,
   LongList,
-  OverflowMenu,
   PersonAvatar,
   QUICK_FILTER_THRESHOLD,
   StateView,
@@ -72,6 +73,17 @@ export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps)
                   )}
                 </span>
                 <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
+                  {!ended && !showEnd && (
+                    <Button
+                      type="button"
+                      variant="invisible"
+                      size="small"
+                      aria-label={`Add an access end date for ${person.name}`}
+                      onClick={() => onDating(key(person.id))}
+                    >
+                      Add end date
+                    </Button>
+                  )}
                   {!ended && (
                     <Select
                       aria-label={`Role for ${person.name}`}
@@ -80,21 +92,16 @@ export function PeopleRows({ editor, dating, onDating, isNew }: PeopleRowsProps)
                       onValueChange={(level) => level && editor.setLevel(person.id, level)}
                     />
                   )}
-                  <OverflowMenu
-                    label={`More for ${person.name}`}
-                    variant="invisible"
-                    items={[
-                      ...(!ended && dating !== key(person.id)
-                        ? [
-                            {
-                              label: person.endsAt ? 'Change end date…' : 'Add end date…',
-                              onSelect: () => onDating(key(person.id)),
-                            },
-                          ]
-                        : []),
-                      { label: 'Remove', danger: true, onSelect: () => editor.remove(person.id) },
-                    ]}
-                  />
+                  <span className="share-row__remove">
+                    <IconButton
+                      label={`Remove ${person.name}`}
+                      variant="invisible"
+                      size="icon-sm"
+                      onClick={() => editor.remove(person.id)}
+                    >
+                      <XIcon aria-hidden size={16} />
+                    </IconButton>
+                  </span>
                 </span>
                 {showEnd && (
                   <div style={{ gridColumn: '2 / -1' }}>
