@@ -19446,7 +19446,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["list_settings_changes_api_v1_agent_settings_changes_get"];
         put?: never;
         post: operations["change_agent_settings_api_v1_agent_settings_changes_post"];
         delete?: never;
@@ -27338,6 +27338,11 @@ export interface components {
             has_more: boolean;
             next_cursor?: string | null;
             runs_available: boolean;
+        };
+        AgentSettingsChangeListOut: {
+            data: components["schemas"]["AgentSettingsChangeOut"][];
+            has_more: boolean;
+            next_cursor?: string | null;
         };
         AgentSettingsChangeOut: {
             agent_id: string;
@@ -113402,6 +113407,52 @@ export interface operations {
             };
         };
     };
+    list_settings_changes_api_v1_agent_settings_changes_get: {
+        parameters: {
+            query?: {
+                agent_id?: string | null;
+                status?: ("pending" | "applied" | "declined" | "undone" | "expired" | "failed") | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentSettingsChangeListOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     change_agent_settings_api_v1_agent_settings_changes_post: {
         parameters: {
             query?: never;
@@ -120608,6 +120659,7 @@ export interface operations {
         parameters: {
             query?: {
                 session?: string | null;
+                agent?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -120694,8 +120746,9 @@ export interface operations {
     };
     attach_chat_connection_api_v1_chat_connections__source_id__agent_put: {
         parameters: {
-            query: {
-                session: string;
+            query?: {
+                session?: string | null;
+                agent?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -120739,8 +120792,9 @@ export interface operations {
     };
     detach_chat_connection_api_v1_chat_connections__source_id__agent_delete: {
         parameters: {
-            query: {
-                session: string;
+            query?: {
+                session?: string | null;
+                agent?: string | null;
             };
             header?: {
                 authorization?: string | null;

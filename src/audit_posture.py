@@ -2548,6 +2548,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/share-requests": "exempt:ui_support",
     "GET /api/v1/chat-connections": "exempt:self",
     "GET /api/v1/chat-connections/card": "exempt:self",
+    "GET /api/v1/agent-settings-changes": "agent.settings_change.read",
     "GET /api/v1/agent-settings-changes/current": "exempt:self",
     "GET /api/v1/agent-settings-changes/secret-card": "agent.settings_change.read",
     # -- app.api.sharing --
@@ -3005,6 +3006,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/v1/channel-seat/context/{contribution_id}",
+        "GET /api/v1/agent-settings-changes",
         "GET /api/v1/collaborative-sessions/{session_id}",
         "GET /api/v1/collaborative-sessions/{session_id}/guard-rail-questions",
         "GET /api/v1/channel-seat/collab/artifact",
