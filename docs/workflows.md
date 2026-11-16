@@ -87,8 +87,10 @@ Serverless Workflow 1.0 so import and export can follow.
 
 Expressions (`when`, `while`, `dedupe_by`) are bounded: references
 (`$bindings.x`, `$run.previous_success`, `$step.output.field`), literals,
-`== != < <= > >=`, `and or not` and parentheses; nothing else. A reference must
-name a binding, a run variable or a step that runs before it.
+`== != < <= > >=`, `and or not` and parentheses nested at most six deep; nothing
+else. A reference must name a binding, a run variable or a step that runs before
+it. A step's `checks` may also be plain sentences; one written as an expression
+follows the same rules and is refused at save when it nests deeper.
 
 Rules the validator enforces beyond the schema:
 

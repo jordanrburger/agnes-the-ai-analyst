@@ -43,6 +43,7 @@ from src.workflows.expressions import (
     REFERENCE_PATTERN,
     ExpressionError,
     Reference,
+    nests_too_deeply,
     parse_expression,
     parse_reference,
     references_in,
@@ -666,7 +667,10 @@ class _Walk:
                 self.error("invalid_output_schema", f"{path}.output_schema", str(exc))
         if "checks" in body:
             for index, check in enumerate(body["checks"]):
-                self.check_references(check["validate"], scope, f"{path}.checks[{index}]")
+                where = f"{path}.checks[{index}]"
+                self.check_references(check["validate"], scope, where)
+                if nests_too_deeply(check["validate"]):
+                    self.error("invalid_expression", where, "the expression nests too deeply")
             out["checks"] = copy.deepcopy(body["checks"])
 
     def agent_ref(self, value: str, path: str) -> str | None:
