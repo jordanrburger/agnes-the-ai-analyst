@@ -1048,14 +1048,18 @@ function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
     seen(ctx, 'access') && row.access_label !== 'everyone' ? accessShort(row) : undefined
   const pathShown = seen(ctx, 'spaces')
   const others = pathShown ? spaces.slice(1) : []
-  const created = dateText(row.effective_created_at ?? row.created_at, undefined, true)
+  const createdAt = row.effective_created_at ?? row.created_at
   return [
     ...(seen(ctx, 'created')
       ? [
           {
             key: 'created',
             label: 'Created',
-            value: created.title ?? created.label,
+            value: (
+              <span title={formatExact(createdAt) || undefined}>
+                {formatTimestamp(createdAt, { mode: 'absolute', dateOnly: true })}
+              </span>
+            ),
           },
         ]
       : []),
@@ -1069,7 +1073,7 @@ function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
             key: 'spaces',
             label: 'Also in',
             value: (
-              <span className="card-details__links">
+              <span className="card-drawer__links">
                 {others.map((space, index) => (
                   <Fragment key={space.id}>
                     {index > 0 && ', '}
@@ -1142,7 +1146,17 @@ function DetailsToggle({
   )
 }
 
-function CardDetails({
+function CardMarks({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  if (flags.length === 0) return null
+  return (
+    <span className="card-layer">
+      <span className="card-overlay">{flags}</span>
+    </span>
+  )
+}
+
+function CardDrawer({
   id,
   row,
   ctx,
@@ -1153,32 +1167,26 @@ function CardDetails({
   ctx: RowContext
   open: boolean
 }) {
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const rows = peekRows(row, ctx)
-  if (flags.length === 0 && rows.length === 0) return null
+  if (rows.length === 0) return null
   return (
-    <span className="card-layer">
-      {flags.length > 0 && <span className="card-overlay">{flags}</span>}
-      {rows.length > 0 && (
-        <span
-          id={id}
-          className="card-details"
-          data-open={open ? '' : undefined}
-          data-row-activate-ignore
-          role="group"
-          aria-label={`Details of ${row.title || 'Untitled artifact'}`}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <dl className="card-details__list">
-            {rows.map((item) => (
-              <Fragment key={item.key}>
-                <dt>{item.label}</dt>
-                <dd>{item.value}</dd>
-              </Fragment>
-            ))}
-          </dl>
-        </span>
-      )}
+    <span
+      id={id}
+      className="card-drawer"
+      data-open={open ? '' : undefined}
+      data-row-activate-ignore
+      role="group"
+      aria-label={`Details of ${row.title || 'Untitled artifact'}`}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <dl className="card-drawer__list">
+        {rows.map((item) => (
+          <Fragment key={item.key}>
+            <dt>{item.label}</dt>
+            <dd>{item.value}</dd>
+          </Fragment>
+        ))}
+      </dl>
     </span>
   )
 }
@@ -1189,7 +1197,8 @@ function useCardDetails(row: ArtifactRowData, ctx: RowContext) {
   const count = peekRows(row, ctx).length
   const name = row.title || 'Untitled artifact'
   return {
-    layer: <CardDetails id={id} row={row} ctx={ctx} open={open} />,
+    layer: <CardMarks row={row} ctx={ctx} />,
+    drawer: <CardDrawer id={id} row={row} ctx={ctx} open={open} />,
     toggle:
       count > 0 ? (
         <DetailsToggle
@@ -1292,6 +1301,7 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       cover={coverImageUrl(row)}
       label={folderLabel(row)}
       overlay={details.layer}
+      drawer={details.drawer}
       selecting={ctx.checked.size > 0}
       checked={ctx.checked.has(row.id)}
       select={<SelectCell row={row} ctx={ctx} />}
@@ -1424,6 +1434,7 @@ function CoverCard({
         <SearchSnippet row={row} ctx={ctx} />
       </div>
       <GridPreview row={row} ctx={ctx} preview={preview} where={details.layer} />
+      {details.drawer}
     </div>
   )
 }

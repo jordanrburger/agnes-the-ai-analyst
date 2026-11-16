@@ -268,49 +268,69 @@
   pointer-events: auto;
 }
 
-.card-details {
+.card-drawer {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  left: 8px;
-  max-height: calc(100% - 54px);
+  top: calc(100% - 13px);
+  right: -1px;
+  left: -1px;
+  z-index: 4;
   display: block;
-  overflow: auto;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--ds-surface) 90%, transparent);
-  box-shadow:
-    0 0 0 1px var(--ds-border-light),
-    0 8px 24px -16px color-mix(in srgb, var(--ds-shadow-color) 30%, transparent);
+  padding: 16px 15px 14px;
+  border: 1px solid var(--card-lift-border, var(--ds-border-light));
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+  background: var(--ds-surface);
+  box-shadow: 0 22px 32px -22px color-mix(in srgb, var(--ds-shadow-color) 40%, transparent);
   opacity: 0;
   visibility: hidden;
-  transform: translateY(6px);
-  backdrop-filter: blur(14px) saturate(140%);
+  transform: translateY(-4px);
   transition:
-    opacity 0.18s ease,
-    transform 0.22s ease,
-    visibility 0s linear 0.22s;
-  pointer-events: auto;
+    opacity 0.16s ease,
+    transform 0.2s ease,
+    visibility 0s linear 0.2s;
 }
 
-.index-card:hover .card-details,
-.index-card:focus-within .card-details,
-.card-details[data-open] {
+.card-drawer::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 15px;
+  left: 15px;
+  border-top: 1px solid var(--ds-border-light);
+}
+
+.index-card:hover .card-drawer,
+.index-card:focus-within .card-drawer,
+.card-drawer[data-open] {
   opacity: 1;
   visibility: visible;
   transform: none;
   transition:
-    opacity 0.18s ease 0.3s,
-    transform 0.22s ease 0.3s,
+    opacity 0.16s ease 0.3s,
+    transform 0.2s ease 0.3s,
     visibility 0s linear 0.3s;
 }
 
-.card-details[data-open],
-.index-card:focus-within .card-details {
+.card-drawer[data-open],
+.index-card:focus-within .card-drawer {
   transition-delay: 0s;
 }
 
-.card-details__list {
+:root .artifact-cards.index-cards > .index-card {
+  position: relative;
+  overflow: visible;
+}
+
+:root .artifact-cards.index-cards > .index-card:is(:hover, :focus-within),
+:root .artifact-cards.index-cards > .index-card:has(.card-drawer[data-open]) {
+  z-index: 3;
+}
+
+.artifact-cards .artifact-card__media {
+  border-radius: 15px 15px 0 0;
+}
+
+.card-drawer__list {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 6px 14px;
@@ -319,23 +339,23 @@
   line-height: 18px;
 }
 
-.card-details__list dt {
+.card-drawer__list dt {
   color: var(--ds-text-muted);
 }
 
-.card-details__list dd {
+.card-drawer__list dd {
   min-width: 0;
   margin: 0;
   color: var(--ds-text-primary);
   overflow-wrap: anywhere;
 }
 
-.card-details__list a {
+.card-drawer__list a {
   color: var(--ds-text-primary);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card-details {
+  .card-drawer {
     transform: none;
     transition: none;
   }

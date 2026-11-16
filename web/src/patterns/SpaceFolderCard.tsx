@@ -8,6 +8,7 @@ export interface SpaceFolderCardProps {
   cover?: string | null
   label?: string
   overlay?: ReactNode
+  drawer?: ReactNode
   select?: ReactNode
   actions?: ReactNode
   selecting?: boolean
@@ -24,6 +25,7 @@ export function SpaceFolderCard({
   cover,
   label,
   overlay,
+  drawer,
   select,
   actions,
   selecting = false,
@@ -89,6 +91,7 @@ export function SpaceFolderCard({
           {actions}
         </span>
       )}
+      {drawer}
     </div>
   )
 }
