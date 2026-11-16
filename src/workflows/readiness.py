@@ -1037,13 +1037,17 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
             f"agent steps need the docker chat provider to confine the session; this instance runs {provider!r}",
             path=f"do.{steps[0].name}.agent",
         )
+    from src.workflows import step_network
+
+    confined = step_network.enabled()
     for step in steps:
         path = f"do.{step.name}"
         profile = step.profile or {}
-        if "egress_allow" in profile:
+        if "egress_allow" in profile and not confined:
             run.red(
                 "egress_not_enforced",
-                "per-step network allow-lists are not enforced by Agnes sandboxes yet; remove egress_allow",
+                "per-step network allow-lists are enforced only while per-step networks are on "
+                "(workflow_step_network); turn them on or remove egress_allow",
                 path=f"{path}.profile.egress_allow",
             )
         template = profile.get("sandbox_template")
@@ -1061,7 +1065,11 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
                         run.artifact_id,
                     ),
                 )
-        if (step.sandbox or {}).get("network") == "none" and getattr(cfg, "docker_egress_mode", "none") == "open":
+        if (
+            not confined
+            and (step.sandbox or {}).get("network") == "none"
+            and getattr(cfg, "docker_egress_mode", "none") == "open"
+        ):
             run.red(
                 "network_not_enforced",
                 "sandbox.network none is not enforced while sandboxes have open internet access",

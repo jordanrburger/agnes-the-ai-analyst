@@ -401,7 +401,9 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "phone_public_url_not_https": _admin("make the public URL of this instance https"),
     "phone_caller_id_missing": _admin("set a number to ring from for this agent"),
     "phone_daily_cap_zero": _admin("raise the daily call cap above zero"),
-    "egress_not_enforced": _designer("remove the unsupported per-step egress_allow setting"),
+    "egress_not_enforced": _designer(
+        "remove the per-step egress_allow setting, or have an admin turn on per-step networks (workflow_step_network)"
+    ),
     "network_not_enforced": _operator(
         "The operator of this deployment has to set chat.docker_egress_mode to none in the instance configuration file"
     ),

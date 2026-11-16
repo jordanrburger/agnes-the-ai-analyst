@@ -117,7 +117,9 @@ What an agent step may and may not do:
   tables there need full dataset paths, and CTEs are not supported. It has no
   web tools either, but where your administrator has allowed it a step before
   it can read public pages from domains you name; see
-  [Web pages for workflow agents](/documentation/workflow-web).
+  [Web pages for workflow agents](/documentation/workflow-web). With per-step
+  networks on, a step can also list websites its agent may read itself; see
+  [Which websites an agent step may reach](#which-websites-an-agent-step-may-reach).
 - It costs at most the step's budget. Without its own `budget: {usd: …}` a step is bounded at 5 USD, which must fit the workflow's `budget.usd`; the readiness check is red when it does not. {{ brand }} sets that amount aside
   before the agent starts and settles it when the agent has finished; if a run is
   cancelled while the agent works, the settling follows once the agent has
@@ -138,6 +140,55 @@ What an agent step may and may not do:
   artifact its instructions come from, the step is blocked with a notice to
   activate the workflow again. Pausing or handing over the workflow, or
   cancelling the run, stops the agent at its next call.
+
+## Which websites an agent step may reach
+
+Where your administrator has turned on per-step networks (`workflow_step_network`), each agent step runs in a
+sandbox with its own network. The network reaches {{ brand }} itself and nothing else, unless the step lists websites.
+A step that lists websites can read pages from them with the `web_fetch` tool, and from nowhere else.
+
+### List the websites of a step
+
+Add `egress_allow` to the step's `profile`. Each entry is a host name such as `www.cnb.cz`, or `*.example.com` for every
+subdomain of `example.com` (but not `example.com` itself):
+
+```yaml
+do:
+  - rates:
+      agent: $bindings.analyst
+      task: "Read today's CZK/EUR rate from https://www.cnb.cz and report it."
+      profile:
+        egress_allow: ["www.cnb.cz"]
+      output_schema: {rate: number, source_url: string}
+```
+
+- A step can list only hosts the agent itself may reach. The agent's owner sets those in the agent's settings
+  (**Run limits**, **Internet access**), and your administrator decides which hosts any agent may ask for. Readiness
+  tells you when a host is not allowed.
+- A step without `egress_allow` reaches no website at all, also when its agent may reach some.
+- `sandbox: {network: none}` also means no website, even with a list.
+
+### What the agent can do there
+
+The agent gets one more tool, `web_fetch`, which reads one page: only `GET`, only `http` and `https` on the normal
+ports, no cookies, no sign-in, at most 2 MB and 20,000 characters of text per page. A redirect to a host outside the
+list is refused.
+
+If the agent tries a host that is not on the list, the read is refused and **the step fails**, so the run does not
+carry on as if nothing happened. The network refuses such a connection too, whatever program in the sandbox tries it.
+
+### Approvals and acknowledgements
+
+A web page is untrusted: it may try to tell the agent what to do. So a workflow with a step that lists websites needs a
+person's approval (`approval: person`) on every step that writes outside it, as with
+[web pages read by a workflow](/documentation/workflow-web). When you activate the workflow, you also acknowledge that
+content from these websites may reach the artifacts or emails it writes.
+
+### When the step ends
+
+The step's sandbox, its network and its proxy are removed as soon as the step's agent has answered, failed or been
+cancelled. They also end on their own when the step's run time is over (the agent's **Run time** limit, two hours
+when it has none).
 
 ## Check, save, read
 

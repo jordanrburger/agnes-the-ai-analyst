@@ -125,7 +125,9 @@ def enabled() -> bool:
 
 
 def web_disclosure_pairs() -> frozenset[tuple[str, str]]:
-    if not enabled():
+    from src.workflows import step_network
+
+    if not enabled() and not step_network.enabled():
         return frozenset()
     from app.switches import switch_value
     from src.workflows import contracts as contract_registry

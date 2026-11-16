@@ -251,6 +251,7 @@ class _Walk:
         self.used_bindings: set[str] = set()
         self.used_contracts: set[str] = set()
         self.read_contracts: set[str] = set()
+        self.web_steps: list[tuple[str, list[str]]] = []
         self.write_calls: list[tuple[str, dict[str, Any]]] = []
         self.nested: list[dict[str, Any]] = []
         self.untyped_agents: set[str] = set()
@@ -746,6 +747,8 @@ class _Walk:
         kept = {k: v for k, v in checked.items() if v is not None and k != "egress_allow"}
         if "egress_allow" in raw:
             kept["egress_allow"] = checked["egress_allow"]
+            if checked["egress_allow"]:
+                self.web_steps.append((path, list(checked["egress_allow"])))
         out["profile"] = kept
         if slug is not None and self.ctx.resolve_agent_profile is not None:
             resolve = self.ctx.resolve_agent_profile
@@ -973,8 +976,10 @@ class _Walk:
                 self.error("url_domain_not_bound", spot, f"{host} is not one of the domains bound for this step")
 
     def check_web_writes(self) -> None:
-        web = web_sources.FETCH in self.read_contracts or any(
-            source.get("kind") == web_sources.SOURCE_KIND for source in self.nested_sources
+        web = (
+            web_sources.FETCH in self.read_contracts
+            or bool(self.web_steps)
+            or any(source.get("kind") == web_sources.SOURCE_KIND for source in self.nested_sources)
         )
         if not web:
             return
@@ -1587,6 +1592,11 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
                     sources.append(entry)
         if not found:
             entry = {"kind": contract.source_label, "binding": None, "value": None}
+            if entry not in sources:
+                sources.append(entry)
+    for _path, hosts in walk.web_steps:
+        for host in hosts:
+            entry = {"kind": web_sources.SOURCE_KIND, "binding": None, "value": host}
             if entry not in sources:
                 sources.append(entry)
     for nested_source in walk.nested_sources:

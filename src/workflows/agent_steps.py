@@ -303,7 +303,15 @@ class AgentStepExecutor:
         if not isinstance(granted, Mapping):
             return StepBlocked("the authority check did not grant this agent step")
         limits = dict(granted)
-        if limits.get("egress_allow"):
+        from src.workflows import step_network
+
+        network: tuple[str, ...] | None = None
+        if step_network.enabled():
+            network = tuple(step_network.confined_hosts(ctx.body.get("profile"), limits))
+            if (ctx.body.get("sandbox") or {}).get("network") == "none":
+                network = ()
+            limits["egress_allow"] = list(network)
+        elif limits.get("egress_allow"):
             return StepBlocked("per-step network allow-lists are not enforced by Agnes sandboxes")
         try:
             config = _chat_config()
@@ -360,6 +368,7 @@ class AgentStepExecutor:
             tool_constraints=tool_constraints,
             tool_forbidden=tool_forbidden,
             loan=dict(borrowed) or None,
+            network=network,
         )
         return Prepared(claim, compose_prompt(ctx, response_format), response_format, bound, dict(subject), dict(agent))
 
@@ -419,8 +428,11 @@ class AgentStepExecutor:
         if status == "done":
             refusal = step_refusal(self._run_row(run_id))
             if refusal is not None:
+                from src.workflows import step_network
+
+                what = "a website" if refusal == step_network.WEB_TOOL else "a tool"
                 return StepFailed(
-                    error=f"the step's agent tried a tool this workflow does not allow ({refusal})",
+                    error=f"the step's agent tried {what} this workflow does not allow ({refusal})",
                     retryable=True,
                     agent_run_id=run_id,
                 )

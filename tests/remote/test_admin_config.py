@@ -108,6 +108,7 @@ EXCLUDED_FROM_SWEEP = {
     "workflow_email_send": "turning it on lets a workflow send real mail through the instance relay",
     "workflow_data_reads": "gates workflow actions that only run inside an activated workflow, which the shared instance has none of",
     "workflow_web_reads": "gates a workflow action that only runs inside an activated workflow and reads the public internet, which the shared instance has none of",
+    "workflow_step_network": "changes only how an activated workflow's agent step sandbox is networked, and the shared instance has no activated workflow with an agent step",
     "workflow_jira_actions": "adds no route and needs a connected Atlassian source; its effects are covered by the workflow unit tests",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
     "voice_transcription_language_hint": "changes the Gemini Live setup of every voice call, and an unverified field could break them",
