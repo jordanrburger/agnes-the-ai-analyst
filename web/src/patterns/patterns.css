@@ -8431,7 +8431,6 @@ tr:hover .row-hover-reveal,
 .index-page-frame {
   max-width: var(--width-page, 1400px);
   margin-inline: auto;
-  margin-bottom: calc(-1 * var(--space-10));
 }
 
 .index-page-frame.is-docked {

@@ -3,14 +3,16 @@
   --sheet-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --folder-tab: 14px;
   --folder-radius: 16px;
-  --folder-back: color-mix(in oklch, var(--sheet-tone) 20%, var(--ds-surface));
-  --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 27%, var(--ds-surface));
-  --folder-front: color-mix(in oklch, var(--sheet-tone) 5%, var(--ds-surface));
-  --folder-front-deep: color-mix(in oklch, var(--sheet-tone) 10%, var(--ds-surface));
-  --folder-lip: color-mix(in oklch, var(--ds-surface) 80%, transparent);
+  --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
+  --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
+  --folder-glass: color-mix(in oklch, var(--ds-surface) 58%, transparent);
+  --folder-glass-deep: color-mix(in oklch, var(--ds-surface) 74%, transparent);
+  --folder-sheen: color-mix(in srgb, white 70%, transparent);
+  --folder-edge: color-mix(in srgb, white 55%, transparent);
   --folder-tab-top: var(--folder-back);
   position: relative;
   isolation: isolate;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -21,12 +23,13 @@
 }
 
 :root[data-theme='dark'] .space-folder-card {
-  --folder-back: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
-  --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 38%, var(--ds-surface));
-  --folder-front: color-mix(in oklch, var(--sheet-tone) 17%, var(--ds-surface));
-  --folder-front-deep: color-mix(in oklch, var(--sheet-tone) 10%, var(--ds-surface));
-  --folder-lip: color-mix(in oklch, var(--sheet-tone) 40%, transparent);
-  --folder-tab-top: color-mix(in oklch, var(--sheet-tone) 42%, var(--ds-surface));
+  --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
+  --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 28%, var(--ds-surface));
+  --folder-glass: color-mix(in oklch, var(--ds-surface) 52%, transparent);
+  --folder-glass-deep: color-mix(in oklch, var(--ds-surface) 68%, transparent);
+  --folder-sheen: color-mix(in srgb, white 9%, transparent);
+  --folder-edge: color-mix(in srgb, white 14%, transparent);
+  --folder-tab-top: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
 }
 
 .space-folder-card__back {
@@ -65,7 +68,7 @@
 
 .space-folder-card__sheets {
   position: absolute;
-  inset: 18px 0 -40px;
+  inset: 18px 0 -150px;
   display: block;
 }
 
@@ -168,14 +171,15 @@
   min-width: 0;
   padding: 16px;
   border-radius: var(--folder-radius);
-  background: linear-gradient(180deg, var(--folder-front) 0%, var(--folder-front-deep) 100%);
+  background:
+    linear-gradient(180deg, var(--folder-sheen) 0%, transparent 38%),
+    linear-gradient(180deg, var(--folder-glass) 0%, var(--folder-glass-deep) 100%);
   box-shadow:
-    inset 0 1px 0 var(--folder-lip),
-    0 -6px 14px -12px color-mix(in oklch, var(--ds-shadow-color) 14%, transparent);
+    inset 0 1px 0 var(--folder-edge),
+    inset 0 0 0 1px color-mix(in srgb, var(--folder-edge) 50%, transparent);
+  backdrop-filter: blur(14px) saturate(160%);
   transform-origin: 50% 100%;
-  transition:
-    transform 460ms var(--sheet-ease),
-    box-shadow 200ms ease;
+  transition: transform 460ms var(--sheet-ease);
 }
 
 .space-folder-card__front [data-card-title] {
@@ -228,7 +232,7 @@
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__back {
-  box-shadow: 0 10px 24px -18px color-mix(in oklch, var(--ds-shadow-color) 22%, transparent);
+  box-shadow: none;
 }
 
 :is(.index-card:hover, .index-card:focus-within) .space-folder-card__front {
@@ -283,10 +287,8 @@
 .space-folder-card[data-checked] .space-folder-card__front {
   background:
     linear-gradient(var(--ds-state-selected-bg), var(--ds-state-selected-bg)),
-    linear-gradient(180deg, var(--folder-front) 0%, var(--folder-front-deep) 100%);
-  box-shadow:
-    inset 0 0 0 2px var(--ds-accent),
-    0 -6px 14px -12px color-mix(in oklch, var(--ds-shadow-color) 14%, transparent);
+    linear-gradient(180deg, var(--folder-glass) 0%, var(--folder-glass-deep) 100%);
+  box-shadow: inset 0 0 0 2px var(--ds-accent);
 }
 
 @media (hover: none) {

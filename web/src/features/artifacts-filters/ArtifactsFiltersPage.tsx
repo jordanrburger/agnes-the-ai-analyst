@@ -2149,7 +2149,7 @@ export function ArtifactsFiltersPage({
             marginInline: 'auto',
             columnGap: 32,
             rowGap: 16,
-            marginBottom: 'calc(-1 * var(--space-10))',
+            marginBottom: docked ? 'calc(-1 * var(--space-10))' : undefined,
           }}
         >
           <div className="tw:min-w-0">
