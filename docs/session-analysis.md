@@ -186,6 +186,19 @@ before anything else happens:
     the schedule does not keep up: shorten `interval`, or raise
     `max_conversations_per_run` (the store pass gets half of it, and of the
     time budget).
+  - **Unchanged skips.** `llm_calls` holds only calls that were made, so the
+    same status also carries `skipped_unchanged_7d` and `last_skip_at`. The
+    first is the number of store revisions recorded in the last 7 days with
+    no call because they render the same prompt as the analysed one (see
+    *Ledger* above); the second is when the newest of them was
+    recorded, or `null` when there was none in those 7 days. Each run counts
+    its skips into the `store` block of its `run_session_processor:facets`
+    audit row (`skipped_unchanged`, `last_skip_at`), and the status adds up
+    those rows, so the figures need no table of their own and follow the
+    audit log's retention. Calls plus skips is roughly the number of
+    revisions offered. Both are `null` while the analyst corpus is off, and
+    always `0` and `null` on a DuckDB app-state instance, which has no store
+    pass.
   - **Postgres only.** The store does not exist on a DuckDB app-state
     instance, so the store pass and the file skip are both off there.
   - **Purge.** Purging or retracting an uploaded transcript deletes the

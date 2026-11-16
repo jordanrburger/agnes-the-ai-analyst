@@ -44147,10 +44147,12 @@ export interface components {
             interval_minutes: number | null;
             last_analyst_run: string | null;
             last_failure: components["schemas"]["FacetsFailure"] | null;
+            last_skip_at?: string | null;
             max_concurrent: number | null;
             max_conversations_per_run: number | null;
             model: string;
             oldest_waiting_at?: string | null;
+            skipped_unchanged_7d?: number | null;
             waiting_count?: number | null;
         };
         SessionAnalysisSummary: {
