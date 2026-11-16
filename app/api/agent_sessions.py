@@ -1084,10 +1084,6 @@ async def answer_session_approval(
     runner's gate registers its pending future before emitting the card, and
     the session registers the card before the fan-out that makes it visible
     (Devin review round 3).
-
-    Only a person answers a card: a chat-sandbox or agent credential, even
-    one bound to this session, gets `403 person_required` and the card keeps
-    waiting for the person.
     """
     _refuse_companion(principal)
     manager = get_current_chat_manager()

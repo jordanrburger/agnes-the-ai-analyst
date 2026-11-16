@@ -238,6 +238,14 @@ def effective_level(user_email: str | None, agent_id: str | None) -> str:
     return level if level in LEVELS else ASK
 
 
+def raises(before: str | None, after: str | None) -> bool:
+    return _rank(after) > _rank(before)
+
+
+def _rank(level: str | None) -> int:
+    return LEVELS.index(level) if level in LEVELS else 0
+
+
 def is_human_turn(user_email: str | None, session_id: str, agent_id: str | None) -> bool:
     from src.human_turn import HUMAN_CHAT_SURFACES, HumanTurnRefused, verified_human_turn
     from src.repositories import users_repo
@@ -290,6 +298,7 @@ __all__ = [
     "frame_arguments",
     "is_critical",
     "is_human_turn",
+    "raises",
     "opens_sharing",
     "owns_agent",
     "skips_card",
