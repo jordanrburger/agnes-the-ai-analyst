@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Shield,
   Users,
+  FilesIcon,
   FolderIcon,
   TagIcon,
 } from '@keboola/design/icons'
@@ -21,7 +22,6 @@ import {
   formatExact,
   formatTimestamp,
   KindTile,
-  FolderThumb,
   StatusMark,
   TagChip,
   type Column,
@@ -39,7 +39,7 @@ import {
   visibleAsAdmin,
 } from './appRows'
 import { Snippet } from './Snippet'
-import { canPreview, coverImageUrl } from './ArtifactPreview'
+import { canPreview } from './ArtifactPreview'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
@@ -363,6 +363,7 @@ function TitleLine({
     ? {
         href: inApp,
         onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+          if (openByModifier(row, ctx, event)) return
           if (!isPlainClick(event)) return
           event.preventDefault()
           event.stopPropagation()
@@ -741,10 +742,10 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
 }
 
 export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (!ctx.onQuickLook || row.app || !canPreview(row)) return null
+  if (!ctx.onQuickLook || row.app || row.is_space || !canPreview(row)) return null
   const open = ctx.onQuickLook
   return (
-    <Tooltip tooltip="Quick look (Space)" triggerAsChild>
+    <Tooltip tooltip="Quick look (Space bar)" triggerAsChild>
       <Button
         type="button"
         variant="invisible"
@@ -1031,7 +1032,6 @@ function cardStatus(row: ArtifactRowData): ReactNode {
 function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {
   const edited = dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
   const owner = ownerName(row, ctx.me, true)
-  const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
   return [
     ...(seen(ctx, 'made_by')
       ? [
@@ -1058,7 +1058,22 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
           },
         ]
       : []),
-    ...(status ? [{ key: 'status', node: status }] : []),
+    ...(seen(ctx, 'created')
+      ? [
+          {
+            key: 'created',
+            node: (
+              <span>{`Created ${dateText(row.effective_created_at ?? row.created_at, undefined, true).label.toLowerCase()}`}</span>
+            ),
+          },
+        ]
+      : []),
+    ...(seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
+      ? [{ key: 'opens', node: <span>{opensText(row).label}</span> }]
+      : []),
+    ...(seen(ctx, 'access') && row.access_label === 'only_owner'
+      ? [{ key: 'access', node: <span>{ACCESS_SHORT.only_owner}</span> }]
+      : []),
   ]
 }
 
@@ -1079,12 +1094,6 @@ function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
   )
 }
 
-function folderLabel(row: ArtifactRowData): string {
-  const count = row.space_member_count ?? 0
-  if (count === 0) return 'Empty'
-  return pluralize(count, 'artifact')
-}
-
 function SearchSnippet({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (ctx.searchMode !== true || !row.search_snippet) return null
   return <SummaryLine row={row} summary search compact withFacts={false} />
@@ -1099,27 +1108,28 @@ function openSpaceClick(ctx: RowContext, id: string) {
   }
 }
 
-function PathLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (!seen(ctx, 'spaces')) return null
+function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   if (row.is_space) {
-    const names = row.space_preview ?? []
+    const count = row.space_member_count ?? 0
     return (
-      <span className="row-card__line" title={names.join(', ') || undefined}>
-        <span className="row-card__label">Inside</span>
-        <span className="row-card__text">
-          {names.length > 0 ? names.join(', ') : 'Nothing yet'}
+      <span className="artifact-card__where">
+        <FilesIcon aria-hidden size={13} className="artifact-card__where-icon" />
+        <span className="artifact-card__where-text">
+          {count === 0 ? 'No artifacts yet' : artifactCount(count, row.space_locked_count ?? 0)}
         </span>
       </span>
     )
   }
-  const spaces = (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
+  const spaces = seen(ctx, 'spaces')
+    ? (row.spaces ?? []).filter((space) => space.id !== ctx.currentSpace)
+    : []
   return (
-    <span className="row-card__line">
+    <span className="artifact-card__where">
       {spaces.length > 0 && (
         <>
-          <FolderIcon aria-hidden size={13} className="row-card__icon" />
-          {ctx.currentSpace && <span className="row-card__label">Also in</span>}
-          <span className="row-card__text">
+          <FolderIcon aria-hidden size={13} className="artifact-card__where-icon" />
+          <span className="artifact-card__where-text">
+            {ctx.currentSpace && 'Also in '}
             {spaces.map((space, index) => (
               <Fragment key={space.id}>
                 {index > 0 && ', '}
@@ -1128,7 +1138,7 @@ function PathLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
                     ctx.spaceHref?.(space.id) ??
                     ctx.detailsHref({ ...row, id: space.id, app: undefined, is_space: true })
                   }
-                  className="row-card__link"
+                  className="artifact-card__where-link"
                   data-row-activate-ignore
                   onClick={openSpaceClick(ctx, space.id)}
                 >
@@ -1143,84 +1153,60 @@ function PathLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   )
 }
 
-function factCells(row: ArtifactRowData, ctx: RowContext) {
-  const createdAt = row.effective_created_at ?? row.created_at
-  return [
-    ...(seen(ctx, 'created')
-      ? [
-          {
-            key: 'created',
-            text: `Created ${formatTimestamp(createdAt, { mode: 'absolute', dateOnly: true })}`,
-            title: formatExact(createdAt) || undefined,
-          },
-        ]
-      : []),
-    ...(seen(ctx, 'opens')
-      ? [
-          {
-            key: 'opens',
-            text:
-              row.opens_total !== null && row.opens_total !== undefined ? opensText(row).label : '',
-            title: undefined,
-          },
-        ]
-      : []),
-    ...(seen(ctx, 'access')
-      ? [{ key: 'access', text: accessShort(row) ?? '', title: undefined }]
-      : []),
-  ]
-}
-
-function RowCard({ row, ctx, thumb }: { row: ArtifactRowData; ctx: RowContext; thumb: ReactNode }) {
-  const facts = factCells(row, ctx)
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : null
-  const names = row.space_preview ?? []
+function GridPreview({
+  row,
+  ctx,
+  preview,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  preview: ReactNode
+}) {
   return (
-    <div
-      className="row-card"
-      data-selecting={ctx.checked.size > 0 ? '' : undefined}
-      data-checked={ctx.checked.has(row.id) ? '' : undefined}
-    >
-      <div className="row-card__thumb">
-        {thumb}
-        <span className="row-card__select card-control card-control--select">
-          <SelectCell row={row} ctx={ctx} />
-        </span>
-      </div>
-      <div className="row-card__body">
-        <PathLine row={row} ctx={ctx} />
-        <TitleLine
-          row={row}
-          ctx={ctx}
-          lead={<span className="tw:sr-only">{`${kindOf(row)}:`}</span>}
-          showFlags={false}
-        />
-        <CardMeta parts={cardParts(row, ctx)} />
-        <SearchSnippet row={row} ctx={ctx} />
-        {facts.length > 0 && (
-          <span className="row-card__facts">
-            {facts.map((fact) => (
-              <span key={fact.key} title={fact.title}>
-                {fact.text}
-              </span>
-            ))}
-          </span>
-        )}
-        {(seen(ctx, 'topics') || seen(ctx, 'tags')) && (
-          <span className="row-card__line">
-            <CardTags row={row} ctx={ctx} limit={4} />
-          </span>
-        )}
-        {flags && <span className="row-card__line row-card__marks">{flags}</span>}
-        {row.is_space && !seen(ctx, 'spaces') && names.length > 0 && (
-          <span className="tw:sr-only">{`Contains ${names.join(', ')}`}</span>
-        )}
-      </div>
-      <span className="row-card__actions card-control" data-row-actions>
+    <div className="artifact-card__media">
+      <PreviewLink row={row} ctx={ctx} preview={preview} />
+      <span className="artifact-card__select card-control card-control--select">
+        <SelectCell row={row} ctx={ctx} />
+      </span>
+      <span className="artifact-card__actions card-control" data-row-actions>
         <QuickLookButton row={row} ctx={ctx} />
         <WatchButton row={row} ctx={ctx} />
         <RowMenu row={row} ctx={ctx} />
       </span>
+    </div>
+  )
+}
+
+function CoverCard({
+  row,
+  ctx,
+  preview,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  preview: ReactNode
+}) {
+  const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const tagged = seen(ctx, 'topics') || seen(ctx, 'tags')
+  return (
+    <div
+      className="artifact-card"
+      data-selecting={ctx.checked.size > 0 ? '' : undefined}
+      data-checked={ctx.checked.has(row.id) ? '' : undefined}
+    >
+      <GridPreview row={row} ctx={ctx} preview={preview} />
+      <div className="artifact-card__body">
+        <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
+        <span className="artifact-card__byline">
+          <CardMeta parts={cardParts(row, ctx)} />
+          {status && <span className="artifact-card__status">{status}</span>}
+        </span>
+        <WhereLine row={row} ctx={ctx} />
+        <SearchSnippet row={row} ctx={ctx} />
+        {tagged && <CardTags row={row} ctx={ctx} limit={3} />}
+        {flags.length > 0 && <span className="artifact-card__marks">{flags}</span>}
+      </div>
     </div>
   )
 }
@@ -1310,24 +1296,7 @@ export function ArtifactCard({
   ctx: RowContext
   preview?: ReactNode
 }) {
-  if (preview && ctx.look)
-    return (
-      <RowCard
-        row={row}
-        ctx={ctx}
-        thumb={
-          row.is_space ? (
-            <FolderThumb
-              label={folderLabel(row)}
-              sheets={Math.min(3, row.space_member_count ?? 0)}
-              cover={coverImageUrl(row)}
-            />
-          ) : (
-            <PreviewLink row={row} ctx={ctx} preview={preview} />
-          )
-        }
-      />
-    )
+  if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} />
   const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
   const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
@@ -1364,7 +1333,9 @@ export function ArtifactCard({
         wrap
         showFlags={false}
       />
-      {ctx.look && !row.is_space && <PathLine row={row} ctx={ctx} />}
+      {ctx.look && !row.is_space && (row.spaces?.length ?? 0) > 0 && (
+        <WhereLine row={row} ctx={ctx} />
+      )}
       {(seen(ctx, 'summary') ||
         (row.is_space ? spaceFacts(row) : !ctx.look && seen(ctx, 'spaces') && inSpaces(row))) && (
         <SummaryLine

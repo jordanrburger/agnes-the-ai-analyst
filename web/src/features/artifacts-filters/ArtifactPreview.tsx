@@ -107,7 +107,7 @@ function SpaceCover({ row, ratio = PREVIEW_RATIO }: { row: ArtifactRowData; rati
     id: `${row.id}-${index}`,
     title,
   }))
-  return <SpaceStack covers={covers} ratio={ratio} />
+  return <SpaceStack covers={covers} ratio={ratio} summary={row.head_summary} />
 }
 
 const CLASSIC_FRAME = {

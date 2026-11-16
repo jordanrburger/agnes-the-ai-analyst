@@ -101,6 +101,17 @@
   transition: transform 420ms var(--sheet-ease);
 }
 
+.space-folder__label {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  margin: clamp(6px, 3cqi, 14px) clamp(8px, 4cqi, 18px);
+  color: color-mix(in oklch, var(--ds-text-primary) 78%, var(--sheet-tone));
+  font-size: clamp(9px, 3.3cqi, 12.5px);
+  line-height: 1.45;
+}
+
 :hover > .space-stack .space-folder__front,
 .artifact-card:hover .space-folder__front,
 a:hover .space-folder__front {

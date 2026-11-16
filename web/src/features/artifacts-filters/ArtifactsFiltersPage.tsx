@@ -488,6 +488,7 @@ export function ArtifactsFiltersPage({
   const query = listQuery(effective)
   const originCounts = useFacets(api, originFacetQuery(query), originOn)
   const spaceCounts = useFacets(api, spaceFacetQuery(query), spacesOn)
+  const spaceTitles = useRef(new Map<string, string>())
   const docked = (width === null || width >= DOCK_MIN) && isLibrary && Boolean(search.sel)
   const legacySel = !isLibrary ? search.sel : undefined
   const legacyBack = encodeURIComponent(searchHref({ ...search, sel: undefined }))
@@ -712,7 +713,12 @@ export function ArtifactsFiltersPage({
               counts: Object.fromEntries(
                 (spaceCounts.data?.spaces ?? []).map((s) => [s.space, s.count]),
               ),
-              display: (id: string) => spaceLabel(id, spaceCounts.data?.spaces, f.display),
+              display: (id: string) =>
+                spaceLabel(
+                  id,
+                  spaceCounts.data?.spaces,
+                  (key) => spaceTitles.current.get(key) ?? f.display?.(key) ?? key,
+                ),
             }
           : f,
     )
@@ -766,9 +772,14 @@ export function ArtifactsFiltersPage({
     lookNext && looksLikeAsk(text) && understood(parseAsk(text, ask.vocabulary))
   const askState = useAskSearch(askDraft ?? search.q, ask, () => setAskDraft(null))
   const rows = applyFacets(baseRows, facets, selection)
-  const spaceTitle = search.space
-    ? baseRows.flatMap((row) => row.spaces ?? []).find((space) => space.id === search.space)?.title
-    : undefined
+  for (const row of baseRows) {
+    if (row.is_space && row.title) spaceTitles.current.set(row.id, row.title)
+    for (const space of row.spaces ?? []) spaceTitles.current.set(space.id, space.title)
+  }
+  for (const space of spaceCounts.data?.spaces ?? [])
+    if (space.title && space.title !== space.space)
+      spaceTitles.current.set(space.space, space.title)
+  const spaceTitle = search.space ? spaceTitles.current.get(search.space) : undefined
   const total = rows.length
   const trashAppsPlace = appTrash && place === 'trash'
   const trashAppsFailed = trashAppsPlace && trashedApps.isError && trashedApps.data === undefined
@@ -1447,7 +1458,7 @@ export function ArtifactsFiltersPage({
     ? [...rows.filter((row) => row.is_space), ...rows.filter((row) => !row.is_space)]
     : rows
   const drawn = ordered.slice(0, shownCount)
-  const lookable = viewer ? drawn.filter((row) => !row.app && canPreview(row)) : []
+  const lookable = viewer ? drawn.filter((row) => !row.app && !row.is_space && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
   const looking = lookIndex >= 0 ? lookable[lookIndex] : undefined
@@ -1499,6 +1510,17 @@ export function ArtifactsFiltersPage({
       )
     if (ready === 'ready' && total === 0) {
       const viewEmpty = activeView && !search.q && sameSearch(search, activeView.search)
+      if (search.space && !search.q && appliedCount(selection) <= 1)
+        return (
+          <div className="index-state">
+            <StateView
+              state="empty"
+              size="page"
+              title={spaceTitle ? `Nothing in ${spaceTitle} yet` : 'Nothing in this space yet'}
+              message="Artifacts added to this space show up here."
+            />
+          </div>
+        )
       if (filtered && !viewEmpty)
         return (
           <div className="index-state">
@@ -1506,7 +1528,9 @@ export function ArtifactsFiltersPage({
               term={search.q}
               filtered={appliedCount(selection) > 0}
               where={
-                truncated ? `among the first ${loaded.length} in ${placeTitle}` : `in ${placeTitle}`
+                truncated
+                  ? `among the first ${loaded.length} in ${spaceTitle ?? placeTitle}`
+                  : `in ${spaceTitle ?? placeTitle}`
               }
               tail={
                 truncated

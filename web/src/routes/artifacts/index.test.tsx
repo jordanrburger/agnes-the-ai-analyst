@@ -130,6 +130,7 @@ function mount(
   webEditor = false,
   viewer = false,
   sheets = false,
+  settings: Record<string, unknown> = {},
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
@@ -158,6 +159,7 @@ function mount(
       viewer,
       web_editor: webEditor,
       sheets,
+      ...settings,
     },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
@@ -916,6 +918,49 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('[data-preview="unavailable"]')).toHaveLength(1)
   })
 
+  it('lists spaces first as folders that open in place, with Quick look only on artifacts', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    const rows = [
+      artifact('d1', 'Rough notes', 'final', {
+        head_version: 1,
+        spaces: [{ id: 's1', title: 'Board packs' }],
+      }),
+      artifact('s1', 'Board packs', 'final', {
+        is_space: true,
+        head_version: 1,
+        space_member_count: 2,
+        space_preview: ['Rough notes', 'Pricing sketch'],
+      }),
+    ]
+    const { history } = mount(
+      { 'GET /api/artifacts': listHandler(rows) },
+      '/artifacts',
+      false,
+      true,
+      false,
+      true,
+      false,
+      { space_reader_enabled: true, static_previews: true },
+    )
+    const links = await screen.findAllByRole('link', { name: /^Board packs$/ })
+    const space = links.find((link) => link.closest('[data-card-title]')) as HTMLElement
+    expect(links.some((link) => !link.closest('[data-card-title]'))).toBe(true)
+    const titles = Array.from(document.querySelectorAll('[data-card-title]')).map(
+      (el) => el.textContent,
+    )
+    expect(titles[0]).toContain('Board packs')
+    expect(screen.getByText('2 artifacts')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Quick look.*Board packs/ }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Quick look.*Rough notes/ })).toBeInTheDocument()
+    await user.click(space)
+    await waitFor(() => expect(history.location.search).toContain('space=s1'))
+    expect(await screen.findByRole('heading', { name: /Board packs/ })).toBeInTheDocument()
+  })
+
   it('shows public tags on grid cards by default with the web editor on, and remembers hiding them', async () => {
     lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
@@ -923,7 +968,6 @@ describe('ArtifactsFiltersPage', () => {
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
     const tagButtons = () => screen.queryAllByRole('button', { name: 'Filter by tag pricing' })
-    const peek = () => screen.queryByRole('button', { name: /more details about Rough notes/ })
     expect(
       (await screen.findAllByRole('button', { name: 'Filter by tag pricing' })).length,
     ).toBeGreaterThan(0)
@@ -933,14 +977,10 @@ describe('ArtifactsFiltersPage', () => {
     expect(box).toBeChecked()
     await user.click(box)
     await user.keyboard('{Escape}')
-    const after = peek()
-    if (after) await user.click(after)
     await waitFor(() => expect(tagButtons()).toHaveLength(0))
     cleanup()
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
-    const again = peek()
-    if (again) await user.click(again)
     expect(tagButtons()).toHaveLength(0)
   })
 
