@@ -1536,8 +1536,7 @@ def test_ws_stream_closes_4513_when_the_sandbox_cannot_start(fake_provider_clien
 
     from app.chat.sandbox_runner_client import SandboxRunnerError
 
-    app = fake_provider_client.app
-    mgr = app.state.chat_manager
+    provider = fake_provider_client.app.state._fake_provider
 
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     ticket_resp = fake_provider_client.post(f"/api/chat/sessions/{created['id']}/ticket").json()
@@ -1545,7 +1544,7 @@ def test_ws_stream_closes_4513_when_the_sandbox_cannot_start(fake_provider_clien
     async def _spawn_fails(*args, **kwargs):
         raise SandboxRunnerError(503, "host_memory_capacity_exceeded")
 
-    monkeypatch.setattr(mgr, "attach", _spawn_fails)
+    monkeypatch.setattr(provider, "spawn", _spawn_fails)
 
     with (
         pytest.raises(WebSocketDisconnect) as excinfo,

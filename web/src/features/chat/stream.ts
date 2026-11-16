@@ -210,6 +210,7 @@ export const createChatStream = (deps: StreamDeps) => {
   let chatId: string | null = null
   let lastSeq: number | undefined
   let attempts = 0
+  let startFailures = 0
   let gen = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let reopening: Promise<boolean> | null = null
@@ -459,7 +460,8 @@ export const createChatStream = (deps: StreamDeps) => {
         restorePending(true)
         return
       case 'start_failed':
-        if (attempts >= RECONNECT_MAX_ATTEMPTS) giveUp(START_FAILED_COPY)
+        startFailures += 1
+        if (startFailures > RECONNECT_MAX_ATTEMPTS) giveUp(START_FAILED_COPY)
         else scheduleReconnect(id)
         return
       case 'quiesce_retry':
@@ -670,8 +672,10 @@ export const createChatStream = (deps: StreamDeps) => {
     if (
       frame.type === 'runner_ready' ||
       (frame.type === 'ready' && !isRuntimeStartingFrame(frame) && frame.heartbeat !== true)
-    )
+    ) {
       current.attached = true
+      startFailures = 0
+    }
     if (preparation) {
       if (frame.type === 'pong') {
         current.confirmed = true
