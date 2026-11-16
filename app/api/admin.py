@@ -10179,6 +10179,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "corpus). A connection can override it on its source card."
                     ),
                 },
+                "batch_by_default": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Use the Anthropic Batches API for extraction when no transport is saved: half the "
+                        "price per document, with up to 24 hours of latency per batch. A saved transport on "
+                        "the instance or a connection still wins, and a pass on Vertex AI stays on sync."
+                    ),
+                },
                 "retry_mode": {
                     "kind": "string",
                     "default": "on_gate_fail",
@@ -10673,9 +10682,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
             "hint": (
-                "Answer follow-up messages together: a web chat message sent while the agent is answering stops "
-                "that answer at the next safe point, and the agent answers the earlier and the new messages "
-                "in one reply. OFF: every message gets its own answer, one after another."
+                "Answer follow-up messages together: a web chat message sent while the agent is answering, "
+                "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
+                "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
+                "message gets its own answer, one after another."
             ),
         },
         "autonomous_agent_enabled": {
@@ -11213,6 +11223,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
+        "new_version_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "new_version_notice", False),
+            "hint": (
+                "A browser tab left open across an upgrade says a new version is live and offers "
+                "Reload. OFF: the tab keeps the version it loaded until the person reloads it."
+            ),
+        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
@@ -11327,6 +11345,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Approval levels: each person chooses how much their agents may do without asking. "
                 "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "agent_surface_parity": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_surface_parity", False),
+            "hint": (
+                "Manage agents from the CLI and Claude too: handoffs, approval level, settings changes and "
+                "connection access requests. OFF by default. Takes effect on the next request."
             ),
         },
         "quick_choices": {

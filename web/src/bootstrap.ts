@@ -176,6 +176,7 @@ export const BootstrapSchema = z.object({
     }),
   ),
   flags: FlagsSchema.optional(),
+  version: z.string().optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({

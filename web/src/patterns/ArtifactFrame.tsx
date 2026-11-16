@@ -128,16 +128,21 @@ export function ArtifactFrame({
             {state === 'failed'
               ? 'The preview couldn’t load here.'
               : reason === 'password'
-                ? 'It’s password-protected. Open it once to unlock it, then the preview shows here.'
+                ? 'It’s password-protected. Enter its password to read it.'
                 : 'Open it once to sign in on the reader, then the preview shows here.'}
           </p>
-          {openHref && (
-            <Button variant="secondary" size="small" asChild>
-              <a href={openHref} target="_blank" rel="noopener noreferrer">
-                Open
-              </a>
-            </Button>
-          )}
+          {openHref &&
+            (state !== 'failed' && reason === 'password' ? (
+              <Button variant="secondary" size="small" asChild>
+                <a href={openHref}>Enter password</a>
+              </Button>
+            ) : (
+              <Button variant="secondary" size="small" asChild>
+                <a href={openHref} target="_blank" rel="noopener noreferrer">
+                  Open
+                </a>
+              </Button>
+            ))}
         </div>
       )}
       {note && shown && <div className="artifact-frame__note">{note}</div>}

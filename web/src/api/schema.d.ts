@@ -26601,7 +26601,6 @@ export interface components {
             };
             studio_enabled: boolean;
             sync_cycle_minutes: number;
-            table_connection_edit_enabled: boolean;
             table_retirement_enabled: boolean;
         };
         AdminTokenItem: {
@@ -44097,6 +44096,7 @@ export interface components {
         ServiceProblem: {
             body?: string | null;
             key: string;
+            run_failure: boolean;
             title: string;
         };
         ServiceProblemsReport: {
@@ -112223,6 +112223,7 @@ export interface operations {
             query?: {
                 session_id?: string | null;
                 agent_id?: string | null;
+                limit?: number;
             };
             header?: {
                 authorization?: string | null;
