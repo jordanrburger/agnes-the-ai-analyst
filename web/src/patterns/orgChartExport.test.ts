@@ -6,6 +6,10 @@ import {
   fitText,
   initialsOf,
   layoutToSvg,
+  cropLayout,
+  exportChoiceProblem,
+  exportSelection,
+  type ExportChoice,
   type ExportPalette,
 } from './orgChartExport'
 import { layoutOrgChart, type LayoutTree } from './orgChartLayout'
@@ -20,6 +24,7 @@ const palette: ExportPalette = {
   accent: '#06f',
   text: '#111',
   muted: '#666',
+  warning: '#a50',
   font: 'sans-serif',
 }
 
@@ -83,5 +88,91 @@ describe('export', () => {
     expect(initialsOf('Ana Novak (you)')).toBe('AN')
     expect(initialsOf('prince')).toBe('PR')
     expect(initialsOf('')).toBe('?')
+  })
+})
+
+const all: ExportChoice = {
+  format: 'png',
+  scope: 'all',
+  agents: true,
+  photos: false,
+  onlyHighlighted: false,
+  transparent: false,
+}
+
+describe('export choices', () => {
+  const layout = layoutOrgChart({ tree, isOpen: () => true, hasMoreAtTop: false })
+  const nodes = new Map([
+    ['a', { muted: true }],
+    ['b', { muted: false }],
+    ['c', { muted: true, kind: 'accent' as const }],
+  ])
+  const everything = { x: 0, y: 0, width: layout.width, height: layout.height }
+
+  it('picks a branch from the selected card down', () => {
+    const branch = { ...all, scope: 'branch' as const }
+    expect([...exportSelection(layout, nodes, branch, everything, 'b')]).toEqual(['b'])
+    expect(new Set(exportSelection(layout, nodes, branch, everything, 'a'))).toEqual(
+      new Set(['a', 'b', 'c']),
+    )
+  })
+
+  it('picks only the cards on screen', () => {
+    const a = layout.byId.get('a')!
+    const view = { x: a.x, y: a.y, width: a.w, height: a.h }
+    expect([...exportSelection(layout, nodes, { ...all, scope: 'view' }, view)]).toEqual(['a'])
+  })
+
+  it('keeps highlighted cards with the path to them, and leaves agents out when asked', () => {
+    const lit = { ...all, onlyHighlighted: true }
+    expect(new Set(exportSelection(layout, nodes, lit, everything))).toEqual(new Set(['a', 'b']))
+    expect(exportSelection(layout, nodes, { ...all, agents: false }, everything).has('c')).toBe(
+      false,
+    )
+  })
+
+  it('says why a choice cannot run', () => {
+    const size = exportSize(layout)
+    expect(exportChoiceProblem({ ...all, onlyHighlighted: true }, { lensOn: false, size })).toBe(
+      'Turn on a view first to export only the highlighted cards.',
+    )
+    expect(exportChoiceProblem({ ...all, scope: 'branch' }, { lensOn: true, size })).toBe(
+      'Pick a person first to export their branch.',
+    )
+    const huge = exportSize({ width: EXPORT_MAX_SIDE * 40, height: 400 })
+    expect(exportChoiceProblem(all, { lensOn: false, size: huge })).toBe(
+      'This chart is too large for a PNG. Export it as SVG instead.',
+    )
+    expect(exportChoiceProblem(all, { lensOn: false, size })).toBeUndefined()
+  })
+
+  it('crops the layout to the picked cards', () => {
+    const b = layout.byId.get('b')!
+    const cropped = cropLayout(layout, new Set(['b']), 24)
+    expect(cropped.boxes.map((box) => box.id)).toEqual(['b'])
+    expect(cropped.links).toEqual([])
+    expect(cropped.byId.get('b')).toMatchObject({ x: 24, y: 24, w: b.w, h: b.h })
+    expect([cropped.width, cropped.height]).toEqual([b.w + 48, b.h + 48])
+  })
+
+  it('draws a muted card faded, a warning note in its tone and no ground when transparent', () => {
+    const cards = new Map([
+      ['a', { title: 'Ann', initials: 'AN', muted: true }],
+      ['b', { title: 'Bo', initials: 'BO', note: 'Manager is gone', noteTone: 'warning' as const }],
+    ])
+    const svg = layoutToSvg({
+      layout,
+      density: 'detailed',
+      palette,
+      cards,
+      frames: new Map(),
+      more: new Map(),
+      ink: new Set(),
+      title: 'Chart',
+      transparent: true,
+    })
+    expect(svg).toContain('opacity="0.45"')
+    expect(svg).toContain('fill="#a50"')
+    expect(svg).not.toContain('fill="#eee"')
   })
 })

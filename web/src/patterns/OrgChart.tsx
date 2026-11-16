@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, Checkbox, Label, RadioGroup, ToggleGroup } from '@keboola/design'
 import { ChevronDown, ChevronRight, Minus, Plus, X } from '@keboola/design/icons'
 import {
   useCallback,
@@ -11,17 +11,25 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+import { sessionFetch } from '../api/sessionExpiry'
 import { BranchItem, BranchList } from './BranchList'
+import { DialogShell } from './DialogShell'
 import { IconButton } from './IconButton'
 import { identityFor } from './identityColors'
 import { ListRow } from './ListRow'
 import { OrgChartMark } from './orgChartMark'
+import { pluralize } from './pluralize'
 import { StateView } from './StateView'
 import {
+  TOO_LARGE_FOR_PNG,
+  cropLayout,
+  exportChoiceProblem,
+  exportSelection,
   exportSize,
   initialsOf,
   layoutToSvg,
   type ExportCard,
+  type ExportChoice,
   type ExportFrame,
   type ExportPalette,
 } from './orgChartExport'
@@ -91,17 +99,11 @@ export interface OrgChartProps {
   stubs?: ReadonlyMap<string, string>
   onStub?: (id: string) => void
   top?: OrgChartTop
-  crumbs?: readonly OrgChartCrumb[]
-  crumbsLabel?: string
-  onCrumb?: (id: string) => void
   mine?: OrgChartMine
   exportName?: string
-  density?: OrgChartDensity
-}
-
-export interface OrgChartCrumb {
-  id: string
-  label: string
+  summary?: ReactNode
+  selected?: string
+  exportAgentsLabel?: string
 }
 
 export interface OrgChartMine {
@@ -357,8 +359,10 @@ function Branch({
         data-unit={(parts.colour && node.unit) || undefined}
         data-lead={id === props.start || undefined}
         data-you={node.current || undefined}
+        data-muted={(node.muted && id !== props.selected) || undefined}
+        data-selected={id === props.selected || undefined}
       >
-        <Card node={node} density={props.density ?? 'detailed'} />
+        <Card node={node} density="detailed" />
         {node.childCount > 0 && <Toggle node={node} open={open} props={props} />}
       </div>
       {open && (
@@ -451,6 +455,7 @@ function paletteOf(element: Element): ExportPalette {
     accent: read('--ds-accent'),
     text: read('--ds-text-primary'),
     muted: read('--ds-text-muted'),
+    warning: read('--ds-warn-ink'),
     font: style.fontFamily || 'sans-serif',
   }
 }
@@ -465,8 +470,6 @@ function download(blob: Blob, name: string): void {
   link.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-
-const TOO_LARGE_FOR_PNG = 'This chart is too large for a PNG. Export it as SVG instead.'
 
 async function svgToPng(svg: string, size: ReturnType<typeof exportSize>): Promise<Blob> {
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
@@ -495,42 +498,44 @@ async function svgToPng(svg: string, size: ReturnType<typeof exportSize>): Promi
   }
 }
 
-function Crumbs({
-  crumbs,
-  label,
-  onCrumb,
-}: {
-  crumbs: readonly OrgChartCrumb[]
-  label: string
-  onCrumb?: (id: string) => void
-}) {
-  return (
-    <nav className="org-chart__crumbs" aria-label={label}>
-      <ol>
-        {crumbs.map((crumb, index) => {
-          const last = index === crumbs.length - 1
-          return (
-            <li key={crumb.id}>
-              {last || !onCrumb ? (
-                <span aria-current={last ? 'location' : undefined}>{crumb.label}</span>
-              ) : (
-                <Button variant="inline" onClick={() => onCrumb(crumb.id)}>
-                  {crumb.label}
-                </Button>
-              )}
-            </li>
-          )
-        })}
-      </ol>
-    </nav>
-  )
+const EXPORT_SCOPES: { value: ExportChoice['scope']; label: string }[] = [
+  { value: 'all', label: 'The whole chart as it is open' },
+  { value: 'view', label: 'Only what is on screen' },
+  { value: 'branch', label: 'The branch from the selected card down' },
+]
+
+const DEFAULT_EXPORT: ExportChoice = {
+  format: 'png',
+  scope: 'all',
+  agents: true,
+  photos: true,
+  onlyHighlighted: false,
+  transparent: false,
+}
+
+async function photoData(url: string): Promise<string | undefined> {
+  try {
+    const response = await sessionFetch(url, { credentials: 'same-origin' })
+    if (!response.ok) return undefined
+    const blob = await response.blob()
+    return await new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined)
+      reader.onerror = () => resolve(undefined)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    return undefined
+  }
 }
 
 export function OrgChart(props: OrgChartProps) {
   const { tree, active, resetKey, top } = props
-  const [density, setDensity] = useState<OrgChartDensity>(props.density ?? 'detailed')
-  const [colour, setColour] = useState(false)
+  const density: OrgChartDensity = 'detailed'
+  const colour = true
   const [exporting, setExporting] = useState<string | undefined>(undefined)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [choice, setChoice] = useState<ExportChoice>(DEFAULT_EXPORT)
   const [exportError, setExportError] = useState<string | undefined>(undefined)
   const hasMoreAtTop = top !== undefined
   const layout = useMemo(
@@ -545,8 +550,7 @@ export function OrgChart(props: OrgChartProps) {
     [tree, props.isOpen, hasMoreAtTop, props.stubs, density],
   )
   const zoomLabel = useRef<HTMLSpanElement>(null)
-  const shown: OrgChartProps = { ...props, density }
-  const parts: Parts = { props: shown, layout, colour }
+  const parts: Parts = { props, layout, colour }
   const size = tree.roots.length + (top ? 1 : 0)
   const root = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -558,7 +562,6 @@ export function OrgChart(props: OrgChartProps) {
   const centred = useRef<string | undefined>(undefined)
   const last = useRef<{ layout: OrgChartLayout; view: ChartView } | undefined>(undefined)
   const pending = useRef<string | undefined>(undefined)
-  const hasUnits = [...tree.nodes.values()].some((node) => node.unit !== undefined)
   const goal = props.start && layout.byId.has(props.start) ? props.start : active
   const centre = goal !== undefined && goal === props.start
   const target = goal ? layout.byId.get(goal) : undefined
@@ -733,34 +736,57 @@ export function OrgChart(props: OrgChartProps) {
     if (next !== view.current) commit(next, true)
   }
 
-  const exportChart = async (format: 'svg' | 'png') => {
+  const lensOn = [...tree.nodes.values()].some((node) => node.muted)
+  const exportPicked = (picked: ExportChoice) => {
+    const shown = visibleRect(view.current, bounds())
+    const rect = { x: shown.x, y: shown.y, width: shown.w, height: shown.h }
+    const ids = exportSelection(layout, tree.nodes, picked, rect, props.selected)
+    const scoped = picked.scope === 'all' && !picked.onlyHighlighted && picked.agents
+    return scoped ? layout : cropLayout(layout, ids)
+  }
+  const exportProblem = (picked: ExportChoice) =>
+    exportChoiceProblem(picked, {
+      lensOn,
+      selected: props.selected,
+      size: exportSize(exportPicked(picked)),
+    })
+
+  const exportCount = (picked: ExportChoice) =>
+    exportPicked(picked).boxes.filter((b) => b.kind === 'card').length
+
+  const exportChart = async (picked: ExportChoice) => {
     const box = viewport.current
     if (!box) return
+    const format = picked.format
     setExportError(undefined)
     setExporting(format)
     try {
       const dark = document.documentElement.dataset.theme === 'dark'
+      const drawn = exportPicked(picked)
       const cards = new Map<string, ExportCard>()
-      for (const at of layout.boxes) {
+      for (const at of drawn.boxes) {
         const node = tree.nodes.get(at.id)
         if (!node || at.kind !== 'card') continue
         cards.set(at.id, {
           title: node.title,
           sub: node.subtitle,
           note: node.note,
+          noteTone: node.noteTone,
           initials: initialsOf(node.title),
           accent: node.kind === 'accent',
           you: node.current,
+          muted: node.muted && at.id !== props.selected,
           unit: colour && node.unit ? unitInk(node.unit, dark) : undefined,
+          photo: picked.photos && node.photoUrl ? await photoData(node.photoUrl) : undefined,
         })
       }
       const frames = new Map<string, ExportFrame>()
-      for (const frame of layout.frames) {
+      for (const frame of drawn.frames) {
         const group = tree.nodes.get(frame.id)?.group
         if (group) frames.set(frame.id, group)
       }
       const more = new Map<string, string>()
-      for (const at of layout.boxes) {
+      for (const at of drawn.boxes) {
         if (at.kind !== 'more') continue
         const node = tree.nodes.get(at.id.slice(5))
         more.set(
@@ -773,7 +799,7 @@ export function OrgChart(props: OrgChartProps) {
         )
       }
       const svg = layoutToSvg({
-        layout,
+        layout: drawn,
         density,
         palette: paletteOf(box),
         cards,
@@ -781,16 +807,19 @@ export function OrgChart(props: OrgChartProps) {
         more,
         ink: props.path,
         title: props.label,
+        transparent: picked.format === 'png' && picked.transparent,
       })
       const name = props.exportName ?? 'org-chart'
       if (format === 'svg') download(new Blob([svg], { type: 'image/svg+xml' }), `${name}.svg`)
       else {
-        const size = exportSize(layout)
+        const size = exportSize(drawn)
         if (!size.readable) throw new Error(TOO_LARGE_FOR_PNG)
         download(await svgToPng(svg, size), `${name}.png`)
       }
+      return true
     } catch (error) {
       setExportError(error instanceof Error ? error.message : 'The chart could not be exported.')
+      return false
     } finally {
       setExporting(undefined)
     }
@@ -801,13 +830,7 @@ export function OrgChart(props: OrgChartProps) {
   const metrics = METRICS[density]
   return (
     <div className="org-chart" data-density={density} data-colour={colour || undefined} ref={root}>
-      {props.crumbs && props.crumbs.length > 0 && (
-        <Crumbs
-          crumbs={props.crumbs}
-          label={props.crumbsLabel ?? 'Reporting chain'}
-          onCrumb={props.onCrumb}
-        />
-      )}
+      {props.summary && <div className="org-chart__summary">{props.summary}</div>}
       <div className="org-chart__bar" role="toolbar" aria-label="Chart view">
         <span className="org-chart__bar-group">
           <IconButton
@@ -864,36 +887,13 @@ export function OrgChart(props: OrgChartProps) {
           <Button
             variant="secondary"
             size="small"
-            aria-pressed={density === 'compact'}
-            onClick={() => setDensity(density === 'compact' ? 'detailed' : 'compact')}
-          >
-            Compact
-          </Button>
-          {hasUnits && (
-            <Button
-              variant="secondary"
-              size="small"
-              aria-pressed={colour}
-              onClick={() => setColour(!colour)}
-            >
-              Colour by unit
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            size="small"
             disabled={exporting !== undefined}
-            onClick={() => void exportChart('png')}
+            onClick={() => {
+              setExportError(undefined)
+              setExportOpen(true)
+            }}
           >
-            Export PNG
-          </Button>
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={exporting !== undefined}
-            onClick={() => void exportChart('svg')}
-          >
-            Export SVG
+            {exporting ? 'Exporting…' : 'Export…'}
           </Button>
         </span>
         {exportError && (
@@ -1018,6 +1018,104 @@ export function OrgChart(props: OrgChartProps) {
           <rect ref={viewport_rect} className="org-chart__mini-view" rx={8} />
         </svg>
       </div>
+      <DialogShell
+        open={exportOpen}
+        title="Export the chart"
+        error={exportError}
+        onDismiss={() => setExportOpen(false)}
+        actions={
+          <>
+            <Button variant="invisible" onClick={() => setExportOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={exportProblem(choice) !== undefined || exporting !== undefined}
+              onClick={() => {
+                void exportChart(choice).then((done) => {
+                  if (done) setExportOpen(false)
+                })
+              }}
+            >
+              Export
+            </Button>
+          </>
+        }
+      >
+        <div className="org-chart__export">
+          <Label className="org-chart__export-field">
+            <span>Format</span>
+            <ToggleGroup
+              type="single"
+              value={choice.format}
+              onValueChange={(next) =>
+                next && setChoice({ ...choice, format: next as 'png' | 'svg' })
+              }
+            >
+              <ToggleGroup.Item value="png">PNG</ToggleGroup.Item>
+              <ToggleGroup.Item value="svg">SVG</ToggleGroup.Item>
+            </ToggleGroup>
+          </Label>
+          <div className="org-chart__export-field" role="group" aria-label="What to export">
+            <span>What to export</span>
+            <RadioGroup
+              orientation="vertical"
+              aria-label="What to export"
+              value={choice.scope}
+              onValueChange={(next) =>
+                next && setChoice({ ...choice, scope: next as ExportChoice['scope'] })
+              }
+            >
+              {EXPORT_SCOPES.map((scope) => (
+                <RadioGroup.Item key={scope.value} value={scope.value}>
+                  {scope.label} ·{' '}
+                  {pluralize(exportCount({ ...choice, scope: scope.value }), 'card')}
+                </RadioGroup.Item>
+              ))}
+            </RadioGroup>
+          </div>
+          <div className="org-chart__export-field" role="group" aria-label="Include">
+            <span>Include</span>
+            {props.exportAgentsLabel && (
+              <Label className="org-chart__export-check">
+                <Checkbox
+                  checked={choice.agents}
+                  onCheckedChange={(on) => setChoice({ ...choice, agents: on === true })}
+                />
+                {props.exportAgentsLabel}
+              </Label>
+            )}
+            <Label className="org-chart__export-check">
+              <Checkbox
+                checked={choice.photos}
+                onCheckedChange={(on) => setChoice({ ...choice, photos: on === true })}
+              />
+              Photos
+            </Label>
+            <Label className="org-chart__export-check">
+              <Checkbox
+                checked={choice.onlyHighlighted}
+                onCheckedChange={(on) => setChoice({ ...choice, onlyHighlighted: on === true })}
+              />
+              Only highlighted cards and the path to them
+            </Label>
+            {choice.format === 'png' && (
+              <Label className="org-chart__export-check">
+                <Checkbox
+                  checked={choice.transparent}
+                  onCheckedChange={(on) => setChoice({ ...choice, transparent: on === true })}
+                />
+                Transparent background
+              </Label>
+            )}
+          </div>
+          {exportProblem(choice) && (
+            <p className="org-chart__export-problem" role="status">
+              {exportProblem(choice)}
+            </p>
+          )}
+        </div>
+      </DialogShell>
     </div>
   )
 }
@@ -1049,7 +1147,7 @@ export function OrgChartControls({
   onCollapseAll,
   display,
 }: {
-  chip: ReactNode
+  chip?: ReactNode
   onExpandAll: () => void
   onCollapseAll: () => void
   display?: ReactNode

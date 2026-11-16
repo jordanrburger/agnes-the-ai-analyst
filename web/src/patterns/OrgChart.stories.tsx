@@ -103,16 +103,15 @@ export const LeafTeamAroundASpine: Story = {
   args: { tree: WIDE, isOpen: () => true, path: new Set(), active: 'lead' },
 }
 
-export const Compact: Story = { args: { density: 'compact' } }
+export const WithMyPlace: Story = {
+  args: { mine: { id: 'ben', label: 'My place' } },
+}
 
-export const WithChain: Story = {
+export const Highlighted: Story = {
   args: {
-    crumbs: [
-      { id: 'ava', label: 'Ava Novak' },
-      { id: 'ben', label: 'Ben Král' },
-    ],
-    onCrumb: () => undefined,
-    mine: { id: 'ben', label: 'My place' },
+    summary: '1 lead in the company',
+    selected: 'ben',
+    exportAgentsLabel: 'Agents',
   },
 }
 

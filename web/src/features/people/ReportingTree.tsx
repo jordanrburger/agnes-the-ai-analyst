@@ -11,7 +11,7 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { useNarrow } from '../../patterns/useNarrow'
 import { peopleApi } from './api'
 import { ReportingFocus } from './FocusView'
-import { linesChain, linesMissing, linesName, personHref, type LinesNode } from './model'
+import { linesMissing, linesName, personHref, type LinesNode } from './model'
 import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
 import {
   EXPAND_CARD_LIMIT,
@@ -242,10 +242,6 @@ export function ReportingTree({
           onMore: moreRoots,
         }
       : undefined
-  const crumbs = linesChain(tree, focusId ?? you).flatMap((id) => {
-    const node = tree.nodes.get(id)
-    return node ? [{ id, label: linesName(node) }] : []
-  })
   const mine =
     viewer && you && !first.data.viewer_outside_directory
       ? { id: you, label: 'My place', onFar: () => onFind(viewer) }
@@ -334,12 +330,6 @@ export function ReportingTree({
               if (node) openStub(node)
             }}
             top={topMore}
-            crumbs={crumbs}
-            crumbsLabel="Reporting chain"
-            onCrumb={(id) => {
-              const node = tree.nodes.get(id)
-              if (node) onFind(node.email ?? node.id)
-            }}
             mine={mine}
             exportName="reporting-lines"
           />
