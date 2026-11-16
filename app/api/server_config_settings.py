@@ -7,7 +7,7 @@ from typing import Any, Literal, cast
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel
 
-from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
 
 SettingKind = Literal["text", "integer", "number", "toggle", "select", "list", "map", "json", "secret", "readonly"]
 SettingSource = Literal["default", "changed", "config_file", "env"]
@@ -412,6 +412,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             else f"/admin/server-config/{card['area']}#card-{card['card_id']}",
         )
         for card in CARDS
+        if card_shown(card["card_id"])
     ]
     areas = [SettingsArea(**area) for area in AREAS]
     return ServerConfigSettingsResponse(areas=areas, settings=_operator_groups_last(settings), cards=cards)

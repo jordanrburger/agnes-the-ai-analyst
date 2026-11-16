@@ -3482,9 +3482,10 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.job_run": AuditEvent(
         "data_app.job_run",
         "mutation",
-        "A run of an App job was started, by a person or by the job's schedule, in a one-off container from the "
-        "App's deployed code; params name the job, the run, who started it (`triggered_by`: `schedule` or a user "
-        "id), the deployment and its commit, the data identity the App runs as, the service account when it is "
+        "A run of an App job was started by a person, its schedule or a workflow in a one-off container from the "
+        "App's deployed code; params name the job, the run, its server-recorded origin (`triggered_by`: `schedule`, "
+        "a user id, `workflow:<run_id>` or `workflow:instance:<owner_id>:<run_id>`), the deployment and its commit, "
+        "the data identity the App runs as, the service account when it is "
         "bound to one, and whether the container started.",
     ),
     "data_app.job_run_read": AuditEvent(

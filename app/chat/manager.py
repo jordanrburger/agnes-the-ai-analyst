@@ -211,6 +211,24 @@ def get_current_chat_loop() -> asyncio.AbstractEventLoop | None:
     return _current_loop
 
 
+def reclaim_paused_sandbox_from_thread(timeout: float = 60.0) -> bool:
+    manager, loop = _current_manager, _current_loop
+    if manager is None or loop is None or not loop.is_running():
+        return False
+    try:
+        if asyncio.get_running_loop() is loop:
+            return False
+    except RuntimeError:
+        pass
+    deadline = time.monotonic() + timeout
+    future = asyncio.run_coroutine_threadsafe(manager.reclaim_paused_sandbox_before(deadline), loop)
+    try:
+        return bool(future.result(timeout * 2))
+    except Exception:
+        logger.warning("host memory reclaim: freeing a paused chat sandbox failed", exc_info=True)
+        return False
+
+
 # Pricing lives in src/llm_pricing.py — model-aware and cache-aware. It
 # replaced two constants hardcoded to Sonnet 4.6's $3/$15, which mispriced
 # every other model this instance can be pinned to (a `claude-sonnet-5`
@@ -825,6 +843,10 @@ class SessionRuntimeUnavailable(RuntimeError):
     client_msg_id: str | None = None
 
 
+class SessionRuntimeInfrastructureFailure(SessionRuntimeUnavailable):
+    pass
+
+
 class SessionPluginsChanged(SessionRuntimeUnavailable):
     code = "session_plugins_changed"
 
@@ -913,6 +935,29 @@ class ChatShuttingDown(Exception):
     process can retry, rather than silently leaking a live session past
     teardown.
     """
+
+
+_EXPECTED_START_REFUSALS: tuple[type[BaseException], ...] = (
+    ConcurrencyCapHit,
+    SessionNotFound,
+    SessionRuntimeUnavailable,
+    ChatShuttingDown,
+    CompanionRefused,
+    ChatTurnQuiescing,
+    ChatOwnedElsewhere,
+    ActionModeRefused,
+    agent_job_turns.TakeoverDeferred,
+)
+
+
+def _is_expected_start_refusal(exc: BaseException) -> bool:
+    from src.workflows.agent_claims import CLAIM_UNAVAILABLE, ManagedSessionRefused, StepClaimRevoked
+
+    if isinstance(exc, SessionRuntimeInfrastructureFailure):
+        return False
+    if isinstance(exc, StepClaimRevoked):
+        return exc.code != CLAIM_UNAVAILABLE
+    return isinstance(exc, (*_EXPECTED_START_REFUSALS, ManagedSessionRefused))
 
 
 #: Track C7 (@delegation MVP) — depth-1 only. A session already at this
@@ -4454,6 +4499,34 @@ class ChatManager:
             await self._seat_sink(live, ws, is_primary=is_primary)
 
     async def _ensure_live_locked(self, chat_id: str) -> LiveSession:
+        try:
+            return await self._make_live_locked(chat_id)
+        except Exception as exc:
+            self._note_chat_start_failure(chat_id, exc)
+            raise
+
+    def _note_chat_start_failure(self, chat_id: str, exc: Exception) -> None:
+        if getattr(exc, "_chat_start_failure_noted", False) or _is_expected_start_refusal(exc):
+            return
+        with contextlib.suppress(AttributeError):
+            exc._chat_start_failure_noted = True  # type: ignore[attr-defined]
+        error_type = type(exc).__name__
+        cause_type = type(exc.__cause__).__name__ if exc.__cause__ is not None else None
+        logger.error(
+            "chat_start_failed chat_id=%s error_type=%s cause_type=%s error=%s",
+            chat_id,
+            error_type,
+            cause_type,
+            " ".join(str(exc).split())[:300],
+            extra={
+                "event": "chat_start_failed",
+                "chat_id": chat_id,
+                "error_type": error_type,
+                "cause_type": cause_type,
+            },
+        )
+
+    async def _make_live_locked(self, chat_id: str) -> LiveSession:
         """Return a usable, running ``LiveSession`` for ``chat_id`` —
         resuming, taking over, or spawning one if none exists yet.
 
@@ -5193,8 +5266,15 @@ class ChatManager:
             known.pop(next(iter(known)))
         known[chat_id] = fingerprint
 
-    @early_admission.observe_workspace_startup
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
+        try:
+            return await self._spawn_live_unnoted(session)
+        except Exception as exc:
+            self._note_chat_start_failure(session.id, exc)
+            raise
+
+    @early_admission.observe_workspace_startup
+    async def _spawn_live_unnoted(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
         Returns the new LiveSession registered in self._live. Does NOT await
@@ -6121,6 +6201,13 @@ class ChatManager:
             raise SessionPluginsChanged(session.id) from exc
 
     async def _resume_live(self, live: LiveSession) -> None:
+        try:
+            await self._resume_live_unnoted(live)
+        except Exception as exc:
+            self._note_chat_start_failure(live.chat_id, exc)
+            raise
+
+    async def _resume_live_unnoted(self, live: LiveSession) -> None:
         """Resume a PAUSED in-memory session by reconnecting the sandbox.
 
         Concurrency: this method is reachable from THREE concurrent call
@@ -6525,7 +6612,7 @@ class ChatManager:
             await client.rm(sandbox_id)
             logger.info("runtime handoff: released docker sandbox %s of %s", sandbox_id, session.id)
         except Exception as exc:
-            raise SessionRuntimeUnavailable(
+            raise SessionRuntimeInfrastructureFailure(
                 "The previous native sandbox must be stopped before switching runtimes"
             ) from exc
         return None
@@ -7307,6 +7394,13 @@ class ChatManager:
             logger.info("companion %s: pending turn not redelivered after respawn (access refused)", live.chat_id)
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
+        try:
+            return await self._spawn_runner_unnoted(session, session_dir, refresh_standing=refresh_standing)
+        except Exception as exc:
+            self._note_chat_start_failure(session.id, exc)
+            raise
+
+    async def _spawn_runner_unnoted(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
         from app.chat.copilot_policy import (
             FAST_CONVERSATION_PROTOCOL_VERSION,
@@ -7727,7 +7821,7 @@ class ChatManager:
             if history_md:
                 await stage(SANDBOX_CONTEXT_HISTORY, history_md)
         except Exception as exc:
-            raise SessionRuntimeUnavailable(
+            raise SessionRuntimeInfrastructureFailure(
                 "Conversation history could not be restored; retry the conversation"
             ) from exc
         try:
@@ -12699,12 +12793,16 @@ class ChatManager:
             before_live = self._live.get(chat_id)
             was_paused = before_live is not None and before_live.state == SessionState.PAUSED
             try:
-                async with asyncio.timeout(max((deadline - datetime.now(UTC)).total_seconds(), 0.0)):
-                    mark_dispatch("session_lock_wait")
-                    async with self._get_session_lock(chat_id):
-                        mark_dispatch("session_lock_acquired")
-                        live = await self._ensure_live_locked(chat_id)
-                        mark_dispatch("ensure_live_complete")
+                try:
+                    async with asyncio.timeout(max((deadline - datetime.now(UTC)).total_seconds(), 0.0)):
+                        mark_dispatch("session_lock_wait")
+                        async with self._get_session_lock(chat_id):
+                            mark_dispatch("session_lock_acquired")
+                            live = await self._ensure_live_locked(chat_id)
+                            mark_dispatch("ensure_live_complete")
+                except TimeoutError as exc:
+                    self._note_chat_start_failure(chat_id, exc)
+                    raise
                 if live.expected_runner_protocol == 4:
                     with contextlib.suppress(Exception):
                         logger.info(
@@ -12918,15 +13016,18 @@ class ChatManager:
                         self._note_accepted(chat_id, client_msg_id)
                         return message_id
                     # Post-restart: no LiveSession in memory, but repo row may have sandbox refs.
-                    await self._durable.prepare(chat_id)
-                    session = self._repo.get_session(chat_id)
-                    if session is not None and session.sandbox_id is not None and session.runner_pid is not None:
-                        live = await self._resume_from_row(session)
-                        if live is None:
-                            # _resume_from_row cleared refs; try a fresh spawn
-                            session = self._repo.get_session(chat_id)
-                            if session is not None:
-                                live = await self._spawn_live(session)
+                    try:
+                        await self._durable.prepare(chat_id)
+                        session = self._repo.get_session(chat_id)
+                        if session is not None and session.sandbox_id is not None and session.runner_pid is not None:
+                            live = await self._resume_from_row(session)
+                            if live is None:
+                                session = self._repo.get_session(chat_id)
+                                if session is not None:
+                                    live = await self._spawn_live(session)
+                    except Exception as exc:
+                        self._note_chat_start_failure(chat_id, exc)
+                        raise
                     # After recovery attempt, re-fetch from _live
                     live = self._live.get(chat_id)
         elif live.state == SessionState.PAUSED:
@@ -14445,16 +14546,27 @@ class ChatManager:
         async with self._reclaim_lock:
             return await self._reclaim_oldest_paused_sandbox()
 
+    async def reclaim_paused_sandbox_before(self, deadline: float) -> bool:
+        async with self._reclaim_lock:
+            if time.monotonic() >= deadline:
+                return False
+            return await self._reclaim_oldest_paused_sandbox()
+
     async def _reclaim_oldest_paused_sandbox(self) -> bool:
         try:
             paused = self._repo.list_paused_sessions(paused_before=datetime.now(UTC))
         except Exception:
             logger.exception("capacity reclaim: listing paused sessions failed")
             return False
+        current = self._current_runtime()
         candidates = [
             s
             for s in (paused or [])
-            if s.sandbox_id and s.sandbox_paused_at is not None and not s.sandbox_id.startswith(COMPUTER_SANDBOX_PREFIX)
+            if s.sandbox_id
+            and s.sandbox_paused_at is not None
+            and not s.sandbox_id.startswith(COMPUTER_SANDBOX_PREFIX)
+            and self._provider_for_reference(s.sandbox_id) is self._provider
+            and not runtime_handoff.is_foreign_runtime_ref(s.sandbox_id, current=current)
         ]
         candidates.sort(key=lambda s: s.sandbox_paused_at)
         for session in candidates:

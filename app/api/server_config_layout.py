@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import TypedDict
 
+from app.switches import switch_value
+
 
 class _Field(TypedDict, total=False):
     label: str
@@ -280,6 +282,10 @@ CARDS: list[_Card] = [
         "items": ["Initial workspace moved"],
     },
 ]
+
+CARD_SWITCHES: dict[str, str] = {
+    "google-group-source-section": "google_group_source",
+}
 
 FIELDS: dict[str, _Field] = {
     "chat.max_message_chars": {
@@ -4132,15 +4138,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.table_connection_edit": {
-        "label": "Choose a table's connection",
-        "area": "data",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Lets an admin choose which source connection a Keboola table is read from: in the table's Edit "
-        "panel and over MCP (register with a connection, edit a registered table). Off by default.",
-        "control": "toggle",
-    },
     "features.cant_answer_reports": {
         "label": "Can't-Answer Reports and Data Requests",
         "area": "knowledge",
@@ -7013,6 +7010,30 @@ FIELDS: dict[str, _Field] = {
         "original, so chat can read them. The original stays as it is.",
         "control": "toggle",
     },
+    "chat.marketplace_delivery.max_file_bytes": {
+        "label": "Largest plugin file in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "A chat whose plugins hold a bigger file does not start.",
+    },
+    "chat.marketplace_delivery.max_total_bytes": {
+        "label": "Largest plugin content in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "A chat whose plugins are bigger in total does not start.",
+    },
+    "chat.marketplace_delivery.max_entries": {
+        "label": "Most plugin files in a chat",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "A chat whose plugins hold more files and folders does not start.",
+    },
     "chat.pdf_conversion.max_input_bytes": {
         "label": "Largest file to convert",
         "area": "server",
@@ -7955,3 +7976,8 @@ def setting_label(key: str) -> str:
 def setting_path(key: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", key.lower())
     return f"/admin/server-config/{FIELDS[key]['area']}#setting-{slug}"
+
+
+def card_shown(card_id: str) -> bool:
+    switch = CARD_SWITCHES.get(card_id)
+    return switch is None or bool(switch_value(switch))

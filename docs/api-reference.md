@@ -1467,15 +1467,16 @@ id>:<16-character hash of the app slug and job name>`, fixed size so a long
 slug or job name leaves the full 100 characters for `key`), so a complete report from one job never closes another
 job's problems on the same account.
 
-- `PUT /api/service-problems` — body `{problems: [{key, title, body?}],
+- `PUT /api/service-problems` — body `{problems: [{key, title, body?, run_failure?}],
   complete}`. Every admin gets one **Service problem** item in Needs you per
   `key`, titled `<account name>: <title>` and opening the account's page; a
   repeat of an open problem adds nothing. With `complete` (default `true`) the
   list is every current problem, so an open one not in it is marked Handled
   ("No longer reported"); with `false` nothing is closed, for a run that did
-  not check everything. When the account had no open problem before, one post
-  goes to the instance alert webhook (`notifications.alert_webhook_url`), if
-  set. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
+  not check everything. Newly opened problems in one report are sent together
+  in one post to the instance alert webhook (`notifications.alert_webhook_url`),
+  if set, including when other problems of the job are already open. Repeating
+  or closing problems sends no post. At most 100 problems; `key` matches `[a-z0-9][a-z0-9._:-]{0,99}` and is
   listed once; `title` is 1-200 characters, `body` up to 500; newlines and tabs
   fold into single spaces, any other control character is refused;
   otherwise `422 service_problem_invalid` and nothing changes. Answers
@@ -1483,6 +1484,21 @@ job's problems on the same account.
   account: one account cannot close another's. Audited as
   `service_problem.report`; a report made with a job run token adds
   `data_app_slug` and `job_run_id` to `params`.
+
+  `run_failure` defaults to `false`. Set it only when the problem describes
+  this run failing. When the server identifies this run as the live child job
+  of an instance workflow and the workflow engine is enabled, the workflow
+  reports its terminal failure once, using the job's recorded summary. The
+  marked problem creates no separate notification, and that report closes no
+  earlier problems, even with `complete: true`. Other problems in the report
+  are still reported. Manual jobs, other workflows and reports without a
+  server-recorded instance-workflow origin keep their normal per-job notifications. A client
+  cannot choose or override that origin. It is recorded with the job run and
+  survives cleanup of the workflow's run history. Legacy runs without that
+  recorded origin keep their previous per-job classification; a deleted
+  workflow link is not reconstructed or inferred from a generic workflow id.
+  Put the failure class in the job's
+  output so the workflow's notification and job history retain its cause.
 
 ### `/api/access-policies` — Access policies written by a job
 
@@ -9507,7 +9523,12 @@ bound to a service account, and `outcome`); the scheduler's starts write the sam
 `{data: [{id, job, status, started_at, finished_at, exit_code, summary,
 triggered_by, triggered_by_email, deployment_id, timeout_s}], has_more,
 next_cursor}`; `status` is `running`, `succeeded`, `failed`, `timed_out` or
-`lost`. `GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
+`lost`. `triggered_by` is server-recorded: `schedule`, the person id for a
+manual run, `workflow:<run_id>` for a workflow, or
+`workflow:instance:<owner_id>:<run_id>` for a live instance workflow. It is
+not a run-start request field. The instance origin stays with the job after
+workflow history retention removes the root and its execution link.
+`GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
 the run printed) and `container_name`, audited as `data_app.job_run_read`; `404
 data_app_job_run_not_found`. All four are for the owner, Collaborators and
 Admins; anyone else gets `403`, and an app's own token is refused

@@ -12,6 +12,7 @@ from scripts.bench_memory.cost import GenerationLedger
 from scripts.eval.company_build import (
     PROVIDER_SCRIPTED,
     PROVIDERS,
+    TABLE_RELATIONSHIPS_KEY,
     BuildRefused,
     BuildRequest,
     Document,
@@ -26,6 +27,7 @@ from scripts.eval.company_build import (
     pinned_build,
     reserve_calls,
     table_part_limits,
+    table_relationships,
 )
 from scripts.eval.extraction_score import score_extraction
 from scripts.eval.lock import load_lock, verify_lock
@@ -50,7 +52,7 @@ class SampleRequest:
     vertex_region: str | None = None
     command: str = ""
     plan_only: bool = False
-    table_relationships: bool = False
+    table_relationships: bool | None = None
 
 
 class RecordingExtractor:
@@ -241,6 +243,8 @@ def sample_extraction(
         raise BuildRefused(
             f"the pinned build used {build.manifest.get('extraction_model')}, the lock says {extraction_model}"
         )
+    relationships = table_relationships(lock) if request.table_relationships is None else request.table_relationships
+    built_with = bool(build.manifest.get(TABLE_RELATIONSHIPS_KEY, False))
     limits = table_part_limits(lock)
     parts = None if limits is None else {"max_rows": limits[0], "max_chars": limits[1]}
     if build.manifest.get("extraction_table_parts") != parts:
@@ -248,9 +252,7 @@ def sample_extraction(
             f"the pinned build split tables at {build.manifest.get('extraction_table_parts')}, the lock says {parts}"
         )
     longest = max(len(documents[doc_id].text) for doc_id in ids)
-    rules_chars = len(DEFAULT_EXTRACTION_PROMPT) + (
-        len(TABLE_ROW_RELATIONSHIPS_RULE) if request.table_relationships else 0
-    )
+    rules_chars = len(DEFAULT_EXTRACTION_PROMPT) + (len(TABLE_ROW_RELATIONSHIPS_RULE) if relationships else 0)
     per_document = document_estimate(rules_chars * 2, longest, extraction_model, estimate)
     total = round(per_document * document_calls([documents[doc_id] for doc_id in ids], limits), 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
@@ -258,7 +260,7 @@ def sample_extraction(
     log(
         f"sample-extraction: command=`{request.command}` documents={len(ids)} {dict(sorted(kinds.items()))} "
         f"provider={request.provider} key={key} model={extraction_model} est=${total:.2f} cap=${request.max_usd:.2f}"
-        f" table_relationships={'on' if request.table_relationships else 'off'}"
+        f" table_relationships={'on' if relationships else 'off'}"
     )
     scripted = request.provider == PROVIDER_SCRIPTED
     if request.plan_only:
@@ -272,13 +274,13 @@ def sample_extraction(
     driver, _ = connect(request.base_url, request.instance_dir)
     models = import_ontology(driver, build.ontology_text)
     ontology_text = render_ontology(models)
-    built = build_system_prompt(prompt_text, ontology_text)
+    built = build_system_prompt(prompt_text, ontology_text, table_relationships=built_with)
     if prompt_fingerprint(built) != build.manifest.get("extraction_prompt_fingerprint"):
         raise BuildRefused(
             f"this stack's extraction prompt has fingerprint {prompt_fingerprint(built)}, the pinned build's is "
             f"{build.manifest.get('extraction_prompt_fingerprint')}; the sample would not repeat the build"
         )
-    system = build_system_prompt(prompt_text, ontology_text, table_relationships=request.table_relationships)
+    system = build_system_prompt(prompt_text, ontology_text, table_relationships=relationships)
     if client is None:
         build_request = BuildRequest(
             lock=request.lock,
@@ -310,7 +312,7 @@ def sample_extraction(
         "prompt_fingerprint": prompt_fingerprint(system),
         "table_parts": parts,
     }
-    if request.table_relationships:
+    if relationships:
         identity["table_relationships"] = True
     run_file = request.out / RUN_FILE
     if run_file.exists() and json.loads(run_file.read_text(encoding="utf-8")) != identity:

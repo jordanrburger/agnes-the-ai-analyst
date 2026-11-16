@@ -105,6 +105,7 @@ from app.chat.message_parts import (
     tool_history_at_or_before,
 )
 from app.chat.persistence import ChatRepository
+from app.chat.provider import SandboxCapacityError
 from app.chat.profile_context import (
     profile_subject_id,
     profile_subject_summary,
@@ -114,6 +115,7 @@ from app.chat.profile_context import (
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
 from src.session_purge import PERMANENT_DELETE_KILL_REASON
 from app.chat.session_status import read_session_status, read_session_statuses, status_channel
 from app.chat.skills_catalog import (
@@ -4355,6 +4357,8 @@ async def _send_answer_frame(ws: WebSocket, chat_id: str, frame: dict[str, Any])
 #: client neither retries nor reports a dropped connection.
 WS_CLOSE_COMPANION_REFUSED = 4409
 
+WS_CLOSE_SANDBOX_START_FAILED = 4513
+
 
 async def _close_session_runtime_unavailable(ws: WebSocket, chat_id: str, exc: SessionRuntimeUnavailable) -> None:
     try:
@@ -5556,6 +5560,9 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         await _close_session_runtime_unavailable(ws, chat_id_v, exc)
     except SessionNotFound:
         await ws.close(code=4404, reason="session_not_found")
+    except (SandboxRunnerError, SandboxRunnerUnavailable, SandboxCapacityError) as exc:
+        logger.warning("chat sandbox could not start chat_id=%s error_type=%s", chat_id_v, type(exc).__name__)
+        await ws.close(code=WS_CLOSE_SANDBOX_START_FAILED, reason="sandbox_start_failed")
     except CompanionRefused as refused:
         # An `artifact-companion` that cannot be made live (spawn, resume,
         # takeover, reconnect — Ask Agnes phase 2, B6). Told on the socket

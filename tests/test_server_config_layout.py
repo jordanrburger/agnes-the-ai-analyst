@@ -3,7 +3,7 @@ from __future__ import annotations
 import yaml
 
 from app.api import admin
-from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, card_shown, only_when
 from app.api.server_config_settings import ServerConfigUpdateResponse
 from app.instance_config import reset_cache
 from app.secrets import _state_dir
@@ -149,7 +149,7 @@ def test_only_when_folds_by_a_switch_in_another_area():
 
 def test_settings_cards_carry_a_link(seeded_app):
     body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
-    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
+    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS if card_shown(c["card_id"])]
     for card in body["cards"]:
         assert card["href"].startswith(("/admin/server-config/", "/admin/initial-workspace"))
     assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]

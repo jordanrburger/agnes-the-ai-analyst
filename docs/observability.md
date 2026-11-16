@@ -1267,6 +1267,28 @@ colour and tracebacks instead.
   data, and a log pipeline is the wrong place to hold it. Their sizes are,
   because a size is the part that explains a cost or a latency. For per-turn
   cost as a measurement rather than a sample, use *Chat cost* above.
+- **Chat start failures** — when a chat cannot be made live (spawning,
+  resuming, replacing or taking over its sandbox fails, or starting it for a
+  waiting message runs past that message's start deadline), `app.chat.manager` logs one ERROR record with `event:
+  chat_start_failed`, `chat_id`, `error_type` (for example
+  `SandboxCapacityError` or `TimeoutError`) and `cause_type`, whichever
+  surface asked: the web chat, a channel, an agent job. One record per failed
+  attempt: a waiting message whose start keeps failing is retried and writes
+  a record each time. Refusals that belong to one user or one conversation
+  are not logged this way: the per-user concurrency cap, a missing session, a
+  conversation the runtime refuses to run (changed plugins, awaiting import,
+  a managed agent outside its workflow step, a revoked workflow step claim,
+  an invalid action binding), a shutdown in progress, a refused companion.
+  Speculative pre-warming is covered only for native runtimes and not when
+  it runs out of its own time limit, and a storage error while verifying a
+  conversation's plugin snapshot surfaces as a changed-plugins refusal, so it
+  is not counted either. A waiting message that is already past its start
+  deadline when the dispatcher first reaches it (a dispatcher backlog) is
+  settled without a record. When a running conversation's runner is
+  replaced (after a crash, a profile or collaboration change), a failed spawn
+  is recorded, but a failure while installing the new runner or handing it
+  its credentials is not. Alert on a count of these records over a short window to learn
+  that users cannot start chats.
 
 ### Splitting traffic by environment
 

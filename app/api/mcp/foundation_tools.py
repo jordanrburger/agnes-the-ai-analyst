@@ -561,6 +561,10 @@ def server_instructions() -> str:
                 "to notice new findings, even when the person's main question is about something else. "
                 "Mention important new findings with their sources and age; an assessment is an agent's "
                 "judgment, not metric verification. Reading or mentioning a finding does not acknowledge it. "
+                "After actually telling the person about exact finding revisions from either the digest or "
+                "monitoring_brief, call monitoring_delivered with each finding_id and attention_revision. "
+                "Use the same client_id as the read (default for server_info). Never record delivery for "
+                "findings you only read. Recording delivery does not acknowledge, snooze, or change tracking. "
                 "Use monitoring tools to change tracking only on the person's instruction."
             )
     except Exception:
@@ -2011,18 +2015,6 @@ CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-def _table_connection_edit_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("table_connection_edit"))
-
-
-_TABLE_CONNECTION_EDIT_OFF_MESSAGE = (
-    "Choosing a table's connection over MCP is switched off. An admin turns on "
-    "'Choose a table's connection' in /admin/server-config (features.table_connection_edit)."
-)
-
-
 ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "activity",
@@ -2432,6 +2424,36 @@ def _skill_part(skill: dict, body: str, offset: int) -> dict:
     return part
 
 
+def _documentation_page_part(page: dict, offset: int) -> dict:
+    from src.mcp_tooling import SEARCH_MAX_CHARS_ENV, search_max_chars
+
+    markdown = page["markdown"]
+    start = min(max(0, offset), len(markdown))
+    budget = search_max_chars()
+
+    def assemble(text: str, next_offset: int | None) -> dict:
+        return {
+            **page,
+            "markdown": text,
+            "offset": start,
+            "next_offset": next_offset,
+            "total_chars": len(markdown),
+            "truncated": next_offset is not None,
+        }
+
+    part = fit_text_part(markdown, start, assemble, budget=budget)
+    if part is None:
+        return {
+            "error": "budget_too_small",
+            "message": (
+                f"The {budget:,}-character tool output budget ({SEARCH_MAX_CHARS_ENV}) is too small for one "
+                f"character of the page with its fields; raise it, or give the user the page's link: "
+                f"{page.get('url', '')}"
+            ),
+        }
+    return part
+
+
 def _run_filter_pairs(
     before: str | None, since: str | None, until: str | None, status: list[str] | None, mode: str | None
 ) -> list[tuple[str, str]]:
@@ -2737,12 +2759,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not cant_answer_on:
         hidden.update(CANT_ANSWER_TOOL_NAMES)
     try:
-        connection_edit_on = _table_connection_edit_on()
-    except Exception:  # noqa: BLE001
-        connection_edit_on = False
-    if not connection_edit_on:
-        hidden.add("admin_update_table")
-    try:
         from src.session_telemetry.health import enabled as telemetry_health_enabled
 
         health_on = telemetry_health_enabled()
@@ -3006,6 +3022,12 @@ def register_foundation_tools(
 
         Useful as a quick connectivity check at the start of a session.
 
+        After actually telling the person about any monitoring.new_findings,
+        call monitoring_delivered with client_id="default", their exact id as
+        finding_id and attention_revision. Reading this digest alone is not
+        delivery. Recording delivery does not acknowledge, snooze or change
+        tracking; those actions still need the person's instruction.
+
         ``is_admin`` comes from ``GET /api/me/effective-access`` — the same
         self-scoped read ``effective_access`` mirrors, resolved through the
         choke point every admin gate is built on, so it narrows under an
@@ -3079,6 +3101,11 @@ def register_foundation_tools(
                             ],
                             "has_more": bool(brief.get("has_more")) or brief.get("new_count", 0) > len(highlights),
                             "next_tool": "monitoring_brief",
+                            "after_mention": (
+                                "Call monitoring_delivered with client_id=default, using only the exact id as "
+                                "finding_id and attention_revision pairs actually told to the person. Reading "
+                                "alone is not delivery. This does not acknowledge, snooze or change tracking."
+                            ),
                         }
                     else:
                         result["monitoring"] = {"available": False}
@@ -6726,7 +6753,7 @@ def register_foundation_tools(
         `{"conflicted": true, "values": [...]}` instead of picking one
         silently. Use `graph_claims` on a result's `id` to see the
         underlying quotes, or `graph_neighbors` to traverse its edges.
-        Behind the `facts` feature flag (off by default); requires the
+        Behind the `graph` switch (on by default); requires the
         Postgres app-state backend. Mirrors `POST /api/graph/search` and
         `agnes graph search`.
 
@@ -6773,6 +6800,7 @@ def register_foundation_tools(
         database message.
         """
         from app.auth.access import require_graph_enabled
+        from src.audit_helpers import identity_for_audit, log_safe
         from src.repositories import graph_repo
         from src.repositories.graph_pg import GraphQueryTimeout
 
@@ -6793,6 +6821,12 @@ def register_foundation_tools(
             # The repository's message IS the hint (command-ux.md) — surface
             # it as the tool error instead of the driver's QueryCanceled text.
             raise ValueError(str(exc)) from None
+        await asyncio.to_thread(
+            log_safe,
+            user_id=identity_for_audit(scope.principal)[0],
+            action="graph.search",
+            params={"type": type, "result_count": len(result.get("subjects", [])), "limit": limit},
+        )
         return compact_listing(
             result,
             "graph_search",
@@ -6895,7 +6929,7 @@ def register_foundation_tools(
         type with nothing visible to you is omitted entirely rather than
         returned with a count of 0 — absence here means "nothing you can
         see", which is deliberately indistinguishable from "no such type".
-        Behind the `facts` feature flag (off by default); requires the
+        Behind the `graph` switch (on by default); requires the
         Postgres app-state backend. Mirrors `GET /api/graph/type-map` and
         `agnes graph type-map`.
 
@@ -8901,19 +8935,32 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def documentation_get(slug: str) -> dict:
+    async def documentation_get(slug: str, offset: int = 0) -> dict:
         """Read one page of the product's user documentation as Markdown.
 
         Returns ``{"slug", "title", "summary", "section", "url",
-        "markdown", "headings"}``. Answer from ``markdown`` and give the user
-        ``url`` so they can read the page themselves. Links inside the page
-        are paths on this same server (``/library``), which is also where
-        the user should go — they work whatever this instance's navigation
-        looks like.
+        "markdown", "headings", "offset", "next_offset", "total_chars",
+        "truncated"}``. Answer from ``markdown`` and give the user ``url`` so
+        they can read the page themselves. Links inside the page are paths on
+        this same server (``/library``), which is also where the user should
+        go — they work whatever this instance's navigation looks like.
+
+        Pages are paged like ``documentation_api``: a short page comes whole
+        in one call, a longer one in consecutive parts of at most ~20k
+        characters, cut after the last line end that fits (mid-line only for
+        a line longer than a part). ``markdown`` holds the part,
+        ``truncated`` is true and ``next_offset`` says where the next part
+        starts; call again with ``offset=next_offset`` until
+        ``next_offset`` is ``null``. The parts concatenate to the whole page,
+        and ``total_chars`` says up front how long it is. ``headings`` always
+        lists every heading of the whole page.
 
         Args:
             slug: The page's slug as ``documentation_search`` reports it
                 (e.g. ``getting-started``).
+            offset: Character offset in the page's Markdown to read from —
+                ``0`` (the default) for the start, the previous response's
+                ``next_offset`` to continue.
 
         Mirrors ``GET /api/documentation/{slug}`` and ``agnes docs show
         <slug>``. Raises for an unknown slug or a page whose feature is off
@@ -8923,13 +8970,9 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/documentation/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             payload = r.json()
-        if not isinstance(payload, dict):
+        if not isinstance(payload, dict) or not isinstance(payload.get("markdown"), str):
             return payload
-        # Pages are short (a few KB), so this only bites on an instance whose
-        # admin set a very small output cap.
-        return ensure_output_size(
-            payload, "documentation_get", hint=f"give the user the page's link instead: {payload.get('url', '')}"
-        )
+        return _documentation_page_part(payload, offset)
 
     @tool(read_only=True)
     async def directory_person(email: str = "") -> dict:
@@ -9249,8 +9292,7 @@ def register_foundation_tools(
                 ``passthrough`` (read as each user's own Google credential).
             connection_id: Pin the table to a named source connection (an ``id`` from
                 ``admin_source_connections_list``). Omit to use the default connection for
-                ``source_type``; required to reach a non-default Keboola project. Needs the
-                ``table_connection_edit`` switch.
+                ``source_type``; required to reach a non-default Keboola project.
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
         Requires an admin PAT.
@@ -9278,8 +9320,6 @@ def register_foundation_tools(
         if enforcement_mode:
             payload["enforcement_mode"] = enforcement_mode
         if connection_id:
-            if not _table_connection_edit_on():
-                raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
             payload["connection_id"] = connection_id
         path = "/api/admin/register-table/precheck" if dry_run else "/api/admin/register-table"
         async with _self_call_client() as c:
@@ -9350,10 +9390,8 @@ def register_foundation_tools(
             confirm_widen: Apply even when BigQuery tables would stop reading as each person.
 
         Mirrors ``PUT /api/admin/registry/{table_id}`` and ``agnes admin update-table``.
-        Requires an admin PAT and the ``table_connection_edit`` switch.
+        Requires an admin PAT.
         """
-        if not _table_connection_edit_on():
-            raise ValueError(_TABLE_CONNECTION_EDIT_OFF_MESSAGE)
         payload: dict[str, Any] = {}
         passthrough = {
             "name": name,

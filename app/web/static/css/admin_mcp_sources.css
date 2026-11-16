@@ -1,15 +1,3 @@
-  .mcp-toolbar {
-    display: flex; justify-content: space-between; align-items: center;
-    gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
-  }
-  .mcp-search {
-    padding: 8px 12px 8px 32px; min-width: 280px;
-    border: 1px solid var(--ds-border); border-radius: 8px;
-    font-size: var(--fs-13, 13px);
-    line-height: var(--lhr-13);
-    background: var(--ds-surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.35-4.35'/></svg>") no-repeat 10px center;
-  }
-
   .mcp-name {
     font-weight: var(--fw-500, 500); color: var(--ds-text-primary);
     text-decoration: none; overflow-wrap: anywhere;
@@ -39,18 +27,6 @@
   .transport-http  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .transport-sse   { background: var(--ds-accent-warn-bg);   color: var(--ds-accent-warn-ink); }
 
-  .status-pill {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: var(--fs-11, 11px);
-    line-height: var(--lhr-11); font-weight: var(--fw-600, 600);
-  }
-  .status-connected   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .status-needs-auth  { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
-  .status-needs-setup { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
-  .status-per-user    { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
-  .status-error       { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
-  .status-disabled    { background: var(--ds-surface-dim);       color: var(--ds-text-secondary); }
-
   .secret-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
     font-size: var(--fs-11, 11px);
@@ -66,14 +42,6 @@
   }
 
   .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
-  /* .icon-btn now shared — see css/icon_btn.css */
-
-  .mcp-empty, .mcp-loading {
-    text-align: center; padding: 48px 16px;
-    color: var(--ds-text-secondary); font-size: var(--fs-13, 13px); line-height: var(--lhr-13);
-  }
-  .mcp-empty-link { color: var(--ds-text-link); text-decoration: underline; }
-  .mcp-empty .big { font-size: var(--fs-15, 15px); line-height: var(--lhr-15); color: var(--ds-text-primary); margin-bottom: 6px; font-weight: var(--fw-500, 500); }
 
   /* Modal — identical to admin_marketplaces.html */
   .modal-backdrop {
@@ -105,11 +73,6 @@
   .transport-fields { display: none; }
   .transport-fields.is-active { display: block; }
 
-  /* Toast — same vocabulary as the other admin pages */
-  .toast-stack {
-    position: fixed; bottom: 24px; right: 24px; z-index: 2000;
-    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
-  }
   .toast {
     background: var(--ds-text-primary); color: var(--ds-text-inverse); padding: 10px 16px;
     border-radius: 8px; font-size: var(--fs-13, 13px); line-height: var(--lhr-13); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
