@@ -295,10 +295,18 @@ def test_a_create_without_a_cover_stores_its_parts_once_under_the_created_artifa
 ):
     from src.artifacts.composed_publish import is_part_key
 
+    uploads: list[str] = []
+    real_put = store.put_bytes
+
+    def recording_put(key, data, md5):
+        if is_part_key(key):
+            uploads.append(key)
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", recording_put)
     _, _, aid = _env(state_backend, seeded_app_both, monkeypatch)
 
     stored = [key for key in store.objects if is_part_key(key)]
-    uploads = [key for key, _data, _md5 in store.put_bytes_calls if is_part_key(key)]
     rows = _one("SELECT count(*) FROM artifact_parts WHERE artifact_id = :a", a=aid)
     assert stored and all(key.startswith(f"artifacts/{aid}/parts/") for key in stored)
     assert len(stored) == rows and sorted(uploads) == sorted(stored)
