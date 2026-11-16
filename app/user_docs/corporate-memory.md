@@ -119,11 +119,11 @@ When your organization has turned on **Ask the person most likely to know**, {{ 
 
 The question arrives in your Inbox under **Needs you**. Open it to see the question, how many people asked it and why it came to you. Then:
 
-- **Answer** sends your answer to review, the same way an admin's answer does. It reaches people only after its checks and your organization's approval policy. Below the answer box, the questions worded like this one are listed; tick the ones that ask the same thing and they are merged into it before your answer is saved, so one answer closes them all. Leave a question unticked when it asks something different. Nothing is merged unless you tick it.
+- **Answer** saves your answer, and it is checked before it reaches anyone else, the same way an admin's answer is: it goes through its checks and your organization's approval policy. Below the answer box, the questions worded like this one are listed; tick the ones that ask the same thing and they are merged into it before your answer is saved, so one answer closes them all. Leave a question unticked when it asks something different. Nothing is merged unless you tick it.
 - **Not me** passes the question to the next person likely to know. You are not asked it again.
 - **Dismiss** closes the question for everyone, for a question that isn't a real question or isn't worth keeping. An admin can reopen it.
 
-A question you leave for a week closes on its own and may go to someone else later. `agnes memory asks list`, `show`, `answer <id> --answer "…" [--merge <question id>]`, `not-me` and `dismiss` do the same from the CLI.
+When two questions are worded alike, you are asked only one of them and see the other underneath it, so a repeat never costs you an extra ask. A question you leave for a week closes on its own and may go to someone else later. `agnes memory asks list`, `show`, `answer <id> --answer "…" [--merge <question id>]`, `not-me` and `dismiss` do the same from the CLI.
 
 ## When a new statement contradicts memory
 

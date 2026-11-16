@@ -102,7 +102,9 @@ def ask_world(pg_engine_with_schema, monkeypatch, tmp_path):
         users_repo().create(id=user_id, email=f"{user_id}@example.com", name=user_id)
     monkeypatch.setattr(open_questions, "_enqueue", lambda: True)
     monkeypatch.setattr(question_inbox, "asks_on", lambda: True)
-    monkeypatch.setattr(question_inbox, "_metrics", lambda: [metric_ref("m1", "owner", ["net revenue retention"])])
+    monkeypatch.setattr(
+        question_inbox, "_metrics", lambda: [metric_ref("m1", "owner", ["net revenue retention", "NRR"])]
+    )
     monkeypatch.setattr(question_inbox, "_curators_by_domain", lambda: {})
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "admin"}, {"id": "curator"}])
     return pg_engine_with_schema
@@ -184,8 +186,10 @@ def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
 
     _signal(NRR, "asker", "c1")
     _signal(NRR_ALIKE, "asker", "c2")
-    question_inbox.run_asks()
-    ask = next(a for a in memory_question_asks_repo().open_for_user("owner", channel="inbox") if a["subject"] == NRR)
+    assert question_inbox.run_asks()["asked"] == 1
+    assert _open_asks(ask_world) == [("owner", NRR, METRIC_OWNER)]
+    assert question_inbox.run_asks()["asked"] == 0
+    ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
     _, question = question_inbox.ask_detail(ask["id"], user=_person("owner"))
     assert question is not None
     lookalikes = [question_id for question_id, _ in question.suggested]
@@ -204,7 +208,7 @@ def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
         outcomes = conn.execute(
             sa.text("SELECT outcome, answer_signal_id IS NOT NULL FROM memory_question_asks ORDER BY subject")
         ).all()
-    assert [tuple(row) for row in outcomes] == [("answered", True), ("answered", True)]
+    assert [tuple(row) for row in outcomes] == [("answered", True)]
 
 
 def test_an_answer_is_refused_before_merging_once_the_question_no_longer_reaches_them(ask_world, monkeypatch):
@@ -290,8 +294,14 @@ def test_a_confident_suggested_domain_reaches_curators_without_curator_routing(a
 def test_nobody_gets_a_fourth_ask_in_a_week(ask_world):
     from src.corporate_memory import question_inbox
 
-    for index in range(4):
-        _signal(f"Does net revenue retention include region {index} accounts?", "asker", f"c{index}")
+    subjects = [
+        "Is NRR reported monthly?",
+        "Who approves NRR targets?",
+        "Where is NRR defined for partners?",
+        "Does NRR exclude one-off fees?",
+    ]
+    for index, subject in enumerate(subjects):
+        _signal(subject, "asker", f"c{index}")
     question_inbox.run_asks()
     by_user: dict[str, int] = {}
     for user_id, _, _ in _open_asks(ask_world):

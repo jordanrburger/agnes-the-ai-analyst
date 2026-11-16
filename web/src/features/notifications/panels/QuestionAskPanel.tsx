@@ -147,7 +147,7 @@ export function QuestionAskPanel({ api, item, askId, now }: QuestionAskPanelProp
           </Button>
         </>
       }
-      footnote="Your answer goes to review, with the usual checks, before it reaches anyone. Not me passes the question to the next person likely to know. Dismiss closes it for everyone."
+      footnote="Your answer is checked before it reaches anyone else. Not me passes the question to the next person likely to know. Dismiss closes it for everyone."
     >
       <LeaveGuard dirty={text.trim() !== '' && !settle.isSuccess} />
       <ConfirmAction

@@ -253,6 +253,26 @@ def expire(now: datetime) -> int:
     return len(expired)
 
 
+def _inline_for(
+    user_id: str, question: OpenQuestion, groups: Sequence[OpenQuestion], context: RoutingContext
+) -> set[str]:
+    user = context.user(user_id)
+    wanted = {other for other, _ in question.suggested}
+    if user is None or not wanted:
+        return set()
+    return meant_for_ids(user, [g for g in groups if g.question_id in wanted])
+
+
+def _covered_inline(groups: Sequence[OpenQuestion], context: RoutingContext) -> set[str]:
+    by_wording = {wording.question_id: g for g in groups for wording in g.wordings}
+    covered: set[str] = set()
+    for row in memory_question_asks_repo().open_for_keys(asked_question_keys_list(), channel=INBOX):
+        question = by_wording.get(str(row["question_id"]))
+        if question is not None:
+            covered |= _inline_for(str(row["user_id"]), question, groups, context)
+    return covered
+
+
 def close_settled_elsewhere(groups: Sequence[OpenQuestion] | None = None) -> int:
     open_keys = {key for g in (routed_open_groups() if groups is None else groups) for key in g.member_keys}
     repo = memory_question_asks_repo()
@@ -277,10 +297,15 @@ def run_asks(now: datetime | None = None) -> dict[str, int]:
         pending = asked_question_keys()
         waiting = ask_order([q for q in groups if askable(q) and not pending & set(q.member_keys)])
         context = load_context(groups)
+        covered = _covered_inline(groups, context)
         asked = 0
         for question in waiting:
-            if route(question, context, now) is not None:
+            if question.question_id in covered:
+                continue
+            row = route(question, context, now)
+            if row is not None:
                 asked += 1
+                covered |= _inline_for(str(row["user_id"]), question, groups, context)
     return {"asked": asked, "expired": expired, "skipped": 0}
 
 

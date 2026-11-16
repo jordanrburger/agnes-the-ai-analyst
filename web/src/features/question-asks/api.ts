@@ -34,7 +34,7 @@ export const questionAskApi = (api: ApiClient) => ({
 })
 
 export const SETTLED_TEXT: Record<string, string> = {
-  answered: 'You answered this question. Your answer goes to review before it reaches anyone.',
+  answered: 'You answered this question. Your answer is checked before it reaches anyone else.',
   not_me: 'You passed this question on. The next person likely to know is asked.',
   dismissed: 'You dismissed this question.',
   expired: 'This ask has closed: it waited a week, or someone else settled the question.',
