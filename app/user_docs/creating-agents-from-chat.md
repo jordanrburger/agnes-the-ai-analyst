@@ -19,7 +19,7 @@ request or a shared conversation cannot create an agent.
 
 Changed your mind? **Undo** on the card, or asking the agent to take it back in
 the same chat, deletes the new agent. That works for 24 hours, and only while
-nobody has written to the new agent, it is in no channel and it has not run;
+nobody has written to the new agent, it is in no channel, it has no computer and it has not run;
 after that, delete it on the agent's page.
 
 ## The new agent sets itself up

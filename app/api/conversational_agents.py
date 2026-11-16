@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.api.agent_topics import require_posting_session
 from app.api.agents_admin import (
     CreateAgentRequest,
+    _own_computer,
     agent_delete_fence,
     create_agent_profile,
     delete_agent_profile,
@@ -41,6 +42,7 @@ from src.repositories import (
     agent_conversation_repo,
     agent_runs_repo,
     agents_repo,
+    chat_channel_repo,
     chat_session_repo,
     idempotency_repo,
     mcp_sources_repo,
@@ -399,7 +401,12 @@ def _undo_creation(
         agent = agents_repo().get_by_id(agent_id)
         if agent is None or agent.get("deleted_at") is not None:
             raise _err("agent_not_found", 404)
-        if chat_session_repo().agent_was_used(agent_id) or agent_runs_repo().list_for_agent(agent_id, limit=1):
+        if (
+            chat_session_repo().agent_was_used(agent_id)
+            or agent_runs_repo().list_for_agent(agent_id, limit=1)
+            or chat_channel_repo().list_channels_for_agent(agent_id)
+            or _own_computer(agent, owner) is not None
+        ):
             raise _err("agent_in_use")
         refuse_undeletable(agent)
         agents_repo().soft_delete(agent_id)
@@ -411,7 +418,7 @@ def _undo_creation(
     "/{agent_id}/undo", response_model=ConversationalAgentUndoOut, dependencies=[Depends(require_session_token)]
 )
 def undo_agent_creation(agent_id: str, user: dict = Depends(require_human_credential)) -> dict[str, Any]:
-    """Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while nobody has written to the new agent in any conversation, it sits in no channel and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`."""
+    """Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`."""
     owner = users_repo().get_by_id(str(user["id"]))
     if owner is None or owner.get("active") is False:
         raise _err("agent_not_found", 404)
@@ -423,7 +430,7 @@ def undo_agent_creation_in_chat(
     agent_id: str,
     principal: tuple[str, str, str] = Depends(require_posting_session),
 ) -> dict[str, Any]:
-    """Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while nobody has written to the new agent in any conversation, it sits in no channel and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own."""
+    """Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own."""
     owner, witness = _human_owner(principal)
     return _undo_creation(
         agent_id,

@@ -707,17 +707,22 @@ def _open_response_run(
     prompt: str,
     trigger_kind: str,
 ) -> str | None:
+    from app.chat.agent_use import AgentUnavailable, using_agent
+
     run_id = f"run_{uuid.uuid4().hex[:16]}"
     try:
-        agent_runs_repo().open_run(
-            id=run_id,
-            agent_id=agent["id"],
-            owner_user_id=agent["owner_user_id"],
-            trigger_kind=trigger_kind,
-            prompt=prompt,
-            triggered_by_user_id=user.get("id"),
-            started_at=datetime.now(UTC),
-        )
+        with using_agent(str(agent["id"])):
+            agent_runs_repo().open_run(
+                id=run_id,
+                agent_id=agent["id"],
+                owner_user_id=agent["owner_user_id"],
+                trigger_kind=trigger_kind,
+                prompt=prompt,
+                triggered_by_user_id=user.get("id"),
+                started_at=datetime.now(UTC),
+            )
+    except AgentUnavailable as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
     except RequiresPostgresBackend:
         return None
     except Exception:

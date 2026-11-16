@@ -391,7 +391,7 @@ def test_source_agent_cannot_create_a_target_beyond_its_own_authority(creation_w
 def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation_world):
     from app.api.broker import _mint_identity_jwt
     from app.chat.types import Surface
-    from src.repositories import agents_repo, chat_message_repo, chat_session_repo
+    from src.repositories import agents_repo, chat_channel_repo, chat_message_repo, chat_session_repo
 
     world = creation_world
 
@@ -424,6 +424,14 @@ def test_undo_in_chat_deletes_an_untouched_agent_and_refuses_one_in_use(creation
     )
     used_by_grantee = undo(in_channel["agent_id"])
     assert used_by_grantee.status_code == 409 and used_by_grantee.json()["detail"]["code"] == "agent_in_use"
+
+    assigned = _create(world, _live_turn(world), key="assigned-helper").json()
+    chat_channel_repo().create_channel(
+        name="Empty", description="", agent_id=assigned["agent_id"], created_by_user_id="owner1", scope_items=[]
+    )
+    in_empty_channel = undo(assigned["agent_id"])
+    assert in_empty_channel.status_code == 409 and in_empty_channel.json()["detail"]["code"] == "agent_in_use"
+    assert agents_repo().get_by_id(assigned["agent_id"])["deleted_at"] is None
 
     kept = _create(world, _live_turn(world), key="kept-helper").json()
     shared_turn = _live_turn(world, email="grantee@test.com", user_id="grantee1")

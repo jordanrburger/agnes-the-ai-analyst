@@ -2,7 +2,7 @@
 - **Take back an agent you just made in chat.** Behind `agent_chat_setup`, the
   card for an agent made in chat offers **Undo**, and asking the agent to take
   it back does the same through the new `agent_creation_undo` tool. It deletes
-  the agent for 24 hours after the creation, while nobody has written to it and
+  the agent for 24 hours after the creation, while nobody has written to it, it is in no channel and has no computer, and
   it has not run (`409 agent_in_use` after that). Routes:
   `POST /api/v1/conversational-agents/{agent_id}/undo` and `/undo-in-chat`.
 
