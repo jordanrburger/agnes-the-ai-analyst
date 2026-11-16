@@ -86,7 +86,11 @@ class TextScan:
 
 def _numeric(name: str) -> str:
     digits = name[1:].rstrip(";")
-    number = int(digits[1:], 16) if digits[:1] in "xX" else int(digits)
+    hexadecimal = digits[:1] in "xX"
+    significant = (digits[1:] if hexadecimal else digits).lstrip("0") or "0"
+    if len(significant) > 8:
+        return "\ufffd"
+    number = int(significant, 16) if hexadecimal else int(significant)
     if number == 0 or number > 0x10FFFF or 0xD800 <= number <= 0xDFFF:
         return "�"
     return _C1.get(number) or chr(number)
@@ -242,13 +246,14 @@ def scan_text(text: str) -> TextScan:
         if name in _REFUSED:
             raise NotConvertible(f"<{name}>")
         closed = text[end - 2 : end] == "/>"
+        if foreign and closed:
+            continue
         if name in _SKIPPED:
             _, cursor = _skip_raw(text, name, end)
             run = cursor
             continue
         if foreign:
-            if not closed:
-                foreign.append(name)
+            foreign.append(name)
             continue
         if name in _FOREIGN:
             if not closed:

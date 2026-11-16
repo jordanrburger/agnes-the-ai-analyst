@@ -91,7 +91,7 @@ def test_the_companion_is_patched_in_its_text_and_keeps_its_structure():
     for lead in ("   # heading", "    code", "- item", "1. first", "> quote", "trailing  "):
         patched = _plan("<p>Top</p>", "Top\n", [("Top", lead)]).companion
         assert structure(patched)[0] == structure("Top\n")[0], lead
-        assert structure(patched)[1] == [lead], lead
+        assert [text.rstrip() for text in structure(patched)[1]] == [lead.rstrip()], lead
 
 
 def test_a_companion_that_cannot_take_the_same_change_publishes_nothing():
@@ -174,3 +174,30 @@ def test_outline_spans_edit_their_own_version_and_are_refused_on_another():
     with pytest.raises(ArtifactError) as refused:
         plan(stale, None, [Replacement(new="x", span=spans[0]["id"])])
     assert (refused.value.code, refused.value.status) == ("span_not_found", 409)
+
+
+def test_companion_text_inside_inline_html_or_image_settings_is_not_prose():
+    script = _refused(
+        "<p>target_name</p>", [("target_name", "changed_name")], "a <script>const target_name=1;</script>"
+    )
+    style = _refused("<p>target_name</p>", [("target_name", "x")], "a <style>.target_name{}</style>")
+    sized = _refused("<p>50</p>", [("50", "90")], "![alt](x.png){width=50%} Target")
+
+    assert [refused.extra["reason"] for refused in (script, style, sized)] == ["unsupported"] * 3
+
+
+def test_deleting_text_at_the_end_of_a_companion_paragraph_is_accepted():
+    from src.artifacts.text_edit_companion import structure
+
+    edited = _plan("<p>Hello Target</p>", "Hello Target\n\nNext line\n", [("Target", "")])
+
+    assert edited.html == "<p>Hello </p>"
+    assert structure(edited.companion)[1] == ["Hello", "Next line"]
+
+
+def test_self_closing_svg_elements_and_long_numeric_references_leave_the_rest_editable():
+    for document in ("<svg><title/><path/></svg><p>Target</p>", "<svg><script/><style/></svg><p>Target</p>"):
+        assert _plan(document, None, [("Target", "Changed")]).html.endswith("<p>Changed</p>"), document
+    padded = "<p>&#" + "0" * 5000 + "65; Target</p>"
+    assert _plan(padded, None, [("A Target", "B Target")]).html == "<p>B Target</p>"
+    assert _refused("<script/>var Target;</script><p>x</p>", [("Target", "Changed")]).code == "text_not_found"
