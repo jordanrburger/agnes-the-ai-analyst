@@ -7,6 +7,7 @@ const TOOLS = new Set([
   'agent_settings_update',
   'agent_settings_undo',
   'my_settings_update',
+  'my_settings_undo',
   'my_schedule_set',
 ])
 
