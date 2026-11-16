@@ -2,14 +2,14 @@ import { Button } from '@keboola/design'
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
-import { AppLink, ListRow, Note, StateView } from '../../patterns'
+import { ListRow, Note, StateView } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { PersonPicker, type PersonOption } from '../../patterns/PersonPicker'
 import { usePaneSectionTag } from '../../patterns/PaneHost'
 import { SectionCard } from '../../patterns/SectionCard'
 import { peopleApi } from './api'
-import { linesMissing, linesName, personHref, type LinesNode } from './model'
+import { linesMissing, linesName, type LinesNode } from './model'
 import { OrgChart, type OrgChartTop } from '../../patterns/OrgChart'
 import {
   EXPAND_CARD_LIMIT,
@@ -257,9 +257,6 @@ export function ReportingTree({
   const top = tree.roots.length === 1 ? tree.nodes.get(tree.roots[0] ?? '') : undefined
   const startName = start ?? top
   const startLabel = startName ? linesName(startName) : 'the top'
-  const anchor = focusId ? tree.nodes.get(focusId) : startName
-  const correctionHref =
-    anchor?.kind === 'person' && anchor.email ? personHref(anchor.email) : undefined
   const rootsTotal = from ? tree.roots.length : first.data.roots_total
   const rootsMissing = from ? 0 : Math.max(0, rootsTotal - tree.roots.length)
   const goTop = () => {
@@ -352,13 +349,8 @@ export function ReportingTree({
           <b>Agent-led</b> an agent that leads a unit. A collapsed card says how many sit under it;
           open it to load them. Arrow keys follow the drawing: Up to the manager, Down to the first
           report (it opens a closed card), Left and Right between colleagues, Shift+Up closes a
-          card, Enter opens the person. A line is wrong?{' '}
-          {correctionHref ? (
-            <AppLink href={correctionHref}>Report a correction</AppLink>
-          ) : (
-            'Open the person’s card and choose Report a correction'
-          )}
-          .
+          card, Enter opens the person. A line is wrong? Open the person’s card and choose Report a
+          correction.
         </>
       }
     >

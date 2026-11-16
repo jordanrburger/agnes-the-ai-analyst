@@ -34,13 +34,15 @@ export function teamLine(person: DirectoryPerson): string | undefined {
   )
 }
 
-function details(person: DirectoryPerson): Fact[] {
+function details(person: DirectoryPerson, unitHref?: (path: readonly string[]) => string): Fact[] {
   const path = person.unit_path ?? (person.unit ? [person.unit] : [])
   const status = personStatusLabel(person)
   return [
     ...(status ? [{ label: 'Status', value: status }] : []),
     ...(person.in_directory ? [] : [{ label: 'Directory', value: 'Not in the directory' }]),
-    ...(path.length > 0 ? [{ label: 'Unit', value: <UnitLinks path={path} /> }] : []),
+    ...(path.length > 0
+      ? [{ label: 'Unit', value: <UnitLinks path={path} hrefOf={unitHref} /> }]
+      : []),
     ...(person.title ? [{ label: 'Title', value: person.title }] : []),
     {
       label: 'Email',
@@ -57,11 +59,13 @@ function Facts({
   onPick,
   onPickAgent,
   onStartChart,
+  unitHref,
 }: {
   person: DirectoryPerson
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
   onStartChart: (email: string) => void
+  unitHref?: (path: readonly string[]) => string
 }) {
   const ask = askTarget(person)
   const capabilities = person.capabilities ?? []
@@ -76,7 +80,7 @@ function Facts({
   return (
     <>
       <SidePanelSection title="Details">
-        <FactList facts={details(person)} label="About this person" />
+        <FactList facts={details(person, unitHref)} label="About this person" />
       </SidePanelSection>
       <SidePanelSection title="Team" description={teamLine(person)}>
         <PersonTeam person={person} colleagues={colleagues} onPick={onPick} />
@@ -138,11 +142,13 @@ export function PersonPanel({
   onPick,
   onPickAgent,
   onStartChart,
+  unitHref,
 }: {
   email: string
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
   onStartChart: (email: string) => void
+  unitHref?: (path: readonly string[]) => string
 }) {
   const query = useQuery({ queryKey: personKey(email), queryFn: () => peopleApi.person(email) })
   if (query.isPending) return <StateView state="loading" message="Loading the person" />
@@ -160,6 +166,7 @@ export function PersonPanel({
       onPick={onPick}
       onPickAgent={onPickAgent}
       onStartChart={onStartChart}
+      unitHref={unitHref}
     />
   )
 }
@@ -172,10 +179,12 @@ export function usePeopleAside({
   onPick,
   onPickAgent,
   onStartChart,
+  unitHref,
 }: {
   email: string | undefined
   agent?: string
   isAdmin: boolean
+  unitHref?: (path: readonly string[]) => string
   onClose: () => void
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
@@ -216,6 +225,7 @@ export function usePeopleAside({
         onPick={onPick}
         onPickAgent={onPickAgent}
         onStartChart={onStartChart}
+        unitHref={unitHref}
       />
     ) : shownAgent ? (
       <AgentPanel id={shownAgent} isAdmin={isAdmin} onPick={onPick} onPickAgent={onPickAgent} />

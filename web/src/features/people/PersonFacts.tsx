@@ -27,13 +27,19 @@ function Sourced({ children, source }: { children: ReactNode; source?: string })
   )
 }
 
-export function UnitLinks({ path }: { path: readonly string[] }) {
+export function UnitLinks({
+  path,
+  hrefOf = unitHref,
+}: {
+  path: readonly string[]
+  hrefOf?: (path: readonly string[]) => string
+}) {
   return (
     <>
       {path.map((level, index) => (
         <Fragment key={path.slice(0, index + 1).join('/')}>
           {index > 0 && ' / '}
-          <AppLink href={unitHref(path.slice(0, index + 1))}>{level}</AppLink>
+          <AppLink href={hrefOf(path.slice(0, index + 1))}>{level}</AppLink>
         </Fragment>
       ))}
     </>

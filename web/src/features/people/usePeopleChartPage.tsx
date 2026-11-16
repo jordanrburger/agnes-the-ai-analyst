@@ -9,7 +9,7 @@ import {
 } from '../../patterns'
 import { peopleApi, unitsKey } from './api'
 import { DEFAULT_LEVELS } from './chartLevels'
-import { personHref } from './model'
+import { personHref, unitParam } from './model'
 import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
 import { PeopleTabs } from './PeopleTabs'
 import { usePeopleAside } from './PersonPanel'
@@ -78,6 +78,7 @@ export function usePeopleChartPage({
     onPick: openPerson,
     onPickAgent: openAgent,
     onStartChart: (picked) => go({ from: picked, focus: undefined, person: undefined }, true),
+    unitHref: (path) => peopleHref({ ...search, unit: unitParam(path) }, 'chart'),
   })
   const selected = search.person
     ? personId(search.person)

@@ -22,7 +22,7 @@ import {
 } from './PeopleIndex'
 import { peopleColumns } from './PeopleTable'
 import { PeopleTabs } from './PeopleTabs'
-import { personHref, type PeopleSearchRow } from './model'
+import { personHref, unitParam, type PeopleSearchRow } from './model'
 import {
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_GROUPS,
@@ -95,6 +95,7 @@ export function usePeopleListPage({
     onPick: (picked) => go({ ...search, person: picked, agent: undefined }),
     onPickAgent: (picked) => go({ ...search, person: undefined, agent: picked }),
     onStartChart: (picked) => void navigate({ href: peopleHref({ from: picked }, 'chart') }),
+    unitHref: (path) => peopleHref({ ...search, unit: unitParam(path) }, 'list'),
   })
   const go = (next: PeopleSearch) =>
     void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })

@@ -117,6 +117,7 @@ vi.mock('../../api/sessionExpiry', () => ({
 }))
 
 function mount(onStartChart = vi.fn(), email = 'alex@x.test', onPickAgent = vi.fn()) {
+  const unitHref = (path: readonly string[]) => `/people?view=chart&unit=${path.join('/')}`
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -126,6 +127,7 @@ function mount(onStartChart = vi.fn(), email = 'alex@x.test', onPickAgent = vi.f
         onPick={() => undefined}
         onPickAgent={onPickAgent}
         onStartChart={onStartChart}
+        unitHref={unitHref}
       />
     </QueryClientProvider>,
   )
@@ -156,7 +158,9 @@ describe('the person panel', () => {
     fail = false
     mount(vi.fn(), 'pat@x.test')
     expect(await screen.findByText('pat@x.test')).toBeTruthy()
-    expect(screen.getByText('Data')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Data' }).getAttribute('href')).toBe(
+      '/people?view=chart&unit=Data',
+    )
     expect(screen.queryByText(/0 reports/)).toBeNull()
     expect(screen.getByRole('link', { name: 'Ask Pat Helper' }).getAttribute('href')).toContain(
       'agent=ag9',
