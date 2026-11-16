@@ -114,5 +114,8 @@ describe('Not in the directory on the List', () => {
     mount('/people?view=list&unit=%21outside')
     expect(await screen.findByText('Outside Person')).toBeTruthy()
     expect(screen.queryByText('Inside Person')).toBeNull()
+    expect(screen.getByRole('link', { name: /Outside Person/ }).getAttribute('href')).toBe(
+      '/people?view=list&unit=%21outside&person=out%40x.test',
+    )
   })
 })

@@ -82,15 +82,11 @@ export function usePeopleListPage({
   const nobody =
     directoryEmpty && rows?.length === 0 && !search.q && !search.unit && !agentsShown(search)
   const facets = peopleFacets(units.data?.units ?? [], search)
-  const back = peopleHref(search, 'list')
-  const open = (row: PeopleSearchRow) =>
-    void navigate({
-      href:
-        row.kind === 'person'
-          ? personPanelHref(search, 'list', row.email ?? row.key)
-          : agentPanelHref(search, 'list', row.key),
-      resetScroll: false,
-    })
+  const panelOf = (row: PeopleSearchRow) =>
+    row.kind === 'person'
+      ? personPanelHref(search, 'list', row.email ?? row.key)
+      : agentPanelHref(search, 'list', row.key)
+  const open = (row: PeopleSearchRow) => void navigate({ href: panelOf(row), resetScroll: false })
   const aside = usePeopleAside({
     email: search.person,
     agent: search.agent,
@@ -163,7 +159,10 @@ export function usePeopleListPage({
           : undefined,
     },
     body: {
-      columns: peopleColumns(back),
+      columns: peopleColumns({
+        row: panelOf,
+        person: (picked) => personPanelHref(search, 'list', picked),
+      }),
       rowKey: (row: PeopleSearchRow) => `${row.kind}:${row.key}`,
       onRowActivate: open,
       sharedCells: true,

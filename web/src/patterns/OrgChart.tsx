@@ -59,6 +59,7 @@ import {
 import {
   anchoredView,
   clampView,
+  fitReadable,
   fitView,
   flyView,
   minimapPoint,
@@ -702,7 +703,7 @@ export function OrgChart(props: OrgChartProps) {
     if (!props.fit || !box || box.clientWidth === 0 || centred.current === resetKey) return
     const first = centred.current === undefined
     centred.current = resetKey
-    commit(fitView({ width: layout.width, height: layout.height }, bounds()), !first)
+    commit(fitReadable({ width: layout.width, height: layout.height }, bounds()), !first)
   }, [props.fit, resetKey, layout, bounds, commit])
 
   useLayoutEffect(() => {

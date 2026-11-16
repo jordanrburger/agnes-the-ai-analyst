@@ -14,10 +14,8 @@ import {
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import {
-  agentHref,
   needsWord,
   matchedCapability,
-  personHref,
   personName,
   personStatusLabel,
   rowChips,
@@ -29,10 +27,9 @@ import {
   answersLabel,
 } from './model'
 
-export function rowHref(row: PeopleSearchRow, back?: string): string {
-  if (row.kind === 'agent') return agentHref(row.key)
-  const href = personHref(row.email ?? row.key)
-  return back ? `${href}?back=${encodeURIComponent(back)}` : href
+export interface PeopleLinks {
+  row: (row: PeopleSearchRow) => string
+  person: (email: string) => string
 }
 
 export function PersonFace({
@@ -113,7 +110,7 @@ function PersonPreview({ row }: { row: PeopleSearchRow }) {
   )
 }
 
-function agentMeta(row: PeopleSearchRow): ReactNode {
+function agentMeta(row: PeopleSearchRow, links: PeopleLinks): ReactNode {
   const facts = [row.agent?.role, row.agent?.trust].filter(Boolean).join(' · ')
   const [lead] = matchedCapability(row) ? rowChips(row, 1) : []
   const chip = lead ? (
@@ -137,14 +134,14 @@ function agentMeta(row: PeopleSearchRow): ReactNode {
       {chip}
       {facts ? `${facts} · ` : null}
       <span>
-        answers for it: <AppLink href={personHref(row.accountable.email)}>{name}</AppLink>
+        answers for it: <AppLink href={links.person(row.accountable.email)}>{name}</AppLink>
       </span>
     </>
   )
 }
 
-function NameCell({ row, back }: { row: PeopleSearchRow; back?: string }) {
-  const href = rowHref(row, back)
+function NameCell({ row, links }: { row: PeopleSearchRow; links: PeopleLinks }) {
+  const href = links.row(row)
   if (row.kind === 'agent') {
     return (
       <ResourceName
@@ -152,7 +149,7 @@ function NameCell({ row, back }: { row: PeopleSearchRow; back?: string }) {
         title={rowName(row)}
         href={href}
         badge={<AgentBadge />}
-        meta={agentMeta(row)}
+        meta={agentMeta(row, links)}
         flags={<AgentMark row={row} />}
       />
     )
@@ -172,12 +169,12 @@ function ReportsTo({ row }: { row: PeopleSearchRow }) {
   return row.manager ? <>{personName(row.manager)}</> : null
 }
 
-export function peopleColumns(back?: string): Column<PeopleSearchRow>[] {
+export function peopleColumns(links: PeopleLinks): Column<PeopleSearchRow>[] {
   return [
     {
       id: 'person',
       header: 'Person',
-      cell: (row) => <NameCell row={row} back={back} />,
+      cell: (row) => <NameCell row={row} links={links} />,
     },
     {
       id: 'answers_for',

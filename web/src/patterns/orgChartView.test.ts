@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  FIT_PAD,
   MAX_ZOOM,
   MIN_ZOOM,
+  READABLE_ZOOM,
   anchoredView,
   clampView,
+  fitReadable,
   fitView,
   flyView,
   minimapPoint,
@@ -61,6 +64,13 @@ describe('fit and fly', () => {
     expect(big.x + 2000 * big.k).toBeCloseTo(400)
     expect(fitView({ width: 300, height: 200 }, viewport).k).toBe(1)
     expect(fitView({ width: 90000, height: 90000 }, viewport).k).toBe(MIN_ZOOM)
+  })
+
+  it('fits a chart from the top, only down to a readable zoom, starting at the left when it is wider', () => {
+    const wide = fitReadable({ width: 2460, height: 590 }, { width: 980, height: 700 })
+    expect(wide).toEqual({ k: READABLE_ZOOM, x: FIT_PAD / 2, y: FIT_PAD / 2 })
+    const small = fitReadable({ width: 300, height: 200 }, { width: 980, height: 700 })
+    expect(small).toEqual({ k: 1, x: (980 - 300) / 2, y: FIT_PAD / 2 })
   })
 
   it('flies so the card sits in the middle, a little above the centre', () => {
