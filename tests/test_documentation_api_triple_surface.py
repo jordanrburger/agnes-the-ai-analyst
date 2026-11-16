@@ -652,6 +652,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/assets": ("artifact asset list", "artifact_asset_list"),
     "/api/artifacts/{artifact_id}/assets/{sha256}": ("artifact asset show", "artifact_asset_get"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/outline": ("artifact page outline", "artifact_page_outline"),
+    "/api/artifacts/{artifact_id}/edits": ("artifact edit", "artifact_edit"),
+    "/api/artifacts/{artifact_id}/versions/{number}/outline": ("artifact outline", "artifact_outline"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
         "artifact page convert-media",
         "artifact_page_convert_media",
@@ -3761,6 +3763,15 @@ _EXEMPT: dict[str, str] = {
         "credential and a verified human message, which a terminal never holds, so it has no CLI verb; the "
         "same call is the `create_agent_from_conversation` MCP tool, and a person creates an agent from the "
         "CLI with `agnes agent create` (`POST /api/v1/agents`)"
+    ),
+    "/api/v1/conversational-agents/{agent_id}/undo": (
+        "takes back a creation from the owner's browser, on the created-agent card in chat; a terminal has no "
+        "card, and a person deletes an agent from the CLI with `agnes agent delete` (`DELETE /api/v1/agents/{agent_id}`)"
+    ),
+    "/api/v1/conversational-agents/{agent_id}/undo-in-chat": (
+        "takes back a creation in the person's live chat turn: it needs that turn's session-scoped credential and "
+        "a verified human message, which a terminal never holds, so it has no CLI verb; the same call is the "
+        "`agent_creation_undo` MCP tool, and a person deletes an agent from the CLI with `agnes agent delete`"
     ),
     "/api/v1/chat-channels": _CHAT_CHANNEL_REASON,
     "/api/v1/chat-channels/rail": _CHAT_CHANNEL_REASON,

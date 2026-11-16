@@ -4852,6 +4852,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_content_and_design_separation",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-16",
+        config_keys=("features", "artifact_content_and_design_separation"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact edits: an Editor or an agent with a content grant applies edit operations (today replace_text) "
+            "to any version of an HTML artifact, including an older one, and Agnes publishes the result as the new "
+            "version with a receipt; only the chosen text changes, markup, styles and scripts keep their exact bytes, "
+            "and a companion source.md is patched the same way or the edit is refused. Readers can list a "
+            "version's editable text spans. Off: the edit and outline routes answer 404 "
+            "artifact_content_and_design_separation_disabled, the MCP tools are hidden, and published versions are "
+            "unaffected."
+        ),
+    ),
+    Switch(
         name="better_search",
         purpose="rollout",
         issue=2982,

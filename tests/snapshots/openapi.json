@@ -38966,6 +38966,45 @@
         "title": "CompanionBinding",
         "type": "object"
       },
+      "CompanionHashes": {
+        "properties": {
+          "after_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Sha256"
+          },
+          "before_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Sha256"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "patched"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CompanionHashes",
+        "type": "object"
+      },
       "CompanyDecisionBundleEntry": {
         "properties": {
           "decided_at": {
@@ -44101,6 +44140,24 @@
           "key"
         ],
         "title": "ConversationalAgentRequest",
+        "type": "object"
+      },
+      "ConversationalAgentUndoOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "undone": {
+            "title": "Undone",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent_id",
+          "undone"
+        ],
+        "title": "ConversationalAgentUndoOut",
         "type": "object"
       },
       "CookieIn": {
@@ -57995,6 +58052,185 @@
           "kind"
         ],
         "title": "EditOperation",
+        "type": "object"
+      },
+      "EditParts": {
+        "properties": {
+          "companion": {
+            "$ref": "#/components/schemas/CompanionHashes"
+          },
+          "html": {
+            "$ref": "#/components/schemas/PartHashes"
+          }
+        },
+        "required": [
+          "html",
+          "companion"
+        ],
+        "title": "EditParts",
+        "type": "object"
+      },
+      "EditReceipt": {
+        "properties": {
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "markup_unchanged": {
+            "title": "Markup Unchanged",
+            "type": "boolean"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "parts": {
+            "$ref": "#/components/schemas/EditParts"
+          },
+          "pinned_head": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Head"
+          },
+          "text_changes": {
+            "title": "Text Changes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "parts",
+          "markup_unchanged",
+          "text_changes",
+          "notice"
+        ],
+        "title": "EditReceipt",
+        "type": "object"
+      },
+      "EditRequest": {
+        "properties": {
+          "base_version": {
+            "minimum": 1.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "ops": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_version",
+          "ops",
+          "idempotency_key"
+        ],
+        "title": "EditRequest",
+        "type": "object"
+      },
+      "EditResult": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/EditReceipt"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "published_version",
+          "head_pinned",
+          "replayed",
+          "receipt"
+        ],
+        "title": "EditResult",
         "type": "object"
       },
       "EditorAssistant": {
@@ -99046,6 +99282,34 @@
         "title": "OutlineBlock",
         "type": "object"
       },
+      "OutlineSpan": {
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "chars",
+          "truncated"
+        ],
+        "title": "OutlineSpan",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -102021,6 +102285,34 @@
           "name"
         ],
         "title": "PanelChannel",
+        "type": "object"
+      },
+      "PartHashes": {
+        "properties": {
+          "after_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Sha256"
+          },
+          "before_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Sha256"
+          }
+        },
+        "title": "PartHashes",
         "type": "object"
       },
       "PassthroughInstructionsDTO": {
@@ -149255,6 +149547,64 @@
           "base_version"
         ],
         "title": "VersionCreate",
+        "type": "object"
+      },
+      "VersionOutline": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineSpan"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "html_sha256": {
+            "title": "Html Sha256",
+            "type": "string"
+          },
+          "kind": {
+            "const": "html",
+            "title": "Kind",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "total_spans": {
+            "title": "Total Spans",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version",
+          "kind",
+          "html_sha256",
+          "total_spans",
+          "data",
+          "has_more"
+        ],
+        "title": "VersionOutline",
         "type": "object"
       },
       "VersionRestore": {
@@ -208549,6 +208899,81 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/edits": {
+      "post": {
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations; today the only one is\n`{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Edit",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
         "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` \u2014 the instance switch, not the artifact's\nown chat opt-in (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).\n\n``page_id`` mints for one Page instead (the viewer's compare on a Page,\nor its canvas reading a Page): each number must be a live version of\nthat live Page, the code is bound to the Page as well, and ``purpose``\nis ``embed`` or ``view`` (a ``view`` code needs the same switch as a\nhome one; ``ask`` is ``422 page_embed_plain_only``). The home Page is the artifact itself, so\nit is minted without ``page_id``; an unknown, moved or trashed Page, or\nPages switched off, is ``404 page_not_found``.\n\nA ``view`` code also comes with a frame ticket per version (``frames``):\nsigned, bound to the caller, the version and the same credential binding\nas the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether\nthe frame opened with that code still has live data.",
@@ -213142,6 +213567,109 @@
           }
         },
         "summary": "Suggest Decisions",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/versions/{number}/outline": {
+      "get": {
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOutline"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Version Outline",
         "tags": [
           "artifacts"
         ]
@@ -275696,6 +276224,136 @@
           }
         },
         "summary": "Create From Conversation",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/conversational-agents/{agent_id}/undo": {
+      "post": {
+        "description": "Undo the creation of an agent made in chat, from the owner's browser, where the created-agent card offers it. The agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after a creation made in chat by any of the owner's agents (`409 creation_not_undoable` otherwise), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). Anyone but the owner gets `404 agent_not_found`.",
+        "operationId": "undo_agent_creation_api_v1_conversational_agents__agent_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentUndoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Agent Creation",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/conversational-agents/{agent_id}/undo-in-chat": {
+      "post": {
+        "description": "Undo the creation of an agent from the owner's live chat, when the person takes it back in this turn: the agent is deleted as `DELETE /api/v1/agents/{agent_id}` deletes it. It works for 24 hours after the agent of this chat made it (`409 creation_not_undoable` for any other agent), and only while nobody has written to the new agent in any conversation, it sits in no channel, it has no computer and it has not run (`409 agent_in_use`). `403 not_your_agent` from a chat with an agent someone else owns; `403 human_turn_required` from a scheduled, triggered or delegated run; `404 agent_not_found` for an agent the person does not own.",
+        "operationId": "undo_agent_creation_in_chat_api_v1_conversational_agents__agent_id__undo_in_chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationalAgentUndoOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Agent Creation In Chat",
         "tags": [
           "agents"
         ]

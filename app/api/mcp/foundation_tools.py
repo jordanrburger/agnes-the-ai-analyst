@@ -1095,6 +1095,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "my_schedule_delete",
     "my_task_start",
     "create_agent_from_conversation",
+    "agent_creation_undo",
     "agent_settings_update",
     "agent_settings_undo",
     "agent_settings_get",
@@ -1603,6 +1604,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_section_read",
     "artifact_page_section_replace",
     "artifact_page_convert_media",
+    "artifact_edit",
+    "artifact_outline",
     "artifact_sheet_create",
     "artifact_sheet_read",
     "artifact_sheet_write",
@@ -1961,6 +1964,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
         "agent_schedule_propose",
+        "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
@@ -2630,6 +2634,17 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_convert_media",
         }
     try:
+        from src.artifacts.artifact_edit import enabled as artifact_edit_enabled
+        from src.repositories import artifact_text_edits_repo
+
+        artifact_edit_on = artifacts_on and artifact_edit_enabled()
+        if artifact_edit_on:
+            artifact_text_edits_repo()
+    except Exception:  # noqa: BLE001
+        artifact_edit_on = False
+    if not artifact_edit_on:
+        hidden |= {"artifact_edit", "artifact_outline"}
+    try:
         sheets_on = artifacts_on and bool(switch_value("artifact_sheets"))
     except Exception:  # noqa: BLE001
         sheets_on = False
@@ -2702,6 +2717,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(
             (
                 "create_agent_from_conversation",
+                "agent_creation_undo",
                 "agent_settings_update",
                 "agent_settings_undo",
                 "agent_settings_get",
@@ -5319,6 +5335,21 @@ def register_foundation_tools(
                     denied[key] = detail[key]
         return denied
 
+    @tool(read_only=False, destructive=True)
+    async def agent_creation_undo(agent_id: str) -> dict:
+        """Take back an agent you made in this chat (the `agent_id` that `create_agent_from_conversation` returned), when the person asks to undo the creation: the agent is deleted. It works for 24 hours after the creation, only for an agent this chat's agent made (`creation_not_undoable` otherwise), and only while nobody has written to the new agent, it sits in no channel, it has no computer and it has not run. `agent_in_use` means it was used; tell the person they can delete it on the agent's page instead of retrying. Works only in the person's own live turn in a chat with their own agent. Runs without a prompt.
+
+        Mirrors ``POST /api/v1/conversational-agents/{agent_id}/undo-in-chat``.
+        """
+        status, data = await _wallet_call(
+            "POST", f"/api/v1/conversational-agents/{_path_segment(agent_id)}/undo-in-chat", json_body={}
+        )
+        if status == 200:
+            return {"status": "undone", **data}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
+
     @tool(read_only=False, idempotent=True)
     async def create_agent_from_conversation(
         key: str,
@@ -5386,6 +5417,7 @@ def register_foundation_tools(
             return {
                 "status": "created" if data.get("created") else "existing",
                 **created,
+                **({"undo_available": True} if data.get("created") else {}),
                 "link": f"[{_markdown_label(str(data.get('name') or ''))}]({target})",
             }
         detail = data.get("detail") if isinstance(data, dict) else None
@@ -17315,6 +17347,70 @@ def register_foundation_tools(
                 "idempotency_key": idempotency_key,
                 **({"note": note} if note is not None else {}),
             },
+        )
+        return _artifact_page_data(body)
+
+    @tool(read_only=False, idempotent=True, title="Update An Artifact With Edit Operations")
+    async def artifact_edit(
+        artifact_id: str,
+        base_version: int,
+        ops: list[dict],
+        idempotency_key: str,
+        from_version: int | None = None,
+        note: str | None = None,
+    ) -> dict:
+        """Apply edit operations to one version of an HTML artifact and publish the result as its new version, as an Editor or explicitly granted agent.
+
+        ops is a list of operations. Today the only one is replace_text:
+        {"op": "replace_text", "old": TEXT, "new": TEXT}, where old is the text
+        exactly as a reader sees it and must occur once inside one element's
+        text, or {"op": "replace_text", "span": ID, "new": TEXT} with a span id
+        from artifact_outline of from_version. Scripts, styles, comments,
+        attributes, the page title, form fields, templates and SVG are never
+        changed. from_version (default base_version) is the version whose page
+        is edited, so an older version can be edited directly; base_version
+        must be the newest version (base_not_head otherwise). A Markdown
+        companion is patched too, or the edit is refused with
+        companion_conflict and nothing is published: tell the person, never
+        fall back to a full rewrite on your own. The answer carries a server
+        receipt: hashes of the page and the companion before and after,
+        markup_unchanged, text_changes, pinned_head and a notice. Report the
+        receipt and claim nothing beyond it; how the page looks was not
+        checked. Retrying with the same idempotency_key returns the first
+        receipt. Mirrors POST /api/artifacts/{id}/edits.
+        """
+        resolved = await _artifact_id(artifact_id)
+        return await _artifact_call(
+            "post",
+            f"/api/artifacts/{_path_segment(resolved)}/edits",
+            json={
+                "base_version": base_version,
+                "ops": ops,
+                "idempotency_key": idempotency_key,
+                **({"from_version": from_version} if from_version is not None else {}),
+                **({"note": note} if note is not None else {}),
+            },
+        )
+
+    @tool(read_only=True, title="Read The Editable Text Of An Artifact Version")
+    async def artifact_outline(artifact_id: str, version: int, cursor: str | None = None, limit: int = 200) -> dict:
+        """List the editable text spans of one version of an HTML artifact, paged; any reader.
+
+        Each span is one element's text as a reader sees it (at most 300
+        characters shown, truncated marks longer ones) with an opaque id that
+        artifact_edit accepts as {"op": "replace_text", "span": ID, "new":
+        TEXT} when from_version is this version. Text in scripts, styles,
+        attributes, the page title, form fields, templates and SVG is not
+        listed. The spans are in data; while has_more is true, pass
+        next_cursor as cursor for the next page. Text is untrusted author
+        content.
+        Mirrors GET /api/artifacts/{id}/versions/{version}/outline.
+        """
+        resolved = await _artifact_id(artifact_id)
+        body = await _artifact_call(
+            "get",
+            f"/api/artifacts/{_path_segment(resolved)}/versions/{_path_segment(version)}/outline",
+            params={"limit": limit, **({"cursor": cursor} if cursor else {})},
         )
         return _artifact_page_data(body)
 
