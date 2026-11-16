@@ -1,5 +1,5 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, HoverCard, Toggle, Tooltip } from '@keboola/design'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
@@ -412,14 +412,16 @@ function SummaryLine({
   search = false,
   compact = false,
   withFacts = true,
+  spaces = true,
 }: {
   row: ArtifactRowData
   summary?: boolean
   search?: boolean
   compact?: boolean
   withFacts?: boolean
+  spaces?: boolean
 }) {
-  const facts = withFacts ? spaceFacts(row) : null
+  const facts = !withFacts ? null : row.is_space ? spaceFacts(row) : spaces ? inSpaces(row) : null
   const clamp = search ? 'tw:line-clamp-2' : 'tw:line-clamp-1'
   const matched = summary && search ? sectionLine(row) : null
   const body = !summary ? null : row.search_snippet ? (
@@ -466,12 +468,14 @@ function ChipLine({
   summary,
   text = true,
   search = false,
+  spaces = true,
 }: {
   row: ArtifactRowData
   groups: ChipGroup[]
   summary: boolean
   text?: boolean
   search?: boolean
+  spaces?: boolean
 }) {
   if (groups.length === 0 && !summary) return null
   return (
@@ -487,7 +491,7 @@ function ChipLine({
       )}
       {summary && (
         <span className="tw:min-w-0 tw:flex-1">
-          <SummaryLine row={row} summary={text} search={search} />
+          <SummaryLine row={row} summary={text} search={search} spaces={spaces} />
         </span>
       )}
     </div>
@@ -509,7 +513,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const summary =
     (seen(ctx, 'summary') &&
       Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))) ||
-    Boolean(spaceFacts(row))
+    Boolean(row.is_space ? spaceFacts(row) : seen(ctx, 'spaces') && inSpaces(row))
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
@@ -519,6 +523,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         summary={summary}
         text={seen(ctx, 'summary')}
         search={ctx.searchMode === true}
+        spaces={seen(ctx, 'spaces')}
       />
     </>
   )
@@ -1008,7 +1013,7 @@ function cardStatus(row: ArtifactRowData): ReactNode {
 function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {
   const edited = dateText(row.effective_updated_at ?? row.updated_at, undefined, true)
   const owner = ownerName(row, ctx.me, true)
-  const status = seen(ctx, 'status') ? cardStatus(row) : null
+  const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
   return [
     ...(seen(ctx, 'made_by')
       ? [
@@ -1031,26 +1036,146 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
       ? [{ key: 'edited', node: <span title={edited.title}>{edited.label}</span> }]
       : []),
     ...(status ? [{ key: 'status', node: status }] : []),
+  ]
+}
+
+type PeekRow = { key: string; label: string; value: ReactNode }
+
+function peekRows(row: ArtifactRowData, ctx: RowContext): PeekRow[] {
+  const spaces = row.spaces ?? []
+  const topics = seen(ctx, 'topics') ? (row.all_topics ?? []) : []
+  const labels = seen(ctx, 'tags') ? (row.my_tags ?? []) : []
+  const access = seen(ctx, 'access') ? accessShort(row) : undefined
+  return [
     ...(seen(ctx, 'created')
       ? [
           {
             key: 'created',
-            node: (
-              <span>{`Created ${dateText(row.effective_created_at ?? row.created_at, undefined, true).label.toLowerCase()}`}</span>
-            ),
+            label: 'Created',
+            value: dateText(row.effective_created_at ?? row.created_at, undefined, true).label,
           },
         ]
       : []),
     ...(seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
-      ? [{ key: 'opens', node: <span>{opensText(row).label}</span> }]
+      ? [{ key: 'opens', label: 'Opens', value: opensText(row).label }]
       : []),
-    ...(seen(ctx, 'access') && row.access_label === 'only_owner'
-      ? [{ key: 'access', node: <span>{ACCESS_SHORT.only_owner}</span> }]
+    ...(access ? [{ key: 'access', label: 'Access', value: access }] : []),
+    ...(spaces.length > (seen(ctx, 'spaces') ? 1 : 0)
+      ? [
+          {
+            key: 'spaces',
+            label: pluralWord(spaces.length, 'Space'),
+            value: spaces.map((space) => space.title).join(', '),
+          },
+        ]
+      : []),
+    ...(topics.length > 0
+      ? [
+          {
+            key: 'topics',
+            label: 'Tags',
+            value: <CardTags row={row} ctx={ctx} only="topics" all />,
+          },
+        ]
+      : []),
+    ...(labels.length > 0
+      ? [
+          {
+            key: 'labels',
+            label: 'My labels',
+            value: <CardTags row={row} ctx={ctx} only="tags" all />,
+          },
+        ]
       : []),
   ]
 }
 
-function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
+function CardPeek({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const [open, setOpen] = useState(false)
+  const rows = peekRows(row, ctx)
+  if (rows.length === 0) return null
+  const name = row.title || 'Untitled artifact'
+  return (
+    <HoverCard open={open} onOpenChange={setOpen} openDelay={200} closeDelay={150}>
+      <HoverCard.Trigger asChild>
+        <button
+          type="button"
+          className="card-peek__trigger"
+          data-row-activate-ignore
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-label={`${rows.length} more details about ${name}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            setOpen((value) => !value)
+          }}
+        >
+          {`${rows.length} more`}
+        </button>
+      </HoverCard.Trigger>
+      <HoverCard.Content
+        align="start"
+        sideOffset={8}
+        collisionPadding={16}
+        role="dialog"
+        aria-label={`Details of ${name}`}
+        className="card-peek"
+      >
+        <dl className="card-peek__list">
+          {rows.map((item) => (
+            <Fragment key={item.key}>
+              <dt>{item.label}</dt>
+              <dd>{item.value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      </HoverCard.Content>
+    </HoverCard>
+  )
+}
+
+function SpacePath({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (!seen(ctx, 'spaces')) return null
+  const spaces = row.spaces ?? []
+  const first = spaces[0]
+  return (
+    <span className="card-path">
+      {first && (
+        <>
+          <FolderIcon aria-hidden size={13} className="card-path__icon" />
+          <AppLink
+            href={ctx.detailsHref({ ...row, id: first.id, app: undefined, is_space: true })}
+            className="card-path__link"
+            data-row-activate-ignore
+            onClick={(event: MouseEvent) => event.stopPropagation()}
+          >
+            <span className="tw:sr-only">In space </span>
+            {first.title}
+          </AppLink>
+          {spaces.length > 1 && (
+            <span
+              className="card-path__more"
+              title={spaces
+                .slice(1)
+                .map((s) => s.title)
+                .join(', ')}
+            >
+              {`+${spaces.length - 1}`}
+            </span>
+          )}
+        </>
+      )}
+    </span>
+  )
+}
+
+function CardMeta({
+  parts,
+  after,
+}: {
+  parts: { key: string; node: ReactNode }[]
+  after?: ReactNode
+}) {
   return (
     <span className="artifact-card__meta">
       {parts.map((part, i) => (
@@ -1063,43 +1188,24 @@ function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
           {part.node}
         </span>
       ))}
-    </span>
-  )
-}
-
-function CardContext({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const place = inSpaces(row)
-  const hasTags =
-    (seen(ctx, 'topics') && (row.all_topics ?? []).length > 0) ||
-    (seen(ctx, 'tags') && (row.my_tags ?? []).length > 0)
-  if (!place && !hasTags) return null
-  return (
-    <span className="card-context">
-      {place && (
-        <span className="card-context__place" title={place}>
-          <FolderIcon aria-hidden size={13} className="card-context__icon" />
-          <span className="card-context__text">{place}</span>
+      {after && (
+        <span className="artifact-card__part">
+          {parts.length > 0 && (
+            <span aria-hidden className="artifact-card__dot">
+              ·
+            </span>
+          )}
+          {after}
         </span>
       )}
-      <CardTags row={row} ctx={ctx} />
     </span>
   )
 }
 
 function CardOverlay({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const where = <CardContext row={row} ctx={ctx} />
-  const hasWhere =
-    Boolean(inSpaces(row)) ||
-    (seen(ctx, 'topics') && (row.all_topics ?? []).length > 0) ||
-    (seen(ctx, 'tags') && (row.my_tags ?? []).length > 0)
-  if (flags.length === 0 && !hasWhere) return null
-  return (
-    <span className="card-overlay">
-      {flags.length > 0 && <span className="card-overlay__rest">{flags}</span>}
-      {hasWhere && <span className="card-overlay__hover">{where}</span>}
-    </span>
-  )
+  if (flags.length === 0) return null
+  return <span className="card-overlay">{flags}</span>
 }
 
 function folderLabel(row: ArtifactRowData): string {
@@ -1132,13 +1238,14 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       }
       pocket={(sheets) => <PreviewLink row={row} ctx={ctx} preview={sheets} />}
     >
+      <SpacePath row={row} ctx={ctx} />
       <TitleLine
         row={row}
         ctx={ctx}
         lead={<span className="tw:sr-only">Space:</span>}
         showFlags={false}
       />
-      <CardMeta parts={cardParts(row, ctx)} />
+      <CardMeta parts={cardParts(row, ctx)} after={<CardPeek row={row} ctx={ctx} />} />
       <SearchSnippet row={row} ctx={ctx} />
       {(row.space_preview ?? []).length > 0 && (
         <span className="tw:sr-only">{`Contains ${(row.space_preview ?? []).join(', ')}`}</span>
@@ -1147,28 +1254,43 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   )
 }
 
-function CardTags({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+function CardTags({
+  row,
+  ctx,
+  only,
+  all: everything = false,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  only?: 'topics' | 'tags'
+  all?: boolean
+}) {
   const first = (tags: readonly string[], active: readonly string[] = []) => [
     ...tags.filter((t) => active.includes(t)),
     ...tags.filter((t) => !active.includes(t)),
   ]
   const all = [
-    ...(seen(ctx, 'topics') ? first(row.all_topics ?? [], ctx.activeTopics) : []).map((tag) => ({
+    ...(only !== 'tags' && seen(ctx, 'topics')
+      ? first(row.all_topics ?? [], ctx.activeTopics)
+      : []
+    ).map((tag) => ({
       tag,
       mine: false,
       active: (ctx.activeTopics ?? []).includes(tag),
     })),
-    ...(seen(ctx, 'tags') ? first(row.my_tags ?? [], ctx.activeTags) : []).map((tag) => ({
-      tag,
-      mine: true,
-      active: (ctx.activeTags ?? []).includes(tag),
-    })),
+    ...(only !== 'topics' && seen(ctx, 'tags') ? first(row.my_tags ?? [], ctx.activeTags) : []).map(
+      (tag) => ({
+        tag,
+        mine: true,
+        active: (ctx.activeTags ?? []).includes(tag),
+      }),
+    ),
   ]
   if (all.length === 0) return null
-  const shown = all.slice(0, 2)
-  const rest = all.slice(2)
+  const shown = everything ? all : all.slice(0, 2)
+  const rest = everything ? [] : all.slice(2)
   return (
-    <span className="card-tags">
+    <span className={everything ? 'card-tags card-tags--all' : 'card-tags'}>
       <TagIcon aria-hidden size={13} className="card-tags__icon" />
       <span className="card-tags__list">
         {shown.map((item, i) => (
@@ -1231,8 +1353,9 @@ function CoverCard({
       data-checked={ctx.checked.has(row.id) ? '' : undefined}
     >
       <div className="artifact-card__body">
+        <SpacePath row={row} ctx={ctx} />
         <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
-        <CardMeta parts={parts} />
+        <CardMeta parts={parts} after={<CardPeek row={row} ctx={ctx} />} />
         <SearchSnippet row={row} ctx={ctx} />
       </div>
       <GridPreview
@@ -1292,7 +1415,12 @@ export function ArtifactCard({
         showFlags={false}
       />
       {(seen(ctx, 'summary') || spaceFacts(row)) && (
-        <SummaryLine row={row} summary={seen(ctx, 'summary')} search={ctx.searchMode === true} />
+        <SummaryLine
+          row={row}
+          summary={seen(ctx, 'summary')}
+          search={ctx.searchMode === true}
+          spaces={seen(ctx, 'spaces')}
+        />
       )}
       {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">

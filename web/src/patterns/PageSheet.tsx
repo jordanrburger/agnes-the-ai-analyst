@@ -41,6 +41,7 @@ export type PageSheetProps = Omit<ComponentProps<'div'>, 'title'> & {
   summary?: string | null
   seed: string
   layout?: 'text' | 'page'
+  glyph?: ReactNode
   sheetRef?: Ref<HTMLSpanElement>
   children?: ReactNode
 }
@@ -50,6 +51,7 @@ export function PageSheet({
   summary,
   seed,
   layout = 'text',
+  glyph,
   sheetRef,
   children,
   className,
@@ -63,7 +65,9 @@ export function PageSheet({
         <span className="page-sheet__face">
           {title && <span className="page-sheet__title">{title}</span>}
           {text && <span className="page-sheet__summary">{text}</span>}
+          {!text && glyph && <span className="page-sheet__glyph">{glyph}</span>}
           {!text &&
+            !glyph &&
             (layout === 'page' ? <PageSketch /> : <PageSheetLines seed={seed} heading={!title} />)}
         </span>
         {children}

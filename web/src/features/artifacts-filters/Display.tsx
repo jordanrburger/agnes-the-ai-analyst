@@ -10,6 +10,7 @@ export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access'
 export const PROPERTIES = [
   'status',
   'made_by',
+  'spaces',
   'topics',
   'tags',
   'access',
@@ -23,6 +24,7 @@ export type Property = (typeof PROPERTIES)[number]
 
 export const PROPERTY_LABELS: Record<Property, string> = {
   status: 'Status',
+  spaces: 'Spaces',
   topics: 'Tags',
   tags: 'My labels',
   summary: 'Summary',
@@ -35,6 +37,7 @@ export const PROPERTY_LABELS: Record<Property, string> = {
 }
 
 const PROPERTY_HINTS: Partial<Record<Property, string>> = {
+  spaces: 'The space it sits in, shown above its name',
   marks: 'New, live data, open comments and link warnings',
   opens: 'How often it was opened, where you can see the count',
 }

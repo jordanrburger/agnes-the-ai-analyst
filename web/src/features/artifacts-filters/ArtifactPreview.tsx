@@ -182,6 +182,9 @@ function DocSheet({
       summary={row.head_summary}
       seed={row.id}
       layout={row.head_source_type === 'html' ? 'page' : 'text'}
+      glyph={
+        row.head_source_type === 'html' ? undefined : <FileText size={34} strokeWidth={1.25} />
+      }
       sheetRef={sheetRef}
     >
       {children}

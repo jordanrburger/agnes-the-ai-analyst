@@ -136,6 +136,15 @@ a:hover .page-sheet--single {
   line-height: 1.5;
 }
 
+.page-sheet__glyph {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 12%;
+  color: color-mix(in oklch, var(--sheet-tone) 70%, var(--ds-text-muted));
+}
+
 .page-sheet__sketch {
   display: flex;
   flex: 1;

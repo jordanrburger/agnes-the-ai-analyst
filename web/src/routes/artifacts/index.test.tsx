@@ -721,15 +721,25 @@ describe('ArtifactsFiltersPage', () => {
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
     const tagButtons = () => screen.queryAllByRole('button', { name: 'Filter by tag pricing' })
-    expect(tagButtons().length).toBeGreaterThan(0)
+    const peek = () => screen.queryByRole('button', { name: /more details about Rough notes/ })
+    await user.click(peek()!)
+    expect(
+      (await screen.findAllByRole('button', { name: 'Filter by tag pricing' })).length,
+    ).toBeGreaterThan(0)
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: /^Display/ }))
     const box = await screen.findByRole('checkbox', { name: 'Tags' })
     expect(box).toBeChecked()
     await user.click(box)
+    await user.keyboard('{Escape}')
+    const after = peek()
+    if (after) await user.click(after)
     await waitFor(() => expect(tagButtons()).toHaveLength(0))
     cleanup()
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
+    const again = peek()
+    if (again) await user.click(again)
     expect(tagButtons()).toHaveLength(0)
   })
 
@@ -764,7 +774,10 @@ describe('ArtifactsFiltersPage', () => {
     cleanup()
     mount()
     await screen.findByRole('link', { name: /^Rough notes/ })
-    expect(screen.queryAllByText('pricing').length).toBeGreaterThan(0)
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: /more details about Rough notes/ }))
+    expect((await screen.findAllByText('pricing')).length).toBeGreaterThan(0)
   })
 
   it('leaves Summary out of the grid Display options because the card sheet shows it', async () => {

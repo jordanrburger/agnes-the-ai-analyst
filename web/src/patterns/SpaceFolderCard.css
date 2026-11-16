@@ -21,6 +21,10 @@
   perspective: 1400px;
 }
 
+:root[data-theme='dark'] .space-folder-card__label {
+  color: var(--ds-text-primary);
+}
+
 :root[data-theme='dark'] .space-folder-card {
   --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
   --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 28%, var(--ds-surface));
@@ -314,5 +318,15 @@
 
   :is(.index-card:hover, .index-card:focus-within) .space-folder-card__front {
     transform: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .space-folder-card__pocket {
+    height: calc(min(62.5cqi, 150px) - var(--folder-tab));
+  }
+
+  .space-folder-card__overlay {
+    top: calc(min(62.5cqi, 150px) - 40px);
   }
 }
