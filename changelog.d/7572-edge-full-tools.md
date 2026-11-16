@@ -8,9 +8,13 @@
 
 ### Changed
 - **Pick the edge agent's tools from a list instead of typing their names.** In Instance settings, **Tools the
-  agent may use** is a search box over the tools this instance serves, grouped into tools that only read,
-  tools that change things, admin tools and each connected source; picking a group's name adds every tool in
-  it.
+  agent may use** is a search box over the tools this instance serves, grouped by what they work with (Data,
+  Definitions, Knowledge, Documents, Artifacts, Agents, Skills and more, with the same icons as the steps in
+  chat), then admin tools and each connected source. A tool that changes something says so, and picking a
+  group's name adds every tool in it.
+- **More chat steps show what they work with.** Steps that call the Store, the Library, design and content
+  systems, a personal agent, documentation, Apify and a few more tools now carry their own icon in chat
+  instead of the icon for a connected tool.
 
 ### Fixed
 - **A list setting left empty no longer reads "any domain".** The **Use the default** link under a list setting

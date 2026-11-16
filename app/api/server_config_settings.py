@@ -168,16 +168,19 @@ def _group_option_labels() -> dict[str, list[str]]:
 
 
 _TOOL_LIST_SETTINGS = frozenset({"mcp_edge_identity.tool_allowlist"})
-TOOL_GROUP_READS = "Agnes tools that only read"
-TOOL_GROUP_CHANGES = "Agnes tools that change things"
 TOOL_GROUP_ADMIN = "Admin tools"
+TOOL_CHANGES_MARK = "Changes things"
 _TOOL_SUMMARY_MAX = 160
 
 
-def _tool_summary(text: object) -> str:
+def _tool_summary(text: object, changes: bool = False) -> str:
     lines = str(text or "").split(" Full contract:", 1)[0].strip().splitlines()
     sentence = re.split(r"(?<=[.!?])\s", lines[0].strip(), maxsplit=1)[0] if lines else ""
-    return sentence if len(sentence) <= _TOOL_SUMMARY_MAX else sentence[: _TOOL_SUMMARY_MAX - 1].rstrip() + "…"
+    if len(sentence) > _TOOL_SUMMARY_MAX:
+        sentence = sentence[: _TOOL_SUMMARY_MAX - 1].rstrip() + "…"
+    if not changes:
+        return sentence
+    return f"{TOOL_CHANGES_MARK} · {sentence}" if sentence else TOOL_CHANGES_MARK
 
 
 def _tool_option_labels() -> dict[str, list[str]]:
@@ -187,26 +190,30 @@ def _tool_option_labels() -> dict[str, list[str]]:
     from src.mcp_catalog import own_display_name
 
     try:
-        foundation = mcp_http.mcp._tool_manager.list_tools()
         hidden = feature_hidden_tool_names()
-        grouped: dict[str, list[list[str]]] = {TOOL_GROUP_READS: [], TOOL_GROUP_CHANGES: [], TOOL_GROUP_ADMIN: []}
-        for tool in sorted(foundation, key=lambda t: t.name):
+        labels: dict[str, list[str]] = {}
+        for tool in sorted(mcp_http.mcp._tool_manager.list_tools(), key=lambda t: t.name):
             if tool.name in hidden:
                 continue
-            if tool.name in ADMIN_TOOL_NAMES:
-                group = TOOL_GROUP_ADMIN
-            elif tool.annotations and tool.annotations.read_only_hint:
-                group = TOOL_GROUP_READS
-            else:
-                group = TOOL_GROUP_CHANGES
-            grouped[group].append([tool.name, _tool_summary(tool.description), group])
-        labels = {entry[0]: entry for entries in grouped.values() for entry in entries}
+            changes = not (tool.annotations and tool.annotations.read_only_hint)
+            admin = tool.name in ADMIN_TOOL_NAMES
+            labels[tool.name] = [
+                tool.name,
+                _tool_summary(tool.description, changes),
+                TOOL_GROUP_ADMIN if admin else "",
+                "admin" if admin else "agnes",
+            ]
         catalog = passthrough_catalog(lambda name: name in labels)
         for name, row in sorted(catalog.serveable.items()):
             source_id = str(row.get("source_id") or "")
             source = catalog.sources.get(source_id) or {}
             source_name = own_display_name(source) or str(source.get("name") or source_id)
-            labels[name] = [name, _tool_summary(row.get("description")), source_name]
+            labels[name] = [
+                name,
+                _tool_summary(row.get("description"), bool(row.get("mutating"))),
+                source_name,
+                "connection",
+            ]
         return labels
     except Exception:
         logger.warning("server config: could not list the MCP tools for the tool picker", exc_info=True)

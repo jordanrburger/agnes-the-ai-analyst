@@ -81,6 +81,7 @@ export interface SettingOption {
   label: string
   description?: string
   group?: string
+  groupIcon?: ReactNode
   swatch?: string
   unavailable?: string
 }
@@ -461,6 +462,7 @@ function OptionChipsControl({ item, id, value, disabled, onChange }: ControlProp
           label: o.label,
           detail: o.description,
           group: o.group,
+          groupIcon: o.groupIcon,
         })),
         { accepts: accepts && ((v: string) => accepts.test(v)) },
       ),

@@ -1,4 +1,11 @@
-import { formatTimestamp } from '../../patterns'
+import {
+  formatTimestamp,
+  knownStepKind,
+  STEP_KIND_LABEL,
+  STEP_KINDS,
+  StepKindIcon,
+} from '../../patterns'
+import type { ReactNode } from 'react'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
@@ -31,6 +38,7 @@ import {
   OPTION_LABELS,
   OWN_WORK_MODEL,
   SHOWS_IN,
+  TOOL_GROUP_OTHER,
   TOOL_LISTS,
   TOOL_NAME,
   TOOL_NOT_SERVED,
@@ -100,6 +108,51 @@ function unknownValues(s: ApiSetting, known: readonly string[]): string[] {
   )
 }
 
+interface ToolOption {
+  value: string
+  label: string
+  description?: string
+  group?: string
+  groupIcon?: ReactNode
+  rank: number
+}
+
+function toolOption(
+  value: string,
+  label: string,
+  description: string,
+  origin: string,
+  group: string,
+) {
+  if (origin === 'agnes') {
+    const kind = knownStepKind(value)
+    return {
+      value,
+      label,
+      description,
+      group: kind ? STEP_KIND_LABEL[kind] : TOOL_GROUP_OTHER,
+      groupIcon: kind ? <StepKindIcon kind={kind} /> : undefined,
+      rank: kind ? STEP_KINDS.indexOf(kind) : STEP_KINDS.length,
+    }
+  }
+  if (origin === 'connection')
+    return {
+      value,
+      label,
+      description,
+      group,
+      groupIcon: <StepKindIcon kind="connection" />,
+      rank: STEP_KINDS.length + 2,
+    }
+  return { value, label, description, group, rank: STEP_KINDS.length + 1 }
+}
+
+function toolOptions(options: ToolOption[]) {
+  return options
+    .sort((a, b) => a.rank - b.rank || (a.group ?? '').localeCompare(b.group ?? ''))
+    .map(({ rank: _rank, ...option }) => option)
+}
+
 function optionsOf(s: ApiSetting) {
   const labels = s.option_labels ?? {}
   const hidden = ALIAS_OPTIONS[s.key] ?? []
@@ -109,21 +162,25 @@ function optionsOf(s: ApiSetting) {
   if (!values.length) return undefined
   const unknown = unknownValues(s, values)
   values.push(...unknown)
+  if (TOOL_LISTS.includes(s.key))
+    return toolOptions(
+      values.map((value) => {
+        if (unknown.includes(value))
+          return {
+            value,
+            label: `${value} (not recognised)`,
+            group: TOOL_NOT_SERVED,
+            rank: STEP_KINDS.length + 3,
+          }
+        const [label, description, group, origin] = labels[value] ?? []
+        return toolOption(value, label || value, description ?? '', origin ?? '', group ?? '')
+      }),
+    )
   return values.map((value) => {
     if (unknown.includes(value))
-      return {
-        value,
-        label: `${value} (not recognised)`,
-        description: undefined,
-        group: TOOL_LISTS.includes(s.key) ? TOOL_NOT_SERVED : undefined,
-      }
-    const [label, description, group] = labels[value] ?? []
-    return {
-      value,
-      label: label || optionLabel(value),
-      description: description || undefined,
-      group: group || undefined,
-    }
+      return { value, label: `${value} (not recognised)`, description: undefined }
+    const [label, description] = labels[value] ?? []
+    return { value, label: label || optionLabel(value), description: description || undefined }
   })
 }
 

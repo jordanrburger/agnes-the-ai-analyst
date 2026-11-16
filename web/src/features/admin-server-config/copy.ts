@@ -214,6 +214,8 @@ export const TOOL_LISTS: readonly string[] = ['mcp_edge_identity.tool_allowlist'
 
 export const TOOL_NOT_SERVED = 'Not recognised'
 
+export const TOOL_GROUP_OTHER = 'Other built-in tools'
+
 export const TOOL_NAME = {
   test: (value: string) => /^[A-Za-z0-9_.:/-]+$/.test(value),
   example: 'query',

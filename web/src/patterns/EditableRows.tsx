@@ -23,21 +23,25 @@ export interface EditableChoice {
   label: string
   detail?: string
   group?: string
+  groupIcon?: ReactNode
 }
 
 export interface PickerGroup {
   label: string
+  icon?: ReactNode
   items: string[]
 }
 
 function pickerItems(options: readonly EditableChoice[]): (string | PickerGroup)[] {
   if (!options.some((option) => option.group)) return options.map((option) => option.value)
-  const groups = new Map<string, string[]>()
+  const groups = new Map<string, PickerGroup>()
   for (const option of options) {
     const label = option.group ?? 'Other'
-    groups.set(label, [...(groups.get(label) ?? []), option.value])
+    const group = groups.get(label) ?? { label, icon: option.groupIcon, items: [] }
+    group.items.push(option.value)
+    groups.set(label, group)
   }
-  return [...groups].map(([label, items]) => ({ label, items }))
+  return [...groups.values()]
 }
 
 type Validate = (value: string, values: RowValues, all: readonly RowValues[]) => string | undefined
@@ -103,6 +107,15 @@ export function multiPicker(
     createSeparator: null,
     itemToStringLabel: label,
     itemToChipLabel: label,
+    groupToLabel: (group: { items: readonly string[]; label?: string; icon?: ReactNode }) =>
+      group.icon ? (
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+          {group.icon}
+          {group.label}
+        </span>
+      ) : (
+        group.label
+      ),
     itemToLabel: (item: string) => {
       const option = byValue.get(item)
       return option?.detail ? (
