@@ -119,10 +119,6 @@ class IterationRetired(WorkflowError):
     code = "iteration_retired"
 
 
-class ReworkSwitchedOff(WorkflowError):
-    code = "rework_switched_off"
-
-
 class FormChanged(WorkflowError):
     code = "form_changed"
 

@@ -19,7 +19,6 @@ from src.workflows import definition_view as view
 from src.workflows import form as form_rules
 from src.workflows import readiness_fix as fixes
 from src.workflows import rights, shared_agents, web_sources
-from src.workflows.rework import rework_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -401,8 +400,7 @@ def _evaluate(
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents, owner)
     if validated.valid:
         _redo_budget_checks(run, definition, report.execution_snapshot["agents"])
-    if rework_enabled():
-        report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
+    report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
     if probe:
         _probe_checks(run, report, connection_sources, prober)
 
@@ -733,8 +731,6 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
     from src.workflows import data_sources
     from src.workflows.actions.errors import ActionRefused
 
-    if not data_sources.enabled():
-        return
     tables: dict[str, list[str]] = {}
     for name, contract_name, call_input in view.call_steps(definition):
         if contract_name != data_sources.QUERY:
@@ -788,9 +784,6 @@ def _web_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, A
         if contract_name != web_sources.FETCH:
             continue
         where = f"do.{name}.input.domains"
-        if not web_sources.enabled():
-            run.red("web_reads_off", "web reads are switched off on this instance", path=where, subject=name)
-            continue
         scope: set[str] = set()
         for ref in (call_input.get("domains") if isinstance(call_input, dict) else None) or []:
             found = view.binding_entry(definition, ref) if isinstance(ref, str) else None
@@ -832,13 +825,6 @@ def _agent_checks(
             run.red("agent_owner", problem or "unknown agent owner", path=path, subject=step.slug)
             continue
         if agent_owner != owner:
-            if not shared_agents.enabled():
-                run.red(
-                    "agent_other_owner",
-                    "an agent that belongs to someone else cannot run in a workflow yet; use one of the owner's agents",
-                    path=path,
-                    subject=step.slug,
-                )
             continue
         result, agent = rights.agent_rights(owner, step.slug)
         if not result.ok or agent is None:
@@ -867,14 +853,6 @@ def _borrowed_checks(
     live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
     for req in requirements:
         path = f"bindings.{req.binding}"
-        if not shared_agents.enabled():
-            run.red(
-                "shared_agents_off",
-                "another person's agent is switched off on this server",
-                path=path,
-                subject=req.slug,
-            )
-            continue
         if req.person_user_id is None or not rights.user_is_active(req.person_user_id):
             run.red(
                 "agent_lender_unknown",
@@ -1346,15 +1324,11 @@ def _email_checks(
     probe: bool,
 ) -> None:
     from app.auth._common import smtp_configured
-    from app.switches import switch_value
     from src.repositories import workflow_authority_repo
     from src.workflows import sender_identity as si
 
     used = view.used_contracts(definition) & {si.SEND_CONTRACT, si.REPLIES_CONTRACT}
     if not used:
-        return
-    if not switch_value(contract_registry.EMAIL_SWITCH):
-        run.red("email_switched_off", "sending email from workflows is not turned on on this instance")
         return
     if si.SEND_CONTRACT in used:
         if smtp_configured():
@@ -1422,12 +1396,9 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     if not steps:
         return
     if not switch_value(contract_registry.PHONE_SWITCH):
-        run.red("phone_switched_off", "phone calls from workflows are not turned on on this instance")
-        return
-    if not switch_value("voice_calls"):
         run.red("voice_switched_off", "voice calls are not turned on on this instance")
         return
-    run.ok("phone_switches_on", "phone calls and voice calls are turned on")
+    run.ok("phone_switches_on", "voice calls are turned on")
     if voice_credentials() is None:
         run.red("voice_gemini_missing", "the Gemini API key for voice calls is not set")
     else:

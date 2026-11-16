@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from typing import Any
 
-from src.workflows import contracts as contract_registry
 from src.workflows import definition_view as view
 from src.workflows import rights, shared_agents
 from src.workflows.errors import NotEligible, WorkflowError
@@ -167,10 +166,6 @@ def grant_consent(
     from src.workflows import sender_identity
 
     if rights.norm_connection(connection) == sender_identity.SENDER_CONNECTION:
-        from app.switches import switch_value
-
-        if not switch_value(contract_registry.EMAIL_SWITCH):
-            raise ConsentNotRequested("sending email from a workflow is not turned on")
         return sender_identity.grant(
             person_user_id=person_user_id,
             artifact_id=artifact_id,
@@ -276,8 +271,6 @@ def _grant_lent_agent(
 ) -> dict[str, Any]:
     from src.repositories import workflow_authority_repo
 
-    if not shared_agents.enabled():
-        raise ConsentNotRequested("lending an agent to a workflow is switched off")
     asked: tuple[str, ...] = ()
     for definition in _candidate_definitions(artifact_id):
         found = [

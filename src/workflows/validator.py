@@ -92,38 +92,18 @@ PHONE_DISCLOSURE_PAIRS = frozenset({("linear_project", "phone")})
 REPLY_DISCLOSURE_PAIRS = frozenset({("email_reply", "slack_channel"), ("email_reply", "artifact")})
 
 
-def reply_disclosure_enabled() -> bool:
-    from app.switches import switch_value
-    from src.workflows import contracts as contract_registry
-
-    return bool(switch_value(contract_registry.EMAIL_SWITCH))
-
-
 def phone_calls_enabled() -> bool:
     from app.switches import switch_value
     from src.workflows import contracts as contract_registry
 
-    return bool(switch_value(contract_registry.PHONE_SWITCH)) and bool(switch_value("voice_calls"))
-
-
-def jira_actions_enabled() -> bool:
-    from app.instance_config import get_workflow_jira_actions_enabled
-
-    return get_workflow_jira_actions_enabled()
+    return bool(switch_value(contract_registry.PHONE_SWITCH))
 
 
 def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
-    pairs = SUPPORTED_DISCLOSURE_PAIRS
-    if jira_actions_enabled():
-        pairs = pairs | JIRA_DISCLOSURE_PAIRS
-    if reply_disclosure_enabled():
-        pairs = pairs | REPLY_DISCLOSURE_PAIRS
-        if jira_actions_enabled():
-            pairs = pairs | {("email_reply", "jira_project")}
+    pairs = SUPPORTED_DISCLOSURE_PAIRS | JIRA_DISCLOSURE_PAIRS | REPLY_DISCLOSURE_PAIRS
+    pairs = pairs | {("email_reply", "jira_project")}
     if phone_calls_enabled():
-        pairs = pairs | PHONE_DISCLOSURE_PAIRS
-        if reply_disclosure_enabled():
-            pairs = pairs | {("email_reply", "phone")}
+        pairs = pairs | PHONE_DISCLOSURE_PAIRS | {("email_reply", "phone")}
     return pairs | data_sources.data_disclosure_pairs() | web_sources.web_disclosure_pairs()
 
 
@@ -455,8 +435,6 @@ class _Walk:
                 self.error("invalid_binding", path, "only an agent binding has an owner")
             if kind == "slack_channel" and not _SLACK_CHANNEL.match(value):
                 self.error("invalid_binding", path, f"{value!r} is not a Slack channel name or id")
-            if kind == "jira_project" and not jira_actions_enabled():
-                self.error("invalid_binding", path, "jira_project bindings are not switched on")
             if kind == "jira_project" and not re.match(JIRA_PROJECT_PATTERN, value):
                 self.error(
                     "invalid_binding", path, "a jira_project binding is '<site id>/<PROJECT KEY>/<issue type name>'"
@@ -471,15 +449,10 @@ class _Walk:
                 self.error("managed_agent", path, f"{value!r} is a copy made for a workflow and cannot be named")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
-            if kind == "collection" and not data_sources.enabled():
-                self.error("invalid_binding", path, "collection bindings are not turned on for this instance")
             if kind == web_sources.BINDING_KIND:
-                if not web_sources.enabled():
-                    self.error("invalid_binding", path, "web_domain bindings are not turned on for this instance")
-                else:
-                    problem = web_sources.binding_problem(value)
-                    if problem is not None:
-                        self.error("invalid_binding", path, problem)
+                problem = web_sources.binding_problem(value)
+                if problem is not None:
+                    self.error("invalid_binding", path, problem)
             self.bindings[name] = kind
             self.binding_values[name] = value
             out[name] = dict(binding)
@@ -1195,13 +1168,6 @@ class _Walk:
         return texts if len(texts) > 1 else texts[0]
 
     def escalation_ok(self, contract, stage, where: str) -> bool:
-        if not rework_rules.rework_enabled():
-            self.error(
-                "rework_disabled",
-                where,
-                "'agent(...) or person(...)' needs the workflow rework loops switch, which is off",
-            )
-            return False
         if contract.name in rework_rules.NO_ESCALATION_CONTRACTS:
             self.error(
                 "invalid_approval", where, f"{contract.name} always needs a person: 'agent or person' is not allowed"
@@ -1484,8 +1450,6 @@ class _Walk:
         if not isinstance(block, dict):
             self.error("invalid_rework", where, "'rework' is an object with max_repeats and do")
             return {}
-        if not rework_rules.rework_enabled():
-            self.error("rework_disabled", where, "rework blocks need the workflow rework loops switch, which is off")
         if self.rework_stack:
             self.error("rework_nested", where, "a rework block cannot run inside another rework block")
         if loop_depth > 0:

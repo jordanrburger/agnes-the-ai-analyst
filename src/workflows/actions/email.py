@@ -38,13 +38,6 @@ _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
 FOOTER = "Sent by {instance} on behalf of {name}. Replies are also received by {instance}."
 
 
-def require_email_switch() -> None:
-    from app.switches import switch_value
-
-    if not switch_value(contract_registry.EMAIL_SWITCH):
-        raise ActionBlocked("sending email from workflows is switched off", code="feature_disabled")
-
-
 def canonical(addresses: list[str]) -> list[str]:
     return sorted({a.strip().lower() for a in addresses})
 
@@ -131,7 +124,6 @@ class EmailSend:
         from app.auth._common import smtp_configured, smtp_from_address
 
         require_switch()
-        require_email_switch()
         contract = contract_for(ctx)
         if not smtp_configured():
             raise ActionBlocked("the instance has no mail relay configured", code="mail_not_configured")
@@ -363,7 +355,6 @@ class EmailFindReplies:
 
     def plan(self, ctx: StepContext) -> EffectPlan:
         require_switch()
-        require_email_switch()
         contract = contract_for(ctx)
         record, send = self._resolve(ctx)
         destination = {"reply_address": record.reply_address, "mailbox": record.mailbox}

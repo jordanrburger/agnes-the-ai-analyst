@@ -309,7 +309,6 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "approver_unusable": _designer("choose an approver agent that is ready"),
     "disclosure_blocked": _designer("remove the pairing that is not supported"),
     "agent_owner": _designer("use an agent the owner owns or one lent to the workflow"),
-    "agent_other_owner": _designer("use an agent that belongs to the workflow owner"),
     "agent_not_lendable": _designer(
         "choose an agent that can be lent", "{who} has to change the agent so it can be lent"
     ),
@@ -382,11 +381,7 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "connection_disabled": _admin("turn the connection on", CONNECTIONS_ADMIN),
     "connection_not_granted": _admin("give this person's group access to the connection", CONNECTIONS_ADMIN),
     "connection_not_connected": Rule("Connect your own account to the connection", "owner"),
-    "email_switched_off": _admin("turn on sending email from workflows"),
-    "web_reads_off": _admin("turn on web reads in workflows"),
-    "phone_switched_off": _admin("turn on phone calls from workflows"),
     "voice_switched_off": _admin("turn on voice"),
-    "shared_agents_off": _admin("turn on lending agents to workflows"),
     "mail_not_configured": _operator(
         "The operator of this deployment has to set SMTP_HOST and the related SMTP settings (SMTP_PORT, SMTP_USER, "
         "SMTP_PASSWORD) in the server environment"
@@ -419,14 +414,6 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
 }
 
 
-ADMIN_ALSO: dict[str, tuple[str, str]] = {
-    "agent_other_owner": (
-        "turn on shared agents so the agent's owner can lend it through the owner binding",
-        SERVER_CONFIG,
-    )
-}
-
-
 def designer_link(workflow_id: str) -> str:
     return DESIGNER.format(wf=quote(workflow_id, safe=""))
 
@@ -447,19 +434,6 @@ def default_fix(
             return Fix(text=text, actor="owner", link=link, owner_only=True, others_text=text)
         return Fix(text=text, actor=f"person:{person}")
     designer_what = rule.text.removeprefix(DESIGNER_PREFIX) if rule.link == DESIGNER else None
-    if code in ADMIN_ALSO:
-        extra, extra_link = ADMIN_ALSO[code]
-        ask = ask_owner_to_change(designer_what) if designer_what is not None else None
-        return Fix(
-            text=rule.text,
-            actor=rule.actor,
-            link=link,
-            admin_text=f"{rule.text}, or {extra}",
-            admin_extra_link=extra_link,
-            designer=designer_what is not None,
-            manage_ask_text=ask,
-            admin_manage_ask_text=f"{ask}, or {extra}" if ask else None,
-        )
     if rule.actor == "admin":
         return admin_fix(rule.text, link, settings_only=rule.settings)
     if rule.link == WORKFLOW_SETTINGS:

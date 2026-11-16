@@ -420,10 +420,9 @@ def _check_approver_pins(conn: Any, inv: dict[str, Any], head: Any) -> None:
     from sqlalchemy import text
 
     from src.workflows.errors import AuthorityRevoked
-    from src.workflows.rework import rework_enabled
 
     pinned = (head["execution_snapshot"] or {}).get("approvers") or {}
-    if not pinned or not rework_enabled():
+    if not pinned:
         return
     by_agent = {pin.get("agent_id"): pin for pin in pinned.values() if isinstance(pin, dict)}
     rows = conn.execute(

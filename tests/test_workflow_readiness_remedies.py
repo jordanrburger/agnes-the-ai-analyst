@@ -186,9 +186,9 @@ def test_the_owner_fixes_it_from_the_workflow_or_its_designer(code, link):
 
 
 def test_a_switch_that_is_off_is_an_admin_matter_with_no_link_for_others():
-    fix = fixes.default_fix("email_switched_off", "wf-1")
+    fix = fixes.default_fix("voice_switched_off", "wf-1")
     assert fix is not None and fix.actor == "admin"
-    check = Check("email_switched_off", "red", "local", "m", fix=fix)
+    check = Check("voice_switched_off", "red", "local", "m", fix=fix)
     admin = check.public(admin=True)
     other = check.public(admin=False)
     assert admin["fix_link"] == "/admin/server-config" and admin["fix_actor"] == "admin"
@@ -237,7 +237,7 @@ def _shown(code, **viewer):
         ({"admin": True, "manage": False, "settings": False}, None, True),
     ],
 )
-@pytest.mark.parametrize("code", ["budget_cap_missing", "template_unmapped", "agent_other_owner"])
+@pytest.mark.parametrize("code", ["budget_cap_missing", "template_unmapped"])
 def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(code, viewer, link, asks_owner):
     fix = fixes.default_fix(code, "wf-1")
     assert fix is not None
@@ -256,8 +256,8 @@ def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(c
     ],
 )
 def test_an_instance_setting_is_only_offered_to_someone_allowed_to_write_it(viewer, link, ask):
-    action = fixes.DEFAULT_REMEDIES["email_switched_off"].text
-    shown = _shown("email_switched_off", **viewer)
+    action = fixes.DEFAULT_REMEDIES["voice_switched_off"].text
+    shown = _shown("voice_switched_off", **viewer)
     assert shown["fix_link"] == link
     assert shown["fix_text"] == (ask(action) if ask else action[:1].upper() + action[1:])
 

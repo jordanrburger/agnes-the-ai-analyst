@@ -1543,12 +1543,6 @@ def get_agent_workflows_works() -> bool:
     return exposure.engine_on()
 
 
-def get_workflow_jira_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_jira_actions"))
-
-
 def get_agnes_features_enabled() -> bool:
     from app.switches import switch_value
 

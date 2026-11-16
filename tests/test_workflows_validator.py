@@ -73,7 +73,7 @@ def _nested_loop_limit(d: dict) -> None:
 @pytest.mark.parametrize(
     ("mutate", "code"),
     [
-        (lambda d: _notify(d).update(action="email.send"), "unknown_action"),
+        (lambda d: _notify(d).update(action="email.fax"), "unknown_action"),
         (_destination_from_output, "destination_from_data"),
         (_destination_wrong_kind, "destination_not_bound"),
         (_drop_approval, "approval_required"),
@@ -211,18 +211,6 @@ def test_an_agent_or_read_step_may_retry_with_a_bounded_policy():
     result = validate_definition(raw)
     assert result.valid
     assert result.normalized["do"][0]["read"]["retry"] == {"max_attempts": 3, "backoff_seconds": 0}
-
-
-@pytest.fixture(autouse=True)
-def _data_reads_on(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name, *a, **k: True if name == "workflow_data_reads" else real(name, *a, **k),
-    )
 
 
 def _comment_workflow(body: str, issue: str = "$bindings.result_issue") -> dict:
@@ -676,17 +664,7 @@ def test_a_loop_variable_is_lexical_so_a_later_step_may_reuse_its_name():
 def test_every_shipped_example_validates_without_warnings(monkeypatch):
     monkeypatch.setattr(
         "app.switches.switch_value",
-        lambda name: (
-            name
-            in {
-                "agent_workflows",
-                "workflow_data_reads",
-                "workflow_jira_actions",
-                "workflow_email_send",
-                "workflow_rework_loops",
-                "workflow_shared_agents",
-            }
-        ),
+        lambda name: name == "agent_workflows",
     )
     from src.marketplace import _BUILTIN_CONTENT_DIR
 
@@ -786,17 +764,7 @@ def _mail_definition(*, approval, to=None, cc=None) -> dict:
     }
 
 
-@pytest.fixture
-def email_on(monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_email_send")
-
-
-def test_email_send_is_unknown_while_its_switch_is_off():
-    raw = _mail_definition(approval="person($bindings.sender_person)")
-    assert "unknown_action" in _codes(raw)
-
-
-def test_email_send_validates_with_the_sender_person_approving(email_on):
+def test_email_send_validates_with_the_sender_person_approving():
     raw = _mail_definition(approval=["agent($bindings.sender_person)", "person($bindings.sender_person)"])
     assert "approval_person_required" not in _codes(raw)
     raw = _mail_definition(approval="person($bindings.sender_person)", cc=["$bindings.other"])
@@ -813,17 +781,17 @@ def test_email_send_validates_with_the_sender_person_approving(email_on):
         ("person($bindings.sender_person)", ["$step.output.mail"], "destination_from_data"),
     ],
 )
-def test_email_send_refuses(email_on, approval, to, code):
+def test_email_send_refuses(approval, to, code):
     assert code in _codes(_mail_definition(approval=approval, to=to))
 
 
-def test_email_send_needs_a_sender_person_binding(email_on):
+def test_email_send_needs_a_sender_person_binding():
     raw = _mail_definition(approval="person($bindings.sender_person)")
     del raw["bindings"]["sender_person"]
     assert "sender_missing" in _codes(raw)
 
 
-def test_an_address_in_to_and_cc_is_refused(email_on):
+def test_an_address_in_to_and_cc_is_refused():
     raw = _mail_definition(approval="person($bindings.sender_person)", cc=["p@example.com"])
     assert "recipient_duplicate" in _codes(raw)
 
@@ -834,7 +802,7 @@ def _replies_definition(send_ref="$note.output"):
     return raw
 
 
-def test_find_replies_takes_the_output_of_an_email_send_step(email_on):
+def test_find_replies_takes_the_output_of_an_email_send_step():
     assert _codes(_replies_definition()) == []
 
 
@@ -842,21 +810,17 @@ def test_find_replies_takes_the_output_of_an_email_send_step(email_on):
     "send_ref",
     ["$bindings.partner", "$note.output.message_id", "$missing.output", "plain text", "$run.id"],
 )
-def test_find_replies_refuses_anything_but_a_direct_send_reference(email_on, send_ref):
+def test_find_replies_refuses_anything_but_a_direct_send_reference(send_ref):
     assert "send_reference_invalid" in _codes(_replies_definition(send_ref))
 
 
-def test_find_replies_refuses_a_step_that_is_not_an_email_send(email_on):
+def test_find_replies_refuses_a_step_that_is_not_an_email_send():
     raw = _replies_definition("$reader.output")
     raw["do"].insert(0, {"reader": {"agent": "writer-agent", "task": "x"}})
     assert "send_reference_invalid" in _codes(raw)
 
 
-def test_find_replies_is_unknown_while_the_switch_is_off():
-    assert "unknown_action" in _codes(_replies_definition())
-
-
-def test_reply_sources_are_the_recipients_of_the_referenced_send(email_on):
+def test_reply_sources_are_the_recipients_of_the_referenced_send():
     from src.workflows.actions.disclosure import read_sources_of
 
     sources = read_sources_of(_replies_definition())
@@ -972,12 +936,10 @@ def _phone_definition(*, approval="person($bindings.approver)", to="$bindings.br
 
 @pytest.fixture
 def phone_on(monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name in {"workflow_phone_calls", "voice_calls"})
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "voice_calls")
 
 
-def test_phone_call_is_unknown_while_either_switch_is_off(monkeypatch):
-    assert "unknown_action" in _codes(_phone_definition())
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "workflow_phone_calls")
+def test_phone_call_is_unknown_while_voice_calls_are_off():
     assert "unknown_action" in _codes(_phone_definition())
 
 
@@ -991,11 +953,7 @@ def test_phone_call_without_a_person_approval_is_refused(phone_on, approval):
     assert "approval_person_required" in _codes(_phone_definition(approval=approval))
 
 
-def test_phone_call_refuses_an_unconditional_escape_to_an_agent(phone_on, monkeypatch):
-    monkeypatch.setattr(
-        "app.switches.switch_value",
-        lambda name: name in {"workflow_phone_calls", "voice_calls", "workflow_rework_loops"},
-    )
+def test_phone_call_refuses_an_unconditional_escape_to_an_agent(phone_on):
     assert "invalid_approval" in _codes(_phone_definition(approval="agent($bindings.approver) or person"))
 
 
@@ -1022,23 +980,19 @@ def test_a_phone_binding_must_be_an_e164_number(phone_on):
     assert "invalid_binding" in _codes(raw)
 
 
-def test_data_read_from_linear_may_reach_a_phone_only_with_the_switches_on(phone_on):
+def test_data_read_from_linear_may_reach_a_phone_with_voice_calls_on(phone_on):
     from src.workflows.validator import supported_disclosure_pairs
 
     assert ("linear_project", "phone") in supported_disclosure_pairs()
 
 
-def test_phone_call_is_refused_inside_a_rework_block(phone_on, monkeypatch):
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
+def test_phone_call_is_refused_inside_a_rework_block(phone_on):
     raw = _phone_definition()
     raw["do"] = [{"round": {"rework": {"max_repeats": 2, "do": [raw["do"][0]]}}}]
     assert "phone_in_rework" in _codes(raw)
 
 
-def test_the_jira_event_trigger_validates_without_the_jira_actions_switch_and_refuses_a_bad_site_or_project(
-    monkeypatch,
-):
-    monkeypatch.setattr("src.workflows.validator.jira_actions_enabled", lambda: False)
+def test_the_jira_event_trigger_validates_and_refuses_a_bad_site_or_project():
     event = {"jira": "issue_created", "site": "acme.atlassian.net", "project": "SUP"}
     good = {**_base(), "trigger": {"event": event}}
     assert _codes(good) == []

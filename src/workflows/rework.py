@@ -19,12 +19,6 @@ NON_REPEATING_CODES = frozenset({CODE_UNAVAILABLE, CODE_NO_PERSON})
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
-def rework_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_rework_loops"))
-
-
 def is_repeatable(contract_name: str) -> bool:
     contract = contract_registry.get_contract(contract_name)
     return contract is not None and contract.retry == "keyed" and contract_name in REPEATABLE_CONTRACTS
