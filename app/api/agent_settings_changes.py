@@ -82,9 +82,12 @@ CHANGE_FENCE = "settings_change"
 OWNER_SIGN_IN_MODES = frozenset({"owner", "owner_only"})
 UNATTENDED = "unattended"
 PAUSES = "pauses"
+WIDENS = "widens"
 WAIT_REASONS = {
     level.ASK_LEVEL: "You chose to approve every change this agent makes, so it waits for you.",
     level.ALWAYS: "This change always waits for you, whatever you let the agent do without asking.",
+    level.CRITICAL: "This change lets the agent do more, so it waits for you unless you let this agent do everything "
+    "without asking.",
 }
 LABELS = {
     "name": "Name",
@@ -792,7 +795,7 @@ def wait_reason(
         return PAUSES
     critical = is_critical(values, current)
     if not level.enabled():
-        return level.CRITICAL if critical else None
+        return WIDENS if critical else None
     return level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
 
 
