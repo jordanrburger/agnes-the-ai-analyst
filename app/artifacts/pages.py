@@ -2714,7 +2714,7 @@ def guest_reader_page(
     head_prefix: str = "",
     embeds: bool = False,
     guest: GuestIdentity | None = None,
-    signed_in: bool = False,
+    signed_in_comments_url: str | None = None,
 ) -> str:
     shown = f"{title} › {page_title}" if page_title else title
     label, tone = _GUEST_STATUS.get(status, (status.replace("_", " ").capitalize(), "draft"))
@@ -2795,11 +2795,12 @@ def guest_reader_page(
         f"<p>Only people who can open this document in {html.escape(instance_name)} see its comments.</p>"
         f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
     )
-    if signed_in:
+    if signed_in_comments_url:
         panel_body = (
-            '<p class="gr-panel-title">Comments are for people it’s shared with</p>'
-            f"<p>You’re reading it through its link. Ask {html.escape(owner_name)} to share it with you "
-            "to see and add comments.</p>"
+            '<p class="gr-panel-title">Comments open on their own page</p>'
+            "<p>Read the discussion there, and comment if the owner allows it.</p>"
+            f'<a class="gr-btn gr-primary" href="{html.escape(signed_in_comments_url, quote=True)}">'
+            "Open comments</a>"
         )
     panel = (
         '<aside class="gr-panel" id="gr-panel" aria-label="Comments" hidden>'
@@ -2808,7 +2809,7 @@ def guest_reader_page(
         f'<div class="gr-panel-body">{panel_body}</div></aside>'
     )
     sign_in_button = f'<a class="gr-btn gr-primary" href="{sign_in}">Sign in</a>'
-    if signed_in:
+    if signed_in_comments_url:
         sign_in_button = ""
     if guest is not None:
         disclosure = f"Signed in as {guest.label}. Your reads of this document are recorded under this name."

@@ -2932,7 +2932,13 @@ def _guest_reader(
         head_prefix=(_preview_snippet(ctx) + _ai_snippet(ctx, number)).decode("utf-8"),
         embeds=embed_support.embeds_enabled(),
         guest=guest_identity,
-        signed_in=ctx.user is not None,
+        signed_in_comments_url=(
+            _page_path(ctx, page_id, page_version) + "/review"
+            if page_id
+            else f"/p/{share}/review" + (f"?v={int(number)}" if number else "")
+        )
+        if ctx.user is not None
+        else None,
     )
     response = HTMLResponse(page)
     apply_chrome_headers(response)

@@ -9,7 +9,7 @@
   in place instead of sending readers to the classic page, and an unlocked link lands in
   the viewer.
 - **Signed-in people who only have an artifact's public link get the guest reader**
-  instead of the classic reader; its Comments panel tells them who to ask for access.
+  instead of the classic reader; its Comments panel opens the comments page as before.
 - **The reader host's sign-in, password, error, guest sign-in and sign-out pages use the
   app's look**, theme and dark mode, with plain copy ("Sign out of shared links"), a
   **Go to Agnes** button on dead ends, and a password form that asks again instead of

@@ -163,7 +163,7 @@ def test_signed_in_reader_of_a_public_link_without_a_grant_gets_the_guest_reader
     response = reader.get(f"/p/{SHARE}", headers=TAB, follow_redirects=False)
     assert response.status_code == 200
     assert 'class="gr"' in response.text
-    assert "Comments are for people it’s shared with" in response.text
+    assert f'href="/p/{SHARE}/review">Open comments</a>' in response.text
     assert ">Sign in</a>" not in response.text
     assert "artifacts-access" not in response.text
 
