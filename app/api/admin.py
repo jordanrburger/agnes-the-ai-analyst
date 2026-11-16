@@ -10170,13 +10170,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "transport": {
                     "kind": "string",
-                    "default": "sync",
+                    "default": "batch",
                     "hint": (
                         "Instance default for which API carries the extraction calls: 'sync' "
                         "(immediate, bound by the model account's per-minute token limit) or "
                         "'batch' (Anthropic Batches API: no per-minute ceiling, half the price, "
                         "hours of latency — the right choice for a bulk pass over a large "
                         "corpus). A connection can override it on its source card."
+                    ),
+                },
+                "batch_by_default": {
+                    "kind": "bool",
+                    "default": True,
+                    "hint": (
+                        "Use the Anthropic Batches API for extraction when no transport is saved: half the "
+                        "price per document, with up to 24 hours of latency per batch. A saved transport on "
+                        "the instance or a connection still wins, and a pass on Vertex AI stays on sync."
                     ),
                 },
                 "retry_mode": {
@@ -10673,9 +10682,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_merge_follow_ups_enabled", False),
             "hint": (
-                "Answer follow-up messages together: a web chat message sent while the agent is answering stops "
-                "that answer at the next safe point, and the agent answers the earlier and the new messages "
-                "in one reply. OFF: every message gets its own answer, one after another."
+                "Answer follow-up messages together: a web chat message sent while the agent is answering, "
+                "agents' conversations included, shows as Waiting until the agent takes it at the next safe "
+                "point, and the agent answers the earlier and the new messages in one reply. OFF: every "
+                "message gets its own answer, one after another."
             ),
         },
         "autonomous_agent_enabled": {
@@ -11213,6 +11223,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
+        "new_version_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "new_version_notice", False),
+            "hint": (
+                "A browser tab left open across an upgrade says a new version is live and offers "
+                "Reload. OFF: the tab keeps the version it loaded until the person reloads it."
+            ),
+        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
@@ -11329,6 +11347,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default. Takes effect on the next approval card."
             ),
         },
+        "agent_surface_parity": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_surface_parity", False),
+            "hint": (
+                "Manage agents from the CLI and Claude too: handoffs, approval level, settings changes and "
+                "connection access requests. OFF by default. Takes effect on the next request."
+            ),
+        },
         "quick_choices": {
             "kind": "bool",
             "default": _flag_default("features", "quick_choices", False),
@@ -11343,6 +11369,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Plain-language approval cards: every approval card says in one sentence what the agent wants to do, "
                 "for every tool. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "approval_ask_again": {
+            "kind": "bool",
+            "default": _flag_default("features", "approval_ask_again", False),
+            "hint": (
+                "Try again on expired approvals: an expired approval card stays in the chat with a Try again "
+                "button. OFF by default. Takes effect on the next chat session and page load."
             ),
         },
         "semantic_drafter_access": {

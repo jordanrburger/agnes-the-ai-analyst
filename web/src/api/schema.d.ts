@@ -30756,6 +30756,7 @@ export interface components {
         };
         ChatPageData: {
             agent_conversations: boolean;
+            approval_ask_again: boolean;
             artifacts: components["schemas"]["ArtifactsPageData"];
             media_upload: components["schemas"]["MediaUpload"];
             merge_follow_ups: boolean;
@@ -32135,6 +32136,7 @@ export interface components {
         ConversationalAgentRequest: {
             connections?: string[];
             description?: string | null;
+            greeting?: string | null;
             instructions?: string | null;
             key: string;
             knowledge?: string[];
@@ -36648,6 +36650,7 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
+            responder?: components["schemas"]["IssueResponderRef"] | null;
             screenshot_expected: boolean;
             screenshot_path?: string | null;
             session_analysis_conversations?: components["schemas"]["SessionAnalysisConversation"][] | null;
@@ -36874,6 +36877,7 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
+            responder?: components["schemas"]["IssueResponderRef"] | null;
             screenshot_expected: boolean;
             screenshot_path?: string | null;
             source_surface: string;
@@ -39189,6 +39193,7 @@ export interface components {
         };
         MessageToolPart: {
             approval?: string | null;
+            approval_action?: string | null;
             args?: {
                 [key: string]: components["schemas"]["JsonValue"];
             };
@@ -44094,6 +44099,7 @@ export interface components {
         ServiceProblem: {
             body?: string | null;
             key: string;
+            run_failure: boolean;
             title: string;
         };
         ServiceProblemsReport: {
@@ -80076,7 +80082,9 @@ export interface operations {
     };
     get_data_api_artifacts__artifact_id__data_get: {
         parameters: {
-            query?: never;
+            query?: {
+                rows?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -112220,6 +112228,7 @@ export interface operations {
             query?: {
                 session_id?: string | null;
                 agent_id?: string | null;
+                limit?: number;
             };
             header?: {
                 authorization?: string | null;

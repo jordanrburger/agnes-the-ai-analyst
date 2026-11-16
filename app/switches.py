@@ -511,6 +511,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_surface_parity",
+        purpose="rollout",
+        issue=6978,
+        introduced="2026-11-09",
+        config_keys=("features", "agent_surface_parity"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A person manages their agents' handoffs, approval level, settings changes and connection access "
+            "requests from the CLI and from their Claude connector too, not only in the web chat. Agent runs "
+            "still never allow, raise or confirm anything for themselves. Off: those routes keep accepting only "
+            "the web session or a full-surface personal token, and the new MCP tools are hidden."
+        ),
+    ),
+    Switch(
         name="chat_artifact_sharing",
         purpose="rollout",
         issue=6789,
@@ -576,6 +595,27 @@ SWITCHES: tuple[Switch, ...] = (
             "and sandbox commands alike. A tool without its own wording gets a sentence built from its name and "
             "up to three main arguments, each cut to 120 characters; secret-looking arguments are never quoted. "
             "The raw call stays under Details. Off: only artifact tools get a plain sentence."
+        ),
+    ),
+    Switch(
+        name="approval_ask_again",
+        purpose="rollout",
+        issue=6968,
+        introduced="2026-11-09",
+        config_keys=("features", "approval_ask_again"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An approval card nobody answered in time stays in the web chat as timed out, says what was not "
+            "done and offers Try again, which sends a message asking the agent to request it again (a fresh "
+            "card; nothing runs without it). It is rebuilt from history after a reload. The agent ends such a "
+            "web turn without writing anything, keeps one short sentence on Slack and Teams, and retries only "
+            'when the person asks. Off: the card shows only "Expired" and is gone after a reload, '
+            "and the agent explains the timeout itself."
         ),
     ),
     Switch(
@@ -2527,6 +2567,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="new_version_notice",
+        purpose="rollout",
+        issue=6957,
+        introduced="2026-11-09",
+        config_keys=("features", "new_version_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A browser tab left open across an upgrade says that a new version is live and offers "
+            "Reload, so it stops running the previous version against the new server. Off: the "
+            "tab keeps the version it loaded until the person reloads it."
+        ),
+    ),
+    Switch(
         name="admin_apps_status_marks",
         purpose="rollout",
         issue=6534,
@@ -3353,6 +3411,27 @@ SWITCHES: tuple[Switch, ...] = (
             "row, and each table part is its own model call. The facts are merged under the one document, "
             "and the document counts as done only when every part succeeded. Off: one call per "
             "document, as before, so a long price list can lose most of its rows to the output limit."
+        ),
+    ),
+    Switch(
+        name="extraction_facts_batch_default",
+        purpose="rollout",
+        introduced="2026-11-16",
+        issue=7540,
+        default_on_since="2026-11-16",
+        config_keys=("extraction", "facts", "batch_by_default"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fact extraction uses the Anthropic Batches API when extraction.facts.transport is not set, "
+            "at half the price per document and with latency of up to 24 hours per batch, and a pass "
+            "that resolves to batch runs as one pass instead of being split into partitions. A "
+            "transport saved on the instance or on a connection still wins, and an instance whose "
+            "provider is Vertex AI still runs sync. Off: extraction uses the synchronous API."
         ),
     ),
     Switch(
@@ -5519,13 +5598,14 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "One answer to messages sent while the agent is answering: in the web chat, a message that arrives "
-            "during an answer stops that answer at the next safe point (never in the middle of a tool call), its "
-            "unfinished text disappears, and the agent answers the earlier and the new messages together in one "
-            "reply; messages waiting behind an answer are answered together too. The stopped answer's token usage "
-            "is counted in the merged answer and the stopped turn is recorded as stopped, not failed. Scheduled, "
-            "topic and API turns never merge. Native runner only. Off: every message gets its own answer, one "
-            "after another. Read on every message."
+            "One answer to messages sent while the agent is answering: in the web chat, including agents' "
+            "conversations and topics, a message that arrives during an answer shows as Waiting until the agent "
+            "takes it at the next safe point (never in the middle of a tool call); the unfinished text disappears "
+            "and the agent answers the earlier and the new messages together in one reply, with unrelated tasks "
+            "in separate parts. On the native runner the answer is stopped and restarted, and its token usage is "
+            "counted in the merged answer; on the Copilot harness the message joins the running answer. Scheduled "
+            "and API turns never merge. Off: every message gets its own answer, one after another. Read on every "
+            "message."
         ),
     ),
     Switch(

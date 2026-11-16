@@ -89,8 +89,6 @@
         "--ds-text-muted": "#5d6679",
         "--ds-text-disabled": "#94a3b8",
         "--ds-hero-bg": "#1f1e1c",
-        "--ds-code-bg": "#1c1b1a",
-        "--ds-code-ink": "#e8e6e3",
         "--ds-info-bg": "#f0f9ff",
         "--ds-info-ink": "#075985",
         "--ds-info-line": "#7dd3fc",

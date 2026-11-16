@@ -2968,6 +2968,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
+    "extraction.facts.batch_by_default": {
+        "label": "Batch extraction by default",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Extraction uses the Anthropic Batches API when no transport is saved: half the price, "
+        "with up to 24 hours before a document reaches the graph.",
+        "control": "toggle",
+    },
     "extraction.facts.empty_reply_guard_enabled": {
         "label": "Retry empty replies",
         "area": "knowledge",
@@ -3507,6 +3516,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An action whose success the page declares (saving a session annotation, starting a cache "
         "warmup) confirms with a short success message. Off by default.",
+        "control": "toggle",
+    },
+    "features.new_version_notice": {
+        "label": "Tell open tabs about a new version",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A browser tab left open across an upgrade says a new version is live and offers Reload, "
+        "so nobody keeps working in the previous version. Off by default.",
         "control": "toggle",
     },
     "features.product_events_unfinished_turns": {
@@ -4943,6 +4961,16 @@ FIELDS: dict[str, _Field] = {
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
     },
+    "features.agent_surface_parity": {
+        "label": "Manage agents from the CLI and Claude too",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person lists, refuses and stops agent handoffs and sets their approval level from the CLI and "
+        "their Claude connector, not only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
+        "Agent runs still cannot do any of it for themselves. Off by default.",
+        "control": "toggle",
+    },
     "features.quick_choices": {
         "label": "Answer chat cards with the keyboard",
         "area": "chat",
@@ -4961,6 +4989,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Every approval card in chat says in one plain sentence what the agent wants to do, for every tool "
         "and sandbox command; the raw call stays under Details. Off by default.",
+        "control": "toggle",
+    },
+    "features.approval_ask_again": {
+        "label": "Try again on expired approvals",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "An approval card nobody answered in time stays in the chat as expired, with a Try again button "
+        "that asks the agent to request it again. The agent no longer writes its own note about the timeout in "
+        "web chat. Off by default.",
         "control": "toggle",
     },
     "features.semantic_drafter_access": {
@@ -6794,9 +6832,10 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "A message sent while the agent is still answering stops that answer at the next safe point, "
-        "and the agent answers all waiting messages in one reply. Web chat only. Off by default: each "
-        "message gets its own answer.",
+        "help": "A message sent while the agent is still answering shows as Waiting until the agent takes it "
+        "at the next safe point, and the agent answers all waiting messages in one reply, unrelated tasks in "
+        "separate parts. Web chat only, agents' conversations included. Off by default: each message gets its "
+        "own answer.",
         "control": "toggle",
     },
     "chat.durable_turn_lease_seconds": {

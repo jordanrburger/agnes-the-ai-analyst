@@ -374,7 +374,9 @@ class LiveDataService:
             "next_allowed_at": _iso(next_at),
         }
 
-    def snapshot(self, artifact: dict, name: str, *, viewer: dict | None = None) -> dict | None:
+    def snapshot(
+        self, artifact: dict, name: str, *, viewer: dict | None = None, include_rows: bool = True
+    ) -> dict | None:
         """One query's current result, or ``None`` when there is not one yet.
 
         ``shared`` reads the stored object; ``viewer`` reads that viewer's
@@ -457,7 +459,7 @@ class LiveDataService:
         if self._shared_time_withheld(query, row):
             return {
                 "columns": [],
-                "rows": [],
+                **({"rows": []} if include_rows else {}),
                 "row_count": None,
                 "truncated": False,
                 "refreshed_at": _iso(refreshed),
@@ -466,11 +468,16 @@ class LiveDataService:
                 "last_error": _TIME_BOUND_TEXT,
                 "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
             }
-        payload = self._read_object(row.get("object_key"))
-        has_object = isinstance((payload or {}).get("rows"), list) and (
-            row.get("result_id") is None or (payload or {}).get("result_id") == row.get("result_id")
-        )
-        if row.get("object_key") and not isinstance((payload or {}).get("rows"), list):
+        if include_rows or query is not None and (query.metric is not None or query.certified is not None):
+            payload = self._read_object(row.get("object_key"))
+            readable = isinstance((payload or {}).get("rows"), list)
+            has_object = readable and (
+                row.get("result_id") is None or (payload or {}).get("result_id") == row.get("result_id")
+            )
+        else:
+            payload = None
+            readable = has_object = self._object_exists(row.get("object_key"))
+        if row.get("object_key") and not readable:
             # The row says there is a result, but its object is missing,
             # unreadable or malformed. Serving ``rows=[]`` next to the row's
             # successful ``row_count`` would pass corrupted data off as a
@@ -502,7 +509,7 @@ class LiveDataService:
         withheld = verified_metrics.withholds_rows(verification)
         return {
             "columns": [] if withheld else row.get("columns") or (payload or {}).get("columns") or [],
-            "rows": [] if withheld else (payload or {}).get("rows") or [],
+            **({"rows": [] if withheld else (payload or {}).get("rows") or []} if include_rows else {}),
             "row_count": None if withheld else row.get("row_count") or 0,
             "truncated": False if withheld else bool(row.get("truncated")),
             "refreshed_at": _iso(refreshed),
@@ -2054,6 +2061,15 @@ class LiveDataService:
             and identity is not None
             and r.get("refreshed_by") == identity
         }
+
+    def _object_exists(self, key: str | None) -> bool:
+        if not key:
+            return False
+        try:
+            return self.store.last_modified(key) is not None
+        except Exception:
+            log.warning("artifacts: snapshot object %s could not be checked", key)
+            return False
 
     def _read_object(self, key: str | None) -> dict | None:
         if not key:
