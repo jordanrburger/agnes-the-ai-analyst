@@ -503,6 +503,17 @@ pending, so it is retried like a capture whose signal pass failed (and
 abandoned after the same number of attempts, with the older signals still in
 place).
 
+A capture at the same version and conversation end (the conversation read
+again, for example after a facet prompt bump that leaves the signals prompt
+version alone) replaces the stored signals without this reconcile, so proposal
+evidence can keep wording no stored signal holds. With
+`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
+on, such a capture of a chat conversation keeps the stored signals instead
+(an analyst session can gain turns without its end moving, so it is captured
+again as before): nothing is replaced, so the
+evidence and the consumed state stay as they are, and personal notes are still
+proposed. The admin capture route always replaces them and reconciles.
+
 This starts with the signals prompt version 5 re-read. The 3 → 4 re-read
 happened before it and deleted the version-3 signals, and the evidence keeps
 only their statement, which version 4 re-extracted, so that transition cannot
@@ -1764,6 +1775,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 | `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
 | `corporate_memory_v2.settle_unproven` | `memory_settle_unproven` | `false` | Rollout: settles no-gain proposals under `auto` only. |
 | `corporate_memory_v2.check_fair_scoring` | `memory_check_fair_scoring` | `false` | Rollout: flags give-away checks, a reliable neighbour fails a proposal only by the margin, holds proposals whose evidence was withdrawn. |
+| `corporate_memory_v2.keep_unchanged_capture` | `memory_keep_unchanged_capture` | `false` | Rollout: a capture of a chat conversation at the same signals version and conversation end keeps the stored signals instead of replacing them; capture on request still replaces them. |
 | `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
 | `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
 

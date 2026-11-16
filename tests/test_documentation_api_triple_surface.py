@@ -657,6 +657,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/pages/{page_id}/outline": ("artifact page outline", "artifact_page_outline"),
     "/api/artifacts/{artifact_id}/edits": ("artifact edit", "artifact_edit"),
     "/api/artifacts/{artifact_id}/versions/{number}/outline": ("artifact outline", "artifact_outline"),
+    "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": ("artifact part", "artifact_part_read"),
+    "/api/artifacts/{artifact_id}/look-lock": ("artifact lock", "artifact_lock"),
     "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
         "artifact page convert-media",
         "artifact_page_convert_media",

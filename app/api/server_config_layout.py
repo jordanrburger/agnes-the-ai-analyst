@@ -1589,6 +1589,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many inline media conversions one server process runs at once, 1 to 16. More are told to retry.",
     },
+    "artifacts.limits.max_composed_part_bytes": {
+        "label": "Largest part of a composed artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one part of a composed artifact version may hold (design, behaviour, content or one "
+        "dataset), 64 KiB to 100 MiB. A publish over it is refused.",
+    },
+    "artifacts.limits.max_composed_total_bytes": {
+        "label": "All parts of a composed artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes all parts of one composed artifact version may hold together, 1 MiB to 100 MiB. "
+        "The compiled page is still held to the largest page.",
+    },
     "artifacts.limits.max_sheet_cells": {
         "label": "Cells per Sheet",
         "area": "server",
@@ -6396,8 +6412,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "Editors and agents with a content grant change chosen text in any version of an HTML artifact and "
-        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Off: edits are "
-        "refused and published versions stay as they are.",
+        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Also composed "
+        "artifacts, published as design, behaviour, content and data parts and edited part by part, with an owner's "
+        "lock on the look. Off: edits and composed publishing are refused and published versions stay as they are.",
         "control": "toggle",
     },
     "features.data_app_query_cost": {
@@ -7921,6 +7938,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Flag checks that may give their answer away, let a reliable neighbouring item's check fail a "
         "proposal only when it clearly got worse, and hold proposals whose only evidence was withdrawn.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.keep_unchanged_capture": {
+        "label": "Keep lessons when an unchanged conversation is read again",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When session analysis reads an unchanged conversation again at the same prompt, keep the lessons it "
+        "already captured, so proposal evidence and used lessons stay as they are. Capture on request still "
+        "replaces them.",
         "control": "toggle",
     },
     "corporate_memory_v2.proposal_merge": {
