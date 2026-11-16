@@ -500,16 +500,24 @@ evidence history shows the withdrawal. With the `memory_keep_quoted_evidence`
 switch on, a row that would be withdrawn is kept live instead when the
 conversation still contains its `evidence_quote` word for word, compared after
 collapsing whitespace, ignoring case and redacting contact details as capture
-does, across every message of the conversation rather than the excerpt the
-signal pass read. A kept row files no retire, revert or recheck; its proposal
-gets one `memory.evidence_kept` audit row with the count and the reason. This
-holds for every re-read: a newer prompt version and an admin's same-end
-recapture alike. While the switch is on, Loop health reports
-`reread_evidence` (`kept`, `withdrawn`) over its window, summed from those two
-audit actions. `scripts/restore_kept_quote_evidence.py` restores rows a re-read
-withdrew before the switch existed, for the proposals it is given: dry run by
-default, `--apply` only with `--expect` naming the exact evidence ids, one
-`memory.evidence_restored` audit row each carrying `--ticket`. A second capture at the same version
+does. It reads every message of the conversation rather than the excerpt the
+signal pass read, keeps the signal pass's role rule (a `user_taught` or
+`user_corrected` quote counts only in a user turn, so an assistant echoing the
+words does not), and needs the quote to be at least
+`corporate_memory_v2.keep_quoted_min_chars` characters (default 20) after
+collapsing whitespace, so "yes" or a bare number is withdrawn as before. A kept
+row is marked `kept_reason = 'quote_in_conversation'`, files no retire, revert
+or recheck, and its proposal gets one `memory.evidence_kept` audit row with the
+count and the reason. A later re-read that finds the lesson again re-points the
+row and clears the mark. This holds for every re-read: a newer prompt version
+and an admin's same-end recapture alike. While the switch is on, Loop health
+reports `reread_evidence` (`kept`, `withdrawn`) over its window, summed from
+those two audit actions. `scripts/restore_kept_quote_evidence.py` restores rows
+a re-read withdrew before the switch existed, for the proposals it is given, by
+the same rules: dry run by default, `--apply` only with `--expect` naming the
+exact evidence ids, restored rows marked like kept ones, one
+`memory.evidence_restored` audit row each carrying `--ticket`, and a rollback
+if a retire or update proposal would appear. A second capture at the same version
 finds no older signals and changes nothing. If the reconcile fails, the whole
 capture rolls back, the older signals stay, and the capture is recorded as
 pending, so it is retried like a capture whose signal pass failed (and
@@ -523,7 +531,9 @@ be reconciled after the fact. Before an instance moves to
 `approval_policy: auto`, an admin should look at open proposals whose live
 `signal` evidence no longer matches any stored signal of its conversation.
 *Loop health* lists them under *Open memory proposals whose evidence no stored
-signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this query:
+signal backs* (`unbacked_evidence` on `GET /api/memory/pipeline`), from this
+query. Evidence kept because its quote is still in the conversation is left out
+and counted on its own as `unbacked_evidence.kept_by_quote`:
 
 ```sql
 SELECT p.id, p.subject, p.status, p.support_distinct_users
@@ -532,6 +542,7 @@ WHERE p.target_kind = 'memory' AND p.status IN ('drafted', 'evaluating', 'unveri
   AND EXISTS (
     SELECT 1 FROM improvement_proposal_evidence e
     WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL
+      AND e.kept_reason IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM memory_signals s
         WHERE s.source = e.source AND s.thread_id = e.thread_id AND s.signal_kind = e.signal_kind

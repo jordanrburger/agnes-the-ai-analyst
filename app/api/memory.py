@@ -254,9 +254,15 @@ class UnbackedProposalOut(BaseModel):
 
 class UnbackedEvidenceOut(BaseModel):
     count: int = Field(
-        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs."
+        description="Open memory proposals with live signal evidence that no stored signal of its conversation backs, "
+        "leaving out evidence kept because its quote is still in the conversation."
     )
     proposals: list[UnbackedProposalOut] = Field(description="The oldest of those proposals, at most 100.")
+    kept_by_quote: int = Field(
+        default=0,
+        description="Memory proposals, open or decided, with live evidence a conversation re-read kept because its "
+        "quote is still in the conversation; no stored signal backs it, so it is counted here and not above.",
+    )
 
 
 class RereadEvidenceOut(BaseModel):

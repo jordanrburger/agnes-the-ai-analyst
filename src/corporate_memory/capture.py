@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
-from app.instance_config import get_memory_config
+from app.instance_config import get_memory_config, memory_keep_quoted_min_chars
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.agent_capture import capturing_agent, route_agent
@@ -418,7 +418,9 @@ def capture_signals(
                     for draft in dispatch.lessons
                 ],
                 recapture=recapture,
-                still_quoted=quoted_in(record.messages) if keep_quoted_on() else None,
+                still_quoted=(
+                    quoted_in(record.messages, min_chars=memory_keep_quoted_min_chars()) if keep_quoted_on() else None
+                ),
             )
     except Exception as exc:
         logger.exception("memory-signals: could not store the signals of %s/%s", record.source, record.thread_id)

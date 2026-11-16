@@ -17,6 +17,7 @@ from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_WITHDRAWAL, 
 from src.repositories.memory_items_pg import ITEM_ACTIVE
 from src.repositories.memory_signals_pg import signal_key
 from src.session_analysis.record import Message
+from src.session_analysis.signals import USER_EVIDENCE_KINDS
 
 KEEP_QUOTED_SWITCH = "memory_keep_quoted_evidence"
 KEPT_REASON = "quote still in the conversation"
@@ -177,12 +178,15 @@ def _folded(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def quoted_in(messages: Sequence[Message]) -> Callable[[dict], bool]:
-    said = [_folded(redact_contact_details(message.content or "")) for message in messages]
+def quoted_in(messages: Sequence[Message], *, min_chars: int) -> Callable[[dict], bool]:
+    said = [(message.role, _folded(redact_contact_details(message.content or ""))) for message in messages]
 
     def still_quoted(evidence: dict) -> bool:
         quote = _folded(evidence.get("evidence_quote") or "")
-        return bool(quote) and any(quote in text for text in said)
+        if len(quote) < min_chars:
+            return False
+        users_only = evidence.get("signal_kind") in USER_EVIDENCE_KINDS
+        return any(quote in text for role, text in said if role == "user" or not users_only)
 
     return still_quoted
 

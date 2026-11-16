@@ -611,15 +611,34 @@ def test_a_reread_that_misses_a_lesson_still_quoted_in_the_conversation_keeps_it
 
     proposals, items = store
     v3, v4 = SIGNALS_PROMPT_VERSION - 1, SIGNALS_PROMPT_VERSION
-    _read([_signal_row(0, "fiscal year", FISCAL), _signal_row(1, "definition of bench", BENCH)], version=v3)
-    quote = {**_signal_evidence(FISCAL), "evidence_quote": "our fiscal year   starts in July."}
-    item = _approve(proposals, action="create", statement=FISCAL, evidence=[quote])
-    bench = proposals.create(
-        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    warehouse, short = "The warehouse refreshes at 6 am.", "Answer yes."
+    _read(
+        [
+            _signal_row(0, "fiscal year", FISCAL),
+            _signal_row(1, "definition of bench", BENCH),
+            _signal_row(2, "warehouse", warehouse),
+            _signal_row(3, "short", short),
+        ],
+        version=v3,
     )
+    item = _approve(
+        proposals,
+        action="create",
+        statement=FISCAL,
+        evidence=[{**_signal_evidence(FISCAL), "evidence_quote": "our fiscal year   starts in July."}],
+    )
+
+    def open_with(statement, quote):
+        evidence = {**_signal_evidence(statement), "evidence_quote": quote}
+        return proposals.create(action="create", subject=statement, payload=_payload(statement), evidence=[evidence])
+
+    bench = open_with(BENCH, "bench means the is_bench flag")
+    kept_open = open_with(warehouse, "the warehouse refreshes at 6 am")
+    too_short = open_with(short, "yes")
     conversation = [
-        Message(role="user", content="Remember this: Our  Fiscal Year starts in july. Thanks."),
-        Message(role="assistant", content="Noted."),
+        Message(role="user", content="Remember this: Our  Fiscal Year starts in july. The warehouse refreshes at 6 AM."),
+        Message(role="assistant", content="Noted: bench means the is_bench flag. Yes."),
+        Message(role="user", content="yes"),
     ]
 
     store_signals(
@@ -629,20 +648,29 @@ def test_a_reread_that_misses_a_lesson_still_quoted_in_the_conversation_keeps_it
         conversation_end=T0,
         prompt_version=v4,
         rows=[_signal_row(0, "something else", "Revenue is booked net of VAT.")],
-        still_quoted=quoted_in(conversation),
+        still_quoted=quoted_in(conversation, min_chars=20),
     )
 
+    def evidence(proposal_id):
+        return proposals.get(proposal_id, reader=MemoryReader.organisation())["evidence"][0]
+
     (applied,) = [p for p in proposals.list(limit=None, reader=MemoryReader.organisation()) if p["status"] == "applied"]
-    kept = proposals.get(applied["id"], reader=MemoryReader.organisation())
-    assert kept["evidence"][0]["withdrawn_at"] is None
-    assert kept["support_distinct_users"] == 1
+    assert (evidence(applied["id"])["withdrawn_at"], evidence(applied["id"])["kept_reason"]) == (
+        None,
+        "quote_in_conversation",
+    )
+    assert proposals.get(applied["id"], reader=MemoryReader.organisation())["support_distinct_users"] == 1
     assert _open_proposals(proposals, item["id"], "retire") == []
     assert _open_proposals(proposals, item["id"], "update") == []
-    assert proposals.get(bench["id"], reader=MemoryReader.organisation())["evidence"][0]["withdrawn_at"] is not None
+    assert evidence(kept_open["id"])["withdrawn_at"] is None
+    assert evidence(bench["id"])["withdrawn_at"] is not None
+    assert evidence(too_short["id"])["withdrawn_at"] is not None
+    unbacked = proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())
+    assert (unbacked["count"], unbacked["kept_by_quote"]) == (0, 2)
     rows, _ = audit_repo().query(action="memory.evidence_kept", limit=10)
-    assert [(row["resource"], row["params"]["kept"]) for row in rows] == [
-        (f"improvement_proposal:{applied['id']}", 1)
-    ]
+    assert sorted((row["resource"], row["params"]["kept"]) for row in rows) == sorted(
+        [(f"improvement_proposal:{applied['id']}", 1), (f"improvement_proposal:{kept_open['id']}", 1)]
+    )
 
 
 def test_a_prompt_bump_keeps_rejected_and_source_gap_proposals_where_they_are(store):
@@ -778,5 +806,9 @@ def test_open_proposals_whose_evidence_lost_its_signal_are_listed_for_review(sto
 
     found = proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())
 
-    assert found == {"count": 1, "proposals": [{"id": unbacked["id"], "subject": "bench", "status": "drafted"}]}
+    assert found == {
+        "count": 1,
+        "proposals": [{"id": unbacked["id"], "subject": "bench", "status": "drafted"}],
+        "kept_by_quote": 0,
+    }
     assert backed["id"] not in {row["id"] for row in found["proposals"]}

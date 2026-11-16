@@ -4481,6 +4481,7 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS = (20, 1, 500)
 MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
 MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
@@ -4546,6 +4547,13 @@ def _memory_auto_audience_hints() -> tuple[str, ...]:
         return MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
     hints = tuple(h for h in MEMORY_AUTO_AUDIENCE_HINTS if h in raw)
     return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+
+
+def memory_keep_quoted_min_chars() -> int:
+    default, lo, hi = MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS
+    return clamped_int(
+        get_value("corporate_memory_v2", "keep_quoted_min_chars", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def get_memory_config() -> dict | None:

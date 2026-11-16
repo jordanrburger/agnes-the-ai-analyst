@@ -89,11 +89,17 @@ _UNBACKED_FILTER = (
     f"p.target_kind = '{TARGET_KIND_MEMORY}' AND p.status IN {_OPEN_SQL} AND {_ORGANISATION_SCOPE} "
     "AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e "
     "WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL "
+    "AND e.kept_reason IS NULL "
     "AND NOT EXISTS (SELECT 1 FROM memory_signals s WHERE s.source = e.source AND s.thread_id = e.thread_id "
     f"AND s.signal_kind = e.signal_kind AND {_NORMALIZED.format('s.statement')} = "
     f"{_NORMALIZED.format('e.statement')}))"
 )
 _UNBACKED_COUNT = sa.text(f"SELECT COUNT(*) FROM improvement_proposals p WHERE {_UNBACKED_FILTER}")
+_KEPT_BY_QUOTE_COUNT = sa.text(
+    "SELECT COUNT(DISTINCT p.id) FROM improvement_proposals p JOIN improvement_proposal_evidence e "
+    f"ON e.proposal_id = p.id WHERE p.target_kind = '{TARGET_KIND_MEMORY}' AND {_ORGANISATION_SCOPE} "
+    "AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL AND e.kept_reason IS NOT NULL"
+)
 _UNBACKED_LIST = sa.text(
     f"SELECT p.id, p.subject, p.status FROM improvement_proposals p WHERE {_UNBACKED_FILTER} "
     "ORDER BY p.created_at, p.id LIMIT :limit"
@@ -134,6 +140,7 @@ _EVIDENCE_FIELDS = (
 
 
 EVIDENCE_KIND_SIGNAL = "signal"
+KEPT_QUOTE_IN_CONVERSATION = "quote_in_conversation"
 _REPOINTED_FIELDS = tuple(
     field for field in _EVIDENCE_FIELDS if field not in ("source", "thread_id", "conversation_end", "legacy_item_id")
 )
@@ -423,8 +430,9 @@ class ImprovementProposalsPgRepository:
                 values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
                 values["statement"] = values["statement"] or ""
                 values["evidence_quote"] = values["evidence_quote"] or ""
-                if all(values[field] == row[field] for field in _REPOINTED_FIELDS):
+                if row["kept_reason"] is None and all(values[field] == row[field] for field in _REPOINTED_FIELDS):
                     continue
+                values["kept_reason"] = None
                 new_key = _evidence_key({**row, **values})
                 held = keyed.setdefault(row["proposal_id"], {})
                 holder = held.get(new_key) if new_key != row["evidence_key"] else None
@@ -446,6 +454,12 @@ class ImprovementProposalsPgRepository:
                         holder["withdrawn"] = False
                 out["repointed"].append(row)
             elif key in withdraw and keep is not None and keep(row):
+                if row["kept_reason"] != KEPT_QUOTE_IN_CONVERSATION:
+                    conn.execute(
+                        sa.update(evidence)
+                        .where(evidence.c.id == row["id"])
+                        .values(kept_reason=KEPT_QUOTE_IN_CONVERSATION)
+                    )
                 out["kept"].append(row)
             elif key in withdraw:
                 conn.execute(sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now()))
@@ -474,7 +488,12 @@ class ImprovementProposalsPgRepository:
         ).all()
         rows = [
             dict(r._mapping)
-            for r in conn.execute(sa.update(evidence).where(matching).values(withdrawn_at=None).returning(evidence))
+            for r in conn.execute(
+                sa.update(evidence)
+                .where(matching)
+                .values(withdrawn_at=None, kept_reason=KEPT_QUOTE_IN_CONVERSATION)
+                .returning(evidence)
+            )
         ]
         for proposal_id in sorted({row["proposal_id"] for row in rows}):
             self._refresh_support(conn, proposal_id)
@@ -1796,7 +1815,8 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             count = int(conn.execute(_UNBACKED_COUNT, params).scalar_one())
             rows = [dict(r._mapping) for r in conn.execute(_UNBACKED_LIST, {**params, "limit": limit})]
-        return {"count": count, "proposals": rows}
+            kept = int(conn.execute(_KEPT_BY_QUOTE_COUNT, params).scalar_one())
+        return {"count": count, "proposals": rows, "kept_by_quote": kept}
 
     def impact_counts(self, *, since: datetime, until: datetime, reader: MemoryReader) -> dict[str, int]:
         reader.require_organisation()

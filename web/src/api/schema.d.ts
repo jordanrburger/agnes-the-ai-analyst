@@ -47582,6 +47582,7 @@ export interface components {
         };
         UnbackedEvidenceOut: {
             count: number;
+            kept_by_quote: number;
             proposals: components["schemas"]["UnbackedProposalOut"][];
         };
         UnbackedProposalOut: {
