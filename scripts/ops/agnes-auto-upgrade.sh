@@ -74,6 +74,10 @@ COMPOSE_FILE="$(_env_get COMPOSE_FILE)"
 # is needed. Wiring the Terraform module to set these by default is a
 # later wave (this one only makes the host scripts role-split-ready).
 SCHEDULER_API_TOKEN="$(_env_get SCHEDULER_API_TOKEN)"
+if [ -x /opt/agnes/scripts/ops/agnes-computers-host.sh ]; then
+  STATE_DIR="${STATE_DIR:-/data/state}" timeout 900 /opt/agnes/scripts/ops/agnes-computers-host.sh \
+    || logger -t agnes-auto-upgrade "computers host setup failed; its reason is in this tick's log"
+fi
 COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"
 # AGNES_IMAGE_REPO: alternate registry/repository for the app image (e.g. a
 # GCP Artifact Registry mirror when the default registry needs auth the VM
@@ -560,6 +564,14 @@ if [ -n "$EXTRACT_CID" ]; then
     || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-kai-e2b-key-sync.sh from $IMAGE -- keeping existing"
 fi
 
+COMPUTERS_HOST=/opt/agnes/scripts/ops/agnes-computers-host.sh
+if [ -n "$EXTRACT_CID" ]; then
+  mkdir -p "$(dirname "$COMPUTERS_HOST")"
+  extract_host_artifact scripts/ops/agnes-computers-host.sh "$COMPUTERS_HOST" \
+    && chmod 0755 "$COMPUTERS_HOST" \
+    || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-computers-host.sh from $IMAGE -- keeping existing"
+fi
+
 # Data-app subdomains: re-apply the wiring the BOOT script does, because the
 # Caddyfile it wired was just re-fetched pristine by the loop above. Without
 # this, a VM with a data-app subdomain base lost its `*.<base>` vhost and its
@@ -614,24 +626,28 @@ fi
 # Only when a base is configured: `*.` with an empty value is a site address
 # Caddy refuses to parse, taking the PRIMARY site down with it — the same way
 # an empty DOMAIN_ALIAS once did.
-#
-# The global options block must be FIRST in a Caddyfile, so it is prepended,
-# not appended. Guarded on its own marker because this script runs on EVERY
-# boot and a second copy is a file Caddy cannot parse. (The boot-time image
-# extract normally restores a pristine Caddyfile first; the guard covers the
-# paths that do not.)
-if [ -n "$APPS_SUBDOMAIN_BASE" ] && [ -f "$APP_DIR/Caddyfile" ]; then
-    if [ ! -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
-        echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
-    elif grep -q on_demand_tls "$APP_DIR/Caddyfile"; then
-        :  # already wired this boot — idempotent
-    else
-        {
-            printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n'
-            cat "$APP_DIR/Caddyfile"
+if [ -f "$APP_DIR/Caddyfile" ] && [ "$(head -n 1 "$APP_DIR/Caddyfile")" != "{" ]; then
+    APPS_WIRED=""
+    if [ -n "$APPS_SUBDOMAIN_BASE" ]; then
+        if [ -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
+            APPS_WIRED=1
+        else
+            echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
+        fi
+    fi
+    {
+        printf '{\n\tlog default {\n\t\toutput stderr\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>headers>Cf-Access-Jwt-Assertion replace REDACTED\n\t\t}\n\t}\n'
+        if [ -n "$APPS_WIRED" ]; then
+            printf '\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n'
+        fi
+        printf '}\n\n'
+        cat "$APP_DIR/Caddyfile"
+        if [ -n "$APPS_WIRED" ]; then
             printf '\n'
             cat "$APP_DIR/Caddyfile.apps-subdomain"
-        } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+        fi
+    } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+    if [ -n "$APPS_WIRED" ]; then
         echo "INFO: data-app subdomains wired for *.$APPS_SUBDOMAIN_BASE (per-app certs via on-demand TLS)"
     fi
 fi
@@ -924,6 +940,17 @@ if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; 
       || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
 fi
 
+METADATA_HARDEN=/opt/agnes/scripts/ops/agnes-metadata-harden.sh
+if [ -n "$EXTRACT_CID" ]; then
+    mkdir -p "$(dirname "$METADATA_HARDEN")"
+    if extract_host_artifact scripts/ops/agnes-metadata-harden.sh "$METADATA_HARDEN"; then
+        chmod 0755 "$METADATA_HARDEN"
+    else
+        logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE — keeping existing $METADATA_HARDEN" \
+          || echo "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE" >&2
+    fi
+fi
+
 # Keep the kai sandbox bridge cut off from the cloud metadata server. The
 # startup script installs the DOCKER-USER rule at boot; the rule is bound to
 # the network's subnet, so a network recreated since (prune + compose up)
@@ -932,6 +959,27 @@ fi
 if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
     /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
       || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
+fi
+
+SANDBOX_NETWORKS="agnes-apps"
+CHAT_SANDBOX_NETWORK=agnes-apps
+if declare -F agnes_chat_docker_network >/dev/null; then
+    CHAT_SANDBOX_NETWORK="$(agnes_chat_docker_network "$STATE_DIR")" || CHAT_SANDBOX_NETWORK=agnes-apps
+else
+    logger -t agnes-auto-upgrade "WARN: $RESOLVER predates agnes_chat_docker_network; hardening agnes-apps only" \
+      || echo "WARN: $RESOLVER predates agnes_chat_docker_network; hardening agnes-apps only" >&2
+fi
+[ "$CHAT_SANDBOX_NETWORK" = agnes-apps ] || SANDBOX_NETWORKS="$SANDBOX_NETWORKS $CHAT_SANDBOX_NETWORK"
+if [ -x "$METADATA_HARDEN" ]; then
+    for sandbox_network in $SANDBOX_NETWORKS; do
+        METADATA_HARDEN_OUTPUT="$("$METADATA_HARDEN" "$sandbox_network" "chat sandbox" 2>&1 >/dev/null)" \
+          || METADATA_HARDEN_OUTPUT="${METADATA_HARDEN_OUTPUT}${METADATA_HARDEN_OUTPUT:+
+}WARN: chat-sandbox metadata hardening helper failed for $sandbox_network"
+        if [ -n "$METADATA_HARDEN_OUTPUT" ]; then
+            printf '%s\n' "$METADATA_HARDEN_OUTPUT" | logger -t agnes-auto-upgrade \
+              || printf '%s\n' "$METADATA_HARDEN_OUTPUT" >&2
+        fi
+    done
 fi
 
 # Retry the optional kai-agent engine on EVERY tick it is found down, not

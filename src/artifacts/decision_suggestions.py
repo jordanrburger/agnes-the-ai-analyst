@@ -6,6 +6,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from src.artifacts import summaries
+from src.artifacts.comment_images import plain as plain_comment
 from src.artifacts.decisions import DECISION_OUTCOMES, MAX_DECISION_TITLE_CHARS
 from src.artifacts.errors import TooLarge
 from src.artifacts.pages import home_page_id
@@ -96,7 +97,7 @@ def _thread_block(thread: dict) -> str:
         lines.append(f"title: {thread['title']}")
     if quote:
         lines.append(f"about: {quote}")
-    lines.append(f"comment: {str(thread.get('body') or '')[:MAX_THREAD_CHARS]}")
+    lines.append(f"comment: {plain_comment(str(thread.get('body') or ''))[:MAX_THREAD_CHARS]}")
     if note:
         lines.append(f"editor's note: {note}")
     return "\n".join(lines)

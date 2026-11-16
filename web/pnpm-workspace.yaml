@@ -5,6 +5,8 @@ minimumReleaseAgeExclude:
   - '@keboola/brand-registry@2.1.0 || 3.1.0'
   - '@keboola/codemirror-lang-sql@0.7.4'
 overrides:
+  '@ironcalc/wasm': 'https://github.com/keboola/IronCalc/releases/download/v0.9.1-agnes.1/ironcalc-wasm-0.9.1-agnes.1.tgz'
+  '@ironcalc/workbook>@ironcalc/wasm': '-'
   dompurify: '>=3.4.17'
   undici: '>=8.12.2'
   'ajv>fast-uri': '3.1.9'

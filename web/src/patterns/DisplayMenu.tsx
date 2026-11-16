@@ -111,7 +111,7 @@ function DisplayMenuBody({
           <span
             aria-hidden
             className="tw:inline-block tw:size-1.5 tw:rounded-full"
-            style={{ background: 'var(--ds-primary)' }}
+            style={{ background: 'var(--ds-accent)' }}
           />
         )}
       </Button>

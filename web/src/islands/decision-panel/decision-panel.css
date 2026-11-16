@@ -9,7 +9,7 @@
   background: var(--ds-surface);
   color: var(--ds-text-primary);
   font-size: var(--fs-14, 0.875rem);
-  line-height: 1.45;
+  line-height: var(--lhr-14, 1.45);
 }
 
 .question-panel {
@@ -31,7 +31,7 @@
   flex: none;
   width: 1.125rem;
   height: 1.125rem;
-  color: var(--ds-primary);
+  color: var(--ds-accent-text);
 }
 
 .question-panel__title {
@@ -42,6 +42,7 @@
   margin-left: auto;
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 0.75rem);
+  line-height: var(--lhr-12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -86,6 +87,7 @@
 .question-panel__kicker {
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 0.75rem);
+  line-height: var(--lhr-12);
   font-weight: var(--fw-600, 600);
   letter-spacing: var(--ls-label, 0.04em);
   text-transform: var(--tt-label, uppercase);
@@ -94,12 +96,13 @@
 .question-panel__question {
   font-size: var(--fs-16, 1rem);
   font-weight: var(--fw-600, 600);
-  line-height: 1.4;
+  line-height: var(--lhr-16, 1.4);
 }
 
 .question-panel__hint {
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 0.75rem);
+  line-height: var(--lhr-12);
 }
 
 .question-panel__options {
@@ -245,6 +248,7 @@
   color: var(--ds-code-ink);
   font-family: var(--ds-font-mono, ui-monospace, monospace);
   font-size: var(--fs-13, 0.8125rem);
+  line-height: var(--lhr-13);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -290,6 +294,7 @@
   align-self: stretch;
   color: var(--ds-text-secondary);
   font-size: var(--fs-13, 0.8125rem);
+  line-height: var(--lhr-13);
 }
 
 .approval-panel__details summary {
@@ -335,6 +340,7 @@
   margin: 0;
   color: var(--ds-text-secondary);
   font-size: var(--fs-14, 0.875rem);
+  line-height: var(--lhr-14);
 }
 
 .approval-record .status-mark {

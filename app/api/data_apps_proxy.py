@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -61,6 +62,7 @@ from app.api.data_apps import (
     _PREVIEW_COOKIE_NAME,
     REACHABLE_STATES,
     OwnerNotFoundError,
+    ServiceAccountUnavailableError,
     _can_view,
     _feature_gate,
     credential_due,
@@ -83,6 +85,7 @@ from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
@@ -399,14 +402,21 @@ async def _run_wake_fn(fn, row: dict, slug: str, holder: str) -> None:
 
     try:
         await run_in_threadpool(_call)
+    except ServiceAccountUnavailableError:
+        await run_in_threadpool(
+            lambda: app_alerts.mark_error(repo, row["id"], "service_account_unavailable", reported_by_deploy=True)
+        )
     except OwnerNotFoundError:
-        repo.set_state(row["id"], "error", "owner_not_found")
+        await run_in_threadpool(
+            lambda: app_alerts.mark_error(repo, row["id"], "owner_not_found", reported_by_deploy=True)
+        )
     except (RunnerUnavailable, RunnerError) as exc:
         detail = getattr(exc, "detail", None) or str(exc)
-        repo.set_state(row["id"], "error", detail)
+        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], detail, reported_by_deploy=True))
     except Exception as exc:
         logger.exception("wake redeploy failed for data app %s", row.get("slug"))
-        repo.set_state(row["id"], "error", str(exc))
+        failure = str(exc)
+        await run_in_threadpool(lambda: app_alerts.mark_error(repo, row["id"], failure, reported_by_deploy=True))
 
 
 async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
@@ -498,7 +508,7 @@ async def _trigger_wake(app_row: dict) -> None:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
                     detail = getattr(exc, "detail", None) or str(exc)
-                    repo.set_state(app_row["id"], "error", detail)
+                    app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
                     return
                 repo.set_state(app_row["id"], "running")
             finally:
@@ -762,6 +772,48 @@ def _error_response(row: dict) -> Response:
     )
 
 
+_NOT_LISTENING_DETAIL = "container not listening"
+_RECHECK_INTERVAL_SECONDS = 5.0
+_last_recheck: dict[str, float] = {}
+
+
+def _recheck_due(app_id: str) -> bool:
+    now = time.monotonic()
+    if now - _last_recheck.get(app_id, float("-inf")) < _RECHECK_INTERVAL_SECONDS:
+        return False
+    if len(_last_recheck) > 1024:
+        _last_recheck.clear()
+    _last_recheck[app_id] = now
+    return True
+
+
+async def _serve_if_listening_again(
+    request: Request, slug: str, path: str, row: dict, user: dict, via_preview: bool, credential_claims: Any
+) -> Response | None:
+    viewer_headers = await run_in_threadpool(
+        build_viewer_headers,
+        row,
+        user,
+        viewer_via(user, via_preview),
+        request_chat_session_id(request, user),
+        credential_claims,
+    )
+    try:
+        response = await _proxy(request, slug, path, viewer_headers)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return None
+    cleared = False
+    try:
+        cleared = await run_in_threadpool(data_apps_repo().clear_error, row["id"], _NOT_LISTENING_DETAIL)
+    finally:
+        if not cleared and response.background is not None:
+            await response.background()
+    if not cleared:
+        return None
+    _record_open_if_tracked(request, row, user, via_preview, response, path)
+    return response
+
+
 async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
@@ -871,7 +923,9 @@ async def _serve_app_file(request: Request, row: dict, file_path: str) -> Respon
     return StreamingResponse(_stream_object(stream), headers=headers)
 
 
-def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview: bool, response: Response) -> None:
+def _record_open_if_tracked(
+    request: Request, row: dict, user: dict, via_preview: bool, response: Response, path: str
+) -> None:
     if via_preview or row.get("is_draft") or response.status_code >= 400:
         return
     if not usage.is_document_navigation(request.method, request.headers):
@@ -883,7 +937,10 @@ def _record_open_if_tracked(request: Request, row: dict, user: dict, via_preview
     named = usage.tracking_enabled(row)
     if not named and not usage.counts_every_open():
         return
-    asyncio.get_running_loop().run_in_executor(None, usage.record_open, row, user["id"], named)
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(None, usage.record_open, row, user["id"], named)
+    if usage.path_usage_enabled():
+        loop.run_in_executor(None, usage.record_path_open, row, user["id"], path, named)
 
 
 async def _audit_access(slug: str, user: dict) -> None:
@@ -1022,7 +1079,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         )
         try:
             response = await _proxy(request, slug, path, viewer_headers)
-            _record_open_if_tracked(request, row, user, via_preview, response)
+            _record_open_if_tracked(request, row, user, via_preview, response, path)
             return response
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # A refused connection is not proof the app is broken, and this
@@ -1069,8 +1126,12 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                 # Already booting when we got here — only the remainder is left.
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
             if container is not None:
-                detail = "container not listening" if container == "running" else f"container {container}"
-                data_apps_repo().set_state(row["id"], "error", detail)
+                detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
+                await run_in_threadpool(
+                    lambda: app_alerts.mark_error(
+                        data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
+                    )
+                )
             raise HTTPException(status_code=502, detail="container_unreachable")
 
     if state == "sleeping":
@@ -1087,6 +1148,12 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         return _not_running_response(slug, state, accepts_json)
 
     if state == "error":
+        if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
+            recovered = await _serve_if_listening_again(
+                request, slug, path, row, user, via_preview, credential_claims
+            )
+            if recovered is not None:
+                return recovered
         return _error_response(row)
 
     # Defensive fallback for any future/unknown state value — fail closed

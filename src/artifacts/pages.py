@@ -9,9 +9,11 @@ from uuid import uuid4
 import sqlalchemy as sa
 
 from src.artifacts import asset_refs, original_dates, page_tree
+from src.artifacts.embeds import built_embed_flags
 from src.artifacts.errors import (
     ArtifactError,
     InvalidContent,
+    KindMismatch,
     NotFound,
     QuotaExceeded,
     RetentionFull,
@@ -26,6 +28,13 @@ from src.repositories import artifact_pages_repo
 from src.repositories.artifact_pages_pg import AliasCollision
 
 HOME_ALIAS = "home"
+
+MAX_RESERVED_PAGE_IDS = 100
+
+DAILY_VERSION_HINT = (
+    "try again after midnight UTC, or ask an admin to raise artifacts.limits.max_versions_per_day above "
+    "today's usage in /admin/server-config"
+)
 
 
 @dataclass(frozen=True)
@@ -92,6 +101,8 @@ class ArtifactPagesService:
             raise ArtifactError("artifact_trashed", 409, "Restore the artifact before editing its pages")
         if write:
             self.artifacts._refuse_if_finalized(artifact)
+        if write and artifact.get("content_kind") == "sheet":
+            raise KindMismatch("a Sheet has no pages or sections to edit", hint="edit the Sheet in the Sheet editor")
         return artifact
 
     def _require_edit(self, actor: Any, parent: dict) -> None:
@@ -307,6 +318,11 @@ class ArtifactPagesService:
             ),
             **asset_fields(parent, content),
         }
+        if representation == "source_markdown" and row.get("source_type") == "html" and row.get("source_key"):
+            from src.artifacts.spaces import reader_enabled
+
+            if reader_enabled():
+                link_fields["html_available"] = True
         return {
             **link_fields,
             "artifact_id": artifact_id,
@@ -340,18 +356,21 @@ class ArtifactPagesService:
         keywords: builtins.list[str] | None = None,
         properties: Any = None,
         parent_page_id: str | None = None,
+        page_id: str | None = None,
     ) -> dict:
         parent = self._parent(actor, artifact_id, write=True)
         if properties is not None:
             self._require_manage(actor, parent)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
+        if page_id is not None:
+            self._require_unused_reserved_id(artifact_id, page_id)
         tree_parent = self._tree_parent_ref(artifact_id, parent_page_id)
         checked = self._checked(
             artifact_id, title, None, self._content(markdown, html, markdown_source), summary, keywords, properties
         )
         built = checked["built"]
-        page_id = "ap_" + uuid4().hex
+        page_id = page_id or "ap_" + uuid4().hex
         try:
             self.artifacts._write_version(
                 artifact_id=artifact_id,
@@ -372,7 +391,31 @@ class ArtifactPagesService:
         except Exception:
             self.repo.delete_empty(artifact_id, page_id)
             raise
-        return self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
+        return {**self.get(actor=actor, artifact_id=artifact_id, page_id=page_id), **built_embed_flags(built[0].html)}
+
+    def reserve_ids(self, *, actor: Any, artifact_id: str, count: int) -> builtins.list[str]:
+        self._parent(actor, artifact_id, write=True)
+        if not 1 <= count <= MAX_RESERVED_PAGE_IDS:
+            raise InvalidContent(f"Reserve 1 to {MAX_RESERVED_PAGE_IDS} page ids per call")
+        from src.artifacts.secrets import reserved_page_id
+
+        return [reserved_page_id(artifact_id) for _ in range(count)]
+
+    def _require_unused_reserved_id(self, artifact_id: str, page_id: str) -> None:
+        from src.artifacts.secrets import is_reserved_page_id
+
+        if not is_reserved_page_id(artifact_id, page_id):
+            raise InvalidContent(
+                "page_id is not an id reserved for this artifact",
+                hint="reserve page ids with POST /api/artifacts/{id}/pages/reserved-ids, or leave page_id out",
+            )
+        if self.repo.get_by_id(page_id) is not None or self.repo.alias_target(artifact_id, page_id) is not None:
+            raise ArtifactError(
+                "page_id_in_use",
+                409,
+                "A page with this id already exists",
+                hint="publish a new version of that page instead of creating it again",
+            )
 
     def _tree_parent_ref(self, artifact_id: str, parent_ref: str | None) -> str | None:
         if parent_ref is None:
@@ -520,7 +563,7 @@ class ArtifactPagesService:
             properties,
         )
         built = checked["built"]
-        return self.artifacts._write_version(
+        written = self.artifacts._write_version(
             artifact_id=artifact_id,
             actor=actor,
             built=built,
@@ -540,6 +583,7 @@ class ArtifactPagesService:
             properties=checked["properties"],
             in_version_txn=in_version_txn,
         )
+        return {**written, **built_embed_flags(built[0].html)}
 
     def validate_page(self, artifact_id: str, title: str, markdown: str) -> Any:
         if not title.strip() or len(title) > 500:
@@ -566,7 +610,7 @@ class ArtifactPagesService:
         self._parent(actor, artifact_id, write=True)
         built = self.validate_page(artifact_id, title, markdown)
         try:
-            return self.write_version(
+            written = self.write_version(
                 artifact_id=artifact_id,
                 page_id=page_id,
                 actor=actor,
@@ -581,6 +625,7 @@ class ArtifactPagesService:
         except Exception:
             self.repo.delete_empty(artifact_id, page_id)
             raise
+        return {**written, **built_embed_flags(built[0].html)}
 
     def _check_new_parent(self, conn: Any, artifact_id: str, page_id: str, parent_page_id: str | None) -> None:
         if parent_page_id is None:
@@ -746,7 +791,7 @@ class ArtifactPagesService:
                         return {**dict(row), "artifact_id": artifact_id}
                     raise ArtifactError("publish_in_progress", 409, "This page publication is still in progress")
             if used > self.artifacts.limits["max_versions_per_day"]:
-                raise QuotaExceeded("Daily artifact publication limit reached")
+                raise QuotaExceeded("Daily artifact publication limit reached", hint=DAILY_VERSION_HINT)
             newest = conn.execute(
                 sa.text("SELECT coalesce(max(number), 0) FROM artifact_page_versions WHERE page_id = :page"),
                 {"page": page_id},
@@ -758,7 +803,10 @@ class ArtifactPagesService:
                 sa.text("SELECT count(*) FROM artifact_page_versions WHERE page_id = :page"), {"page": page_id}
             ).scalar_one()
             if count >= self.artifacts.limits["max_live_versions"]:
-                raise RetentionFull("This page has reached its version limit")
+                raise RetentionFull(
+                    f"this page has reached its version limit ({self.artifacts.limits['max_live_versions']})",
+                    hint="ask an admin to raise artifacts.limits.max_live_versions in /admin/server-config",
+                )
             number = page["latest_version"] + 1
             prefix = f"artifacts/{artifact_id}/pages/{page_id}/v{number}"
             html_key, source_key = f"{prefix}/index.html", f"{prefix}/source.md"

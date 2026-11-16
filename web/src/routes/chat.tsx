@@ -94,6 +94,7 @@ function ChatRoute() {
         viewerEmail={user.email ?? undefined}
         brand={instance.brand_short ?? instance.brand}
         agentPanel={bootstrap.flags?.guards.agent_panel === true}
+        channelsOn={bootstrap.flags?.guards.chat_channels !== false}
         onThreadChange={onThreadChange}
         onLeave={() => void navigate({ search: {} })}
       />

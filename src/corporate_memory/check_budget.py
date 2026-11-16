@@ -122,6 +122,19 @@ class CheckBudget:
             logger.exception("memory checks: ledger unreadable; treating the budget as spent")
             return True
 
+    def _left(self, now: datetime) -> float:
+        if self._budget <= 0:
+            return 0.0
+        try:
+            return max(0.0, self._budget - self._committed(now))
+        except Exception:
+            logger.exception("memory checks: ledger unreadable; treating the budget as spent")
+            return 0.0
+
+    def remaining(self) -> float:
+        with self._lock:
+            return self._left(self._clock())
+
     def has_room(self) -> bool:
         with self._lock:
             return self._room(self._clock())

@@ -102,7 +102,7 @@ def test_http_responds_during_queued_sync(seeded_app, monkeypatch):
     entered = threading.Event()
     release = threading.Event()
 
-    def slow_sync(tables, source, *, result_sink):
+    def slow_sync(tables, source, *, result_sink, cancel_event=None):
         entered.set()
         assert release.wait(10), "HTTP requests did not finish during sync"
         result_sink["synced_tables"] = []

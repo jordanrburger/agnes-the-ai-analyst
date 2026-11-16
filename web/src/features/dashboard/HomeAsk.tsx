@@ -2,22 +2,17 @@ import { FileSpreadsheet, FileText, History, Image, Puzzle } from '@keboola/desi
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AskBar } from '../../patterns/AskBar'
+import { RAIL_SESSIONS_KEY } from '../../chrome/history/RailHistory'
 import { askInChat, openChatTool, type ChatTool } from '../../patterns/askHandoff'
 import { toast } from '../../patterns/toast'
 
 export { askInChat }
 import { type HomeSummary, type homeDashboardApi } from './api'
 import { useLivePins } from './livePins'
-import { agentResults, type DaySignals } from './model'
-import {
-  pickStarters,
-  PROMPTS_SHOWN,
-  RECENT_CHATS_KEY,
-  recentChats,
-  type Starter,
-} from './starters'
+import { agentResults, isResumableChat, type DaySignals } from './model'
+import { pickStarters, PROMPTS_SHOWN } from './starters'
 
-export { PROMPTS_SHOWN, RECENT_CHATS_KEY, recentChats }
+export { PROMPTS_SHOWN }
 
 const MAX_FILES = 8
 
@@ -55,8 +50,6 @@ const TOOLS: { id: ChatTool; label: string; hint: string; icon: ReactNode }[] = 
     icon: <History size={16} />,
   },
 ]
-
-const DAY_WAIT_MS = 4_000
 
 export function Composer({
   brand,
@@ -139,12 +132,11 @@ export function Composer({
     staleTime: 5 * 60_000,
   })
   const pins = useLivePins(client)
-  const [patience, setPatience] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setPatience(true), DAY_WAIT_MS)
-    return () => clearTimeout(timer)
-  }, [])
-  const chats = useQuery({ queryKey: RECENT_CHATS_KEY, queryFn: recentChats })
+  const chats = useQuery({
+    queryKey: RAIL_SESSIONS_KEY,
+    queryFn: client.recentChats,
+    select: (rows) => rows.filter(isResumableChat),
+  })
   const starters = pickStarters({
     pins: pins.pins,
     results: agentResults(summary.schedules),
@@ -153,12 +145,8 @@ export function Composer({
     generic: generic.data ?? [],
   })
   const waiting =
-    !pins.settled ||
-    chats.isPending ||
-    (generic.isPending && starters.length < PROMPTS_SHOWN) ||
-    (!!day?.pending && !patience)
-  const [shown, setShown] = useState<Starter[] | null>(null)
-  if (!shown && !waiting) setShown(starters)
+    !pins.listed || chats.isPending || (generic.isPending && starters.length < PROMPTS_SHOWN)
+  const shown = waiting ? null : starters
   return (
     <div ref={box} className="tw:contents">
       <AskBar

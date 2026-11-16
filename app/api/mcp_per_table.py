@@ -187,8 +187,8 @@ def query_table(
     # the pre-existing code.
     try:
         relation = policied_relation(table_id, user)
-    except PolicyIdentityUnresolvable:
-        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyIdentityUnresolvable as identity_exc:
+        raise HTTPException(status_code=403, detail=identity_exc.detail())
     except PolicyError as exc:
         raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
 

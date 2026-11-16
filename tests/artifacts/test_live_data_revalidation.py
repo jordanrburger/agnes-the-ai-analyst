@@ -24,7 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -215,6 +215,22 @@ class FakeDataRepo:
         return None
 
 
+class LockTrackingDataRepo:
+    def __init__(self) -> None:
+        self.held = False
+        self.engine = self
+
+    @contextlib.contextmanager
+    def begin(self):
+        try:
+            yield None
+        finally:
+            self.held = False
+
+    def lock_viewer_cache(self, conn, key: str) -> None:
+        self.held = True
+
+
 class FakeStore:
     def __init__(self, queries: list[dict]) -> None:
         self.queries = queries
@@ -292,10 +308,10 @@ ARTIFACT = {
 def world(registry):
     cache, runner, access, policies = FakeCache(), FakeRunner(), Access(), Policies()
 
-    def build(*, sql: str = PAYROLL_SQL, resolver=None) -> LiveDataService:
+    def build(*, sql: str = PAYROLL_SQL, resolver=None, data_repo=None) -> LiveDataService:
         return LiveDataService(
             repo=FakeRepo(),
-            data_repo=FakeDataRepo(),
+            data_repo=data_repo or FakeDataRepo(),
             store=FakeStore([{"name": "payroll", "sql": sql}]),
             runner=runner,
             cache=cache,
@@ -399,6 +415,38 @@ def test_an_entry_without_stored_dependencies_is_not_served(world):
     assert _rows(live) == []
 
 
+def test_no_lookup_needing_a_database_connection_runs_while_the_viewer_cache_lock_is_held(world, registry, monkeypatch):
+    data_repo = LockTrackingDataRepo()
+    under_lock: list[str] = []
+
+    def tracked(name, fn):
+        def call(*args, **kwargs):
+            if data_repo.held:
+                under_lock.append(name)
+            return fn(*args, **kwargs)
+
+        return call
+
+    world["access"].can_read = tracked("table_access", world["access"].can_read)
+    world["policies"].fingerprint = tracked("policy_fingerprint", world["policies"].fingerprint)
+    registry.list_all = tracked("catalog", registry.list_all)
+    monkeypatch.setattr(FakeRepo, "get_version", tracked("artifact_version", FakeRepo.get_version))
+    live = world["build"](data_repo=data_repo)
+
+    assert live.refresh_viewer(ARTIFACT, viewer=VIEWER)["refreshed"] is True
+    _age(world["cache"], 3700)
+    run = world["runner"].run
+
+    def a_newer_run_commits_meanwhile(*args, **kwargs):
+        _age(world["cache"], -3700 - 86400)
+        return run(*args, **kwargs)
+
+    world["runner"].run = a_newer_run_commits_meanwhile
+    out = live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    assert out["refreshed"] is False and out["results"]["payroll"]["rows"] == [[100000]]
+    assert under_lock == []
+
+
 # -- R3: policy failures, expiry and the policy revision ---------------------
 
 
@@ -478,3 +526,30 @@ def test_a_policy_revision_that_cannot_be_computed_withholds_the_rows(world):
 
     live._policy_fingerprint = broken
     assert _rows(live) == []
+
+
+def test_rows_computed_before_a_time_bound_of_the_rule_are_withheld_after_it(world, registry):
+    bound = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    rule = f"SELECT * FROM friendly_report WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    registry.rows = [{**r, "access_policy_sql": rule} if r["id"] == "warehouse_report" else r for r in registry.rows]
+    live = world["build"]()
+    live.refresh_viewer(ARTIFACT, viewer=VIEWER)
+    assert _rows(live) == [[100000]]
+
+    _age(world["cache"], 3600)
+    snapshot = live.snapshot(ARTIFACT, "payroll", viewer=VIEWER)
+    assert snapshot["rows"] == [] and "time limit" in snapshot["last_error"]
+
+
+def test_a_prepared_action_input_is_denied_once_a_time_bound_of_the_rule_passed(world, registry):
+    bound = (datetime.now(UTC) - timedelta(minutes=10)).isoformat()
+    rule = f"SELECT * FROM friendly_report WHERE CURRENT_TIMESTAMP < TIMESTAMPTZ '{bound}'"
+    registry.rows = [{**r, "access_policy_sql": rule} if r["id"] == "warehouse_report" else r for r in registry.rows]
+    live = world["build"]()
+    binding = {
+        "tables": ["warehouse_report"],
+        "policies": {"warehouse_report": None},
+        "computed_at": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
+    }
+    assert "time limit" in (live.entitlement_denial(VIEWER, binding) or "")
+    assert live.entitlement_denial(VIEWER, {**binding, "computed_at": datetime.now(UTC).isoformat()}) is None

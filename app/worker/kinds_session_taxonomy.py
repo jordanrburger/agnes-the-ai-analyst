@@ -11,6 +11,7 @@ from app.instance_config import (
     get_session_analysis_taxonomy_config,
     get_value,
 )
+from app.switches import switch_value
 from connectors.llm.exceptions import LLMError
 from src.ingest.embeddings import embedding_model_name
 from src.observability.llm_context import llm_context
@@ -28,7 +29,6 @@ from src.session_analysis.naming import (
     INDUCTION_SYSTEM,
     MAX_SAMPLE,
     NAMING_MAX_TOKENS,
-    NAMING_SYSTEM,
     Induction,
     InductionTopic,
     NamingPolicy,
@@ -40,14 +40,18 @@ from src.session_analysis.naming import (
     ViewCategory,
     ViewTheme,
     batches,
+    clean_description,
+    description_repairs,
     disambiguate,
     induction_prompt,
     name_collides,
     naming_prompt,
     naming_schema,
+    naming_system,
     parse_induction,
     parse_naming,
     place,
+    select_name_fit_checks,
     similarity_order,
 )
 
@@ -161,10 +165,12 @@ class _Namer:
         self.counts[key] = self.counts.get(key, 0) + by
 
 
-def _samples(topics: Any, run_id: str, topic_id: int) -> list[SampleConversation]:
+def _samples(topics: Any, run_id: str, topic: dict[str, Any]) -> list[SampleConversation]:
     return [
         SampleConversation(row.get("task_label") or "", row.get("task_summary") or "", row.get("source") or "")
-        for row in topics.sample_conversations(run_id, topic_id, MAX_SAMPLE)
+        for row in topics.sample_conversations(
+            run_id, topic["topic_id"], MAX_SAMPLE, spread=topic.get("name_fit") is not None
+        )
     ]
 
 
@@ -183,25 +189,29 @@ def _name_topic(
     drifted = bool(topic["drifted"])
     current = (topic["name"] or "", topic["description"] or "") if drifted else None
     schema = naming_schema(with_category=with_category, drifted=drifted)
+    system = naming_system(with_category=with_category)
+    shown = view if with_category else None
     payload = namer.call(
-        prompt=naming_prompt(samples, view, current=current),
+        prompt=naming_prompt(samples, shown, current=current),
         schema=schema,
-        system=NAMING_SYSTEM,
+        system=system,
         max_tokens=NAMING_MAX_TOKENS,
         subject=topic["node_id"],
     )
     proposal = parse_naming(payload, drifted=drifted)
+    if proposal is None and payload is not None:
+        namer.bump("invalid_output")
     if proposal is None or proposal.keep_name or not name_collides(proposal.name, taken):
         return proposal
     namer.bump("collisions")
     best = proposal
-    if namer.can_call():
+    if topic.get("name_fit") is None and namer.can_call():
         retry = parse_naming(
             drifted=drifted,
             payload=namer.call(
-                prompt=naming_prompt(samples, view, current=current, taken_names=taken),
+                prompt=naming_prompt(samples, shown, current=current, taken_names=taken),
                 schema=schema,
-                system=NAMING_SYSTEM,
+                system=system,
                 max_tokens=NAMING_MAX_TOKENS,
                 subject=topic["node_id"],
             )
@@ -210,7 +220,7 @@ def _name_topic(
             return retry
         best = retry or proposal
     if drifted and topic["name"]:
-        return NamingProposal(topic["name"], best.description, best.category)
+        return NamingProposal(topic["name"], best.description, best.category, keep_name=True)
     return NamingProposal(disambiguate(best.name, taken), best.description, best.category)
 
 
@@ -221,16 +231,21 @@ def _taken_names(run_topics: list[dict[str, Any]], exclude: str) -> list[str]:
 def _naming_update(topic: dict[str, Any], proposal: NamingProposal) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     values: dict[str, Any] = {"named_centroid": topic["centroid"], "named_at": datetime.now(UTC)}
     events: list[dict[str, Any]] = []
-    if proposal.keep_name:
+    stored = topic["description"] or ""
+    if proposal.keep_name and (clean_description(stored) or not proposal.description):
         return values, events
-    values.update(name=proposal.name, description=proposal.description)
-    if proposal.name != topic["name"] or proposal.description != (topic["description"] or ""):
+    name = topic["name"] if proposal.keep_name else proposal.name
+    values.update(name=name, description=proposal.description)
+    if name != topic["name"] or proposal.description != stored:
+        after: dict[str, Any] = {"name": name, "description": proposal.description}
+        if topic.get("name_fit") is not None:
+            after.update(reason="members_changed", name_fit=round(topic["name_fit"], 3))
         events.append(
             {
-                "kind": "renamed",
+                "kind": "renamed" if name != topic["name"] else "description_changed",
                 "node_id": topic["node_id"],
                 "before": {"name": topic["name"], "description": topic["description"]},
-                "after": {"name": proposal.name, "description": proposal.description},
+                "after": after,
             }
         )
     return values, events
@@ -273,7 +288,7 @@ def _name_warm(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: li
         with_category = topic["parent_id"] is None
         proposal = _name_topic(
             namer,
-            _samples(topics, run_id, topic["topic_id"]),
+            _samples(topics, run_id, topic),
             view,
             topic,
             _taken_names(run_topics, topic["node_id"]),
@@ -323,6 +338,8 @@ def _name_warm(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: li
             events=events,
         )
         namer.bump("kept" if proposal.keep_name else "named")
+        if topic.get("name_fit") is not None:
+            namer.bump("name_fit_checked")
         for item in run_topics:
             if item["node_id"] == topic["node_id"] and not proposal.keep_name:
                 item.update(name=proposal.name, named_at=values["named_at"])
@@ -475,7 +492,7 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
             continue
         proposal = _name_topic(
             namer,
-            _samples(topics, run_id, topic["topic_id"]),
+            _samples(topics, run_id, topic),
             None,
             topic,
             _taken_names(run_topics, topic["node_id"]),
@@ -491,7 +508,7 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
         namer.bump("named")
         for item in run_topics:
             if item["node_id"] == topic["node_id"]:
-                item.update(name=proposal.name, description=proposal.description, named_at=values["named_at"])
+                item.update({key: values[key] for key in ("name", "description", "named_at") if key in values})
     if namer.counts.get("deferred"):
         return
     named = [t for t in run_topics if t["named_at"] is not None]
@@ -624,6 +641,30 @@ def _rebuild(
     return {**result, "unassigned": len(induction.missing), **applied}
 
 
+def _name_fit_checks(
+    taxonomy: Any, topics: Any, run_id: str, queue: list[dict[str, Any]], policy: NamingPolicy
+) -> list[dict[str, Any]]:
+    if not switch_value("session_topic_name_fit_check") or policy.max_name_fit_checks_per_run == 0:
+        return []
+    queued = {item["node_id"] for item in queue}
+    chosen = select_name_fit_checks(
+        [t for t in taxonomy.run_topics(run_id) if t["node_id"] not in queued],
+        topics.topic_member_texts(run_id),
+        below=policy.name_fit_below,
+        limit=policy.max_name_fit_checks_per_run,
+        checked_before=datetime.now(UTC) - timedelta(days=policy.name_fit_recheck_days),
+    )
+    return [{**topic, "drifted": True, "name_fit": fit} for topic, fit in chosen]
+
+
+def _repair_stored_descriptions(taxonomy: Any, run_id: str) -> dict[str, int]:
+    repairs = description_repairs(taxonomy.nodes(statuses=LIVE_STATUSES))
+    if not repairs:
+        return {}
+    repaired = taxonomy.repair_descriptions(run_id=run_id, now=datetime.now(UTC), repairs=repairs)
+    return {"descriptions_repaired": repaired} if repaired else {}
+
+
 def _backfill_share(run: dict[str, Any]) -> float:
     pending = session_facet_embeddings_repo().pending_count(EMBEDDING_VERSION, embedding_model_name())
     total = pending + int(run.get("n_conversations") or 0)
@@ -647,6 +688,7 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
     if wanted and wanted != run["id"]:
         return _skip(f"run {wanted} is no longer active; the active run is named by its own job")
     policy = get_session_analysis_taxonomy_config()
+    repaired = _repair_stored_descriptions(taxonomy, run["id"])
     share = _backfill_share(run)
     if share > policy.naming_backfill_threshold:
         return {
@@ -655,14 +697,17 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
             "run_id": run["id"],
             "pending_share": round(share, 4),
             "follow_up": _follow_up(run["id"], payload, "an embedding backfill"),
+            **repaired,
         }
     view = taxonomy.taxonomy_view(run["id"])
     cold = not view.categories
     queue = taxonomy.naming_queue(run["id"], rename_check_below=policy.rename_check_below, placing=not cold)
+    if not cold:
+        queue += _name_fit_checks(taxonomy, topics, run["id"], queue, policy)
     if not queue and not (cold and any(t["parent_id"] is None for t in taxonomy.run_topics(run["id"]))):
-        return {"status": "ok", "run_id": run["id"], "calls": 0}
+        return {"status": "ok", "run_id": run["id"], "calls": 0, **repaired}
     if policy.max_naming_calls_per_run == 0:
-        return {"status": "ok", "run_id": run["id"], "calls": 0, "deferred": len(queue)}
+        return {"status": "ok", "run_id": run["id"], "calls": 0, "deferred": len(queue), **repaired}
     extractor = extractor_factory(policy)
     namer = _Namer(extractor, policy)
     try:
@@ -672,9 +717,8 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
             _name_warm(namer, taxonomy, topics, run["id"], queue)
     except RunSuperseded:
         return _skip(f"run {run['id']} was superseded while it was being named; the newer run is named by its own job")
-    unfinished = [k for k in ("deferred", "grouping_incomplete", "unplaced") if namer.counts.get(k)] + (
-        ["failed"] if namer.failed else []
-    )
+    unfinished_kinds = ("deferred", "grouping_incomplete", "unplaced", "invalid_output")
+    unfinished = [k for k in unfinished_kinds if namer.counts.get(k)] + (["failed"] if namer.failed else [])
     result = {
         "status": "ok",
         "run_id": run["id"],
@@ -683,6 +727,7 @@ def run_name(payload: dict[str, Any], *, extractor_factory: Any = build_naming_e
         "calls": namer.calls,
         "failed": namer.failed,
         **namer.counts,
+        **repaired,
     }
     if unfinished:
         result["follow_up"] = _follow_up(run["id"], payload, "unfinished naming (" + ", ".join(unfinished) + ")")

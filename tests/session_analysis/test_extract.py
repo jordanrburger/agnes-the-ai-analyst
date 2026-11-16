@@ -177,6 +177,7 @@ def test_to_row_keys_are_stable():
         "tool_count_by_name",
         "tool_error_count",
         "tool_error_count_by_name",
+        "failure_signatures",
         "last_message_role",
         "assistant_responded_after_last_tool",
         "final_assistant_message_complete",

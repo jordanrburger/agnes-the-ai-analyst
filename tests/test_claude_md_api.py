@@ -234,7 +234,6 @@ def test_preview_uses_live_context(seeded_app):
 def test_validation_stub_matches_build_context_shape(seeded_app, tmp_path, monkeypatch):
     """_VALIDATION_STUB_CONTEXT top-level keys must match build_claude_md_context() output."""
     from app.api.claude_md import _VALIDATION_STUB_CONTEXT
-    from src.db import get_system_db
 
     db_path = tmp_path / "system.duckdb"
     c = migrated_system_db(str(db_path))

@@ -42,6 +42,7 @@ _METADATA_TIMEOUT_S = 5
 # Refresh the cached token this many seconds before its declared expiry.
 # 60 s is enough to cover slow callers without making the cache too noisy.
 _CACHE_SAFETY_BUFFER_S = 60
+_CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 
 # Module-level cache: (token, expiry_monotonic) or None.
 _token_cache: Optional[Tuple[str, float]] = None
@@ -91,59 +92,51 @@ def _fetch_metadata_token() -> Tuple[str, int]:
     return token, expires_in
 
 
-def _fetch_adc_token() -> Tuple[str, int]:
-    """Fall-back path using google-auth's Application Default Credentials.
+def _expires_in(creds) -> int:
+    import datetime as _dt  # noqa: PLC0415
 
-    Covers the laptop path (`gcloud auth application-default login` ADC
-    creds) and the `GOOGLE_APPLICATION_CREDENTIALS` service-account-key-file
-    path. Returns ``(token, expires_in_seconds)``.
+    if not creds.expiry:
+        return 0
+    now_utc = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
+    return max(0, int((creds.expiry - now_utc).total_seconds()))
 
-    Raises ``BQMetadataAuthError`` if google-auth isn't installed or no
-    credentials are discoverable.
-    """
+
+def _refresh(creds, label: str):
+    try:
+        from google.auth.transport.requests import Request as _GAuthRequest  # noqa: PLC0415
+    except ImportError as e:
+        raise BQMetadataAuthError(f"google-auth not installed; cannot refresh {label} credentials") from e
+    try:
+        creds.refresh(_GAuthRequest())
+    except Exception as e:
+        raise BQMetadataAuthError(f"{label} token refresh failed: {e}") from e
+    if not creds.token:
+        raise BQMetadataAuthError(f"{label} refresh returned no token")
+    return creds
+
+
+def _adc_credentials():
     try:
         import google.auth  # noqa: PLC0415
-        from google.auth.transport.requests import Request as _GAuthRequest
     except ImportError as e:
         raise BQMetadataAuthError("google-auth not installed; cannot fall back to ADC") from e
     try:
-        creds, _project = google.auth.default(
-            scopes=["https://www.googleapis.com/auth/cloud-platform"],
-        )
-    except Exception as e:  # google.auth.exceptions.DefaultCredentialsError
+        creds, _project = google.auth.default(scopes=[_CLOUD_PLATFORM_SCOPE])
+    except Exception as e:
         raise BQMetadataAuthError(
             f"no Application Default Credentials found: {e}. "
             f"Run `gcloud auth application-default login` or set "
             f"GOOGLE_APPLICATION_CREDENTIALS to a service-account key file."
         ) from e
-    try:
-        creds.refresh(_GAuthRequest())
-    except Exception as e:
-        raise BQMetadataAuthError(f"ADC token refresh failed: {e}") from e
-    if not creds.token:
-        raise BQMetadataAuthError("ADC refresh returned no token")
-    # google-auth gives an absolute expiry (datetime); compute seconds from now.
-    import datetime as _dt
-
-    if creds.expiry:
-        # google-auth's `creds.expiry` is a naive datetime in UTC; compare
-        # against the same wall clock without invoking the deprecated
-        # `datetime.utcnow()`.
-        now_utc = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
-        expires_in = max(0, int((creds.expiry - now_utc).total_seconds()))
-    else:
-        expires_in = 0
-    return creds.token, expires_in
+    return creds
 
 
-def _fetch_vault_sa_token() -> Tuple[str, int]:
-    """Tier 2: vault ``BIGQUERY_SERVICE_ACCOUNT_JSON`` → in-memory credentials.
+def _fetch_adc_token() -> Tuple[str, int]:
+    creds = _refresh(_adc_credentials(), "ADC")
+    return creds.token, _expires_in(creds)
 
-    Returns ``(access_token, expires_in_seconds)``.
-    Raises ``BQMetadataAuthError`` if the vault entry is absent, the JSON is
-    invalid, or google-auth is not installed.  The SA JSON is never written to
-    disk — credentials are constructed in-memory only.
-    """
+
+def _vault_sa_credentials():
     try:
         from app.datasource_secrets import datasource_secret  # noqa: PLC0415
 
@@ -156,32 +149,37 @@ def _fetch_vault_sa_token() -> Tuple[str, int]:
 
     try:
         from google.oauth2 import service_account  # noqa: PLC0415
-        from google.auth.transport.requests import Request as _GAuthRequest  # noqa: PLC0415
     except ImportError as e:
         raise BQMetadataAuthError("google-auth not installed; cannot use vault SA JSON") from e
 
     try:
-        import json as _json  # noqa: PLC0415
-
-        info = _json.loads(sa_json)
         creds = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/cloud-platform"]
+            json.loads(sa_json), scopes=[_CLOUD_PLATFORM_SCOPE]
         )
-        creds.refresh(_GAuthRequest())
     except Exception as e:
         raise BQMetadataAuthError(f"vault SA credentials error: {e}") from e
+    return _refresh(creds, "vault SA")
 
-    if not creds.token:
-        raise BQMetadataAuthError("vault SA refresh returned no token")
 
-    import datetime as _dt  # noqa: PLC0415
+def _explicit_credentials() -> Optional[Tuple[object, str]]:
+    if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        try:
+            return _refresh(_adc_credentials(), "ADC"), "GOOGLE_APPLICATION_CREDENTIALS"
+        except BQMetadataAuthError as e:
+            logger.warning("BQ auth: GOOGLE_APPLICATION_CREDENTIALS unusable (%s); trying vault", e)
+    try:
+        return _vault_sa_credentials(), "vault BIGQUERY_SERVICE_ACCOUNT_JSON"
+    except BQMetadataAuthError:
+        return None
 
-    if creds.expiry:
-        now_utc = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
-        expires_in = max(0, int((creds.expiry - now_utc).total_seconds()))
-    else:
-        expires_in = 0
-    return creds.token, expires_in
+
+def resolve_credentials():
+    explicit = _explicit_credentials()
+    if explicit is not None:
+        creds, source = explicit
+        logger.info("BQ Python client: using %s", source)
+        return creds
+    return _adc_credentials()
 
 
 def get_metadata_token() -> str:
@@ -213,22 +211,11 @@ def get_metadata_token() -> str:
     token: Optional[str] = None
     expires_in: int = 0
 
-    # Tier 1: GOOGLE_APPLICATION_CREDENTIALS env var — explicit file-pinned SA key.
-    # Check before vault so a deployment that sets GAC always uses that identity.
-    if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
-        try:
-            token, expires_in = _fetch_adc_token()
-            logger.info("BQ auth: using GOOGLE_APPLICATION_CREDENTIALS")
-        except BQMetadataAuthError:
-            pass  # fall through to vault
-
-    # Tier 2: vault SA JSON (in-memory; wins over ambient GCE identity).
-    if not token:
-        try:
-            token, expires_in = _fetch_vault_sa_token()
-            logger.info("BQ auth: using vault BIGQUERY_SERVICE_ACCOUNT_JSON")
-        except BQMetadataAuthError:
-            pass  # vault miss — try GCE metadata next
+    explicit = _explicit_credentials()
+    if explicit is not None:
+        creds, source = explicit
+        token, expires_in = creds.token, _expires_in(creds)
+        logger.info("BQ auth: using %s", source)
 
     if not token:
         # Tier 3: GCE metadata server — production fast path (no library import,

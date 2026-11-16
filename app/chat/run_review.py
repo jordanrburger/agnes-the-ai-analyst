@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, ModelRequestContext, ModelResponse, ModelRetry, RunContext, ToolOutput
 from pydantic_ai.capabilities import AbstractCapability, WrapModelRequestHandler
 from pydantic_ai.messages import (
+    BinaryContent,
     ModelMessage,
     RetryFeedbackPart,
     RetryPromptPart,
@@ -72,6 +73,7 @@ class Digest:
     task: str
     work: str
     omitted: int
+    images: tuple[BinaryContent, ...] = ()
 
     @property
     def chars(self) -> int:
@@ -109,14 +111,35 @@ def reviewer_model() -> str:
     return route_model(WORKLOAD, REVIEW_PURPOSE, legacy_model=configured)
 
 
+def _without_file_bytes(value: Any) -> str:
+    if isinstance(value, BinaryContent):
+        return f"[{value.media_type} file]"
+    return str(value)
+
+
 def _text(value: Any) -> str:
     if isinstance(value, str):
         return value
-    return json.dumps(value, ensure_ascii=False, default=str)
+    return json.dumps(value, ensure_ascii=False, default=_without_file_bytes)
 
 
 def _call_text(part: ToolCallPart) -> str:
     return f"CALL {part.tool_name}: {json.dumps(part.args_as_dict(), ensure_ascii=False, default=str)}"
+
+
+REVIEW_MAX_IMAGES = 4
+
+
+def _images(messages: Sequence[ModelMessage]) -> tuple[BinaryContent, ...]:
+    found = [
+        item
+        for message in messages
+        for part in message.parts
+        if isinstance(part, UserPromptPart) and isinstance(part.content, list)
+        for item in part.content
+        if isinstance(item, BinaryContent) and item.media_type.startswith("image/")
+    ]
+    return tuple(found[-REVIEW_MAX_IMAGES:])
 
 
 def _steps(messages: Sequence[ModelMessage]) -> tuple[str, list[tuple[str, bool, bool]]]:
@@ -169,7 +192,7 @@ def digest(messages: Sequence[ModelMessage], *, max_chars: int = DIGEST_MAX_CHAR
         marker = OMITTED_MIDDLE.format(chars=len(work) - keep)
         work = f"{work[:head]}\n\n{marker}\n\n{work[len(work) - (keep - head) :]}"[:max_chars]
         omitted += 1
-    return Digest(task=task, work=work, omitted=omitted)
+    return Digest(task=task, work=work, omitted=omitted, images=_images(messages))
 
 
 class Meter(AbstractCapability[Any]):
@@ -273,8 +296,9 @@ async def review_answer(
             output_type=ToolOutput(Review, name="submit_review"),
             capabilities=[meter],
         )
+        prompt = review_prompt(found, instructions, proposed)
         result = await reviewer.run(
-            review_prompt(found, instructions, proposed), model_settings={"max_tokens": REVIEW_MAX_TOKENS}
+            [prompt, *found.images] if found.images else prompt, model_settings={"max_tokens": REVIEW_MAX_TOKENS}
         )
     return ReviewResult(
         verdict=result.output.verdict,

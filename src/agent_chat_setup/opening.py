@@ -66,9 +66,10 @@ def opening_text(name: str, *, ask_job: bool, language: str = "en", greeting: st
 
 
 def _owner_language(agent: dict[str, Any]) -> str:
-    from src.agent_exchanges.language import person_language
+    from src.agent_exchanges.language import detect, person_language
 
-    return person_language(str(agent.get("owner_user_id") or "") or None)
+    own = detect([str(agent.get("greeting") or ""), _job(agent)])
+    return own or person_language(str(agent.get("owner_user_id") or "") or None)
 
 
 def _job(agent: dict[str, Any]) -> str:

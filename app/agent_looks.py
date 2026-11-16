@@ -279,7 +279,9 @@ def looks_for_agents(
             logger.warning("agent avatars: could not store the look of %s", agent_id, exc_info=True)
             continue
         if allow_ai and writer == owner and avatars_enabled():
-            _enqueue_ai(row, basis)
+            from src.db_pg import after_commit
+
+            after_commit(lambda row=row, basis=basis: _enqueue_ai(row, basis))
     return resolved
 
 

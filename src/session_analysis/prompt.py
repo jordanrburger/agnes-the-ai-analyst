@@ -42,6 +42,8 @@ SHORTENED_MESSAGE_CHARS = 300
 
 _SHORTENED = " [...]"
 
+_SHORTENED_MIDDLE = " [...] "
+
 #: How much of the budget goes to the conversation's OPENING. The rest goes to
 #: its ending. Weighted toward the end on purpose — see `clip_transcript`.
 _HEAD_FRACTION = 0.4
@@ -87,10 +89,18 @@ def render_marked_transcript(messages: Sequence[Message]) -> str:
     return "\n".join(f"[t{index}] {m.role}: {m.content}" for index, m in enumerate(messages) if m.content)
 
 
-def render_user_first_transcript(messages: Sequence[Message], limit: int = MAX_PERSONAL_TRANSCRIPT_CHARS) -> str:
+def _keep_both_ends(content: str, keep: int) -> str:
+    head = int(keep * _HEAD_FRACTION)
+    return f"{content[:head]}{_SHORTENED_MIDDLE}{content[head - keep :]}"
+
+
+def _shorten_older_messages(messages: Sequence[Message], limit: int) -> tuple[list[str], int, list[int]]:
     lines = [f"[t{index}] {m.role}: {m.content}" if m.content else "" for index, m in enumerate(messages)]
     size = len("\n".join(line for line in lines if line))
-    for index, message in enumerate(messages):
+    ending_start = max(
+        (i for i, m in enumerate(messages) if m.role == "assistant" and m.content), default=len(messages)
+    )
+    for index, message in enumerate(messages[:ending_start]):
         if size <= limit:
             break
         if message.role == "user" or len(message.content or "") <= SHORTENED_MESSAGE_CHARS:
@@ -98,6 +108,29 @@ def render_user_first_transcript(messages: Sequence[Message], limit: int = MAX_P
         shortened = f"[t{index}] {message.role}: {message.content[:SHORTENED_MESSAGE_CHARS]}{_SHORTENED}"
         size -= len(lines[index]) - len(shortened)
         lines[index] = shortened
+    ending = [
+        index
+        for index in range(ending_start, len(messages))
+        if messages[index].role != "user" and len(messages[index].content or "") > SHORTENED_MESSAGE_CHARS
+    ]
+    return lines, size, ending
+
+
+def ending_is_shortened(messages: Sequence[Message], limit: int = MAX_PERSONAL_TRANSCRIPT_CHARS) -> bool:
+    _, size, ending = _shorten_older_messages(messages, limit)
+    return size > limit and bool(ending)
+
+
+def render_user_first_transcript(messages: Sequence[Message], limit: int = MAX_PERSONAL_TRANSCRIPT_CHARS) -> str:
+    lines, size, ending = _shorten_older_messages(messages, limit)
+    if size > limit and ending:
+        room = sum(len(messages[index].content) for index in ending) - (size - limit)
+        smallest = SHORTENED_MESSAGE_CHARS + len(_SHORTENED) - len(_SHORTENED_MIDDLE)
+        keep = max(smallest, room // len(ending) - len(_SHORTENED_MIDDLE))
+        for index in ending:
+            message = messages[index]
+            if len(message.content) > keep + len(_SHORTENED_MIDDLE):
+                lines[index] = f"[t{index}] {message.role}: {_keep_both_ends(message.content, keep)}"
     return "\n".join(line for line in lines if line)
 
 
@@ -307,6 +340,20 @@ def transcript_for_extraction(
     return transcript, truncated
 
 
+def abridgement_note(*, knowledge_signals: bool, personal_signals: bool = False) -> str:
+    if knowledge_signals and personal_signals:
+        return (
+            "- transcript abridged to fit: every user message is whole; long assistant and tool "
+            "messages are shortened, with the last assistant message keeping its start and its "
+            "end; a [...] is the platform's shortening, never where a message stopped; if that "
+            "was not enough the middle is elided and marked inline"
+        )
+    return (
+        "- transcript abridged to fit: its opening and its ending are both "
+        "present, the middle is elided and marked inline"
+    )
+
+
 def build_prompt(
     record: ConversationRecord,
     deterministic: DeterministicFacets,
@@ -339,17 +386,8 @@ def build_prompt(
         )
     if deterministic.last_message_role == "tool":
         lines.append("- the conversation ended on a tool result with no assistant reply after it")
-    if truncated and knowledge_signals and personal_signals:
-        lines.append(
-            "- transcript abridged to fit: every user message is whole, long assistant "
-            "and tool messages are shortened and marked [...], and if that was not "
-            "enough the middle is elided and marked inline"
-        )
-    elif truncated:
-        lines.append(
-            "- transcript abridged to fit: its opening and its ending are both "
-            "present, the middle is elided and marked inline"
-        )
+    if truncated:
+        lines.append(abridgement_note(knowledge_signals=knowledge_signals, personal_signals=personal_signals))
 
     context = "\n".join(lines)
     return f"{context}\n\nBEGIN TRANSCRIPT\n{transcript}\nEND TRANSCRIPT\n"

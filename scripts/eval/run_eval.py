@@ -196,6 +196,7 @@ def _cmd_sample_extraction(args: argparse.Namespace) -> int:
         vertex_region=args.vertex_region,
         command=_resume_hint(args),
         plan_only=args.plan_only,
+        table_relationships=args.table_relationships,
     )
     try:
         result = sample_extraction(request)
@@ -215,7 +216,7 @@ def _cmd_load_build(args: argparse.Namespace) -> int:
 
     try:
         driver, _ = connect(args.base_url, args.instance_dir)
-        result = load_build(driver, load_lock(args.lock))
+        result = load_build(driver, load_lock(args.lock), source_status=args.source_status)
     except (CheckRefused, *_build_errors()) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -320,6 +321,11 @@ def _build_parser() -> argparse.ArgumentParser:
     load_p.add_argument("--lock", required=True, type=Path, help="A protocol.lock that pins a saved build")
     load_p.add_argument("--base-url", default="http://127.0.0.1:8765", help="The bench stack")
     load_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
+    load_p.add_argument(
+        "--source-status",
+        action="store_true",
+        help="Send each document's own status from the fixture index, as a source reporting a file's status would",
+    )
     load_p.set_defaults(func=_cmd_load_build)
 
     pin_p = sub.add_parser("pin-build", help="Pin a saved build in the lock, as a new lock version.")
@@ -348,6 +354,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sample_p.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     sample_p.add_argument("--out", required=True, type=Path, help="Keeps sample.jsonl and summary.json; resumes")
     sample_p.add_argument("--plan-only", action="store_true", help="Print the command and estimate, then stop")
+    sample_p.add_argument(
+        "--table-relationships",
+        action="store_true",
+        help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships",
+    )
     sample_p.set_defaults(func=_cmd_sample_extraction)
 
     return parser

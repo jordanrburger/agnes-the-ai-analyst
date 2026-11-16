@@ -293,6 +293,26 @@ def _splat_routes(monkeypatch: pytest.MonkeyPatch, seen: list) -> None:
     monkeypatch.setattr(spa, "SPA_ROUTES", [route])
 
 
+@pytest.mark.parametrize(
+    ("path", "template", "params"),
+    [
+        ("/metric-catalog/", "/metric-catalog", {}),
+        ("/knowledge/definitions/", "/knowledge/definitions", {}),
+        ("/decisions/", "/decisions", {}),
+        ("/certified-queries/", "/certified-queries", {}),
+        ("/semantic-layer/acme/", "/semantic-layer/{slug}", {"slug": "acme"}),
+        ("/metric-catalog/revenue/mrr", "/metric-catalog/$", {"_splat": "revenue/mrr"}),
+        ("/artifacts/content-systems/", None, None),
+    ],
+)
+def test_a_trailing_slash_opens_the_list_beside_a_catch_all_like_the_browser_does(
+    path: str, template: str | None, params: dict[str, str] | None
+) -> None:
+    matched = spa.match_spa_route(path)
+    found = (matched[0].path, matched[1]) if matched else (None, None)
+    assert found == (template, params)
+
+
 def test_splat_lookup_receives_the_rest_of_the_path_and_query(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list = []
     _splat_routes(monkeypatch, seen)
@@ -690,6 +710,7 @@ def test_bootstrap_json_escapes_script_close() -> None:
 
 
 def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
     monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
     monkeypatch.setattr(spa, "get_instance_brand", lambda: "Agnes")
     monkeypatch.setattr(spa, "get_instance_brand_short", lambda: "Agnes")
@@ -747,6 +768,63 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
         ],
         "flags": {"guards": {}},
     }
+
+
+def test_bootstrap_hides_admin_and_switched_off_routes_from_a_visitor_who_is_not_signed_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    monkeypatch.setattr(spa, "client_flags", lambda request, user: {"guards": {}})
+    monkeypatch.setattr(spa, "GUARDS", {"always_off": lambda: False})
+    monkeypatch.setattr(spa, "REQUEST_GUARDS", {"seat": lambda request, user: user is not None})
+    seated = spa.SpaRoute(path="/seat", spa=True, title="Seat", chrome="app", admin=False, guard="seat")
+    routes = [*ROUTES, seated]
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "query_string": b"",
+            "headers": [],
+            "route": SimpleNamespace(path="/"),
+            "app": SimpleNamespace(state=SimpleNamespace()),
+        }
+    )
+
+    def listed(user: dict | None, current: spa.SpaRoute = ROUTES[2]) -> list[str]:
+        data = spa.build_bootstrap(user, "tok", current, routes, request=request)
+        return [r["path"] for r in data["routes"]]
+
+    assert listed(None) == ["/me"]
+    assert listed(None, ROUTES[1]) == ["/admin/gated", "/me"]
+    assert listed(PLAIN_USER) == [r.path for r in routes]
+    assert listed(ADMIN_USER) == [r.path for r in routes]
+
+
+def test_the_anonymous_route_list_agrees_with_the_real_route_table_and_guards() -> None:
+    from types import SimpleNamespace
+
+    from starlette.requests import Request
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/login",
+            "query_string": b"",
+            "headers": [],
+            "app": SimpleNamespace(state=SimpleNamespace()),
+        }
+    )
+    current = next(r for r in spa.SPA_ROUTES if r.path == "/login")
+    listed = [r for r in spa.listed_routes(spa.SPA_ROUTES, current, None, request) if r is not current]
+    assert [r.path for r in listed if r.admin] == []
+    assert [r.path for r in listed if r.guard in spa.GUARDS and not spa.GUARDS[r.guard]()] == []
+    assert [r.path for r in listed if r.guard in spa.REQUEST_GUARDS] == []
+    assert any(r.admin for r in spa.SPA_ROUTES) and len(listed) < len(spa.SPA_ROUTES) - 1
 
 
 def test_client_flags_answer_every_page_check_the_shell_runs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -827,13 +905,16 @@ def test_artifacts_page_data_reads_the_instance_settings(
         "confluence_import_enabled": False,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
+        "sheets": False,
+        "sheet_engine_version": "",
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
-        "static_previews": False,
+        "static_previews": True,
         "public_links": False,
         "default_visibility": "public",
         "host": "hub.example.com",
         "origin": "https://hub.example.com",
         "apps": False,
+        "viewer": False,
         "metric_governance": False,
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
@@ -880,7 +961,12 @@ def test_home_page_data_tells_home_which_features_it_can_show(monkeypatch: pytes
     monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
     monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
     monkeypatch.setattr(spa, "_home_guided_add_enabled", lambda: False)
-    assert page_data.home_page_data(PLAIN_USER) == {"artifacts": False, "agents": True, "guided_add": False}
+    assert page_data.home_page_data(PLAIN_USER) == {
+        "artifacts": False,
+        "agents": True,
+        "guided_add": False,
+        "monitored_indicators": False,
+    }
     monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     assert page_data.home_page_data(PLAIN_USER)["artifacts"] is False
 
@@ -1413,6 +1499,19 @@ def test_route_entry_carries_the_resolved_detail_back(
     by_path = {e["path"]: e for e in spa.build_bootstrap(PLAIN_USER, "tok", plain, [detail, plain])["routes"]}
     assert by_path["/catalog/p/{slug}"]["detail_back"] == expected
     assert "detail_back" not in by_path["/me"]
+
+
+@pytest.mark.parametrize("kind", ["collection", "files"])
+def test_collection_and_file_pages_go_back_to_documents_under_the_brain(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from app.web import route_helpers
+
+    monkeypatch.setattr(route_helpers, "get_knowledge_enabled", lambda: True)
+    assert route_helpers.detail_back(kind, "/library", "Library") == {
+        "href": "/library?view=files",
+        "label": "Documents",
+    }
 
 
 def test_a_sheet_route_paints_the_page_white_like_the_index_pages(

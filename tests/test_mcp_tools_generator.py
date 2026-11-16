@@ -140,3 +140,70 @@ def test_a_short_credential_masked_in_the_error_document_keeps_it_valid_json():
 
     assert document["reason"] == "bad filter"
     assert "abcd" not in document["token"]
+
+
+def _image_upstream(monkeypatch, *, is_error=False, pii_fields=None, text=None):
+    from connectors.mcp.client import RawImage, ToolCallResult
+    from tests.test_mcp_images import _encoded
+
+    image = RawImage("image/png", _encoded(size=(8, 8)))
+
+    async def _fake(*_args, **_kwargs):
+        body = text if text is not None else ("view not found" if is_error else "")
+        return ToolCallResult(text=body, data=None, is_error=is_error, images=(image,))
+
+    monkeypatch.setattr(tg, "call_tool_async", _fake)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "mcp_passthrough_images")
+    monkeypatch.setattr(
+        tg,
+        "_authorize_call",
+        lambda **_kwargs: tg._AuthorizedCall(
+            source={"id": "src1", "name": "fake"},
+            original_name="view",
+            arguments={},
+            caller_agent_id=None,
+            forward_user_id="u1",
+            caller_is_admin=False,
+            pii_fields=pii_fields,
+        ),
+    )
+    return image
+
+
+def _forward_recording_images():
+    from src import mcp_images
+
+    async def _run():
+        with mcp_images.call_image_audit() as recorded:
+            try:
+                return await tg._forward_with_gates(arguments={}, caller="u1", tool_id="src1.view"), recorded
+            except tg.PassthroughRefusal as exc:
+                return exc, recorded
+
+    return asyncio.run(_run())
+
+
+def test_forward_withholds_images_for_personal_fields_errors_and_switch_off(monkeypatch):
+    image = _image_upstream(monkeypatch, pii_fields=["email"])
+    out, recorded = _forward_recording_images()
+    assert [block.type for block in out.content] == ["text"]
+    assert "this tool masks personal fields" in out.content[0].text
+    assert (recorded["images_withheld"], recorded["image_withheld_reasons"]) == (1, ["pii_masked_tool"])
+    assert image.data not in repr(out)
+
+    _image_upstream(monkeypatch, is_error=True)
+    out, recorded = _forward_recording_images()
+    assert isinstance(out, tg.PassthroughRefusal)
+    assert image.data not in str(out)
+    assert recorded["image_withheld_reasons"] == ["error_result"]
+
+    _image_upstream(monkeypatch, text='{"error": "not found"}')
+    out, recorded = _forward_recording_images()
+    assert [(block.type, block.text) for block in out.content] == [("text", '{"error": "not found"}')]
+    assert recorded["image_withheld_reasons"] == ["error_result"]
+
+    _image_upstream(monkeypatch)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+    out, recorded = _forward_recording_images()
+    assert [(block.type, block.text) for block in out.content] == [("text", "")]
+    assert recorded["image_withheld_reasons"] == ["switch_off"]

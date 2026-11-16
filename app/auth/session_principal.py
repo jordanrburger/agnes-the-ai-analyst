@@ -133,10 +133,21 @@ class ChannelPrincipal:
     intersection: dict[str, frozenset[str]]
 
 
-#: Any restricted principal. Consumers that mean "not a full user dict —
-#: use the intersection, deny admin" should branch on this union, not on one
-#: member, so a new principal kind cannot silently bypass a seam.
-Principal = Union[SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal]
+@dataclass(frozen=True)
+class MonitoringPrincipal:
+    internal_tables_reachable: ClassVar[bool] = False
+
+    evaluation_id: str
+    set_id: str
+    attempt_token: str
+    agent_id: str
+    member_user_ids: tuple[str, ...]
+    intersection: dict[str, frozenset[str]]
+    personal_user_id: str | None = None
+    personal_email: str | None = None
+
+
+Principal = Union[SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal, MonitoringPrincipal]
 
 #: Runtime companion to :data:`Principal` for ``isinstance`` checks —
 #: ``isinstance(x, Principal)`` is a TypeError on a ``typing.Union``. Every
@@ -149,4 +160,10 @@ Principal = Union[SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, Chan
 #: construction site in ``app/auth/pat_resolver.py``) keep naming
 #: ``SessionPrincipal`` directly — that is the signal they are NOT a
 #: restricted-principal seam.
-PRINCIPAL_TYPES: tuple[type, ...] = (SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal)
+PRINCIPAL_TYPES: tuple[type, ...] = (
+    SessionPrincipal,
+    AgentPrincipal,
+    DataAppViewerPrincipal,
+    ChannelPrincipal,
+    MonitoringPrincipal,
+)

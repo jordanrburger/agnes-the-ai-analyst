@@ -126,6 +126,15 @@ class SemanticHealthTableBinding(BaseModel):
     column_count: int | None = None
 
 
+class SemanticHealthUnmappedDataset(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    model_id: str
+    slug: str | None = None
+    dataset: str
+    reason: str
+
+
 class SemanticHealthInvalidModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -187,6 +196,7 @@ class SemanticHealthResponse(BaseModel):
     sources: list[SemanticHealthSyncRow]
     orphaned_models: list[SemanticHealthOrphanedModel]
     orphaned_table_bindings: list[SemanticHealthTableBinding]
+    unmapped_datasets: list[SemanticHealthUnmappedDataset]
     invalid_models: list[SemanticHealthInvalidModel]
     metrics_missing_description: list[SemanticHealthMetricRef]
     duplicate_metric_names: list[SemanticHealthDuplicateMetric]

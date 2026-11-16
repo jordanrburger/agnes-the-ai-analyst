@@ -697,13 +697,15 @@ def me_profile_refetch_groups(
     auth layer means even JSON POSTs are not automatically CSRF-exempt)."""
     if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
-    from app.auth.group_sync import fetch_user_groups
+    from app.auth.group_sync import fetch_group_answer
 
-    fetched = fetch_user_groups(user["email"])
+    fetched = fetch_group_answer(user["email"]).groups
     soft_failed = fetched is None
     fetched_list = list(fetched) if fetched else []
 
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    from app.auth.group_sources import google_config
+
+    prefix = google_config.active().group_prefix
     if prefix:
         relevant = [g.lower() for g in fetched_list if g.lower().startswith(prefix)]
     else:
@@ -715,8 +717,8 @@ def me_profile_refetch_groups(
     current_names = [r["name"] for r in current_rows]
 
     fetched_set = set(relevant)
-    would_add = sorted(fetched_set - current_external_ids)
-    would_remove = sorted(current_external_ids - fetched_set) if has_ext else []
+    would_add = [] if soft_failed else sorted(fetched_set - current_external_ids)
+    would_remove = sorted(current_external_ids - fetched_set) if has_ext and not soft_failed else []
 
     return {
         "soft_failed": soft_failed,
@@ -933,6 +935,50 @@ def artifacts_handoff(
         ttl_s=HANDOFF_CODE_TTL_SECONDS,
     )
     return RedirectResponse(url=f"{artifacts_origin(host)}/_handoff?c={quote(code, safe='')}", status_code=302)
+
+
+@router.get("/artifacts/open", include_in_schema=False)
+def artifacts_open(
+    request: Request,
+    share: str = "",
+    page: str = "",
+    page_version: str = "",
+    version: str = "",
+    comments: str = "",
+    user: dict | None = Depends(get_optional_user),
+):
+    from app.artifacts import viewer_links
+    from app.artifacts.access import effective_level
+    from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
+    from src.repositories import artifacts_repo
+
+    config = artifacts_config()
+    host = (config.get("host") or "").strip().lower().rstrip(".")
+    if not config.get("enabled") or not host or not viewer_links.valid_id(share):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    tags = viewer_links.tags_from(request.query_params)
+    place = viewer_links.place_from(
+        page=page,
+        page_version=page_version,
+        version=version,
+        comments=comments,
+        tags=tags,
+        space=viewer_links.space_from(request.query_params),
+    )
+    artifact = artifacts_repo().get_by_share_id(share) if user is not None else None
+    if (
+        artifact is not None
+        and artifact.get("status") != "trashed"
+        and get_artifact_viewer_enabled()
+        and effective_level(user, artifact) is not None
+    ):
+        target = viewer_links.viewer_url("", str(artifact["id"]), place)
+    else:
+        target = viewer_links.reader_url(artifacts_origin(host), share, place)
+    response = RedirectResponse(url=target, status_code=302)
+    response.headers["cache-control"] = "no-store"
+    response.headers["referrer-policy"] = "no-referrer"
+    return response
 
 
 @router.get("/artifacts-preview")

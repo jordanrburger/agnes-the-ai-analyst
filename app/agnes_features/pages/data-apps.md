@@ -249,13 +249,17 @@ Other routes: `GET /api/data-apps`, `GET /api/data-apps/{slug}`,
 `/{slug}/stop`, `/{slug}/logs`, `/{slug}/readiness`, `/{slug}/drafts`,
 `/{slug}/git-credential`, and app-owned tables under
 `/api/data-apps/{slug}/tables/{table}` (`PUT` to declare, `POST .../rows` to
-append). Sharing goes through `/api/sharing/data_app/{slug}`.
+append), and, where App jobs are on, the jobs an app's `agnes-config/jobs.json`
+declares under `/api/data-apps/{slug}/jobs` (`POST .../jobs/{name}/runs` starts
+one now, `GET .../runs` lists its runs). Sharing goes through
+`/api/sharing/data_app/{slug}`.
 
 **MCP** (Agnes MCP connector and the chat sandbox): `data_app_create`,
 `data_app_create_draft`, `data_app_preview`, `data_app_deploy`,
 `data_app_get`, `data_app_logs`, `data_app_share`, `data_app_share_get`,
 `data_app_set_data_identity`, `data_app_table_declare`,
-`data_app_table_append`, `data_app_tables_list`, `data_app_link`.
+`data_app_table_append`, `data_app_tables_list`, `data_app_jobs_list`,
+`data_app_job_run`, `data_app_job_runs`, `data_app_link`.
 
 ## Extend it {#extend}
 

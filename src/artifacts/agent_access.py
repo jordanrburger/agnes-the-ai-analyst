@@ -260,7 +260,7 @@ def read_content(
     level: str,
     *,
     version: int | None,
-    representation: Literal["agent", "source"] = "agent",
+    representation: Literal["agent", "source", "html"] = "agent",
     offset: int = 0,
     limit: int = 40000,
     client_key: str | None = None,
@@ -299,18 +299,27 @@ def read_content(
         raise ArtifactError("not_found", 404, "no such artifact")
 
     artifact_id = artifact["id"]
-    number = version if version is not None else artifact.get("head_version")
+    from src.artifacts.code_review import as_seen_at
+
+    number = version if version is not None else as_seen_at(artifact, level).get("head_version")
     if number is None:
         raise ArtifactError("not_found", 404, "this artifact has no published version")
 
-    if representation == "source":
-        if not at_least(level, "manage"):
-            raise ArtifactError(
-                "insufficient_level",
-                403,
-                "reading the retained source needs Editor access",
-                hint="ask the artifact's owner for Editor access, or read the agent representation instead",
-            )
+    if representation in ("source", "html") and not at_least(level, "manage"):
+        raise ArtifactError(
+            "insufficient_level",
+            403,
+            f"reading the {'stored HTML' if representation == 'html' else 'retained source'} needs Editor access",
+            hint="ask the artifact's owner for Editor access, or read the agent representation instead",
+        )
+
+    from src.artifacts.spaces import reader_enabled, require_reader_enabled
+
+    if representation == "html":
+        require_reader_enabled()
+        text = svc.read_built_html(artifact_id, number)
+        representation_name = "source_html"
+    elif representation == "source":
         result = svc.read_source(artifact_id, number)
         if result is None:
             raise ArtifactError("not_found", 404, "this version has no retained source")
@@ -327,6 +336,10 @@ def read_content(
     truncated = offset + limit < total_chars
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
     extra = {**page_link_fields(svc, artifact, text, representation_name, level), **asset_fields(artifact, text)}
+    if representation_name != "source_html" and at_least(level, "manage") and reader_enabled():
+        row = svc.repo.get_version(artifact_id, number)
+        if row and row.get("source_type") == "html":
+            extra["html_available"] = True
     return {
         "artifact_id": artifact_id,
         **artifact_identity(artifact),
@@ -395,6 +408,9 @@ def read_query(
     if not at_least(level, "read"):
         raise ArtifactError("not_found", 404, "no such artifact")
 
+    from src.artifacts.code_review import as_seen_at
+
+    artifact = as_seen_at(artifact, level)
     if live is None:
         from src.artifacts.live_data import live_data_service
 
@@ -436,8 +452,15 @@ def read_query(
         if http_request is not None:
             live.require_person_session(artifact, viewer, http_request)
         snapshot = live.snapshot(artifact, name, viewer=viewer)
-        if snapshot is None and compute:
-            refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
+        parsed = live.manifest(artifact)
+        fetched = parsed.get(name) if parsed is not None else None
+        if snapshot is None and compute and not getattr(fetched, "over_fetches", False):
+            if getattr(parsed, "fetches", None):
+                refreshed = live.refresh_viewer(
+                    artifact, viewer=viewer, http_request=http_request, include_fetches=False
+                )
+            else:
+                refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")
@@ -482,6 +505,10 @@ def read_query(
         )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
+    if snapshot.get("over") == "fetches":
+        for key in ("complete", "completeness", "stale", "run_date", "refusal"):
+            if key in snapshot:
+                result[key] = snapshot[key]
     connection = snapshot.get("error_connection") if mode == "viewer" and result["error"] else None
     if connection:
         result["error_connection"] = error_connection(connection)

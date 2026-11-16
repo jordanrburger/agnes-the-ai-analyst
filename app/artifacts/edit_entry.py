@@ -23,6 +23,7 @@ class EditEntry:
     route: str = "editor"
     reason: str | None = None
     agnes_url: str | None = None
+    draft_saved_at: str | None = None
 
 
 def prompt_title(title: object) -> str:
@@ -40,6 +41,26 @@ def edit_chat_path(title: object, artifact_id: str, page: dict | None = None) ->
             page_title=prompt_title(page.get("title")), title=prompt_title(title), url=url
         )
     return "/chat?q=" + quote(prompt, safe="")
+
+
+def sheet_editor_path(artifact_id: str) -> str:
+    return f"/artifacts/sheet/{quote(str(artifact_id), safe='')}"
+
+
+def _sheets_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_sheets"))
+
+
+def _sheet_entry(artifact: dict, page: dict | None) -> EditEntry | None:
+    from app.switches import switch_value
+
+    if page is not None or not _sheets_enabled():
+        return None
+    if artifact.get("status") == "final" and not switch_value("artifact_settings_redesign"):
+        return EditEntry(state="final", route="sheet")
+    return EditEntry(state="edit", route="sheet")
 
 
 def page_edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page_id: str) -> EditEntry | None:
@@ -61,20 +82,24 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page: dic
 
     if not at_least(level, "manage") or artifact.get("status") == "trashed":
         return None
+    if artifact.get("content_kind") == "sheet":
+        return _sheet_entry(artifact, page)
     if not bool(switch_value("artifact_web_editor")):
         return None
     if artifact.get("status") == "final" and not switch_value("artifact_settings_redesign"):
         return EditEntry(state="final")
     try:
-        route, reason = working_copies().edit_route(human_id(user), artifact, None if page is None else str(page["id"]))
+        route, reason, draft_at = working_copies().edit_route(
+            human_id(user), artifact, None if page is None else str(page["id"])
+        )
     except Exception as exc:
         if not (isinstance(exc, (ArtifactError, OSError)) or is_store_failure(exc)):
             raise
-        route, reason = "agnes", None
+        route, reason, draft_at = "agnes", None, None
     if route == "none":
         return None
     if route == "editor":
-        return EditEntry(state="edit")
+        return EditEntry(state="edit", draft_saved_at=_iso(draft_at))
     if not user_may_start_chat(app, user):
         return None
     if artifact_chat_enabled() and artifact.get("chat_enabled"):
@@ -83,3 +108,9 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page: dic
     else:
         agnes_url = edit_chat_path(artifact.get("title"), str(artifact["id"]), page)
     return EditEntry(state="edit", route="agnes", reason=REASON_TEXT.get(reason or ""), agnes_url=agnes_url)
+
+
+def _iso(value: object) -> str | None:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)

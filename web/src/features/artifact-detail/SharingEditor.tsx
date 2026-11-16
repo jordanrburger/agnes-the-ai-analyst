@@ -12,24 +12,12 @@ import { Globe, Lock, Search, User, Users } from '@keboola/design/icons'
 import { useId, useState } from 'react'
 import { ListRow, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
-import type { PersonMatch, ShareTarget } from './api'
+import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import type { UseArtifactSharing } from './useArtifactSharing'
 import { useChoiceOrientation } from './useChoiceOrientation'
 import { SharingSummary } from './SharingSummary'
-
-const ROLES = [
-  { value: 'read', label: 'Reader', hint: 'Opens and reads the artifact' },
-  { value: 'contribute', label: 'Commenter', hint: 'Reads and adds comments' },
-  {
-    value: 'manage',
-    label: 'Editor',
-    hint: 'Publishes versions and changes settings. Cannot change sharing.',
-  },
-]
-
-type Target =
-  | { key: string; label: string; person: PersonMatch; group?: never }
-  | { key: string; label: string; group: ShareTarget; person?: never }
+import { AccessEndField, endedAccess } from './AccessEndField'
+import { FOREIGN_END_REASON } from './sharing'
 
 export function SharingEditor({
   sharing,
@@ -63,33 +51,12 @@ export function SharingEditor({
       />
     )
   const disabled = sharing.busy || !sharing.canShare
-  const targets: Target[] = [
-    ...sharing.groups
-      .filter(
-        (group) =>
-          !group.is_everyone &&
-          !draft.grants.some(
-            (grant) => grant.kind === 'group' && grant.id === group.id && !grant.removed,
-          ) &&
-          matchesAllTerms([group.name], sharing.query),
-      )
-      .map((group) => ({ key: `group:${group.id}`, label: group.name, group })),
-    ...sharing.people
-      .filter(
-        (person) =>
-          !draft.grants.some(
-            (grant) =>
-              grant.kind === 'person' &&
-              grant.email?.toLowerCase() === person.email.toLowerCase() &&
-              !grant.removed,
-          ),
-      )
-      .map((person) => ({
-        key: `person:${person.user_id}`,
-        label: person.name || person.email,
-        person,
-      })),
-  ]
+  const endDisabledReason = sharing.canShare
+    ? 'Wait until saving finishes.'
+    : 'You cannot change who can open this artifact.'
+  const grantEnds = (grant: (typeof draft.grants)[number]) =>
+    grant.isEveryone ? draft.everyoneEndsAt : grant.endsAt
+  const targets = shareTargets(draft, sharing.groups, sharing.people, sharing.query)
   const grants = draft.grants.filter((grant) =>
     matchesAllTerms([grant.name, grant.email || ''], recipientQuery),
   )
@@ -133,8 +100,26 @@ export function SharingEditor({
           </RadioGroup.Item>
         </RadioGroup>
       </div>
+      {draft.audience === 'everyone' && (
+        <AccessEndField
+          target="Everyone"
+          endsAt={draft.everyoneEndsAt}
+          disabled={disabled}
+          disabledReason={endDisabledReason}
+          problem={sharing.endProblems.everyone}
+          onChange={(endsAt) => sharing.setEnds('everyone', endsAt)}
+        />
+      )}
       {draft.audience === 'public' && (
         <div className="tw:flex tw:flex-col tw:gap-2">
+          <AccessEndField
+            target="the public link"
+            endsAt={draft.publicEndsAt}
+            disabled={disabled}
+            disabledReason={endDisabledReason}
+            problem={sharing.endProblems.public}
+            onChange={(endsAt) => sharing.setEnds('public', endsAt)}
+          />
           <Select
             aria-label="Public link password"
             disabled={disabled}
@@ -170,7 +155,7 @@ export function SharingEditor({
       <div className="tw:flex tw:flex-col tw:gap-2">
         <p className="tw:m-0 tw:font-semibold">People and groups</p>
         {sharing.canShare && (
-          <Combobox<Target>
+          <Combobox<ShareTargetOption>
             key={pickerKey}
             aria-label="Add people or groups"
             placeholder="Search people or groups"
@@ -243,15 +228,17 @@ export function SharingEditor({
               )
             }
             sub={grant.kind === 'group' ? 'Group' : grant.email}
-            muted={grant.removed}
+            muted={grant.removed || endedAccess(grantEnds(grant))}
             note={
               grant.removed
                 ? draft.audience !== 'private'
                   ? 'Role will be removed after saving. The broader audience still gives access.'
                   : 'Role will be removed after saving. Access through another group may remain.'
                 : grant.foreign
-                  ? 'Shared by an administrator or a previous owner. You can lower this role or remove it.'
-                  : undefined
+                  ? 'Shared by an administrator or a previous owner. You can lower this role, end its access earlier or remove it.'
+                  : grant.locked && grant.kind === 'person'
+                    ? 'An access end date cannot be set: this account cannot be resolved.'
+                    : undefined
             }
             action={
               grant.removed ? (
@@ -268,10 +255,24 @@ export function SharingEditor({
                 </Button>
               ) : (
                 <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                  {!grant.locked && (!grant.isEveryone || draft.audience !== 'everyone') && (
+                    <AccessEndField
+                      target={grant.name}
+                      endsAt={grantEnds(grant)}
+                      disabled={disabled}
+                      disabledReason={endDisabledReason}
+                      problem={sharing.endProblems[grant.isEveryone ? 'everyone' : grant.key]}
+                      latest={sharing.endLimit(grant)}
+                      latestReason={FOREIGN_END_REASON}
+                      onChange={(endsAt) =>
+                        sharing.setEnds(grant.isEveryone ? 'everyone' : grant.key, endsAt)
+                      }
+                    />
+                  )}
                   <Select
                     aria-label={`Role for ${grant.name}`}
                     items={[
-                      ...ROLES.filter((role) =>
+                      ...SHARING_ROLES.filter((role) =>
                         sharing.allowedRoles(grant).some((level) => level === role.value),
                       ),
                       ...(!grant.locked

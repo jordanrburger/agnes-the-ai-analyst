@@ -264,7 +264,9 @@ can't get you one, give a count as "at least N" and say a sum or average can't
 be worked out. An attribute keeps one value per key, the latest by document date, so a sum can
 miss other periods, and a `conflicted` value has no single number. If you have `graph_aggregate`
 (`agnes graph aggregate`), use it for these instead: it gives the exact number over what you can read,
-one value per subject per period. Report its `conflicted` and `unparsed` counts with the number.
+one value per subject per period. Report its `conflicted` and `unparsed` counts with the number. That
+number is exact only over what the graph holds: extraction can miss facts and record one thing under
+several ids, so report it as a count over the part of the graph you can read, not as the true total.
 
 The graph is also the fastest way to find WHERE a client's documents live:
 `graph_search` on a person or organization names the folder its documents sit
@@ -730,9 +732,9 @@ def ensure_provenance_rails(claude_md: str) -> str:
 
 
 def _facts_rails_enabled() -> bool:
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_guidance_enabled
 
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_guidance_enabled()
 
 
 def graph_enabled_for(agent_row: dict | None) -> bool:

@@ -170,6 +170,62 @@ the streams. Emit the `NODES` header even when you have no nodes, and the
 """
 
 
+TABLE_RELATIONSHIPS_SWITCH = "extraction_facts_table_relationships"
+
+TABLE_ROW_RELATIONSHIPS_RULE = """\
+**Relationships stated by table rows.** A markdown table states facts row by
+row: its header row names what each column holds, and each row below it is
+one statement. Read every table in the document to its last row; never skip
+a table because its rows are short or repetitive.
+
+- Every cell that names an entity of an ontology entity type yields that
+  node, in every row, quoting the cell or the row verbatim.
+- The ontology lists every relationship type as `name: source -> target`.
+  When one row names an entity of a relationship type's source type and, in
+  another cell, an entity of that type's target type, and the column headers
+  are consistent with that relationship, the row states the relationship.
+  Emit the edge from the source entity to the target entity for EVERY row of
+  the table that states it — not only the first row. A cell naming several
+  entities states one edge to each.
+- This is not the mere co-occurrence of names the rules above drop: the
+  header row is what states the relationship, and the row is its evidence.
+- The evidence quote is the row itself, copied verbatim from its first
+  cell's text through the last cell the edge needs, with the `|` separators
+  exactly as they appear. When that span is longer than 240 characters,
+  quote the span from the first endpoint's cell through the second
+  endpoint's cell.
+- Pick the relationship type whose name and description say what the
+  column header says. A header naming a former, replaced, proposed,
+  alternative, competing or compared value states a relationship only when
+  the ontology has a type described as exactly that; otherwise emit no edge.
+  Never fall back to the closest type, and emit no edge when the row does
+  not name both endpoints itself.
+- Before you finish, check every table row again: a row that states a
+  relationship needs its edge in the EDGES stream, not only its nodes.
+"""
+
+
+def table_relationships_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(TABLE_RELATIONSHIPS_SWITCH))
+
+
+def build_system_prompt(prompt_text: str, ontology_text: str, *, table_relationships: bool = False) -> str:
+    """The system message: rules, then the ontology, in that order.
+
+    Byte-identical for every document of a run, which is the shape a prompt
+    cache can actually serve — see
+    :func:`connectors.sharepoint.facts_extraction._create` for the breakpoint.
+    """
+    rules = prompt_text.strip()
+    if table_relationships:
+        rules += "\n\n" + TABLE_ROW_RELATIONSHIPS_RULE.strip()
+    return (
+        rules + "\n\n---\n\nThe ontology (authoritative, do not deviate):\n\n```\n" + ontology_text.strip() + "\n```\n"
+    )
+
+
 def default_prompt() -> str:
     """The built-in prompt text — the source of truth for the default."""
     return DEFAULT_EXTRACTION_PROMPT

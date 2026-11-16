@@ -53,15 +53,13 @@ def _json_safe(value: Any) -> Any:
     return json.loads(json.dumps(value, default=str))
 
 
-def _require_owner(user_id: str, artifact_id: str) -> dict[str, Any]:
-    from src.repositories import workflows_repo
+def _operator(user_id: str, artifact_id: str, operation: str, principal: Any) -> Any:
+    from src.workflows.operators import resolve_operator
 
-    workflow = workflows_repo().get(artifact_id)
-    if workflow is None:
-        raise WorkflowError("no such workflow")
-    if workflow["owner_user_id"] != user_id:
+    operator = resolve_operator(user_id, artifact_id, operation, principal=principal)
+    if not operator.has_owner_authority:
         raise NotEligible("only the workflow's owner can do this")
-    return workflow
+    return operator
 
 
 def check_readiness(
@@ -135,11 +133,12 @@ def activate(
     now: datetime | None = None,
     note: str | None = None,
     expected_active_activation_id: Any = NO_PRECONDITION,
+    principal: Any = None,
 ) -> dict[str, Any]:
-    from app.instance_config import get_agent_workflows_enabled
+    from app.instance_config import get_agent_workflows_works
     from src.repositories import workflow_activations_repo, workflows_repo
 
-    _require_owner(user_id, artifact_id)
+    operator = _operator(user_id, artifact_id, "activate", principal)
     clean_note = normalize_note(note)
     if version_number is None:
         latest = workflows_repo().latest_version(artifact_id)
@@ -154,7 +153,7 @@ def activate(
         raise ActiveChanged("the active version changed since you reviewed it; review the changes again")
     if not report.ready or report.digest is None or report.authority_epoch is None:
         raise NotReady(report)
-    if not get_agent_workflows_enabled():
+    if not get_agent_workflows_works():
         raise FeatureOff("workflows were turned off while the check ran")
     borrowed_pins = report.pins.get("borrowed_agents") or {}
     prepared = _prepare_borrowed(borrowed_pins)
@@ -184,6 +183,7 @@ def activate(
             acknowledgements=_json_safe(acknowledgements),
             note=clean_note,
             before_insert=lambda conn: _materialize_borrowed(prepared, user_id, conn, revisions),
+            instance_admin=operator.role == "instance_admin",
         )
     except ActivationConflict as exc:
         if expected_active_activation_id is NO_PRECONDITION:
@@ -256,15 +256,16 @@ def _tell_lenders(pins: dict[str, Any], activation_id: str, artifact_id: str) ->
         )
 
 
-def deactivate(*, user_id: str, artifact_id: str) -> dict[str, Any]:
+def deactivate(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str, Any]:
     from src.repositories import workflow_activations_repo
 
-    _require_owner(user_id, artifact_id)
+    operator = _operator(user_id, artifact_id, "deactivate", principal)
     repo = workflow_activations_repo()
     active = repo.get_active(artifact_id)
     if active is None:
         return {"deactivated": False, "activation_id": None}
-    return {"deactivated": repo.retire(active["id"], by_owner=user_id), "activation_id": active["id"]}
+    retired = repo.retire(active["id"], by_owner=user_id, instance_admin=operator.role == "instance_admin")
+    return {"deactivated": retired, "activation_id": active["id"]}
 
 
 def list_activations(artifact_id: str) -> list[dict[str, Any]]:

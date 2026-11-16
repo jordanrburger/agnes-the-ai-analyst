@@ -21,6 +21,7 @@ from src.metric_yaml import (
     split_upload_name,
 )
 from src.rbac import get_accessible_tables
+from src.request_memo import memoized, request_memo_scope
 from src.repositories import (
     metric_repo,
     table_registry_repo,
@@ -95,7 +96,7 @@ def _first_inaccessible_table(metric: dict, allowed: Optional[set]) -> Optional[
         return None
     repo = table_registry_repo()
     for name in _metric_table_names(metric):
-        row = repo.get_by_name(name)
+        row = memoized(("metric_table_by_name", name), lambda name=name: repo.get_by_name(name))
         table_id = row.get("id") if row else None
         if table_id is None or table_id not in allowed:
             return table_id or name
@@ -138,8 +139,13 @@ class MetricCreate(BaseModel):
     validation: Optional[dict] = None
 
 
-@router.get("/api/metrics", response_model=MetricCatalog, response_model_exclude_unset=True)
-async def list_metrics(
+@router.get(
+    "/api/metrics",
+    response_model=MetricCatalog,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(request_memo_scope)],
+)
+def list_metrics(
     request: Request,
     category: Optional[str] = None,
     view: Literal["full", "summary"] = "full",
@@ -200,8 +206,13 @@ async def list_metrics(
     return {"metrics": metrics, "count": len(metrics)}
 
 
-@router.get("/api/metrics/{metric_id:path}", response_model=MetricDetail, response_model_exclude_unset=True)
-async def get_metric(
+@router.get(
+    "/api/metrics/{metric_id:path}",
+    response_model=MetricDetail,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(request_memo_scope)],
+)
+def get_metric(
     metric_id: str,
     request: Request,
     user: dict = Depends(get_current_user),

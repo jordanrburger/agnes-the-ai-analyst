@@ -11,6 +11,15 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+BUDGET_RETRY_QUESTION = (
+    "The background task ran out of its spending limit for one run, so it did not finish. "
+    "Do you want me to run it again here, in this conversation, as a normal run instead of in the background?"
+)
+BUDGET_EXHAUSTED_NOTE = (
+    "The background task ran out of its spending limit for one run, so it did not finish. "
+    "The run budget for this conversation is used up, so raise it in the agent's settings before trying again."
+)
+
 
 class BackgroundRunRefused(RuntimeError):
     def __init__(self, code: str) -> None:
@@ -23,6 +32,27 @@ def _updated_prompt(prompt: str, instructions: list[str]) -> str:
         "\n\nSubsequent instructions from the same user, in order:\n" + "\n\n".join(instructions)
         if instructions
         else ""
+    )
+
+
+def _failed_job_denials(error: Any) -> dict[str, Any]:
+    text = error if isinstance(error, str) else ""
+    start = text.find("{")
+    try:
+        body = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _denied_step_note(result: dict[str, Any]) -> str:
+    if not result.get("unattended_denials"):
+        return ""
+    tool = str(result.get("unattended_denied_tool") or "a step")[:120]
+    return (
+        f"\n\nThis background run skipped a step that needs your approval ({tool}), "
+        "because nobody can approve inside a background run. Write to me again and I will do that step "
+        "here in the conversation, where you get the approval card."
     )
 
 
@@ -461,11 +491,13 @@ class CopilotBackgroundRunsPgRepository:
                 raise BackgroundRunRefused("background_child_invalid")
             conn.execute(
                 sa.text(
-                    "UPDATE chat_sessions SET delegated_from=:p,delegation_depth=1,private_since=:private,memory_off=:memory WHERE id=:s"
+                    "UPDATE chat_sessions SET delegated_from=:p,delegation_depth=1,private_since=:private,"
+                    "knowledge_repository_touched_at=:repository,memory_off=:memory WHERE id=:s"
                 ),
                 {
                     "p": binding["parent_session_id"],
                     "private": parent["private_since"],
+                    "repository": parent["knowledge_repository_touched_at"],
                     "memory": parent["memory_off"],
                     "s": session_id,
                 },
@@ -773,7 +805,7 @@ class CopilotBackgroundRunsPgRepository:
                 raise BackgroundRunRefused("background_binding_changed")
             _parent_on(conn, current, admission=False)
 
-    def append_bound_result(self, job_id: str) -> dict[str, Any] | None:
+    def append_bound_result(self, job_id: str, retry_here: bool = True) -> dict[str, Any] | None:
         from src.repositories import agent_conversation_repo
         from src.repositories.chat_messages_pg import insert_message_on
 
@@ -785,7 +817,7 @@ class CopilotBackgroundRunsPgRepository:
             row = (
                 conn.execute(
                     sa.text(
-                        "SELECT j.status,j.payload_json,r.status AS run_status FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
+                        "SELECT j.status,j.payload_json,j.error,r.status AS run_status,r.error_code FROM jobs j JOIN agent_runs r ON r.id=:r AND r.job_id=j.id WHERE j.id=:j"
                     ),
                     {"j": job_id, "r": binding["run_id"]},
                 )
@@ -795,15 +827,18 @@ class CopilotBackgroundRunsPgRepository:
             if row is None or row["status"] not in ("done", "failed"):
                 raise BackgroundRunRefused("background_result_not_terminal")
             payload = json.loads(row["payload_json"]) if isinstance(row["payload_json"], str) else row["payload_json"]
-            answer = (payload.get("result") or {}).get("answer")
+            outcome = payload.get("result") or _failed_job_denials(row["error"])
+            answer = outcome.get("answer")
             content = (
                 answer
                 if isinstance(answer, str) and answer.strip()
                 else "The background task was stopped."
                 if row["run_status"] == "cancelled"
+                else (BUDGET_RETRY_QUESTION if retry_here else BUDGET_EXHAUSTED_NOTE)
+                if row["error_code"] == "run_budget_exhausted"
                 else "The background task ended without a verified result. Open the run details for its status."
             )
-            content = content[:60000]
+            content = content[:60000] + _denied_step_note(outcome)
             key = "agent_post:run:" + binding["run_id"] + ":background-result-v1"
             parts = [{"type": "text", "text": content, "background_run_result": {"v": 1, "run_id": binding["run_id"]}}]
             parent_id = binding["parent_session_id"]

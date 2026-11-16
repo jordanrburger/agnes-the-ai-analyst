@@ -280,12 +280,13 @@ def reach_summary_for(
     owner_uncovered = False
     if data_mode == "shared" and identity and level in _MANAGE_LEVELS:
         try:
+            from app.auth.group_sources import group_labels
             from src.repositories import user_groups_repo, users_repo
 
             account = users_repo().get_by_id(str(identity)) or {}
             account_name = account.get("name") or account.get("email") or str(identity)
             audience = users_repo().artifact_audience(str(identity))
-            names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
+            names = {g["id"]: group_labels.display_name(g) or g["name"] for g in user_groups_repo().list_all()}
             everyone = everyone_group_id()
             if audience is not None:
                 serves_everyone = everyone in audience
@@ -307,10 +308,20 @@ def reach_summary_for(
     except Exception:  # noqa: BLE001
         snapshot = False
 
+    from app.artifacts.access import everyone_ended, public_link_ended
+
+    visibility = str(pub.get("visibility") or "instance")
+    instance_audience = str(pub.get("instance_audience") or "shared")
+    if visibility == "public" and public_link_ended(pub):
+        visibility = "instance"
+        instance_audience = "shared"
+    if instance_audience == "everyone" and everyone_ended(pub):
+        instance_audience = "shared"
+
     summary = compose_reach_summary(
-        visibility=str(pub.get("visibility") or "instance"),
-        instance_audience=str(pub.get("instance_audience") or "shared"),
-        shared_with=shared_with,
+        visibility=visibility,
+        instance_audience=instance_audience,
+        shared_with=[g for g in shared_with if not g.get("ended")],
         # The STORED password: on a public link it gates, on instance the
         # card calls it out as inert (`password_active` is the gate's rule).
         has_password=bool(pub.get("password_hash") or pub.get("has_password")),
@@ -326,7 +337,7 @@ def reach_summary_for(
         uncovered_names=uncovered_names,
         public_snapshot=snapshot,
         owner_uncovered=owner_uncovered,
-        people=people,
+        people=[p for p in people if not p.get("ended")],
         uncovered_people_names=uncovered_people_names,
     )
     # The page links the account's name to its admin page for an admin; the
