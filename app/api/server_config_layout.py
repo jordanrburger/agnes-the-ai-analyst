@@ -6390,6 +6390,16 @@ FIELDS: dict[str, _Field] = {
         "published Sheets stay readable.",
         "control": "toggle",
     },
+    "features.artifact_content_and_design_separation": {
+        "label": "Edit operations for HTML artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Editors and agents with a content grant change chosen text in any version of an HTML artifact and "
+        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Off: edits are "
+        "refused and published versions stay as they are.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",

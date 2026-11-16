@@ -11783,6 +11783,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "and changing Sheets answers 404 while published Sheets stay readable. Takes effect on the next request."
             ),
         },
+        "artifact_content_and_design_separation": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_content_and_design_separation", False),
+            "hint": (
+                "Artifact edits: Editors and agents with a content grant change chosen text in any version of an HTML "
+                "artifact and publish it as the new version; markup, styles and scripts stay as they are. OFF by "
+                "default; off, edits and outlines answer 404 and the MCP tools are hidden. Takes effect on the next "
+                "request."
+            ),
+        },
         "session_projection_incremental": {
             "kind": "bool",
             "default": _flag_default("features", "session_projection_incremental", False),
