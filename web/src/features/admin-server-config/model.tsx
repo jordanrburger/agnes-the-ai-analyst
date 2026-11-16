@@ -25,7 +25,6 @@ import {
   ALIAS_OPTIONS,
   CARD_COPY,
   DOMAIN,
-  EDGE_FULL_TOOLS,
   EMPTY_LABELS,
   EXAMPLES,
   GROUP_LISTS,
@@ -184,11 +183,6 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     return placeChatSetting(item)
   })
   const byKey = new Map(items.map((i) => [i.key, i]))
-  const fullTools = byKey.get(EDGE_FULL_TOOLS)?.value === true
-  for (const key of TOOL_LISTS) {
-    const item = byKey.get(key)
-    if (item) item.emptyLabel = fullTools ? 'every tool the person may use' : 'none'
-  }
   for (const s of data.settings) {
     const rule = s.only_when
     const switchItem = rule ? byKey.get(rule.key) : undefined

@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from 'react'
 import { ConfirmAction } from './ConfirmAction'
+import { multiPicker, type PickerGroup } from './EditableRows'
 import { StateView } from './StateView'
 import { DialogShell } from './DialogShell'
 import { StatusMark } from './StatusMark'
@@ -450,32 +451,27 @@ function ChecksControl({ item, id, value, disabled, onChange }: ControlProps) {
   )
 }
 
-interface OptionGroup {
-  label: string
-  items: string[]
-}
-
-function optionGroups(options: readonly SettingOption[]): (string | OptionGroup)[] {
-  if (!options.some((o) => o.group)) return options.map((o) => o.value)
-  const groups = new Map<string, string[]>()
-  for (const o of options) {
-    const label = o.group ?? 'Other'
-    groups.set(label, [...(groups.get(label) ?? []), o.value])
-  }
-  return [...groups].map(([label, items]) => ({ label, items }))
-}
-
 function OptionChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
-  const options = item.options
-  const byValue = useMemo(() => new Map((options ?? []).map((o) => [o.value, o])), [options])
-  const items = useMemo(() => optionGroups(options ?? []), [options])
+  const { options, accepts } = item
+  const picker = useMemo(
+    () =>
+      multiPicker(
+        (options ?? []).map((o) => ({
+          value: o.value,
+          label: o.label,
+          detail: o.description,
+          group: o.group,
+        })),
+        { accepts: accepts && ((v: string) => accepts.test(v)) },
+      ),
+    [options, accepts],
+  )
   const list = asList(value)
-  const label = (v: string) => byValue.get(v)?.label ?? v
   return (
-    <MultiCombobox<string, OptionGroup>
+    <MultiCombobox<string, PickerGroup>
+      {...picker}
       id={id}
       aria-label={item.label}
-      items={items}
       value={list}
       disabled={disabled}
       placeholder={list.length ? 'Add another' : 'Search, then pick'}
@@ -484,28 +480,6 @@ function OptionChipsControl({ item, id, value, disabled, onChange }: ControlProp
       selectableGroups
       collapsibleGroups
       createSeparator=","
-      canCreate={(query: string) =>
-        !byValue.has(query.trim()) && (!item.accepts || item.accepts.test(query.trim()))
-      }
-      queryToCreateValue={(query: string) => query.trim()}
-      queryToCreateLabel={(query: string) => `Add “${query}”`}
-      filter={(v: string, query: string) => {
-        const o = byValue.get(v)
-        return matchesAllTerms(o ? [o.label, o.description ?? '', o.value] : v, query)
-      }}
-      itemToStringLabel={label}
-      itemToChipLabel={label}
-      itemToLabel={(v: string) => {
-        const o = byValue.get(v)
-        return o?.description ? (
-          <span className="tw:flex tw:flex-col">
-            <span>{o.label}</span>
-            <span className="tw:text-xs tw:text-muted-foreground">{o.description}</span>
-          </span>
-        ) : (
-          label(v)
-        )
-      }}
       onValueChange={(next: string[]) =>
         onChange({ value: item.kind === 'list' ? next : next.join(', ') })
       }

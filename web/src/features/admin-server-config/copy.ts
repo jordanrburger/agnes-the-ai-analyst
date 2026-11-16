@@ -212,20 +212,19 @@ export const GROUP_LISTS: Record<string, { anyCase: boolean }> = {
 
 export const TOOL_LISTS: readonly string[] = ['mcp_edge_identity.tool_allowlist']
 
-export const TOOL_NOT_SERVED = 'Not available on this instance'
+export const TOOL_NOT_SERVED = 'Not recognised'
 
 export const TOOL_NAME = {
   test: (value: string) => /^[A-Za-z0-9_.:/-]+$/.test(value),
   example: 'query',
 }
 
-export const EDGE_FULL_TOOLS = 'features.mcp_edge_full_tools'
-
 export const EMPTY_LABELS: Record<string, string> = {
   'auth.allowed_domain': 'any domain',
   'graph.document_status_attributes': 'the built-in list',
   'graph.document_status_routes': 'the built-in list',
   'graph.provisional_document_statuses': 'the built-in list',
+  'mcp_edge_identity.tool_allowlist': 'no tools listed',
 }
 
 export const SYNONYMS: Record<string, string[]> = {

@@ -22,6 +22,22 @@ export interface EditableChoice {
   value: string
   label: string
   detail?: string
+  group?: string
+}
+
+export interface PickerGroup {
+  label: string
+  items: string[]
+}
+
+function pickerItems(options: readonly EditableChoice[]): (string | PickerGroup)[] {
+  if (!options.some((option) => option.group)) return options.map((option) => option.value)
+  const groups = new Map<string, string[]>()
+  for (const option of options) {
+    const label = option.group ?? 'Other'
+    groups.set(label, [...(groups.get(label) ?? []), option.value])
+  }
+  return [...groups].map(([label, items]) => ({ label, items }))
 }
 
 type Validate = (value: string, values: RowValues, all: readonly RowValues[]) => string | undefined
@@ -60,7 +76,10 @@ export function multiValues(value: string): string[] {
     .filter(Boolean)
 }
 
-export function multiPicker(options: readonly EditableChoice[]) {
+export function multiPicker(
+  options: readonly EditableChoice[],
+  { accepts }: { accepts?: (value: string) => boolean } = {},
+) {
   const byValue = new Map(options.map((option) => [option.value, option]))
   const taken = new Set(
     options
@@ -70,7 +89,7 @@ export function multiPicker(options: readonly EditableChoice[]) {
   )
   const label = (item: string) => byValue.get(item)?.label ?? item
   return {
-    items: options.map((option) => option.value),
+    items: pickerItems(options),
     filter: (item: string, query: string) => {
       const option = byValue.get(item)
       return matchesAllTerms(
@@ -78,7 +97,8 @@ export function multiPicker(options: readonly EditableChoice[]) {
         query,
       )
     },
-    canCreate: (query: string) => !taken.has(query.trim().toLowerCase()),
+    canCreate: (query: string) =>
+      !taken.has(query.trim().toLowerCase()) && (!accepts || accepts(query.trim())),
     queryToCreateValue: (query: string) => query.trim(),
     createSeparator: null,
     itemToStringLabel: label,
