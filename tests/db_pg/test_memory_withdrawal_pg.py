@@ -653,6 +653,32 @@ def test_a_re_read_of_a_longer_conversation_leaves_earlier_evidence_alone(store)
     assert after["support_distinct_users"] == 1
 
 
+def test_a_re_read_at_the_same_version_and_end_settles_evidence_when_the_switch_is_on(store, monkeypatch):
+    from src.corporate_memory import capture
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    proposals, _ = store
+    _read(
+        [_signal_row(0, "definition of bench", BENCH), _signal_row(1, "fiscal year", FISCAL)],
+        version=SIGNALS_PROMPT_VERSION,
+    )
+    bench = proposals.create(
+        action="create", subject="bench", payload=_payload(BENCH), evidence=[_signal_evidence(BENCH)]
+    )
+    fiscal = proposals.create(
+        action="create", subject="fiscal year", payload=_payload(FISCAL), evidence=[_signal_evidence(FISCAL)]
+    )
+    monkeypatch.setattr(capture, "get_memory_config", lambda: {"recapture_supersedes": True})
+
+    _read([_signal_row(0, "Definition of  bench", BENCH_V4)], version=SIGNALS_PROMPT_VERSION)
+
+    bench_after = proposals.get(bench["id"], reader=MemoryReader.organisation())
+    assert [(e["statement"], e["withdrawn_at"]) for e in bench_after["evidence"]] == [(BENCH_V4, None)]
+    fiscal_after = proposals.get(fiscal["id"], reader=MemoryReader.organisation())
+    assert fiscal_after["evidence"][0]["withdrawn_at"] is not None
+    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["count"] == 0
+
+
 def test_a_re_read_onto_withdrawn_wording_restores_it_instead_of_losing_the_support(store):
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 

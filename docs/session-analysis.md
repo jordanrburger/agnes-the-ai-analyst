@@ -1086,7 +1086,15 @@ version's: a signal already consumed stays consumed, with its proposal and
 is offered again only when there is one; proposal evidence of a signal not found
 again is withdrawn and the rest is re-pointed. Other paths that store at the same
 end and version, such as an uploaded session whose file gained earlier turns, keep
-their behaviour. Personal notes already written are not written twice. It answers
+their behaviour unless `memory_recapture_supersedes`
+(`corporate_memory_v2.recapture_supersedes`) is on. The walk's own capture is one of
+them: a facet prompt bump that leaves `SIGNALS_PROMPT_VERSION` alone, such as a
+`PERSONAL_SIGNALS_PROMPT_VERSION` bump or turning personal capture on or off,
+re-extracts every conversation and captures it again at the same end and version.
+With the switch off that capture replaces the stored signals without settling the
+evidence they backed, so proposals keep evidence whose wording no stored signal
+holds and used lessons come back unused; with it on, every capture at the same end
+and version is treated as an explicit recapture. Personal notes already written are not written twice. It answers
 with the capture status and how many memory signals the stored row held, never
 content: `stored`; `unchanged` when nothing was written, because the capture failed
 or ran out of time and the stored set was kept (a finished capture is never marked

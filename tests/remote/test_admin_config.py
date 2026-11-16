@@ -548,6 +548,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_check_fair_scoring": SweptFlag(
         ("corporate_memory_v2", "check_fair_scoring"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_recapture_supersedes": SweptFlag(
+        ("corporate_memory_v2", "recapture_supersedes"), inert_while_off=("corporate_memory_v2",)
+    ),
     "memory_decision_effects": SweptFlag(("features", "memory_decision_effects")),
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)

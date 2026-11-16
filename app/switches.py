@@ -2335,6 +2335,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_recapture_supersedes",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-11-16",
+        config_keys=("corporate_memory_v2", "recapture_supersedes"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "When session analysis reads a conversation again at the same point and the same signals prompt, "
+            "for example after its facets are extracted again, the lessons it found before are treated as "
+            "replaced: proposal evidence they backed is re-pointed to the new wording or withdrawn, and lessons "
+            "the improvement loop already used stay used. Needs `corporate_memory_v2` on. Off: the new lessons "
+            "replace the old ones, proposal evidence keeps the old wording, and lessons already used come back "
+            "unused, as before."
+        ),
+    ),
+    Switch(
         name="memory_proposal_merge",
         purpose="rollout",
         issue=3258,

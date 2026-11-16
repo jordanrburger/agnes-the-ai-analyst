@@ -296,6 +296,8 @@ def store_signals(
     recapture: bool = False,
 ) -> bool:
     superseded: list[dict[str, Any]] = []
+    config = get_memory_config()
+    recapture = recapture or bool(config and config.get("recapture_supersedes"))
 
     def reconcile(conn: Connection, old: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
         if conversation_end is None:
