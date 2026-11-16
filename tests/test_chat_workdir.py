@@ -1206,6 +1206,7 @@ def test_session_marketplace_refresh_follows_the_configured_size_limit(tmp_path,
     from app.instance_config import reset_cache
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
     overlay = tmp_path / "state" / "instance.yaml"
     overlay.parent.mkdir(parents=True)
     reset_cache()
