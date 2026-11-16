@@ -221,14 +221,14 @@ def test_an_answer_is_refused_before_merging_once_the_question_no_longer_reaches
     assert question_inbox.my_asks(_person("owner")) == []
 
 
-def test_someone_who_turned_questions_off_is_not_asked(ask_world):
+def test_the_chat_offer_opt_out_does_not_stop_inbox_asks(ask_world):
     from src.corporate_memory import question_inbox
     from src.repositories import user_preferences_repo
 
     user_preferences_repo().set_question_offers("owner", False)
     _signal(NRR, "asker", "c1")
     question_inbox.run_asks()
-    assert _open_asks(ask_world) == [("admin", NRR, ADMIN)]
+    assert _open_asks(ask_world) == [("owner", NRR, METRIC_OWNER)]
 
 
 def test_nobody_gets_a_fourth_ask_in_a_week(ask_world):

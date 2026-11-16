@@ -32,7 +32,7 @@ from src.corporate_memory.question_routing import (
     metric_ref,
     teachers_for,
 )
-from src.repositories import memory_question_asks_repo, user_preferences_repo
+from src.repositories import memory_question_asks_repo
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ class RoutingContext:
 
     def may_ask(self, user_id: str, question: OpenQuestion, now: datetime) -> bool:
         user = self.user(user_id)
-        if user is None or not user_preferences_repo().get_question_offers(user_id):
+        if user is None:
             return False
         if user_id not in self.eligible:
             self.eligible[user_id] = frozenset(
