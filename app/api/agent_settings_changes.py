@@ -1067,6 +1067,12 @@ def list_settings_changes(
         str(user["id"]), agent_id=agent_id, status=status, after_id=after, limit=limit + 1
     )
     page, has_more = rows[:limit], len(rows) > limit
+    log_safe(
+        user_id=str(user["id"]),
+        action="agent.settings_change.read",
+        resource=f"agent:{agent_id}" if agent_id else "agent-settings-changes",
+        params={"agent_id": agent_id, "status": status, "count": len(page)},
+    )
     return {
         "data": [change_view(row) for row in page],
         "has_more": has_more,
