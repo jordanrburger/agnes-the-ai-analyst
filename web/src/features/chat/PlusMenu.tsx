@@ -69,7 +69,8 @@ export const PlusMenu = ({
         align="start"
         side="top"
         collisionPadding={16}
-        className="tw:w-80 tw:max-w-[calc(100vw-2rem)]"
+        className="tw:w-80"
+        style={{ maxWidth: 'calc(100vw - 2rem)' }}
       >
         {entries(brand, artifacts, mediaHint, homeLabel).map((entry) => (
           <DropdownMenu.Item
