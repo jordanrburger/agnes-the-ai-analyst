@@ -49,5 +49,5 @@ export const usePickedConnections = (
   }, [])
   const cards = enabled && shown.chatId === chatId ? shown.cards : null
   const merged = useMemo(() => (cards ? withPickedState(state, cards) : state), [state, cards])
-  return { add, state: merged }
+  return { add, state: merged, count: cards?.length ?? 0 }
 }

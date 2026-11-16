@@ -978,6 +978,7 @@ export const ChatPage = ({
         item.kind === 'notice' ||
         (item.kind === 'message' && (item.message.role === 'user' || chatId !== null)),
     ) ||
+    picked.count > 0 ||
     !!session.topNotice ||
     session.state.turnInFlight ||
     runCards.views.length > 0
