@@ -45,9 +45,13 @@ export function viewHint(view: HelpedView): string {
   return VIEW_HELP[view].hint
 }
 
-export function chartHelp(view: HelpedView): string {
+const STARTED =
+  'Everyone under the person the chart starts from. Open a card to see who reports to that person; Up to moves the start one level up.'
+
+export function chartHelp(view: HelpedView, started = false): string {
   const help = VIEW_HELP[view]
-  return view === 'everyone' ? help.shows : `${help.shows} ${OPENS}`
+  if (view !== 'everyone') return `${help.shows} ${OPENS}`
+  return started ? STARTED : help.shows
 }
 
 export function listHelp(view: HelpedView): string {

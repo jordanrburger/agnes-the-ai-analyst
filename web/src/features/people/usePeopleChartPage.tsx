@@ -106,7 +106,7 @@ export function usePeopleChartPage({
               hint: viewHint(view.id),
             }))}
             activeId={group ?? 'everyone'}
-            description={chartHelp(group ?? 'everyone')}
+            description={chartHelp(group ?? 'everyone', Boolean(search.from))}
             onSelect={(id) => go({ group: PEOPLE_GROUPS.find((value) => value === id) })}
           />
         }
