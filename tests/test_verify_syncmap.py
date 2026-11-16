@@ -614,7 +614,6 @@ def _described_snapshot(description: str) -> str:
 
 
 def test_openapi_description_only_refresh_needs_no_regeneration():
-    """`gen:api` prints with `removeComments`, so a reworded description writes nothing."""
     assert (
         check_openapi_spa_types(
             ["tests/snapshots/openapi.json"], _described_snapshot("before"), _described_snapshot("after")
@@ -629,6 +628,17 @@ def test_openapi_property_named_description_still_blocks():
         components={"schemas": {"Thing": {"type": "object", "properties": {"description": {"type": "string"}}}}}
     )
     assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
+
+
+def test_openapi_discriminator_mapping_keyed_title_still_blocks():
+    def mapped(target: str) -> str:
+        union = {"oneOf": [], "discriminator": {"propertyName": "kind", "mapping": {"title": target}}}
+        return _snapshot(components={"schemas": {"Thing": union}})
+
+    findings = check_openapi_spa_types(
+        ["tests/snapshots/openapi.json"], mapped("#/components/schemas/A"), mapped("#/components/schemas/B")
+    )
+    assert len(findings) == 1
 
 
 def test_openapi_property_named_like_a_bound_still_blocks():
