@@ -39,7 +39,6 @@
     --ds-primary-light: var(--ln-blue-soft);
     --ds-primary-tint: var(--ln-blue-soft);
     --ds-primary-ink: #ffffff;
-    --ds-brand-accent: var(--ln-violet);
     --ds-assistant: var(--ln-blue);
     --ds-assistant-dark: var(--ln-blue-deep);
     --ds-assistant-soft: var(--ln-blue-soft);
@@ -51,7 +50,6 @@
     --ds-surface-sunken: #eff0f6;
     --ds-border: rgba(14, 16, 32, 0.09);
     --ds-border-light: rgba(14, 16, 32, 0.055);
-    --ds-divider: rgba(14, 16, 32, 0.055);
     --ds-text-primary: var(--ln-ink);
     --ds-text-secondary: #4a4e63;
     --ds-text-muted: #62667c;
@@ -123,7 +121,6 @@
     --ds-border: rgba(255, 255, 255, 0.09);
     --ds-border-float: rgba(255, 255, 255, 0.12);
     --ds-border-light: rgba(255, 255, 255, 0.06);
-    --ds-divider: rgba(255, 255, 255, 0.06);
     --ds-text-primary: #edeef4;
     --ds-text-secondary: #babdcb;
     --ds-text-muted: #9a9dae;

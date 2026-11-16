@@ -85,15 +85,10 @@ active.
      showing you around" surfaces: the guided tour, the "Ask Agnes"
      affordances and detail-page card, assistant voice cards, and the
      "Agnes is using…" pill. Deliberately distinct from
-     `--ds-primary` and from `--ds-agnes` so the assistant voice reads as
-     its own accent. Never reused for structural UI. (This family was
+     `--ds-primary` so the assistant voice reads as its own accent. Never reused for structural UI. (This family was
      `--ds-kai-*` until the assistant name was retired; the rename
      preserved the exact colors, and `--ds-kai-*` is defined nowhere —
      writing it leaves the surface uncoloured.)
-   - `--ds-agnes` / `--ds-agnes-soft` / `--ds-agnes-line` — the green
-     platform/brand accent kept for the user's own chat surfaces (e.g.
-     the user's message bubble) and legacy assistant callouts not yet
-     migrated to `--ds-assistant`. Never reused for structural UI.
    - Status: `--ds-accent-{info,warn,success,danger}-{bg,ink,line}`.
 4a. **Colour: read a role, never a raw colour.** New UI reads the role tokens in
    `app/web/static/css/color-roles.css`, which today point at the current
