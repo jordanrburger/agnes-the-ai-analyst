@@ -10179,6 +10179,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "corpus). A connection can override it on its source card."
                     ),
                 },
+                "batch_by_default": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Use the Anthropic Batches API for extraction when no transport is saved: half the "
+                        "price per document, with up to 24 hours of latency per batch. A saved transport on "
+                        "the instance or a connection still wins, and a pass on Vertex AI stays on sync."
+                    ),
+                },
                 "retry_mode": {
                     "kind": "string",
                     "default": "on_gate_fail",

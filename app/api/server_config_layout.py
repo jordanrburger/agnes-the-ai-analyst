@@ -2968,6 +2968,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
+    "extraction.facts.batch_by_default": {
+        "label": "Batch extraction by default",
+        "area": "knowledge",
+        "group": "Fact extraction",
+        "tier": "advanced",
+        "help": "Extraction uses the Anthropic Batches API when no transport is saved: half the price, "
+        "with up to 24 hours before a document reaches the graph.",
+        "control": "toggle",
+    },
     "extraction.facts.empty_reply_guard_enabled": {
         "label": "Retry empty replies",
         "area": "knowledge",
