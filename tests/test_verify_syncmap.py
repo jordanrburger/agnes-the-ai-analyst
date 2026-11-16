@@ -622,14 +622,6 @@ def test_openapi_description_only_refresh_needs_no_regeneration():
     )
 
 
-def test_openapi_property_named_description_still_blocks():
-    before = _snapshot(components={"schemas": {"Thing": {"type": "object", "properties": {}}}})
-    after = _snapshot(
-        components={"schemas": {"Thing": {"type": "object", "properties": {"description": {"type": "string"}}}}}
-    )
-    assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
-
-
 def test_openapi_description_of_a_property_named_like_a_keyword_needs_no_regeneration():
     def described(description: str) -> str:
         field = {"type": "string", "description": description}
@@ -650,11 +642,10 @@ def test_openapi_discriminator_mapping_keyed_title_still_blocks():
     assert len(findings) == 1
 
 
-def test_openapi_property_named_like_a_bound_still_blocks():
+@pytest.mark.parametrize(("name", "field_type"), [("maximum", "integer"), ("description", "string")])
+def test_openapi_property_named_like_a_bound_still_blocks(name: str, field_type: str):
     before = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {}}}})
-    after = _snapshot(
-        components={"schemas": {"Range": {"type": "object", "properties": {"maximum": {"type": "integer"}}}}}
-    )
+    after = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {name: {"type": field_type}}}}})
     assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
 
 
