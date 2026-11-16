@@ -105,9 +105,9 @@ def _open_questions() -> int | None:
     from src.corporate_memory.question_routing import asks_on
 
     if asks_on():
-        from src.corporate_memory.question_inbox import asked_question_keys
+        from src.corporate_memory.question_inbox import unasked_open_question_count
 
-        return count_open_questions(skip_keys=asked_question_keys())
+        return unasked_open_question_count()
     return count_open_questions()
 
 

@@ -6,7 +6,8 @@
   me and Dismiss, plus the questions worded like it to tick as the same question; ticked look-alikes are merged
   before the answer, so one answer closes them all. Nobody gets more than three asks a week, Not me passes the
   question on, and an ask nobody settles expires after a week; while asks are on, the admins' "nobody has answered"
-  notice counts only the questions nobody is being asked. Answers go through the usual proposal, checks and approval policy. `agnes memory
+  notice counts only the questions nobody is being asked, directly or as a look-alike shown under one. A person
+  is asked one of two look-alikes and sees the other under it, so a repeat costs one ask. Answers go through the usual proposal, checks and approval policy. `agnes memory
   asks` lists and settles them from the CLI. While the switch is on, a suggested domain that clears a confidence
   bar reaches its curators without an admin confirming it (`corporate_memory_v2.question_domain_coverage` and
   `question_domain_margin` set the bar), and `agnes admin memory pipeline` shows a line with

@@ -189,6 +189,7 @@ def test_answer_merges_the_ticked_lookalikes_and_closes_them_all(ask_world):
     assert question_inbox.run_asks()["asked"] == 1
     assert _open_asks(ask_world) == [("owner", NRR, METRIC_OWNER)]
     assert question_inbox.run_asks()["asked"] == 0
+    assert question_inbox.unasked_open_question_count() == 0
     ask = memory_question_asks_repo().open_for_user("owner", channel="inbox")[0]
     _, question = question_inbox.ask_detail(ask["id"], user=_person("owner"))
     assert question is not None

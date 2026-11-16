@@ -273,6 +273,13 @@ def _covered_inline(groups: Sequence[OpenQuestion], context: RoutingContext) -> 
     return covered
 
 
+def unasked_open_question_count() -> int:
+    groups = routed_open_groups()
+    pending = asked_question_keys()
+    covered = _covered_inline(groups, load_context(groups))
+    return sum(1 for g in groups if g.is_question and not pending & set(g.member_keys) and g.question_id not in covered)
+
+
 def close_settled_elsewhere(groups: Sequence[OpenQuestion] | None = None) -> int:
     open_keys = {key for g in (routed_open_groups() if groups is None else groups) for key in g.member_keys}
     repo = memory_question_asks_repo()

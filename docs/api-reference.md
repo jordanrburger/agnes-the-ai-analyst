@@ -11419,7 +11419,9 @@ person in seven days across inbox and chat, never a question they asked, said
 Not me to or were asked this week. The person gets a `memory_question_ask`
 inbox item. Inbox asks pass the same sensitivity screen as chat offers. An
 ask nobody settles expires after seven days, and while asks are on the admins'
-rolled-up open-questions count leaves out the questions currently asked. `GET
+rolled-up open-questions count leaves out the questions currently asked and
+the look-alikes shown under them. A look-alike shown under a waiting ask is
+not asked to that person separately. `GET
 /api/memory/question-asks/{ask_id}` adds the question's `lookalikes`
 (`{question_id, subject}`, the other open groups worded alike) while the ask
 waits. `POST .../answer` (`{"answer", "merge_question_ids"}`) merges the named

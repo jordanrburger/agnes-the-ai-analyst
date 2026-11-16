@@ -526,12 +526,8 @@ def open_groups() -> list[OpenQuestion]:
     return [g for g in _all_groups() if g.status == QUESTION_OPEN]
 
 
-def count_open_questions(*, skip_keys: set[str] | None = None) -> int:
-    return sum(
-        1
-        for g in _all_groups()
-        if g.status == QUESTION_OPEN and g.is_question and not (skip_keys and skip_keys & set(g.member_keys))
-    )
+def count_open_questions() -> int:
+    return sum(1 for g in _all_groups() if g.status == QUESTION_OPEN and g.is_question)
 
 
 def _find(question_id: str, *, suggestions: bool = False) -> OpenQuestion:
