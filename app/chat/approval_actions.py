@@ -1974,9 +1974,10 @@ def _taken_label(ctx: _Ctx, role: Any, number: Any) -> str:
     if not ctx.artifact or not isinstance(number, int) or isinstance(number, bool):
         return label
     try:
-        from src.repositories import artifact_parts_repo
+        from src.artifacts.composed_publish import optional_repo
 
-        rows = artifact_parts_repo().version_parts(str(ctx.artifact["id"]), number)
+        repo = optional_repo()
+        rows = repo.version_parts(str(ctx.artifact["id"]), number) if repo is not None else []
     except Exception:
         logger.debug("action approval preview: parts of the taken version unavailable", exc_info=True)
         return label

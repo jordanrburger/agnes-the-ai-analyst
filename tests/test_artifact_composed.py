@@ -85,3 +85,22 @@ def test_dataset_key_order_does_not_change_the_compiled_page_and_parts_read_as_j
 def test_author_css_comments_are_stripped_like_a_browser_including_unterminated_ones():
     assert composed.css_classes("/* a" * 2_000 + ".x{}#y{}") == set()
     assert composed.css_classes("/* .gone */ .kept{} /* .open") == {"kept"}
+
+
+def test_paths_that_are_not_composed_work_without_the_parts_repository(monkeypatch):
+    from src.artifacts import composed_publish, transfer_export
+    from src.repository_errors import RequiresPostgresBackend
+
+    def unavailable():
+        raise RequiresPostgresBackend("artifact_parts")
+
+    monkeypatch.setattr("src.repositories.artifact_parts_repo", unavailable)
+    monkeypatch.setattr("src.artifacts.artifact_edit.enabled", lambda: True)
+    composed = composed_publish.ComposedArtifacts(None)
+
+    assert composed.manifest_row("a1", 1) is None and composed.load("a1", 1) is None
+    assert composed.lock_state("a1") == {"locked": False}
+    assert composed_publish.sweep_parts(store=None, grace_seconds=0) == 0
+    assert transfer_export._composed_parts(None, "a1", 1, "base") is None
+    composed_publish.enforce_look(None, "a1", None)
+    composed_publish.enforce_head_look(None, "a1", 1)

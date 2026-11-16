@@ -64,6 +64,15 @@ def _repo() -> Any:
     return artifact_parts_repo()
 
 
+def optional_repo() -> Any:
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        return _repo()
+    except RequiresPostgresBackend:
+        return None
+
+
 def _parts() -> Any:
     from src.repositories.artifact_parts_pg import ArtifactPartsPgRepository
 
@@ -81,7 +90,7 @@ def _look_locked(message: str) -> LookLocked:
 def enforce_look(conn: Any, artifact_id: str, look: tuple[str, str] | None) -> None:
     from src.artifacts.artifact_edit import enabled
 
-    if not enabled():
+    if not enabled() or optional_repo() is None:
         return
     lock = _parts().lock_in(conn, artifact_id)
     if lock is None:
@@ -95,7 +104,7 @@ def enforce_look(conn: Any, artifact_id: str, look: tuple[str, str] | None) -> N
 def enforce_head_look(conn: Any, artifact_id: str, head: int | None) -> None:
     from src.artifacts.artifact_edit import enabled
 
-    if head is None or not enabled():
+    if head is None or not enabled() or optional_repo() is None:
         return
     lock = _parts().lock_in(conn, artifact_id)
     if lock is None:
@@ -116,12 +125,17 @@ def settle_reservation(artifacts: Any, token: str) -> None:
 
 
 def collect_rowless_part(store: Any, key: str) -> bool:
+    repo = optional_repo()
+    if repo is None:
+        return False
     pieces = key.split("/")
-    return _repo().collect_rowless(pieces[1], pieces[3], lambda: store.delete_object(key))
+    return repo.collect_rowless(pieces[1], pieces[3], lambda: store.delete_object(key))
 
 
 def sweep_parts(*, store: Any, grace_seconds: int) -> int:
-    repo = _repo()
+    repo = optional_repo()
+    if repo is None:
+        return 0
     removed = 0
     for artifact_id, sha in repo.unreferenced_before(grace_seconds, SWEEP_BATCH):
         key = part_key(artifact_id, sha)
@@ -205,13 +219,17 @@ class ComposedArtifacts:
         return Built(parts=parts, html=page, markdown=markdown, manifest=manifest, blobs=blobs)
 
     def manifest_row(self, artifact_id: str, number: int) -> list[dict[str, Any]] | None:
-        rows = _repo().version_parts(artifact_id, number)
+        repo = optional_repo()
+        if repo is None:
+            return None
+        rows = repo.version_parts(artifact_id, number)
         if not any(row["role"] == "manifest" for row in rows):
             return None
         return rows
 
     def is_composed(self, artifact_id: str, number: int) -> bool:
-        return bool(_repo().composed_versions(artifact_id, [number]))
+        repo = optional_repo()
+        return repo is not None and bool(repo.composed_versions(artifact_id, [number]))
 
     def _blob(self, artifact_id: str, sha: str) -> bytes:
         raw = self.artifacts.store.get_bytes(part_key(artifact_id, sha))
@@ -334,6 +352,8 @@ class ComposedArtifacts:
     def attach_imported(
         self, artifact_id: str, number: int, blobs: dict[str, bytes], html_sha256: str, title: str
     ) -> bool:
+        if optional_repo() is None:
+            return False
         built = self._imported_build(blobs, html_sha256, title)
         if built is None:
             return False
@@ -489,14 +509,16 @@ class ComposedArtifacts:
             raise
 
     def precheck_look(self, artifact_id: str, look: tuple[str, str] | None) -> None:
-        lock = _repo().lock(artifact_id)
+        repo = optional_repo()
+        lock = repo.lock(artifact_id) if repo is not None else None
         if lock is None:
             return
         if look is None or tuple(look) != (lock["design_sha256"], lock["behaviour_sha256"]):
             raise _look_locked("this edit would change the locked design or behaviour part")
 
     def lock_state(self, artifact_id: str) -> dict[str, Any]:
-        lock = _repo().lock(artifact_id)
+        repo = optional_repo()
+        lock = repo.lock(artifact_id) if repo is not None else None
         if lock is None:
             return {"locked": False}
         return {

@@ -554,10 +554,12 @@ def _revision(
 
 
 def _composed_parts(builder: _Builder, artifact_id: str, number: int, base: str) -> dict[str, FileRef] | None:
-    from src.artifacts.composed_publish import part_key
-    from src.repositories import artifact_parts_repo
+    from src.artifacts.composed_publish import optional_repo, part_key
 
-    rows = artifact_parts_repo().version_parts(artifact_id, number)
+    repo = optional_repo()
+    if repo is None:
+        return None
+    rows = repo.version_parts(artifact_id, number)
     if not any(row["role"] == "manifest" for row in rows):
         return None
     out: dict[str, FileRef] = {}
