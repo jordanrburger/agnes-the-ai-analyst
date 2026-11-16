@@ -6987,7 +6987,10 @@ host, all of them for **signed-in readers only**:
   `generation`, `refresh_min_interval_s`, `can_refresh`, `next_allowed_at`.
 - `GET /p/{share_id}/data/{name}` — one query's result (`columns`, `rows`,
   `refreshed_at`, `stale_seconds`, `truncated`, `generation`). In `viewer`
-  mode a query not yet run for this reader answers `409 refresh_required`.
+  mode a query not yet run for this reader answers `409 refresh_required`,
+  and the manifest, this route and the refresh answer
+  `503 viewer_data_unavailable` while the coordination backend that holds
+  per-reader results does not answer.
 - `POST /p/{share_id}/data/refresh` — `shared`: `202 {job_id, generation,
   next_allowed_at, max_wait_s}` (`max_wait_s`: how long the job may run —
   the worker's ceiling for one refresh) after enqueueing one deduplicated `artifacts-refresh`
