@@ -11798,9 +11798,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "artifact_content_and_design_separation", False),
             "hint": (
                 "Artifact edits: Editors and agents with a content grant change chosen text in any version of an HTML "
-                "artifact and publish it as the new version; markup, styles and scripts stay as they are. OFF by "
-                "default; off, edits and outlines answer 404 and the MCP tools are hidden. Takes effect on the next "
-                "request."
+                "artifact and publish it as the new version; markup, styles and scripts stay as they are. Also "
+                "composed artifacts: HTML published as design, behaviour, content and data parts, edited part by "
+                "part, with an owner's lock on the look. OFF by default; off, edits, outlines, parts and the lock "
+                "answer 404 and the MCP tools are hidden. Takes effect on the next request."
             ),
         },
         "session_projection_incremental": {

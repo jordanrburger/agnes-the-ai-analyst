@@ -6392,8 +6392,9 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "Editors and agents with a content grant change chosen text in any version of an HTML artifact and "
-        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Off: edits are "
-        "refused and published versions stay as they are.",
+        "publish it as the new version, with a receipt; markup, styles and scripts stay byte for byte. Also composed "
+        "artifacts, published as design, behaviour, content and data parts and edited part by part, with an owner's "
+        "lock on the look. Off: edits and composed publishing are refused and published versions stay as they are.",
         "control": "toggle",
     },
     "features.data_app_query_cost": {
