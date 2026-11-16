@@ -85,20 +85,22 @@ _JUDGEMENT = sa.text(
 )
 _NORMALIZED = "lower(regexp_replace(trim({}), '\\s+', ' ', 'g'))"
 _ORGANISATION_SCOPE = "(p.payload->>'scope' = 'all' OR p.payload->>'scope' ~ :group_scope)"
+_NO_BACKING_SIGNAL = (
+    "NOT EXISTS (SELECT 1 FROM memory_signals s WHERE s.source = e.source AND s.thread_id = e.thread_id "
+    f"AND s.signal_kind = e.signal_kind AND {_NORMALIZED.format('s.statement')} = "
+    f"{_NORMALIZED.format('e.statement')})"
+)
 _UNBACKED_FILTER = (
     f"p.target_kind = '{TARGET_KIND_MEMORY}' AND p.status IN {_OPEN_SQL} AND {_ORGANISATION_SCOPE} "
     "AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e "
     "WHERE e.proposal_id = p.id AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL "
-    "AND e.kept_reason IS NULL "
-    "AND NOT EXISTS (SELECT 1 FROM memory_signals s WHERE s.source = e.source AND s.thread_id = e.thread_id "
-    f"AND s.signal_kind = e.signal_kind AND {_NORMALIZED.format('s.statement')} = "
-    f"{_NORMALIZED.format('e.statement')}))"
+    f"AND e.kept_reason IS NULL AND {_NO_BACKING_SIGNAL})"
 )
 _UNBACKED_COUNT = sa.text(f"SELECT COUNT(*) FROM improvement_proposals p WHERE {_UNBACKED_FILTER}")
 _KEPT_BY_QUOTE_COUNT = sa.text(
     "SELECT COUNT(DISTINCT p.id) FROM improvement_proposals p JOIN improvement_proposal_evidence e "
     f"ON e.proposal_id = p.id WHERE p.target_kind = '{TARGET_KIND_MEMORY}' AND {_ORGANISATION_SCOPE} "
-    "AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL AND e.kept_reason IS NOT NULL"
+    f"AND e.evidence_kind = 'signal' AND e.withdrawn_at IS NULL AND e.kept_reason IS NOT NULL AND {_NO_BACKING_SIGNAL}"
 )
 _UNBACKED_LIST = sa.text(
     f"SELECT p.id, p.subject, p.status FROM improvement_proposals p WHERE {_UNBACKED_FILTER} "

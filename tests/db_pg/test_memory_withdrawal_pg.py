@@ -713,12 +713,14 @@ def test_kept_evidence_is_reconciled_again_by_later_rereads(store):
         "fiscal year",
     )
     assert reread([], recapture=True)["kept_reason"] == "quote_in_conversation"
+    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["kept_by_quote"] == 1
     found = reread([_signal_row(0, "Fiscal year", "The fiscal year begins on July 1.")], recapture=True)
     assert (found["statement"], found["withdrawn_at"], found["kept_reason"]) == (
         "The fiscal year begins on July 1.",
         None,
         None,
     )
+    assert proposals.unbacked_evidence(limit=10, reader=MemoryReader.organisation())["kept_by_quote"] == 0
     assert _open_proposals(proposals, item["id"], "retire") == []
 
 
