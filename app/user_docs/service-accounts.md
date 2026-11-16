@@ -144,7 +144,9 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   id, email or linked identity, and nothing else about them. Someone who has
   never signed in is not found until their first SSO sign-in.
 - **Report service problems** (`write:service-problems`): tell every admin
-  in their inbox about a problem the job cannot fix itself.
+  in their inbox about a problem the job cannot fix itself. New problems in
+  one report share one post to the instance alert webhook, even when earlier
+  problems remain open. Repeating or closing a problem sends no further post.
 - **Write access policies** (`write:access-policies`): replace the access
   policy of the tables you allowed the account to write, with the same checks
   as your own edit: the table must not be distributed, the policy needs a note,

@@ -131,6 +131,15 @@ def test_postgres_shm_size_covers_maintenance_work_mem():
     assert _call("agnes_pg_shm_size_mb", "257024") == "9236"
 
 
+def test_postgres_sizing_basis_follows_postgres_mem_limit():
+    assert _call("agnes_pg_sizing_basis_mb", "65536", "''") == "65536"
+    assert _call("agnes_pg_sizing_basis_mb", "65536", "12g") == "12288"
+    assert _call("agnes_pg_sizing_basis_mb", "65536", "12288m") == "12288"
+    assert _call("agnes_pg_sizing_basis_mb", "65536", "12GB") == "12288"
+    assert _call("agnes_pg_sizing_basis_mb", "65536", "12884901888") == "12288"
+    assert _call("agnes_pg_sizing_basis_mb", "16384", "64g") == "16384"
+
+
 def test_full_resolution_end_to_end():
     """Execute the resolution/derivation lines that immediately follow the
     marker block in the template — auto-detection off "auto", pure
@@ -163,6 +172,7 @@ def test_full_resolution_end_to_end():
         'scheduler_mem_limit="auto"\n'
         'extraction_worker_mem_limit="16g"\n'  # explicit override must win untouched
         'extraction_worker_replicas="6"\n'  # the live TCRD-296 gap #76 incident: 6 replicas
+        'postgres_mem_limit=""\n'
          + section + "\n"
         'printf "%s\\n" "$RESOLVED_APP_MEM_LIMIT" "$RESOLVED_SCHEDULER_MEM_LIMIT" '
         '"$RESOLVED_EXTRACTION_WORKER_MEM_LIMIT" "$AGNES_PG_SHARED_BUFFERS" "$AGNES_PG_SHM_SIZE" '

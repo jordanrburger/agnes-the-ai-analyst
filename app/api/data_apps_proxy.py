@@ -73,6 +73,7 @@ from app.api.data_apps import (
     release_op_lease,
     rotation_eligible,
     same_origin_serving_allowed,
+    settle_readiness,
     try_acquire_op_lease,
 )
 from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_credential_claims, viewer_via
@@ -1063,6 +1064,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     _touch(row)
 
     state = row["state"]
+    if state == "deploying" and _recheck_due(row["id"]):
+        state, _ready = await run_in_threadpool(settle_readiness, row)
+        row = {**row, "state": state}
 
     if state == "running":
         # Minted HERE and nowhere earlier: after RBAC, after the same-origin

@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
-  AppLink,
   ArtifactFrame,
   AskAgnesButton,
   copyText,
@@ -61,7 +60,6 @@ import {
   sectionHash,
   hasArrival,
   readArrival,
-  stayOnReader,
   utmTags,
   withVersion,
   withoutArrival,
@@ -1418,13 +1416,7 @@ export function useArtifactViewer(
       navigating ? (
         <StateView size="page" state="loading" message="Opening the link…" />
       ) : onPage && !trashed ? (
-        viewedPage && pageVersion && a.url && locked(a) ? (
-          <Unlock
-            href={stayOnReader(
-              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
-            )}
-          />
-        ) : viewedPage && pageVersion && a.url ? (
+        viewedPage && pageVersion && a.url ? (
           <ArtifactFrame
             key={viewedPage.id}
             sandbox={READING_FRAME_SANDBOX}
@@ -1432,9 +1424,7 @@ export function useArtifactViewer(
             bare
             title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
             seed={`${a.id}:${viewedPage.id}`}
-            openHref={stayOnReader(
-              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
-            )}
+            openHref={`${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`}
             loadKey={`${viewedPage.id}:${pageVersion}:${reloadTick}`}
             load={() =>
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
@@ -1508,8 +1498,6 @@ export function useArtifactViewer(
               : 'The first version shows here once it’s published.'
           }
         />
-      ) : locked(a) ? (
-        <Unlock href={stayOnReader(String(a.url))} />
       ) : (
         <ArtifactFrame
           sandbox={READING_FRAME_SANDBOX}
@@ -1517,7 +1505,7 @@ export function useArtifactViewer(
           bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
-          openHref={a.url ? stayOnReader(a.url) : a.url}
+          openHref={a.url}
           loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}:${reloadTick}`}
           load={() =>
             embedSrc(
@@ -1780,22 +1768,4 @@ function validityNote(
 
 function locked(a: ArtifactView): boolean {
   return !at(a.viewer?.level, 'manage') && a.has_password === true && a.visibility === 'public'
-}
-
-function Unlock({ href }: { href: string }) {
-  return (
-    <StateView
-      size="page"
-      state="blocked"
-      title="This artifact is password-protected"
-      message="Open it on its own page and enter the password to read it."
-      action={
-        <Button variant="secondary" asChild>
-          <AppLink href={href} external>
-            Open to unlock
-          </AppLink>
-        </Button>
-      }
-    />
-  )
 }

@@ -4138,15 +4138,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.table_connection_edit": {
-        "label": "Choose a table's connection",
-        "area": "data",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Lets an admin choose which source connection a Keboola table is read from: in the table's Edit "
-        "panel and over MCP (register with a connection, edit a registered table). Off by default.",
-        "control": "toggle",
-    },
     "features.cant_answer_reports": {
         "label": "Can't-Answer Reports and Data Requests",
         "area": "knowledge",
@@ -4950,6 +4941,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Each person picks in their settings, with an override per agent: always ask, everything except "
         "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
         "wallet budget is refused by the wallet. Off by default.",
+        "control": "toggle",
+    },
+    "features.agent_surface_parity": {
+        "label": "Manage agents from the CLI and Claude too",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A person lists, refuses and stops agent handoffs from the CLI and their Claude connector, not "
+        "only in the web chat. Allowing a handoff stays in the web chat or with a full-surface personal token. "
+        "Agent runs still cannot do any of it for themselves. Off by default.",
         "control": "toggle",
     },
     "features.quick_choices": {

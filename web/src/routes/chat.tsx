@@ -135,6 +135,7 @@ function ChatRoute() {
       agentPanel={bootstrap.flags?.guards.agent_panel === true}
       agentFirstPrompts={bootstrap.switches?.agent_first_prompts === true}
       agentChatSetup={bootstrap.switches?.agent_chat_setup === true}
+      handoffChains={bootstrap.flags?.guards.agent_handoff_chains === true}
       quickChoices={bootstrap.chat_quick_choices === true}
       onCreated={(id) => void navigate({ search: { session: id, ...paneAgent }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id, ...paneAgent } })}
