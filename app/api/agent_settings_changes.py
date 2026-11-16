@@ -318,6 +318,8 @@ def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
     if policy is None:
         return False
     held = current["action_policy"]
+    if any(tool_id not in policy for tool_id in held):
+        return True
     return any(tool_id not in held or held[tool_id] != rules for tool_id, rules in policy.items())
 
 
