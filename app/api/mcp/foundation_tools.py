@@ -5690,6 +5690,9 @@ def register_foundation_tools(
             denied["hint"] = "Several people match; ask your owner which one, or pass the email."
         return denied
 
+    def _server_origin(result: dict) -> dict:
+        return result if result.get("status") == "denied" else {"source": "server", **result}
+
     @tool(read_only=False, idempotent=False)
     async def ask_colleague_agent(
         colleague: str, question: str, why: str, thread_id: str = "", agent: str = "", wait_until: str = ""
@@ -5901,7 +5904,7 @@ def register_foundation_tools(
         }
         params["limit"] = max(1, min(int(limit), 200))
         status, data = await _wallet_call("GET", "/api/v1/agent-handoff-chains", params=params)
-        return _exchange_result(status, data)
+        return _server_origin(_exchange_result(status, data))
 
     @tool(read_only=True)
     async def agent_handoff_chain_get(chain_id: str) -> dict:
@@ -5913,7 +5916,7 @@ def register_foundation_tools(
         Mirrors ``GET /api/v1/agent-handoff-chains/{chain_id}``.
         """
         status, data = await _wallet_call("GET", f"/api/v1/agent-handoff-chains/{_path_segment(chain_id)}")
-        return _exchange_result(status, data)
+        return _server_origin(_exchange_result(status, data))
 
     @tool(read_only=False, destructive=True, idempotent=True)
     async def agent_handoff_chain_stop(chain_id: str) -> dict:
