@@ -116,6 +116,7 @@ def test_a_tracker_push_reaches_the_feed_and_a_connectors_own_comment_does_not(e
     assert comment["data"]["body"] == "Fixed" and comment["data"]["files"] == 0
     assert comment["data"]["author"] == {"kind": "support", "name": "Sam", "agnes_user_id": None}
     assert status["data"]["from"] == "open" and status["data"]["to"] == "resolved"
+    assert status["data"]["by"] == {"name": "Support tracker", "kind": "support"}
 
     show = f"/api/admin/issue-connectors/{env['connector']['id']}"
     assert env["client"].get(show, headers=env["admin"]).json()["unacked_events"] == 2
@@ -234,27 +235,43 @@ def test_a_mirror_ack_returns_the_comments_written_before_it(env):
     assert [(e["type"], e["thread_ref"], e["data"]["body"]) for e in events] == [("comment.created", "T9", "Any news")]
 
 
-def test_responder_changed_carries_only_the_responders_id_name_and_kind(env):
+def test_responder_changed_carries_the_moves_kind_and_reason(env):
     from src.repositories.issue_triage_pg import insert_move
 
     issue_id = _file(env)
     cursor = _head(env)
     with _engine().begin() as conn:
-        insert_move(
-            conn,
-            issue_id,
-            move="reassign",
-            from_responder_id=None,
-            to_id="default",
-            to_kind="group",
-            confidence=None,
-            reason="private reasoning",
-            actor_id="admin1",
-            actor_name="Admin",
-        )
-    (event,), _cursor = _read(env, cursor)
-    assert event["type"] == "responder.changed"
-    assert event["data"] == {"responder": {"id": "default", "name": "Coordinators", "kind": "group"}}
+        for move, to_id, reason, actor_name in (
+            ("triage", "default", None, None),
+            ("decline", "data", "not ours", "L1"),
+        ):
+            insert_move(
+                conn,
+                issue_id,
+                move=move,
+                from_responder_id=None,
+                to_id=to_id,
+                to_kind="group",
+                confidence=None,
+                reason=reason,
+                actor_id=None,
+                actor_name=actor_name,
+            )
+    events, _cursor = _read(env, cursor)
+    assert [e["type"] for e in events] == ["responder.changed", "responder.changed"]
+    assert [(e["data"]["responder"]["id"], e["data"]["move"], e["data"]["reason"]) for e in events] == [
+        ("default", "triage", None),
+        ("data", "decline", "not ours"),
+    ]
+
+
+def test_a_staff_resolve_names_the_resolver(env):
+    issue_id = _file(env)
+    cursor = _head(env)
+    done = env["client"].post(f"/api/admin/issues/{issue_id}/resolve", json={}, headers=env["admin"])
+    assert done.status_code == 200, done.text
+    [status] = [e for e in _read(env, cursor)[0] if e["type"] == "status.changed"]
+    assert status["data"]["by"] == {"name": "Admin", "kind": "staff"}
 
 
 def test_a_restricted_report_contributes_nothing(env):

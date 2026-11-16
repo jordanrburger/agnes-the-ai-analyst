@@ -404,8 +404,9 @@ class IssueConnectorsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref "
-                    f"{_visible_events(':c')} AND e.position > :p ORDER BY e.position LIMIT :scan"
+                    f"SELECT e.event_id, e.position, e.issue_id, e.kind, e.data, e.occurred_at, l.thread_ref, "
+                    f"m.move, m.reason {_visible_events(':c', _EVENT_MOVE)} AND e.position > :p "
+                    "ORDER BY e.position LIMIT :scan"
                 ),
                 {"c": connector_id, "p": after, "scan": scan},
             ).mappings()
@@ -429,9 +430,14 @@ class IssueConnectorsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT r.id, r.number, r.title, r.body, r.resolution_note, r.page_url, r.source_surface, r.created_by, "
-                    "r.created_by_email, COALESCE(NULLIF(u.name, ''), r.created_by_email) AS reporter_name, "
-                    "t.responder_id, "
-                    "t.responder_kind, h.state AS hold_state, h.answer_by FROM issue_reports r "
+                    f"r.created_by_email, COALESCE({_POSTER_NAME}, NULLIF(u.name, ''), r.created_by_email) "
+                    "AS reporter_name, t.responder_id, "
+                    "t.responder_kind, h.state AS hold_state, h.answer_by, r.status, r.resolved_by, "
+                    "r.external_resolved_by, r.external_key, "
+                    "(SELECT NULLIF(x.name, '') FROM users x WHERE x.email = r.resolved_by OR x.id = r.resolved_by "
+                    "ORDER BY x.id = r.resolved_by DESC LIMIT 1) AS resolver_name, "
+                    "CASE WHEN h.state = 'resolved' AND r.resolved_at <= h.ended_at THEN h.outcome END "
+                    "AS hold_resolved_outcome FROM issue_reports r "
                     "LEFT JOIN users u ON u.id = r.created_by LEFT JOIN issue_triage t ON t.issue_id = r.id "
                     "LEFT JOIN issue_answer_holds h ON h.issue_id = r.id WHERE r.id = ANY(:ids)"
                 ),
@@ -704,6 +710,16 @@ _LIVE_REQUEST = (
     "OR q.resolved_at > now() - make_interval(days => :days)))"
 )
 _NEW_EVENT_ID = "'ice_' || replace(gen_random_uuid()::text, '-', '')"
+
+
+_POSTER_NAME = (
+    "(SELECT NULLIF(p.display_name, '') FROM issue_connector_links pl "
+    "JOIN issue_connectors pc ON pc.id = pl.connector_id AND pc.service_account_id = r.created_by "
+    "JOIN issue_connector_people p ON p.connector_id = pl.connector_id "
+    "AND p.external_user_id = pl.reporter_external_user_id "
+    "WHERE pl.issue_id = r.id AND pl.role = 'origin' LIMIT 1)"
+)
+_EVENT_MOVE = "LEFT JOIN issue_responder_moves m ON m.id = e.data ->> 'move_id'"
 
 
 def _visible_events(connector: str, join: str = "") -> str:

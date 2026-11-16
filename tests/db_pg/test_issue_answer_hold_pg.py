@@ -173,7 +173,11 @@ def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_co
     moves = issue_triage_repo().list_moves(issue_id)
     assert [(m["move"], m["to_responder_id"]) for m in moves] == [("triage", "data"), ("answer_routed", "default")]
     assert moves[-1]["reason"].endswith(REASON_REPORTER_ALONE)
-    assert [e["data"]["responder"]["id"] for e in fake.poll() if e["type"] == "responder.changed"] == ["default"]
+    assert [
+        (e["data"]["responder"]["id"], e["data"]["move"], e["data"]["reason"])
+        for e in fake.poll()
+        if e["type"] == "responder.changed"
+    ] == [("default", "answer_routed", moves[-1]["reason"])]
     assert [k for k, _ in _events(issue_id)].count("responder.changed") == 1
     assert needs_you(issue_id) == ["coord1"]
 
@@ -246,7 +250,11 @@ def test_a_reassign_while_held_ends_the_hold_and_routes_once(env):
     hold = answer_hold(issue_id)
     assert (hold["state"], hold["outcome"]) == ("closed", "staff")
     assert needs_you(issue_id) == ["coord1"]
-    assert [e["data"]["responder"]["id"] for e in fake.poll() if e["type"] == "responder.changed"] == ["default"]
+    assert [
+        (e["data"]["responder"]["id"], e["data"]["move"], e["data"]["reason"])
+        for e in fake.poll()
+        if e["type"] == "responder.changed"
+    ] == [("default", "reassign", "coordinators take it")]
     assert _rows("SELECT 1 FROM jobs WHERE idempotency_key = :k", k=f"issue-answer-route:{issue_id}") == []
 
 
@@ -487,6 +495,7 @@ def test_a_connector_verdict_on_a_reply_decides_a_solved_hold(env, verdict):
         assert (report["status"], hold["state"]) == ("resolved", "resolved")
         [status] = [e for e in fake.poll() if e["type"] == "status.changed"]
         assert status["data"]["note"] == REPLY_NOTE
+        assert status["data"]["by"] == {"name": "Ana", "kind": "reporter"}
     elif verdict == "none":
         assert r.json()["verdict_applied"] == "none"
         assert (report["status"], hold["state"], hold["resolve_after"]) == ("awaiting_customer", "solved", before)
@@ -539,7 +548,7 @@ def test_silence_resolves_a_solved_hold_and_a_later_reply_reopens_it(env):
     assert (report["status"], report["resolution_note"]) == ("resolved", SILENCE_NOTE)
     assert (hold["state"], hold["outcome"]) == ("resolved", "no_reply")
     [status] = [e for e in fake.poll() if e["type"] == "status.changed"]
-    assert status["data"]["note"] == SILENCE_NOTE
+    assert (status["data"]["note"], status["data"]["by"]) == (SILENCE_NOTE, None)
     assert sweep({})["resolved"] == 0
 
     body = {"thread_ref": thread.thread_ref, "poster": ANA, "body": "ok"}

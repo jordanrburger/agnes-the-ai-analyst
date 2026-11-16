@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from src.issue_answer_hold import answer_first_on
+from src.issue_answer_hold import OUTCOME_REPORTER_RESOLVED, answer_first_on
 from src.issue_connectors import (
     FEED_SCAN_LIMIT,
     PENDING_COMMENTS_MAX,
@@ -14,6 +14,7 @@ from src.issue_connectors import (
 )
 
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
+SUPPORT_TRACKER_NAME = "Support tracker"
 MAINTENANCE_SEQUENCE_ROUNDS = 20
 THREAD_REQUESTS_MAX = 100
 ANSWER_REQUESTS_MAX = 100
@@ -68,6 +69,9 @@ class Responders:
             self._groups[responder_id] = responder, members
         return self._groups[responder_id]
 
+    def tracker_name(self) -> str:
+        return next((r.name for r in self._load().responders if r.kind == "support_tracker"), SUPPORT_TRACKER_NAME)
+
     def view(self, responder_id: str | None, kind: str | None, report: Mapping[str, Any]) -> dict[str, Any] | None:
         if responder_id is None:
             return None
@@ -99,6 +103,22 @@ def _answer_data(row: Mapping[str, Any], responders: Responders) -> dict[str, An
     }
 
 
+def _resolver(report: Mapping[str, Any], responders: Responders) -> dict[str, Any] | None:
+    if report["status"] != "resolved":
+        return None
+    if report["hold_resolved_outcome"] is not None:
+        if report["hold_resolved_outcome"] != OUTCOME_REPORTER_RESOLVED:
+            return None
+        return {"name": report["reporter_name"], "kind": "reporter"}
+    if report["resolved_by"]:
+        return {"name": report["resolver_name"] or report["resolved_by"], "kind": "staff"}
+    if report["external_resolved_by"]:
+        return {"name": report["external_resolved_by"], "kind": "support"}
+    if report["external_key"]:
+        return {"name": responders.tracker_name(), "kind": "support"}
+    return None
+
+
 def _event_data(
     candidate: Mapping[str, Any],
     report: Mapping[str, Any],
@@ -110,10 +130,20 @@ def _event_data(
         comment = comments.get(str(data.get("comment_id")))
         return None if comment is None or comment["delivered"] else comment_view(comment)
     if kind == "status.changed":
-        note = report["resolution_note"] if data.get("to") == "resolved" else None
-        return {"from": data.get("from"), "to": data.get("to"), "note": note}
+        if data.get("to") != "resolved":
+            return {"from": data.get("from"), "to": data.get("to"), "note": None, "by": None}
+        return {
+            "from": data.get("from"),
+            "to": "resolved",
+            "note": report["resolution_note"],
+            "by": _resolver(report, responders),
+        }
     if kind == "responder.changed":
-        return {"responder": responders.view(data.get("to_responder_id"), data.get("to_responder_kind"), report)}
+        return {
+            "responder": responders.view(data.get("to_responder_id"), data.get("to_responder_kind"), report),
+            "move": candidate["move"],
+            "reason": candidate["reason"],
+        }
     if kind == "thread.requested":
         return _request_data(report)
     if kind == "answer.requested" and report["hold_state"] == "answering" and answer_first_on():
