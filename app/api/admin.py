@@ -10170,7 +10170,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "transport": {
                     "kind": "string",
-                    "default": "sync",
+                    "default": "batch",
                     "hint": (
                         "Instance default for which API carries the extraction calls: 'sync' "
                         "(immediate, bound by the model account's per-minute token limit) or "
@@ -10181,7 +10181,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "batch_by_default": {
                     "kind": "bool",
-                    "default": False,
+                    "default": True,
                     "hint": (
                         "Use the Anthropic Batches API for extraction when no transport is saved: half the "
                         "price per document, with up to 24 hours of latency per batch. A saved transport on "
