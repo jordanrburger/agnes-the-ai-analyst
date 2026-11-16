@@ -23,92 +23,91 @@ Everywhere People names a person it uses one name: the name on their Agnes
 account, else the name the directory has for them (an import, the identity
 provider or an admin's correction), else their email.
 
-## Reporting lines, Everyone and Units
+## Org chart and List
 
-One page, three views, picked by the tabs under the page title **People**:
-**Reporting lines**, **Everyone** and **Units**. The Everyone list opens first;
-Agnes remembers the last view you used in this browser. Switching views keeps
-the person you were looking at but not the words you typed in a search box,
-because the list searches people and Units filters units. An old link such as
-`/people/list`, `/people/units` or `/people?focus=…` lands in the right view.
+One page, two tabs under the title **People**: **Org chart** and **List**. The
+List opens first, Agnes remembers the last tab you used in this browser, and a
+phone always opens the List. Switching tabs keeps the view, the unit and the
+person you were looking at, but not the words you typed in the List's search.
+An old link such as `/people/units`, `/people?view=units&unit=…` or a focus-view
+link lands in the right tab.
 
-**Reporting lines** shows who reports to whom as a chart from the top, cards
-joined by lines, with **Show focus view** for one person at a time (a phone
-opens the focus view; **Show as chart** switches back). The tree holds the
-people in the directory; a line under it says how many people have an account
-but are not in the directory and opens their list under Units.
+Both tabs share one row of views: **Everyone**, **My unit**, **Leads**,
+**Agents** and, for an admin with admin rights active, **Needs fixing**. On the
+List a view keeps only those people; on the Org chart the chart stays whole and
+the view only stands out. A **Unit** filter (in **Filter**) narrows either tab
+to one unit and below; on the List it also offers **Not in the directory**, the
+accounts the directory does not know yet. Agents are shown on both tabs; turn
+them off with **Agents** in **Display** on the chart, or **Show agents** in the
+List's Filter.
 
-The chart opens on your line: each person above you and you, in a narrow column
-from the top, with a card such as **+ 7 more here** beside each of them in place
-of their peers, so the top and your card fit on screen together; click the card
-to show those peers. Your own direct reports stay visible, and the path down to
-your card is drawn in colour with your card marked **(you)**. If you are not in
-the directory yet, it opens from the top and says so.
+### The Org chart
+
+The chart shows who reports to whom from the top, cards joined by lines, each
+card in its unit's colour. It opens on your line: each person above you and
+you, with a card such as **+ 7 more here** beside each of them in place of their
+peers, so the top and your card fit on screen; click it to show those peers.
+The path down to your card is drawn in colour and your card says **(you)**. If
+you are not in the directory yet, it opens from the top and says so.
+
+With a view on, the cards it picks look as usual and every other card is faded.
+A closed card says how many matches sit under it ("3 reports · 7 agents
+below"), and a line under the controls says how many there are in the company
+or the unit, with **Show where**, which opens the chart along the way to each of
+them, 200 at a time, then **Show the next N**. **Needs fixing** marks people
+whose manager is not in the directory, who sit in a reporting loop, whose
+account is deactivated, whom directory sync stopped reporting, or who are alone
+at the top with no manager and nobody under them, and agents whose accountable
+person is not in the directory; each card says why. A manager left out on
+purpose by the People settings does not count.
 
 **Expand all** and **Collapse all** (which returns to your line) sit above the
-chart with **From:**, which names where the chart starts (× goes back to the
-top), and **Display**, which sets how many levels open (2 to 5, 3 by default);
-the **People / People and agents** row above the chart shows or hides agents.
-**Expand all** opens branches level by level up to about 150 cards, keeps the
-card you were looking at where it was on screen, and then says "Showing N of M
-people" with **Expand more** to continue.
+chart with **Display**, which sets how many levels open (2 to 5, 3 by default)
+and whether agents show. **Expand all** opens branches level by level up to
+about 150 cards, keeps the card you were looking at where it was on screen, and
+then says "Showing N of M people" with **Expand more**. When the chart starts
+from someone else (**Start chart here** in a person's panel), a **From:** chip
+names them and its × goes back to the top.
 
 The chart is a canvas, never a page that scrolls sideways: drag it to move
 around, pinch or hold Ctrl (Cmd on a Mac) and scroll to zoom, and use **−**,
-**+**, **Fit** (the whole chart), **100%** and **My place** (back to your card)
-above it; the minimap beside the chart shows where you are and a click on it
-moves there. A breadcrumb above the chart names the people on your line, and a
-click on a name opens their line. Four or more people with nobody under them
-stack in a column under their manager, seven or more in two columns alongside a
-line down the middle. **Compact** shrinks the cards for a big company, **Colour
-by unit** edges each card in its unit's colour, and a card shows the person's
-photo when there is one and their initials otherwise. **Export PNG** and
-**Export SVG** save the chart as you see it open, in the colours of the current
-theme; a chart too large to read as a PNG says so, so export it as an SVG, and
-to get a PDF, print the SVG.
+**+**, **Fit**, **100%** and **My place** above it; the minimap beside the chart
+shows where you are and a click on it moves there. **Export…** opens a dialog:
+PNG or SVG, the whole chart as it is open, only what is on screen, or the branch
+from the selected card, with or without agents and photos, only the highlighted
+cards with the path to them, and a transparent background for a PNG. A choice
+that cannot run says why (a chart too large for a PNG, a branch with nobody
+selected); to get a PDF, print the SVG.
 
-An agent's card says "Accountable:" and the person who answers for it. A closed
+An agent's card says "Accountable:" and the person who answers for it, and an
+agent that leads a unit sits in a dashed frame marked **Agent-led**. A closed
 card says how many people report to it and, with agents shown, how many agents
-the person is accountable for that you may see, at any depth (agents never count
-as reports; it is the number on their card), or how many sit under it in all;
-opening it loads them, and **Show N more direct reports** under a card loads the
-rest of a branch you only see part of, so a company of any size opens at once. A
-large top of the company comes fifty cards at a time, the biggest branches
-first, with **Show N more at the top**. **Find a person** opens that person's
-line the same way, and Back returns to where you were.
+the person is accountable for that you may see (agents never count as reports);
+opening it loads them, and **Show N more direct reports** loads the rest of a
+branch you only see part of. A large top of the company comes fifty cards at a
+time, the biggest branches first, with **Show N more at the top**. **Find a
+person** opens that person's line, and Back returns to where you were.
 
 The chart is one stop for the Tab key and the arrow keys follow the drawing: Up
 goes to the person's manager, Down to the first person who reports to them (it
 opens a closed card first), Left and Right move between colleagues who share a
-manager, Shift+Up closes an open card and Enter opens the person's page. Home
-and End jump to the first and last card, and typing a letter jumps to the next
-name starting with it.
+manager, Shift+Up closes an open card and Enter opens the person's panel.
 
-The focus view shows one person in the middle: their managers above, the person,
-then the people who report to them in a grid and their agents, and colleagues
-who share their manager at the bottom. Click any card to move the view to that
-person; **Open profile** opens their page. A profile's **Team** section is the
-same view. Someone at the top whose manager is not in the directory, or whose
-reporting line loops back to them, including someone recorded as their own
-manager, says so on their card. **Show their reporting line** in the ⋯ of a
-lead's card starts the tree from them, **From the top** goes back and **Collapse
-all** closes every card except the open line: yours, or the person you found.
-The **People and agents** view adds each agent under the agent it sits under or
-the person who answers for it, and marks an agent that leads a unit
-**Agent-led**. A card opens the person's page; a wrong line is fixed with
-**Report a correction** there. With nobody in the directory yet, the page says
-so and an admin finds the way to Admin → Directory there.
+### The person panel
 
-**Everyone** is the list of everyone, with search and the Everyone, My unit,
-Leads and Agents views. **Units** lists the company's units beside the one you
-open, with **Find a unit** above them; **Open in chart** on a unit shows a
-person of it in the chart, and **Not in the directory** at the end lists the
-accounts the directory does not know yet. **My card** in the header opens your
-own card. A unit's agent count is the ready agents you may run; an agent you
-cannot run is not counted, the same as in the list, and an admin with admin
-rights active sees all of them. A **private agents** number shows only on your
-own card and to an admin with admin rights active; on anyone else's card there
-is none, so nobody learns that a colleague has private or draft agents.
+A click on a person's card in the chart, or on a row in the List, opens their
+panel beside it instead of a new page: whom they report to and who reports to
+them, how many reports and agents they have, their first Responsibilities and
+Capabilities and the agents they answer for. Click a name in the panel to move
+to that person. **Open profile** opens their full page, **Start chart here**
+starts the chart from them, and **Report a correction** fixes a wrong line on
+their page. Esc or × closes the panel; the open person is part of the address,
+so a link or Back brings it back. An agent's card opens the agent's own page.
+
+**My card** in the header opens your own card. A **private agents** number shows
+only on your own card and to an admin with admin rights active; on anyone else's
+card there is none, so nobody learns that a colleague has private or draft
+agents.
 
 ## Finding someone
 
@@ -267,10 +266,10 @@ prints the same words and `--json` and MCP carry the `status` field.
 ## Agent-led units
 
 An agent can lead a unit of agents: a Refunds desk, say, with the agents that
-do refunds under it. The unit sits under the lead agent's own unit in Units and
-in the tree, marked **Agent-led**, and shows the lead agent and the person who
+do refunds under it. The unit sits under the lead agent's own unit in the Unit
+filter and in the chart, marked **Agent-led**, and shows the lead agent and the person who
 answers for it. When the lead is an agent you cannot see (not shared with you,
-or still a draft), you do not see the unit at all, in Units, in the tree or in
+or still a draft), you do not see the unit at all, in the Unit filter, the chart or
 search, nor the agents under it; its owner, the people the lead is shared with
 and admins see it. Its members are the agents under its lead, and only agents: a
 person is never a member, so nobody reports to an agent. It counts toward its
