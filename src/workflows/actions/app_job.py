@@ -163,16 +163,23 @@ class AppRunJob:
         import uuid
 
         from app.services import data_app_jobs as jobs_service
+        from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX
         from src.data_apps.runner_client import RunnerUnavailable
         from src.repositories.workflow_job_links_pg import LinkExists, insert_link_in
         import sqlalchemy as sa
 
         from src.workflows.fence import assert_fence
+        from src.workflows.exposure import is_instance_owner
         from src.workflows.locks import lock_workflow
 
         if not jobs_service.starts_allowed():
             raise ActionRefused("app jobs are switched off", code=FEATURE_DISABLED)
         run_id = uuid.uuid4().hex
+        triggered_by = (
+            f"{INSTANCE_WORKFLOW_TRIGGER_PREFIX}{ctx.owner_user_id}:{ctx.root_run_id}"
+            if ctx.mode == "live" and is_instance_owner(ctx.owner_user_id)
+            else f"workflow:{ctx.root_run_id}"
+        )
 
         def link_first(conn: Any) -> None:
             assert_fence(conn, ctx.fence)
@@ -200,7 +207,7 @@ class AppRunJob:
             jobs_service.start_run(
                 app,
                 job,
-                triggered_by=f"workflow:{ctx.root_run_id}",
+                triggered_by=triggered_by,
                 actor_id=ctx.owner_user_id,
                 run_id=run_id,
                 timeout_s=remaining,

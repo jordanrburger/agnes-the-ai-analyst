@@ -255,6 +255,8 @@ notification. The job's recorded summary carries the cause; reporting the same
 run failure does not add an App job notification. Other problems the job
 reports remain separate, and each new batch reaches the alert webhook even
 when earlier problems remain open.
+Cleaning up old workflow run history does not turn a retained child job into
+a new, independent App job problem.
 
 ## Start from a BPMN diagram
 

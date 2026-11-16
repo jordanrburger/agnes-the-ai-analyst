@@ -1492,8 +1492,12 @@ job's problems on the same account.
   marked problem creates no separate notification, and that report closes no
   earlier problems, even with `complete: true`. Other problems in the report
   are still reported. Manual jobs, other workflows and reports without a
-  server-owned job-run link keep their normal per-job notifications. A client
-  cannot choose or override that link. Put the failure class in the job's
+  server-recorded instance-workflow origin keep their normal per-job notifications. A client
+  cannot choose or override that origin. It is recorded with the job run and
+  survives cleanup of the workflow's run history. Legacy runs without that
+  recorded origin keep their previous per-job classification; a deleted
+  workflow link is not reconstructed or inferred from a generic workflow id.
+  Put the failure class in the job's
   output so the workflow's notification and job history retain its cause.
 
 ### `/api/access-policies` — Access policies written by a job
@@ -9519,7 +9523,12 @@ bound to a service account, and `outcome`); the scheduler's starts write the sam
 `{data: [{id, job, status, started_at, finished_at, exit_code, summary,
 triggered_by, triggered_by_email, deployment_id, timeout_s}], has_more,
 next_cursor}`; `status` is `running`, `succeeded`, `failed`, `timed_out` or
-`lost`. `GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
+`lost`. `triggered_by` is server-recorded: `schedule`, the person id for a
+manual run, `workflow:<run_id>` for a workflow, or
+`workflow:instance:<owner_id>:<run_id>` for a live instance workflow. It is
+not a run-start request field. The instance origin stays with the job after
+workflow history retention removes the root and its execution link.
+`GET /{slug}/jobs/{name}/runs/{run_id}` adds `log_tail` (the last 64 KiB
 the run printed) and `container_name`, audited as `data_app.job_run_read`; `404
 data_app_job_run_not_found`. All four are for the owner, Collaborators and
 Admins; anyone else gets `403`, and an app's own token is refused

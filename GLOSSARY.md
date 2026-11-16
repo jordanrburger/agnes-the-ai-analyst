@@ -765,7 +765,7 @@ A command an App's deployed `agnes-config/jobs.json` declares, with a schedule (
 _Avoid_: Cron job, task, scheduled task, worker job, background job
 
 **Job run**:
-One execution of a Job of an App, started by its schedule or by the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When the last finished Job run of a Service app's Job did not succeed, every Admin gets a Service problem notification until the Job's next good run.
+One execution of a Job of an App, started by its schedule, a Workflow, the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When the last finished Job run of a Service app's Job did not succeed, every Admin gets a Service problem notification until the Job's next good run; a run started by an Instance Workflow shares that workflow's failure notification.
 _Avoid_: Execution, build, deployment, job (alone)
 
 **Job right**:

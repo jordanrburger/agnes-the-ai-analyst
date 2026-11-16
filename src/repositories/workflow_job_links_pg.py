@@ -70,19 +70,3 @@ class WorkflowJobLinksPgRepository:
                 ),
                 {"root": root_run_id, "key": invocation_key},
             )
-
-    def instance_job_run_ids(self, job_run_ids: list[str], owner_user_id: str) -> set[str]:
-        if not job_run_ids:
-            return set()
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    "SELECT l.job_run_id FROM workflow_job_links l "
-                    "JOIN workflow_runs r ON r.id = l.root_run_id AND r.artifact_id = l.artifact_id "
-                    "JOIN workflows w ON w.artifact_id = l.artifact_id "
-                    "WHERE l.job_run_id = ANY(CAST(:runs AS VARCHAR[])) "
-                    "AND r.mode = 'live' AND w.owner_user_id = :owner"
-                ),
-                {"runs": job_run_ids, "owner": owner_user_id},
-            )
-            return {str(row[0]) for row in rows}

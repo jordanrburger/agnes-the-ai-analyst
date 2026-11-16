@@ -554,13 +554,12 @@ def problem_source(slug: str) -> str:
 
 
 def instance_workflow_job_run_ids(run_ids: list[str]) -> set[str]:
-    from src.repositories import workflow_job_links_repo
     from src.workflows.exposure import instance_ops_on, instance_owner_id
 
     if not run_ids or not instance_ops_on():
         return set()
     owner = instance_owner_id()
-    return workflow_job_links_repo().instance_job_run_ids(run_ids, owner) if owner else set()
+    return data_app_jobs_repo().instance_job_run_ids(run_ids, owner) if owner else set()
 
 
 def report_job_problems(app_ids: list[str]) -> None:

@@ -393,7 +393,8 @@ once instead of sending another App job notification. Its first successful
 run closes the workflow's notification, and the workflow still sends its
 separate freshness escalation if success is overdue. Independent problems
 reported by the job, such as a group it could not fill, keep their own
-notifications.
+notifications. This recorded origin stays with the job run when old workflow
+history is cleaned up, so that cleanup does not reopen an App job problem.
 
 If your admin turns **App jobs** off again, no new run starts, but a run that
 is already running finishes or is stopped at its time limit as usual.

@@ -703,3 +703,83 @@ def test_an_instance_job_has_one_outage_then_escalates_without_hiding_other_prob
         if item["id"] in escalated and item["resolved_at"]
     }
     assert handled == escalated and outage <= handled
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pruning_a_workflow_run_does_not_reopen_its_retained_job_failure(env, monkeypatch, legacy):
+    from app.services.service_problems import EVENT_PREFIX, KIND
+    from src.db_pg import get_engine
+    from src.repositories import (
+        data_app_jobs_repo,
+        notifications_inbox_repo,
+        workflow_retention_repo,
+        workflow_runs_repo,
+    )
+    from src.repositories.workflow_retention_pg import KEEP_NEWEST_PER_WORKFLOW
+    from src.workflows import watcher
+    from src.workflows.engine.coordinator import Coordinator
+    from tests.db_pg.test_workflows_engine_pg import _fence
+
+    wf = _instance_job(env, monkeypatch)
+    client, admin, runner = env["client"], env["admin"], env["runner"]
+    posts = []
+    monkeypatch.setattr("app.services.sync_notifier._alert_webhook_url", lambda: "https://hooks.example/outages")
+    monkeypatch.setattr("services.telegram_bot.sender.post_webhook", lambda url, body: posts.append(body))
+    jobs = data_app_jobs_repo()
+
+    def start():
+        response = client.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
+        assert response.status_code in (200, 201, 202), response.text
+        return response.json()["id"]
+
+    root = start()
+    assert not Coordinator(fence=_fence()).tick(root).done
+    [run] = jobs.running_runs(env["app_id"])
+    if legacy:
+        _sql(
+            "UPDATE data_app_job_runs SET triggered_by = :origin WHERE id = :id",
+            origin=f"workflow:{root}",
+            id=run["id"],
+        )
+    runner.exit(run["id"], 1, "failed: upstream_denied\n")
+    _sweep()
+    assert Coordinator(fence=_fence()).tick(root).state == "failed"
+    assert bool(notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")) is legacy
+    with get_engine().connect() as conn:
+        assert conn.execute(
+            sa.text("SELECT 1 FROM workflow_job_links WHERE job_run_id = :id"), {"id": run["id"]}
+        ).first()
+    for _ in range(KEEP_NEWEST_PER_WORKFLOW):
+        newer = start()
+        workflow_runs_repo().request_cancel(newer)
+        assert Coordinator(fence=_fence()).tick(newer).state == "cancelled"
+    watcher.sweep(datetime.now(UTC))
+    cutoff = datetime.now(UTC) + timedelta(days=1)
+    workflow_retention_repo().prune_finished_runs(
+        all_before=cutoff, instance_before=None, instance_owner_id=None, audit_before=cutoff
+    )
+    assert workflow_runs_repo().get(root) is None
+    with get_engine().connect() as conn:
+        assert not conn.execute(
+            sa.text("SELECT 1 FROM workflow_job_links WHERE job_run_id = :id"), {"id": run["id"]}
+        ).first()
+    assert jobs.last_runs([env["app_id"]], finished_only=True)[(env["app_id"], "sync")]["id"] == run["id"]
+    before_posts = len(posts)
+    before_items = client.get("/api/notifications", headers=admin).json()["items"]
+    before_generic = notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
+    manual = client.post("/api/data-apps/sync/jobs/report/runs", headers=env["owner"])
+    assert manual.status_code == 202, manual.text
+    runner.exit(manual.json()["id"], 0, "done\n")
+    _sweep()
+    assert notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:") == before_generic
+    assert client.get("/api/notifications", headers=admin).json()["items"] == before_items
+    assert len(posts) == before_posts
+    spoofed = client.post(
+        "/api/data-apps/sync/jobs/sync/runs", json={"triggered_by": run["triggered_by"]}, headers=env["owner"]
+    )
+    assert spoofed.status_code == 202, spoofed.text
+    assert spoofed.json()["triggered_by"] == "owner1"
+    runner.exit(spoofed.json()["id"], 1, "manual failure\n")
+    _sweep()
+    assert notifications_inbox_repo().open_by_event_prefix(KIND, f"{EVENT_PREFIX}job:sync:")
+    assert len(posts) == before_posts + (not legacy)
