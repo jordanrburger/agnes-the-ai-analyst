@@ -55,8 +55,7 @@ import { useDirectorySync } from '../../features/admin-directory/syncApi'
 import { TransferDialog } from '../../features/admin-directory/TransferDialog'
 import { personName, type CorrectionOut, type OrphanAgent } from '../../features/people/model'
 
-const SUBTITLE =
-  'Where Agnes learns who sits where. Admin edits always win and an import supplies a person. Nothing here grants access.'
+const SUBTITLE = 'Where Agnes learns who sits where. Nothing here grants access.'
 
 const DOCS_HREF = '/documentation/admin-directory'
 
@@ -214,7 +213,6 @@ function AdminDirectoryRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Access',
         title: 'Directory',
         subtitle: SUBTITLE,
         menu: [{ label: 'How the directory works', href: DOCS_HREF }],
