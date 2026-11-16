@@ -516,6 +516,17 @@ class IssueTriagePgRepository:
             )
         return dict(row) if row else None
 
+    def responders_of(self, issue_ids: list[str]) -> dict[str, str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT issue_id, responder_id FROM issue_triage "
+                    "WHERE issue_id = ANY(:ids) AND responder_id IS NOT NULL"
+                ),
+                {"ids": issue_ids},
+            ).all()
+        return {str(issue_id): str(responder_id) for issue_id, responder_id in rows}
+
     def reopen_items_closed_while_off(self, *, kind: str, resolution: str) -> int:
         with self._engine.begin() as conn:
             return int(
@@ -755,7 +766,7 @@ class IssueTriagePgRepository:
             if relink is not None and relink["error"] is None:
                 raise ReassignRefused(REFUSED_RELINK_PENDING)
             retries = relink is not None and responder.kind == "support_tracker"
-            if current["responder_id"] == responder.id and not retries:
+            if (current["responder_id"], current["responder_kind"]) == (responder.id, responder.kind) and not retries:
                 raise ReassignRefused(REFUSED_SAME)
             end_hold(conn, issue_id, outcome=OUTCOME_STAFF, route=False)
             if responder.kind == "support_tracker" and report["status"] == "awaiting_customer":

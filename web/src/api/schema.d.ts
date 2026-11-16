@@ -36649,6 +36649,7 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
+            responder?: components["schemas"]["IssueResponderRef"] | null;
             screenshot_expected: boolean;
             screenshot_path?: string | null;
             session_analysis_conversations?: components["schemas"]["SessionAnalysisConversation"][] | null;
@@ -36875,6 +36876,7 @@ export interface components {
             resolution_note?: string | null;
             resolved_at?: string | null;
             resolved_by?: string | null;
+            responder?: components["schemas"]["IssueResponderRef"] | null;
             screenshot_expected: boolean;
             screenshot_path?: string | null;
             source_surface: string;
