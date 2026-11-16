@@ -95,3 +95,45 @@ describe('OrgChart keyboard', () => {
     expect(ana).toHaveAttribute('aria-expanded', 'false')
   })
 })
+
+describe('OrgChart lens', () => {
+  function Stubbed({ below }: { below: number }) {
+    const nodes: OrgChartNode[] = [
+      { ...card('ana', 'Ana', 3), muted: true, matchesBelow: below, stubLabel: '+ 2 more here' },
+      { ...card('ben', 'Ben', 0), muted: false },
+      { ...card('cleo', 'Cleo', 0), muted: true },
+      { ...card('dan', 'Dan', 0), muted: true },
+    ]
+    return (
+      <OrgChart
+        label="Lines"
+        tree={{
+          nodes: new Map(nodes.map((node) => [node.id, node])),
+          children: new Map([['ana', ['ben', 'cleo', 'dan']]]),
+          roots: ['ana'],
+        }}
+        isOpen={(id) => id === 'ana'}
+        onToggle={() => undefined}
+        onLoadMore={() => undefined}
+        loading={new Set()}
+        failed={new Map()}
+        retryLabel="Press Enter to try again."
+        path={new Set(['ana', 'ben'])}
+        active="ben"
+        resetKey="k"
+        stubs={new Map([['ana', 'ben']])}
+        lensOn
+      />
+    )
+  }
+
+  it('dims the folded colleagues when no match hides among them', () => {
+    const { unmount } = render(<Stubbed below={1} />)
+    const stub = screen.getByText('+ 2 more here').closest('[data-more]')
+    expect(stub?.hasAttribute('data-muted')).toBe(true)
+    unmount()
+    render(<Stubbed below={2} />)
+    const lit = screen.getByText('+ 2 more here').closest('[data-more]')
+    expect(lit?.hasAttribute('data-muted')).toBe(false)
+  })
+})

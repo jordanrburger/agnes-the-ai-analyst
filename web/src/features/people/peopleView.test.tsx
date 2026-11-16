@@ -103,6 +103,21 @@ describe('old People URLs', () => {
     expect(to({ layout: 'list' })).toBe('/people?view=list')
   })
 
+  it('send the focus layout to the chart even without a view', () => {
+    expect(to({ layout: 'focus', focus: 'a@x.test' }, 'list')).toBe(
+      '/people?view=chart&focus=a%40x.test',
+    )
+    expect(to({ layout: 'focus' }, 'list')).toBe('/people?view=chart')
+  })
+
+  it('drop what one view cannot show: needs fixing on the list, people outside the directory on the chart', () => {
+    expect(isLegacyPeopleSearch({ view: 'list', group: 'needs_fixing' })).toBe(true)
+    expect(to({ view: 'list', group: 'needs_fixing' })).toBe('/people?view=list')
+    expect(isLegacyPeopleSearch({ view: 'chart', unit: NOT_IN_DIRECTORY_PARAM })).toBe(true)
+    expect(to({ view: 'chart', unit: NOT_IN_DIRECTORY_PARAM })).toBe('/people?view=chart')
+    expect(isLegacyPeopleSearch({ view: 'chart', group: 'needs_fixing' })).toBe(false)
+  })
+
   it('turn the old list views into a group of the list', () => {
     expect(to({ view: 'my_unit', q: 'a' })).toBe('/people?view=list&q=a&group=my_unit')
     expect(to({ view: 'everyone' })).toBe('/people?view=list')

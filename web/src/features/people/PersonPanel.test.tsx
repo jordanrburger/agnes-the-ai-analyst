@@ -22,6 +22,27 @@ let fail = false
 vi.mock('../../api/sessionExpiry', () => ({
   sessionFetch: vi.fn(async (path: string) => {
     if (fail) return new Response(JSON.stringify({ detail: 'down' }), { status: 500 })
+    if (path.includes('out%40'))
+      return new Response(
+        JSON.stringify({
+          ...card('out@x.test', 'Outsider'),
+          in_directory: false,
+          manager: null,
+          reports: [],
+          job_description: null,
+          job_description_updated_at: null,
+          responsibilities: [],
+          agents: [],
+          private_agent_count: null,
+          helped_count: null,
+          backup: null,
+          escalation: [],
+          also_owns: [],
+          ask_agent: null,
+          is_self: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
     if (path.includes('zeno'))
       return new Response(
         JSON.stringify({
@@ -75,12 +96,12 @@ vi.mock('../../api/sessionExpiry', () => ({
   }),
 }))
 
-function mount(onStartChart = vi.fn()) {
+function mount(onStartChart = vi.fn(), email = 'alex@x.test') {
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <PersonPanel email="alex@x.test" onPick={() => undefined} onStartChart={onStartChart} />
+      <PersonPanel email={email} onPick={() => undefined} onStartChart={onStartChart} />
     </QueryClientProvider>,
   )
   return onStartChart
@@ -100,8 +121,16 @@ describe('the person panel', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Start chart here' }))
     expect(start).toHaveBeenCalledWith('alex@x.test')
-    expect(screen.getByRole('link', { name: 'Report a correction' })).toBeTruthy()
     expect(await screen.findByText('Pat Colleague')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Report a correction' }))
+    expect(await screen.findByRole('dialog', { name: 'Report a correction' })).toBeTruthy()
+  })
+
+  it('offers no chart start for someone outside the directory', async () => {
+    fail = false
+    mount(vi.fn(), 'out@x.test')
+    expect(await screen.findByRole('link', { name: 'Open profile' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Start chart here' })).toBeNull()
   })
 
   it('says it could not load and offers Try again', async () => {

@@ -1,9 +1,11 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { AppLink, ListRow, SidePanelSection, StateView, type IndexAside } from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
 import { peopleApi, personKey } from './api'
+import { CorrectionDialog } from './CorrectionDialog'
 import { personHref, personName, personStatusLabel, type DirectoryPerson } from './model'
 import { AgentRows } from './PersonSections'
 import { PersonTeam } from './PersonTeam'
@@ -38,6 +40,7 @@ function Facts({
     enabled: Boolean(boss),
   })
   const colleagues = (above.data?.reports ?? []).filter((card) => card.email !== person.email)
+  const [reporting, setReporting] = useState(false)
   return (
     <>
       <SidePanelSection title="Team" description={status ?? teamLine(person)}>
@@ -76,13 +79,16 @@ function Facts({
         <Button asChild variant="primary">
           <AppLink href={personHref(person.email)}>Open profile</AppLink>
         </Button>
-        <Button variant="secondary" onClick={() => onStartChart(person.email)}>
-          Start chart here
-        </Button>
-        <Button asChild variant="invisible">
-          <AppLink href={`${personHref(person.email)}#correction`}>Report a correction</AppLink>
+        {person.in_directory && (
+          <Button variant="secondary" onClick={() => onStartChart(person.email)}>
+            Start chart here
+          </Button>
+        )}
+        <Button variant="invisible" onClick={() => setReporting(true)}>
+          Report a correction
         </Button>
       </SidePanelSection>
+      <CorrectionDialog person={person} open={reporting} onClose={() => setReporting(false)} />
     </>
   )
 }

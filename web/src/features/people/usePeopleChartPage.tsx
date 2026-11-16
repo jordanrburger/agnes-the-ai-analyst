@@ -86,7 +86,7 @@ export function usePeopleChartPage({
     ),
     sections: (
       <ReportingTree
-        show={agentsShown(search) ? 'agents' : 'people'}
+        show={agentsShown(search) || group === 'agents' ? 'agents' : 'people'}
         group={group}
         unit={search.unit}
         filter={
@@ -98,7 +98,13 @@ export function usePeopleChartPage({
             onChange={(next) => go({ unit: next.unit?.[0] ?? undefined })}
           />
         }
-        onAgents={(shown) => go({ agents: shown ? undefined : false })}
+        onAgents={(shown) =>
+          go(
+            shown
+              ? { agents: undefined }
+              : { agents: false, group: group === 'agents' ? undefined : group },
+          )
+        }
         selected={search.person}
         onOpenPerson={openPerson}
         onClearGroup={() => go({ group: undefined })}

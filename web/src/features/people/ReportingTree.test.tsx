@@ -170,6 +170,32 @@ function mountView(group: 'my_unit' | 'leads', onClearGroup = vi.fn()) {
   return onClearGroup
 }
 
+describe('Reporting lines with a view from one person down', () => {
+  it('names the person the chart starts from instead of the company', async () => {
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ReportingTree
+          show="people"
+          group="leads"
+          levels={3}
+          from="ceo@x.test"
+          focus={undefined}
+          viewer="ana@x.test"
+          isAdmin={false}
+          onLevels={() => undefined}
+          onFrom={() => undefined}
+          onFocus={() => undefined}
+          onFind={() => undefined}
+        />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/1 lead from ceo down/)).toBeTruthy()
+    expect(screen.queryByText(/in the company/)).toBeNull()
+  })
+})
+
 describe('Reporting lines when a view cannot run', () => {
   it('says the viewer has no unit and offers everyone instead of a dead Try again', async () => {
     const clear = mountView('my_unit')

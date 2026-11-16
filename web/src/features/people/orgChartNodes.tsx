@@ -33,7 +33,7 @@ export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]>
   agents: ['agent', 'agents'],
   leads: ['lead', 'leads'],
   my_unit: ['person', 'people'],
-  needs_fixing: ['to fix', 'to fix'],
+  needs_fixing: ['card to fix', 'cards to fix'],
   unit: ['person', 'people'],
 }
 
@@ -173,6 +173,7 @@ function chartNode(
     note,
     noteTone: fix || personStatusLabel(node) ? 'warning' : undefined,
     muted: on && !node.highlight_match,
+    matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
     tooltip: [name, sub, note].filter(Boolean).join(' · '),
     ...(node.kind === 'person' && node.email && lens?.onOpenPerson
       ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }

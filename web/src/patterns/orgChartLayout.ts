@@ -20,6 +20,7 @@ export interface OrgChartNode {
   note?: string
   noteTone?: 'warning' | 'danger'
   muted?: boolean
+  matchesBelow?: number
   tooltip?: string
   href?: string
   onOpen?: () => void

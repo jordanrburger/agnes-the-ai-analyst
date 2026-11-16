@@ -66,7 +66,9 @@ export function isLegacyPeopleSearch(raw: Record<string, unknown>): boolean {
     raw.show !== undefined ||
     raw.layout !== undefined ||
     raw.find !== undefined ||
-    searchFlag(raw.agents)
+    searchFlag(raw.agents) ||
+    (raw.view === 'list' && raw.group === 'needs_fixing') ||
+    (raw.view === 'chart' && raw.unit === NOT_IN_DIRECTORY_PARAM)
   )
 }
 
@@ -85,7 +87,13 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     typeof raw.levels === 'number' || typeof raw.levels === 'string'
       ? clampLevels(Number(raw.levels))
       : DEFAULT_LEVELS
-  const view = isView(raw.view) ? raw.view : legacyList ? 'list' : undefined
+  const view = isView(raw.view)
+    ? raw.view
+    : legacyList
+      ? 'list'
+      : raw.layout === 'focus'
+        ? 'chart'
+        : undefined
   return {
     ...(view && { view }),
     ...(text(raw.q) && { q: text(raw.q) }),
@@ -118,6 +126,7 @@ export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
   if (search.agents === false) next.agents = '0'
   if (search.view && search.view !== view) delete next.q
   if (view === 'chart' && next.unit === NOT_IN_DIRECTORY_PARAM) delete next.unit
+  if (view === 'list' && next.group === 'needs_fixing') delete next.group
   return PEOPLE_PATH + stringifySearch(next)
 }
 

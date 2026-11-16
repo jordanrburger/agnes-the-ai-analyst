@@ -259,6 +259,7 @@ function MoreItem({
   posInSet,
   title,
   onClick,
+  muted,
 }: {
   itemKey: string
   box: ChartBox | undefined
@@ -267,10 +268,16 @@ function MoreItem({
   posInSet: number
   title: string
   onClick: () => void
+  muted?: boolean
 }) {
   return (
     <BranchItem tree={{ key: itemKey, level, setSize, posInSet }}>
-      <div className="org-chart__node" data-more="" style={box ? boxStyle(box) : undefined}>
+      <div
+        className="org-chart__node"
+        data-more=""
+        data-muted={muted || undefined}
+        style={box ? boxStyle(box) : undefined}
+      >
         <ListRow muted title={title} onClick={onClick} />
       </div>
     </BranchItem>
@@ -342,6 +349,9 @@ function Branch({
   const shown = stubbed ? (props.tree.nodes.has(kept) ? [kept] : []) : loaded
   const missing = stubbed ? 0 : node.missing
   const extra = stubbed || missing > 0 ? 1 : 0
+  const keptNode = stubbed ? props.tree.nodes.get(kept) : undefined
+  const foldedMatches =
+    (node.matchesBelow ?? 0) - (keptNode && !keptNode.muted ? 1 : 0) - (keptNode?.matchesBelow ?? 0)
   return (
     <BranchItem
       current={props.path.has(id)}
@@ -387,6 +397,7 @@ function Branch({
               posInSet={shown.length + 1}
               title={node.stubLabel ?? `+ ${stubCount(node)} more here`}
               onClick={() => props.onStub?.(id)}
+              muted={Boolean(props.lensOn) && foldedMatches <= 0}
             />
           )}
           {missing > 0 && <Rest node={node} shown={shown.length} level={level + 1} parts={parts} />}
@@ -528,6 +539,19 @@ async function photoData(url: string): Promise<string | undefined> {
   } catch {
     return undefined
   }
+}
+
+const PHOTO_POOL = 6
+
+async function photosFor(urls: readonly string[]): Promise<Map<string, string | undefined>> {
+  const queue = [...new Set(urls)]
+  const found = new Map<string, string | undefined>()
+  const worker = async () => {
+    for (let url = queue.shift(); url !== undefined; url = queue.shift())
+      found.set(url, await photoData(url))
+  }
+  await Promise.all(Array.from({ length: Math.min(PHOTO_POOL, queue.length) }, worker))
+  return found
 }
 
 export function OrgChart(props: OrgChartProps) {
@@ -745,18 +769,26 @@ export function OrgChart(props: OrgChartProps) {
     const scoped = picked.scope === 'all' && !picked.onlyHighlighted && picked.agents
     return scoped ? layout : cropLayout(layout, ids)
   }
-  const exportProblem = (picked: ExportChoice) => {
-    const drawn = exportPicked(picked)
-    return exportChoiceProblem(picked, {
-      lensOn,
-      selected: props.selected,
-      size: exportSize(drawn),
-      picked: drawn.boxes.filter((box) => box.kind === 'card').length,
-    })
+  const cardsIn = (drawn: OrgChartLayout) => drawn.boxes.filter((box) => box.kind === 'card').length
+  const exportFacts = (picked: ExportChoice) => {
+    const counts = new Map(
+      EXPORT_SCOPES.map((scope) => {
+        const drawn = exportPicked({ ...picked, scope: scope.value })
+        return [scope.value, { drawn, cards: cardsIn(drawn) }] as const
+      }),
+    )
+    const mine = counts.get(picked.scope)
+    return {
+      cards: (scope: ExportChoice['scope']) => counts.get(scope)?.cards ?? 0,
+      problem: exportChoiceProblem(picked, {
+        lensOn,
+        selected: props.selected,
+        size: exportSize(mine?.drawn ?? layout),
+        picked: mine?.cards ?? 0,
+      }),
+    }
   }
-
-  const exportCount = (picked: ExportChoice) =>
-    exportPicked(picked).boxes.filter((b) => b.kind === 'card').length
+  const facts = exportOpen ? exportFacts(choice) : undefined
 
   const exportChart = async (picked: ExportChoice) => {
     const box = viewport.current
@@ -767,6 +799,14 @@ export function OrgChart(props: OrgChartProps) {
     try {
       const dark = document.documentElement.dataset.theme === 'dark'
       const drawn = exportPicked(picked)
+      const photos = picked.photos
+        ? await photosFor(
+            drawn.boxes.flatMap((at) => {
+              const url = at.kind === 'card' ? tree.nodes.get(at.id)?.photoUrl : undefined
+              return url ? [url] : []
+            }),
+          )
+        : new Map<string, string | undefined>()
       const cards = new Map<string, ExportCard>()
       for (const at of drawn.boxes) {
         const node = tree.nodes.get(at.id)
@@ -781,7 +821,7 @@ export function OrgChart(props: OrgChartProps) {
           you: node.current,
           muted: node.muted && at.id !== props.selected,
           unit: colour && node.unit ? unitInk(node.unit, dark) : undefined,
-          photo: picked.photos && node.photoUrl ? await photoData(node.photoUrl) : undefined,
+          photo: node.photoUrl ? photos.get(node.photoUrl) : undefined,
         })
       }
       const frames = new Map<string, ExportFrame>()
@@ -1034,7 +1074,7 @@ export function OrgChart(props: OrgChartProps) {
             </Button>
             <Button
               variant="primary"
-              disabled={exportProblem(choice) !== undefined || exporting !== undefined}
+              disabled={facts?.problem !== undefined || exporting !== undefined}
               onClick={() => {
                 void exportChart(choice).then((done) => {
                   if (done) setExportOpen(false)
@@ -1075,7 +1115,7 @@ export function OrgChart(props: OrgChartProps) {
                   {scope.label} ·{' '}
                   {scope.value === 'branch' && !props.selected
                     ? 'pick a person first'
-                    : pluralize(exportCount({ ...choice, scope: scope.value }), 'card')}
+                    : pluralize(facts?.cards(scope.value) ?? 0, 'card')}
                 </RadioGroup.Item>
               ))}
             </RadioGroup>
@@ -1115,9 +1155,9 @@ export function OrgChart(props: OrgChartProps) {
               </Label>
             )}
           </div>
-          {exportProblem(choice) && (
+          {facts?.problem && (
             <p className="org-chart__export-problem" role="status">
-              {exportProblem(choice)}
+              {facts.problem}
             </p>
           )}
         </div>

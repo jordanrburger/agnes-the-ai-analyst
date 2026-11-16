@@ -287,7 +287,10 @@ export function ReportingTree({
       : undefined
   const active = focusId ?? (you && tree.nodes.has(you) ? you : undefined)
   const [one, many] = lensNoun(lens)
-  const where = unit ?? 'the company'
+  const where =
+    [unit ? `in ${unit}` : undefined, from ? `from ${startLabel} down` : undefined]
+      .filter(Boolean)
+      .join(' ') || 'in the company'
   const showWhere = () => {
     setFull(true)
     reveal(revealed)
@@ -301,7 +304,7 @@ export function ReportingTree({
         </Button>
       </span>
     ) : highlightTotal === 0 ? (
-      <span>{`No ${many} in ${where} you can see.`}</span>
+      <span>{`No ${many} ${where} that you can see.`}</span>
     ) : revealed > 0 && revealed < highlightTotal ? (
       <span>
         {`Showing ${formatNumber(revealed)} of ${formatNumber(highlightTotal)} · `}
@@ -315,7 +318,7 @@ export function ReportingTree({
       </span>
     ) : (
       <span>
-        {`${pluralize(highlightTotal, one, many)} in ${where}`}
+        {`${pluralize(highlightTotal, one, many)} ${where}`}
         {revealed === 0 && (
           <>
             {' · '}

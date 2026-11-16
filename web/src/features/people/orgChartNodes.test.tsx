@@ -177,7 +177,7 @@ describe('views on the chart', () => {
       note: "Manager isn't in the directory",
       noteTone: 'warning',
     })
-    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 to fix below$/)
+    expect(chart.nodes.get('person:boss')?.note).toMatch(/· 7 cards to fix below$/)
   })
 
   it('mutes nothing without a view', () => {
