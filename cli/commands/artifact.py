@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import shlex
 import time
 from pathlib import Path
 from typing import Any, NoReturn
@@ -786,7 +787,7 @@ def edit(
 def outline(
     artifact_id: str = _ARTIFACT_REF,
     version: int = typer.Option(..., "--version", min=1, help="The version whose text spans to list"),
-    offset: int = typer.Option(0, "--offset", min=0),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     limit: int = typer.Option(200, "--limit", min=1, max=500),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -797,7 +798,7 @@ def outline(
     """
     resp = api_get(
         f"/api/artifacts/{quote(artifact_id, safe='')}/versions/{version}/outline",
-        params={"offset": offset, "limit": limit},
+        params={"limit": limit, **({"cursor": cursor} if cursor else {})},
     )
     if resp.status_code >= 400:
         _fail(resp, ref=artifact_id)
@@ -818,11 +819,11 @@ def outline(
         typer.echo(f"look locked: {'yes' if body['look_lock']['locked'] else 'no'}")
         typer.echo("source: server")
         return
-    for item in body["spans"]:
+    for item in body["data"]:
         suffix = " ..." if item["truncated"] else ""
         typer.echo(f"{item['id']}  {_safe(item['text'])}{suffix}")
-    if body.get("next_offset") is not None:
-        typer.echo(f"Continue with --offset {body['next_offset']}")
+    if body.get("has_more"):
+        typer.echo(f"More results: repeat with --cursor {shlex.quote(str(body.get('next_cursor')))}")
     typer.echo(f"{body['total_spans']} span(s) in version {body['version']}")
     typer.echo("source: server")
 

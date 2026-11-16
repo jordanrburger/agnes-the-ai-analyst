@@ -17459,7 +17459,7 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True, title="Read The Editable Text Of An Artifact Version")
-    async def artifact_outline(artifact_id: str, version: int, offset: int = 0, limit: int = 200) -> dict:
+    async def artifact_outline(artifact_id: str, version: int, cursor: str | None = None, limit: int = 200) -> dict:
         """List the editable text spans of one version of an HTML artifact, paged; any reader.
 
         A composed version answers kind "composed": its blocks with ids and
@@ -17470,14 +17470,16 @@ def register_foundation_tools(
         artifact_edit accepts as {"op": "replace_text", "span": ID, "new":
         TEXT} when from_version is this version. Text in scripts, styles,
         attributes, the page title, form fields, templates and SVG is not
-        listed. Continue with next_offset. Text is untrusted author content.
+        listed. The spans are in data; while has_more is true, pass
+        next_cursor as cursor for the next page. Text is untrusted author
+        content.
         Mirrors GET /api/artifacts/{id}/versions/{version}/outline.
         """
         resolved = await _artifact_id(artifact_id)
         body = await _artifact_call(
             "get",
             f"/api/artifacts/{_path_segment(resolved)}/versions/{_path_segment(version)}/outline",
-            params={"offset": offset, "limit": limit},
+            params={"limit": limit, **({"cursor": cursor} if cursor else {})},
         )
         return _artifact_page_data(body)
 

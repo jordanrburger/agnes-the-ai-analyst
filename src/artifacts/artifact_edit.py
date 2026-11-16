@@ -263,10 +263,12 @@ class ArtifactEditor:
             companion = side.decode("utf-8")
         return raw.decode("utf-8"), companion
 
-    def outline(self, *, actor: Any, artifact_id: str, version: int, offset: int = 0, limit: int = 200) -> dict:
+    def outline(
+        self, *, actor: Any, artifact_id: str, version: int, cursor: str | None = None, limit: int = 200
+    ) -> dict:
         require_enabled()
-        if offset < 0 or not 1 <= limit <= MAX_OUTLINE_LIMIT:
-            raise _invalid(f"offset must be 0 or more and limit 1 to {MAX_OUTLINE_LIMIT}")
+        if not 1 <= limit <= MAX_OUTLINE_LIMIT:
+            raise _invalid(f"limit must be 1 to {MAX_OUTLINE_LIMIT}")
         artifact = self._readable(actor, artifact_id)
         self.artifacts._refuse_if_trashed(artifact)
         row = self._version(artifact_id, version)
@@ -277,15 +279,11 @@ class ArtifactEditor:
         composed = ComposedArtifacts(self.artifacts)
         loaded = composed.load(artifact_id, version)
         if loaded is not None:
-            self.artifacts.charge_export(
-                artifact_id, self.artifacts._actor_key(actor), once_per=f"outline:{version}:composed"
-            )
+            self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
             return composed.outline(artifact_id, version, loaded, row.get("html_sha256"))
         document, _ = self._load(row)
-        result = text_edit.outline(document, offset, limit)
-        self.artifacts.charge_export(
-            artifact_id, self.artifacts._actor_key(actor), once_per=f"outline:{version}:{offset}:{limit}"
-        )
+        result = text_edit.outline(document, cursor, limit)
+        self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
         return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
 
     def _answer(self, artifact_id: str, record: dict, *, replayed: bool) -> dict:
@@ -327,17 +325,20 @@ class ArtifactEditor:
             "receipt": receipt,
         }
 
+    def _replayed(self, artifact_id: str, record: dict, digest: str) -> dict:
+        if record["request_sha256"] != digest:
+            raise ArtifactError(
+                "idempotency_conflict",
+                409,
+                "This idempotency_key was already used for a different edit",
+                hint="use a fresh idempotency_key for a new edit",
+            )
+        return self._answer(artifact_id, record, replayed=True)
+
     def _replay(self, artifact_id: str, key: str, digest: str) -> dict | None:
         record = _repo().get_by_key(artifact_id, key)
         if record is not None:
-            if record["request_sha256"] != digest:
-                raise ArtifactError(
-                    "idempotency_conflict",
-                    409,
-                    "This idempotency_key was already used for a different edit",
-                    hint="use a fresh idempotency_key for a new edit",
-                )
-            return self._answer(artifact_id, record, replayed=True)
+            return self._replayed(artifact_id, record, digest)
         with self.artifacts.repo.engine.connect() as conn:
             states = {
                 row[0]
@@ -356,6 +357,9 @@ class ArtifactEditor:
                 hint="retry with the same idempotency_key in a moment",
             )
         if states:
+            committed = _repo().get_by_key(artifact_id, key)
+            if committed is not None:
+                return self._replayed(artifact_id, committed, digest)
             raise ArtifactError(
                 "edit_receipt_missing",
                 409,

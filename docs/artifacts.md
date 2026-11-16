@@ -7118,7 +7118,8 @@ so bringing back an older design with corrected text needs no restore step. Agne
 the same request; an unknown `op` is `422 unsupported_op` naming the supported ones.
 
 - **Outline.** `GET /api/artifacts/{id}/versions/{n}/outline` (CLI `agnes artifact outline`, MCP `artifact_outline`,
-  any reader, paged) lists the editable text spans of a version: the trimmed decoded text of each text node the scanner
+  any reader, paged in the standard `data`/`has_more`/`next_cursor` envelope) lists the editable text spans of a
+  version: the trimmed decoded text of each text node the scanner
   accepts, with an opaque id derived from the page's hash and the node's position, so an id is refused on any other
   version (`409 span_not_found`).
 - **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,

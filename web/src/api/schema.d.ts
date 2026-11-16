@@ -48092,11 +48092,11 @@ export interface components {
         };
         VersionOutline: {
             artifact_id: string;
+            data: components["schemas"]["OutlineSpan"][];
+            has_more: boolean;
             html_sha256: string;
             kind: "html";
-            next_offset?: number | null;
-            offset: number;
-            spans: components["schemas"]["OutlineSpan"][];
+            next_cursor?: string | null;
             total_spans: number;
             version: number;
         };
@@ -83817,7 +83817,7 @@ export interface operations {
     version_outline_api_artifacts__artifact_id__versions__number__outline_get: {
         parameters: {
             query?: {
-                offset?: number;
+                cursor?: string | null;
                 limit?: number;
             };
             header?: {

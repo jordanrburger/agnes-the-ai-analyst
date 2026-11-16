@@ -164,7 +164,7 @@ def test_values_that_cannot_be_stored_or_ops_that_do_not_exist_are_refused_befor
 
 def test_outline_spans_edit_their_own_version_and_are_refused_on_another():
     document = "<html><head><title>T</title></head><body><h1> Q3 report </h1>\n<p>EMEA &amp; APAC</p></body></html>"
-    spans = outline(document, 0, 10)["spans"]
+    spans = outline(document, None, 10)["data"]
 
     edited = plan(document, None, [Replacement(new="Q4 report", span=spans[0]["id"])])
     stale = document.replace("Q3", "Q2")
@@ -201,3 +201,13 @@ def test_self_closing_svg_elements_and_long_numeric_references_leave_the_rest_ed
     padded = "<p>&#" + "0" * 5000 + "65; Target</p>"
     assert _plan(padded, None, [("A Target", "B Target")]).html == "<p>B Target</p>"
     assert _refused("<script/>var Target;</script><p>x</p>", [("Target", "Changed")]).code == "text_not_found"
+
+
+def test_companion_raw_text_elements_stay_open_until_their_own_closing_tag():
+    for companion in (
+        "a <script/>const target_name=1;</script>",
+        "a <style/>.target_name{}</style>",
+        "a <div><script></div>const target_name=1;</script>",
+    ):
+        refused = _refused("<p>target_name</p>", [("target_name", "changed_name")], companion)
+        assert (refused.code, refused.extra["reason"]) == ("companion_conflict", "unsupported"), companion

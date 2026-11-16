@@ -425,8 +425,9 @@ its look, use `artifact_edit` (CLI `agnes artifact edit`) instead of the
 update recipe below. It is available only while the instance has artifact
 edits turned on (the tool is listed). First list the editable text of the
 version you will edit with `artifact_outline(id, version=N)` (CLI
-`agnes artifact outline ID --version N`): each span has an `id` and the
-text exactly as a reader sees it. Send the newest version as
+`agnes artifact outline ID --version N`): the spans are in `data`, each with
+an `id` and the text exactly as a reader sees it; while `has_more` is true,
+pass `next_cursor` as `cursor` for the next page. Send the newest version as
 `base_version`, and the version whose page you edit as `from_version`
 (left out, the newest):
 
