@@ -2458,8 +2458,16 @@ def test_enqueue_facts_extraction_passes_fans_out_by_pending_backlog(pg_env, mon
 def test_enqueue_facts_extraction_passes_runs_one_pass_when_the_transport_is_batch(pg_env, monkeypatch):
     from connectors.sharepoint.facts_extraction import enqueue_facts_extraction_passes
 
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction._transport_mode", lambda: "batch")
     _seed_four_documents()
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *path, default=None: {
+            "concurrency_passes": 4,
+            "max_documents_per_pass": 0,
+            "transport": "batch",
+            "provider": "anthropic",
+        }.get(path[-1], default),
+    )
 
     jobs = enqueue_facts_extraction_passes(CONNECTION_ID, pending=8001)
 
