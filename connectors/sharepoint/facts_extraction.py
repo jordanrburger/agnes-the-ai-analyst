@@ -79,7 +79,6 @@ Cost: this is the expensive stage, so it is off by default
 (``facts_usage``, into the run report and ``extraction_runs.usage``).
 
 Two transports share everything above except step 3's actual model call.
-``extraction.facts.transport: sync`` is the flow just described.
 ``transport: batch`` submits pending documents through the Anthropic
 Batches API instead — no per-minute rate ceiling and half the price, at
 the cost of latency (usually under an hour, up to 24h per batch): the
@@ -938,7 +937,6 @@ def resolve_concurrency() -> Tuple[int, str]:
 
 
 def _transport_mode() -> str:
-    """``extraction.facts.transport``: ``sync`` or ``batch``."""
     from app.instance_config import get_value
 
     fallback = default_transport()
