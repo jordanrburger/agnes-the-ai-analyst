@@ -9,11 +9,16 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.agent_builder import PATCHABLE, _sanitize_patch
-from app.api.agent_settings_change_out import AgentSettingsChangeOut, CurrentAgentSettingsOut, SecretCardResponse
+from app.api.agent_settings_change_out import (
+    AgentSettingsChangeListOut,
+    AgentSettingsChangeOut,
+    CurrentAgentSettingsOut,
+    SecretCardResponse,
+)
 from app.api.agent_settings_fields import (
     SETTINGS,
     Ctx,
@@ -26,7 +31,15 @@ from app.api.agent_settings_fields import (
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.auth.agent_surface_parity import (
+    require_enabled as require_surface_parity,
+)
+from app.auth.agent_surface_parity import (
+    require_human_credential_to_raise,
+    require_person_credential_for_agents,
+    require_session_or_person_credential,
+)
+from app.auth.dependencies import _get_db, get_current_user, require_human_credential
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import require_enabled
@@ -1035,20 +1048,56 @@ def secret_card(
     }
 
 
+@router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
+def list_settings_changes(
+    agent_id: str | None = Query(default=None, min_length=1, max_length=200),
+    status: Literal["pending", "applied", "declined", "undone", "expired", "failed"] | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=500),
+    user: dict = Depends(require_person_credential_for_agents),
+) -> dict:
+    """Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`)."""
+    from app.cursor import decode_id_cursor, encode_id_cursor, raise_invalid_cursor
+
+    try:
+        after = decode_id_cursor(cursor, scope="settings-changes")
+    except ValueError:
+        raise_invalid_cursor()
+    rows = agent_settings_changes_repo().list_for_owner(
+        str(user["id"]), agent_id=agent_id, status=status, after_id=after, limit=limit + 1
+    )
+    page, has_more = rows[:limit], len(rows) > limit
+    log_safe(
+        user_id=str(user["id"]),
+        action="agent.settings_change.read",
+        resource=f"agent:{agent_id}" if agent_id else "agent-settings-changes",
+        params={"agent_id": agent_id, "status": status, "count": len(page)},
+    )
+    return {
+        "data": [change_view(row) for row in page],
+        "has_more": has_more,
+        "next_cursor": encode_id_cursor(str(page[-1]["id"]), scope="settings-changes") if has_more else None,
+    }
+
+
 @router.get("/{change_id}", response_model=AgentSettingsChangeOut)
-def get_settings_change(change_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`."""
+def get_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
+    """One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector."""
     return change_view(_owned_change(change_id, str(user["id"])))
 
 
-@router.post("/{change_id}/undo", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)])
+@router.post(
+    "/{change_id}/undo",
+    response_model=AgentSettingsChangeOut,
+    dependencies=[Depends(require_human_credential_to_raise)],
+)
 def undo_settings_change(
     change_id: str,
     request: Request,
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete."""
+    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete."""
     return _undo(change_id, str(user["id"]), Ctx(owner=_owner(str(user["id"])), conn=conn, request=request))
 
 
@@ -1076,7 +1125,9 @@ def undo_settings_change_in_chat(
 
 
 @router.post(
-    "/{change_id}/confirm", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)]
+    "/{change_id}/confirm",
+    response_model=AgentSettingsChangeOut,
+    dependencies=[Depends(require_human_credential_to_raise)],
 )
 def confirm_settings_change(
     change_id: str,
@@ -1084,7 +1135,7 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     ctx = Ctx(owner=_owner(user_id), conn=conn, request=request)
@@ -1117,10 +1168,12 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
 
 
 @router.post(
-    "/{change_id}/decline", response_model=AgentSettingsChangeOut, dependencies=[Depends(require_session_token)]
+    "/{change_id}/decline",
+    response_model=AgentSettingsChangeOut,
+    dependencies=[Depends(require_session_or_person_credential)],
 )
-def decline_settings_change(change_id: str, user: dict = Depends(require_human_credential)) -> dict:
-    """Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired."""
+def decline_settings_change(change_id: str, user: dict = Depends(require_person_credential_for_agents)) -> dict:
+    """Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired."""
     user_id = str(user["id"])
     _owned_change(change_id, user_id)
     claimed = agent_settings_changes_repo().transition(change_id, "pending", "declined", user_id)

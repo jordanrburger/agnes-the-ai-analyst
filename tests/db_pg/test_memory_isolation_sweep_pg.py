@@ -407,6 +407,7 @@ def _argument(name, world, conn):
         "since": SINCE,
         "until": datetime.now(UTC) + timedelta(days=1),
         "now": datetime.now(UTC),
+        "conversation_end": datetime.now(UTC),
         "idle_before": datetime.now(UTC) + timedelta(days=1),
         "updated_before": datetime.now(UTC) + timedelta(days=1),
         "before": datetime.now(UTC) + timedelta(days=1),

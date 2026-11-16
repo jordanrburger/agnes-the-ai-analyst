@@ -5950,6 +5950,24 @@
         "title": "AdoptionUserTopToolsResponse",
         "type": "object"
       },
+      "AgainstBase": {
+        "properties": {
+          "behaviour_unchanged": {
+            "title": "Behaviour Unchanged",
+            "type": "boolean"
+          },
+          "design_unchanged": {
+            "title": "Design Unchanged",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "design_unchanged",
+          "behaviour_unchanged"
+        ],
+        "title": "AgainstBase",
+        "type": "object"
+      },
       "AgentApprovalLevel": {
         "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.",
         "properties": {
@@ -9329,6 +9347,38 @@
           "runs_available"
         ],
         "title": "AgentSchedulesOut",
+        "type": "object"
+      },
+      "AgentSettingsChangeListOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSettingsChangeOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "AgentSettingsChangeListOut",
         "type": "object"
       },
       "AgentSettingsChangeOut": {
@@ -13723,6 +13773,19 @@
             ],
             "title": "Markdown Source"
           },
+          "parts": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: {...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block ids, compiles one page and derives the Markdown reading representation. Needs the artifact_content_and_design_separation switch.",
+            "title": "Parts"
+          },
           "password": {
             "anyOf": [
               {
@@ -13941,6 +14004,19 @@
               }
             ],
             "title": "Comments Visible"
+          },
+          "composed": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the version was published from parts: the hash of each part (design, behaviour, content, each dataset) and of the compiled page.",
+            "title": "Composed"
           },
           "content_kind": {
             "default": "document",
@@ -24511,6 +24587,19 @@
               }
             ],
             "title": "Code Review State"
+          },
+          "composed": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only when the version was published from parts: the hash of each part (design, behaviour, content, each dataset) and of the compiled page.",
+            "title": "Composed"
           },
           "content_system_digest": {
             "anyOf": [
@@ -39745,6 +39834,198 @@
           "id"
         ],
         "title": "CompanyDecisionSourceRef",
+        "type": "object"
+      },
+      "ComposedEditParts": {
+        "properties": {
+          "behaviour": {
+            "$ref": "#/components/schemas/PartChange"
+          },
+          "content": {
+            "$ref": "#/components/schemas/PartChange"
+          },
+          "data": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PartChange"
+            },
+            "title": "Data",
+            "type": "object"
+          },
+          "design": {
+            "$ref": "#/components/schemas/PartChange"
+          },
+          "html": {
+            "$ref": "#/components/schemas/PartHashes"
+          }
+        },
+        "required": [
+          "design",
+          "behaviour",
+          "content",
+          "data",
+          "html"
+        ],
+        "title": "ComposedEditParts",
+        "type": "object"
+      },
+      "ComposedOutline": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ComposedOutlineBlock"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/OutlineDataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "html_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Sha256"
+          },
+          "kind": {
+            "const": "composed",
+            "title": "Kind",
+            "type": "string"
+          },
+          "look_lock": {
+            "$ref": "#/components/schemas/LookLock"
+          },
+          "manifest_sha256": {
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/OutlinePart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "total_blocks": {
+            "title": "Total Blocks",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version",
+          "kind",
+          "manifest_sha256",
+          "parts",
+          "datasets",
+          "look_lock",
+          "total_blocks",
+          "data",
+          "has_more"
+        ],
+        "title": "ComposedOutline",
+        "type": "object"
+      },
+      "ComposedOutlineBlock": {
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "dataset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "tag",
+          "depth",
+          "text",
+          "chars",
+          "truncated"
+        ],
+        "title": "ComposedOutlineBlock",
         "type": "object"
       },
       "ComposerMemory": {
@@ -58094,6 +58375,16 @@
       },
       "EditReceipt": {
         "properties": {
+          "against_base": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgainstBase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "base_version": {
             "anyOf": [
               {
@@ -58104,6 +58395,42 @@
               }
             ],
             "title": "Base Version"
+          },
+          "behaviour_unchanged": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behaviour Unchanged"
+          },
+          "data_changed": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Changed"
+          },
+          "design_unchanged": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Unchanged"
           },
           "from_version": {
             "anyOf": [
@@ -58116,6 +58443,18 @@
             ],
             "title": "From Version"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "const": "composed",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "markup_unchanged": {
             "title": "Markup Unchanged",
             "type": "boolean"
@@ -58125,7 +58464,15 @@
             "type": "string"
           },
           "parts": {
-            "$ref": "#/components/schemas/EditParts"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EditParts"
+              },
+              {
+                "$ref": "#/components/schemas/ComposedEditParts"
+              }
+            ],
+            "title": "Parts"
           },
           "pinned_head": {
             "anyOf": [
@@ -58138,6 +58485,31 @@
             ],
             "title": "Pinned Head"
           },
+          "structure_unchanged": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Structure Unchanged"
+          },
+          "taken": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken"
+          },
           "text_changes": {
             "title": "Text Changes",
             "type": "integer"
@@ -58145,6 +58517,20 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "warnings": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warnings"
           }
         },
         "required": [
@@ -58199,9 +58585,23 @@
               "type": "object"
             },
             "maxItems": 50,
-            "minItems": 1,
             "title": "Ops",
             "type": "array"
+          },
+          "take": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Composed versions only: copy the design and/or behaviour part from these versions, such as {\"design\": 30, \"behaviour\": 30}.",
+            "title": "Take"
           }
         },
         "required": [
@@ -81349,6 +81749,81 @@
         "title": "LocalOnlyPathsResponse",
         "type": "object"
       },
+      "LockRequest": {
+        "properties": {
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "locked"
+        ],
+        "title": "LockRequest",
+        "type": "object"
+      },
+      "LockResult": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "behaviour_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behaviour Sha256"
+          },
+          "design_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Sha256"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "locked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "locked",
+          "artifact_id"
+        ],
+        "title": "LockResult",
+        "type": "object"
+      },
       "LockWaits": {
         "properties": {
           "longest_ms": {
@@ -81733,6 +82208,63 @@
           "logins"
         ],
         "title": "LoginsCheckOut",
+        "type": "object"
+      },
+      "LookLock": {
+        "properties": {
+          "behaviour_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behaviour Sha256"
+          },
+          "design_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design Sha256"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "locked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "locked"
+        ],
+        "title": "LookLock",
         "type": "object"
       },
       "MCPCatalogEntryResponse": {
@@ -99316,6 +99848,74 @@
         "title": "OutlineBlock",
         "type": "object"
       },
+      "OutlineDataset": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "schema": {
+            "additionalProperties": true,
+            "title": "Schema",
+            "type": "object"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sha256",
+          "bytes",
+          "schema"
+        ],
+        "title": "OutlineDataset",
+        "type": "object"
+      },
+      "OutlinePart": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "part": {
+            "enum": [
+              "design",
+              "behaviour",
+              "content"
+            ],
+            "title": "Part",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "sha256",
+          "bytes"
+        ],
+        "title": "OutlinePart",
+        "type": "object"
+      },
       "OutlineSpan": {
         "properties": {
           "chars": {
@@ -102321,6 +102921,41 @@
         "title": "PanelChannel",
         "type": "object"
       },
+      "PartChange": {
+        "properties": {
+          "after_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Sha256"
+          },
+          "before_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Sha256"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "changed"
+        ],
+        "title": "PartChange",
+        "type": "object"
+      },
       "PartHashes": {
         "properties": {
           "after_sha256": {
@@ -102347,6 +102982,83 @@
           }
         },
         "title": "PartHashes",
+        "type": "object"
+      },
+      "PartRead": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "part": {
+            "enum": [
+              "design",
+              "behaviour",
+              "content",
+              "data",
+              "manifest"
+            ],
+            "title": "Part",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version",
+          "part",
+          "sha256",
+          "media_type",
+          "total_chars",
+          "offset",
+          "text"
+        ],
+        "title": "PartRead",
         "type": "object"
       },
       "PassthroughInstructionsDTO": {
@@ -115250,6 +115962,17 @@
             "default": false,
             "title": "Cancel Requested",
             "type": "boolean"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
           },
           "error": {
             "anyOf": [
@@ -150236,6 +150959,19 @@
               }
             ],
             "title": "Note"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Publish a composed version instead of html or markdown: {design: {system?: 'ds_<id>@<n>', bundle?: {...}, css?}, behaviour?: script, content: tagged HTML, data?: {name: JSON}}. Agnes assigns block ids, compiles one page and derives the Markdown reading representation. Needs the artifact_content_and_design_separation switch.",
+            "title": "Parts"
           },
           "properties": {
             "anyOf": [
@@ -209391,7 +210127,7 @@
     },
     "/api/artifacts/{artifact_id}/edits": {
       "post": {
-        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations; today the only one is\n`{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations; today the only one is\n`{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.",
         "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
         "parameters": [
           {
@@ -210037,6 +210773,81 @@
           }
         },
         "summary": "Get Links",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/look-lock": {
+      "put": {
+        "description": "Lock or unlock the look of a composed artifact; the owner only.\n\n`{\"locked\": true}` stores the hashes of the design and behaviour parts of the version readers see (the\nhead, pinned or latest); from then on\nevery publish of this artifact whose design or behaviour part differs (an edit with `patch_part`, `take` or\na `from_version` with another design, an update with parts, an update with a whole HTML page or Markdown) is\nrefused with `409 look_locked` until the owner sends `{\"locked\": false}`. Text and data edits keep working.\nPinning the head, or deleting versions so that the head moves, to a version with other parts is refused\nthe same way. The lock covers the two parts, not how the page looks. A head version that is not composed answers\n`409 not_composed`. Answers `404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "set_look_lock_api_artifacts__artifact_id__look_lock_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LockRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LockResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Look Lock",
         "tags": [
           "artifacts"
         ]
@@ -214064,7 +214875,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/outline": {
       "get": {
-        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent and a text preview,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
         "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
         "parameters": [
           {
@@ -214136,7 +214947,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VersionOutline"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VersionOutline"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ComposedOutline"
+                    }
+                  ],
+                  "title": "Response Version Outline Api Artifacts  Artifact Id  Versions  Number  Outline Get"
                 }
               }
             },
@@ -214160,6 +214979,137 @@
           }
         },
         "summary": "Version Outline",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": {
+      "get": {
+        "description": "One part of a composed version, as stored; any reader.\n\n`part` is `design` (an object with `system`, `bundle` and `css`), `behaviour` (the author's script),\n`content` (the tagged HTML with block ids), `data` with `name` (one dataset as JSON) or `manifest` (part\nnames to hashes, design provenance, compiler and the compiled page's hash). The part comes back as `text`\n(JSON parts as compact JSON), `limit` characters from `offset`; continue with `next_offset` while it is\nset. Datasets are part of the\nartifact: every reader can read them. A version that is not composed answers `409 not_composed`, an\nunknown dataset `404 part_not_found`. Charged like a content read. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "operationId": "read_part_api_artifacts__artifact_id__versions__number__parts__part__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "part",
+            "required": true,
+            "schema": {
+              "enum": [
+                "design",
+                "behaviour",
+                "content",
+                "data",
+                "manifest"
+              ],
+              "title": "Part",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100000,
+              "maximum": 200000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Part",
         "tags": [
           "artifacts"
         ]
@@ -261299,6 +262249,131 @@
       }
     },
     "/api/v1/agent-settings-changes": {
+      "get": {
+        "description": "Settings changes made from chat to the caller's own agents, newest first: what changed, and whether it was applied, waits for the owner (`pending`), was declined, undone, `expired` or `failed`. Narrow to one agent with `agent_id` and to one `status`; page with `cursor` from `next_cursor`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector; never from an agent run. Behind `agent_surface_parity` (`404 agent_surface_parity_disabled`).",
+        "operationId": "list_settings_changes_api_v1_agent_settings_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "applied",
+                    "declined",
+                    "undone",
+                    "expired",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsChangeListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Settings Changes",
+        "tags": [
+          "agents"
+        ]
+      },
       "post": {
         "description": "Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `\"\"` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`.",
         "operationId": "change_agent_settings_api_v1_agent_settings_changes_post",
@@ -261517,7 +262592,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}": {
       "get": {
-        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`.",
+        "description": "One settings change made from chat to an agent the caller owns: what changed (before and after), whether it was applied, is waiting for the owner (`pending`), was declined, undone or `expired`. Anyone but the owner gets `404 change_not_found`. With `agent_surface_parity` on, also readable with the CLI login token and the person's Claude connector.",
         "operationId": "get_settings_change_api_v1_agent_settings_changes__change_id__get",
         "parameters": [
           {
@@ -261582,7 +262657,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -261647,7 +262722,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/decline": {
       "post": {
-        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session. `409 change_not_pending` once it was decided or expired.",
+        "description": "Decline a proposed settings change; nothing changes. Only the owner's own browser session, or with `agent_surface_parity` on also their CLI login token or Claude connector; never an agent run. `409 change_not_pending` once it was decided or expired.",
         "operationId": "decline_settings_change_api_v1_agent_settings_changes__change_id__decline_post",
         "parameters": [
           {
@@ -261712,7 +262787,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/undo": {
       "post": {
-        "description": "Undo an applied settings change from the owner's browser: the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.",
+        "description": "Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete.",
         "operationId": "undo_settings_change_api_v1_agent_settings_changes__change_id__undo_post",
         "parameters": [
           {
@@ -272787,7 +273862,7 @@
     },
     "/api/v1/chat-connections": {
       "get": {
-        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`).",
+        "description": "Every registered connection for the person of a chat, with its state for them and whether the chat's agent uses it.\n\n`state`: `connected` (usable now), `sign_in_needed` (the person may use it but has not signed in), `no_access`\n(registered, limited by an admin to other groups) or `requested` (an access request is waiting for an admin).\n`attached` is true when the chat's agent already uses it. Called by the `connections_list` tool with the chat\nsession's credential, or from the browser with `?session=<conversation id>`. Behind the `agent_chat_setup`\nswitch (`404 agent_chat_setup_disabled`). With `agent_surface_parity` on, `?agent=<agent id>` lists them for one\nagent the person may use, with the person's own credential (CLI login token, personal token, Claude connector).",
         "operationId": "list_chat_connections_api_v1_chat_connections_get",
         "parameters": [
           {
@@ -272804,6 +273879,22 @@
                 }
               ],
               "title": "Session"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
             }
           },
           {
@@ -272951,7 +274042,7 @@
     },
     "/api/v1/chat-connections/{source_id}/agent": {
       "delete": {
-        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`).",
+        "description": "Undo of the PUT: the chat's agent stops using the connection. Owner only (`403 not_agent_owner`). Takes\n`?agent=` like the PUT.",
         "operationId": "detach_chat_connection_api_v1_chat_connections__source_id__agent_delete",
         "parameters": [
           {
@@ -272966,10 +274057,33 @@
           {
             "in": "query",
             "name": "session",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "Session",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
             }
           },
           {
@@ -273016,7 +274130,7 @@
         ]
       },
       "put": {
-        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path.",
+        "description": "Let the chat's agent use a connection the person can use, at once. The person's click on the card in their\nown browser; only the agent's owner (`403 not_agent_owner`), only a connection they may use (`403 not_granted`).\nUndo with DELETE on the same path. With `agent_surface_parity` on, `?agent=<agent id>` instead of `?session=`\nattaches it to one agent, also with the person's CLI login token or personal token (`agnes agent connection\nattach`); never a Claude connector or an agent run.",
         "operationId": "attach_chat_connection_api_v1_chat_connections__source_id__agent_put",
         "parameters": [
           {
@@ -273031,10 +274145,33 @@
           {
             "in": "query",
             "name": "session",
-            "required": true,
+            "required": false,
             "schema": {
-              "title": "Session",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
             }
           },
           {
@@ -276780,7 +277917,7 @@
     },
     "/api/v1/connection-access-requests": {
       "post": {
-        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it.",
+        "description": "Ask the admins for access to a registered connection the person may not use yet. Every admin gets an Inbox\nitem to approve or decline; a repeat while one is pending returns it (`200`, `created: false`).\n`409 already_granted` when the person can already use it. With `agent_surface_parity` on, also with the\nperson's CLI login token or personal token (`agnes agent connection request-access`).",
         "operationId": "create_connection_access_request_api_v1_connection_access_requests_post",
         "parameters": [
           {

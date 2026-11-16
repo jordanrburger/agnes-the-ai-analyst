@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.agent_runs import ACTIVE_STATUSES, ATTENTION_STATUSES, fix_for, run_report
+from src.agent_runs import ACTIVE_STATUSES, ATTENTION_STATUSES, end_reason, fix_for, run_report
 
 ERROR_TEXT_MAX_CHARS = 300
 BODY_MAX_CHARS = 6000
@@ -252,6 +252,7 @@ def card_item(
         "status": row["status"],
         "live": row["status"] in ACTIVE_STATUSES,
         "report_kind": report_kind,
+        "end_reason": end_reason(row),
         "headline": headline,
         "summary": row.get("summary"),
         "body": body,
