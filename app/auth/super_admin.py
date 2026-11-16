@@ -129,6 +129,10 @@ def _is_super_admin_member(user_id: str) -> bool:
 
 
 def _holds_super_admin(user_id: str) -> bool:
+    from app.auth.admin_gate import is_admin_capped_subject
+
+    if is_admin_capped_subject(user_id):
+        return False
     row = _user_row(user_id)
     if not row:
         return False

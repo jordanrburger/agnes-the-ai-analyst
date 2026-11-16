@@ -1145,8 +1145,10 @@ send and the operator webhook.
 
 A poster is known by the connector's own user id (`issue_connector_people`).
 They are matched to a user here only when they sent an email whose domain is on
-the connector's `match_email_domains`, an active person has that email, and
-that person is not an admin. The match is made again on every call.
+the connector's `match_email_domains` and an active person has that email. The
+match is made again on every call. A matched admin acts through a connector as
+a non-admin: no admin right applies, and the Admin group does not make them a
+responder.
 
 | Poster | Report filed as | Comment written as |
 |---|---|---|
