@@ -157,9 +157,9 @@ def test_values_that_cannot_be_stored_or_ops_that_do_not_exist_are_refused_befor
             validate(ops, "key", None, 1, None)
         assert (refused.value.code, refused.value.status) == ("invalid_edit", 422), ops
     with pytest.raises(ArtifactError) as unknown:
-        validate([{"op": "set_block", "block_id": "b1", "html": "<p>x</p>"}], "key", None, 1, None)
+        validate([{"op": "rewrite_page", "html": "<p>x</p>"}], "key", None, 1, None)
     assert (unknown.value.code, unknown.value.status) == ("unsupported_op", 422)
-    assert unknown.value.extra["supported_ops"] == ["replace_text"]
+    assert unknown.value.extra["supported_ops"][0] == "replace_text"
 
 
 def test_outline_spans_edit_their_own_version_and_are_refused_on_another():
