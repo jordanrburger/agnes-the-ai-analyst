@@ -9,6 +9,8 @@ from typing import Any
 from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
 from src.issue_triage import (
     DEFAULT_RESPONDER_NAME,
+    MOVE_ANSWER_ROUTED,
+    MOVE_ANSWER_SOLVED,
     MOVE_FAILED,
     MOVE_REASSIGN,
     MOVE_TRIAGE,
@@ -33,6 +35,7 @@ from src.models.issue_triage import DEFAULT_RESPONDER_ID
 logger = logging.getLogger(__name__)
 
 TRIAGE_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED)
+CONNECTOR_MOVES = frozenset({MOVE_ANSWER_SOLVED, MOVE_ANSWER_ROUTED})
 TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "reported_at")
 
 KIND = "issue_responder"
@@ -255,7 +258,7 @@ def _actor(move: Mapping[str, Any], emails: Mapping[str, str]) -> dict[str, str 
         email = emails.get(str(move["actor_id"]))
         return {"actor": email, "actor_source": "agnes" if email else None}
     if move.get("actor_name"):
-        source = "support_tracker" if move["move"] in SUPPORT_MOVES else "connector"
+        source = "issue_connector" if move["move"] in CONNECTOR_MOVES else "support_tracker"
         return {"actor": move["actor_name"], "actor_source": source}
     return {"actor": None, "actor_source": None}
 

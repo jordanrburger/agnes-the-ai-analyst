@@ -849,10 +849,10 @@ see the same history in the `/admin/issues` drawer.
 These rows name the report's current responder and do not bump the version.
 A move whose actor is not an Agnes user shows that name with
 `actor_source: support_tracker` for a decline (the person who declined in the
-support tracker) or `connector` for an Issue Connector's answer or escalation;
-moves that came from the support tracker
-carry `from_support: true`. A report still waiting for triage has no responder
-to record a resolve against, so it gets no entry.
+support tracker) or `issue_connector` for an Issue Connector's answer or
+escalation; moves that came from the support tracker carry
+`from_support: true`. A report still waiting for triage has no responder to
+record a resolve against, so it gets no entry.
 
 **Triage health.** `/admin/issues/triage` (admin; linked from the Issue reports
 page's menu while `issue_triage` is on) and `GET /api/admin/issue-triage/health`

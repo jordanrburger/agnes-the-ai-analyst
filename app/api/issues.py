@@ -347,7 +347,7 @@ class IssueResponderMoveView(BaseModel):
     confidence: float | None = None
     reason: str | None = None
     actor: str | None = None
-    actor_source: Literal["agnes", "support_tracker", "connector"] | None = Field(
+    actor_source: Literal["agnes", "support_tracker", "issue_connector"] | None = Field(
         default=None,
         description="Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), "
         "or the Issue Connector that answered or passed the report on.",
@@ -2687,7 +2687,9 @@ async def add_comment(
         )
 
     await after_comment(background, repo, row, comment, kind=kind, author_id=author_id, hold_effect=hold_effect)
-    return {**comment, "uploads": uploads}
+    shown = {**comment, "uploads": uploads}
+    _fill_author_names([shown])
+    return shown
 
 
 def _notify_resolved_by_reply(repo: Any, issue_id: str, author_id: str | None) -> None:

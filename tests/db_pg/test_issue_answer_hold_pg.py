@@ -330,7 +330,7 @@ def test_a_solved_answer_waits_on_the_reporter_and_is_marked_automated(env):
     moves = [(m["move"], m["actor_name"]) for m in issue_triage_repo().list_moves(issue_id)]
     assert moves == [("triage", None), ("answer_solved", "Answer bot")]
     shown = client.get(f"/api/issues/{issue_id}", headers=env["admin"]).json()["triage"]["moves"][-1]
-    assert (shown["move"], shown["actor"], shown["actor_source"]) == ("answer_solved", "Answer bot", "connector")
+    assert (shown["move"], shown["actor"], shown["actor_source"]) == ("answer_solved", "Answer bot", "issue_connector")
 
     replay = _answer(fake, **body)
     assert replay.status_code == 200 and replay.json()["replayed"] is True, replay.text
@@ -360,7 +360,11 @@ def test_the_answer_reaches_the_support_tracker_as_a_staff_comment_once_routed(e
     assert (hold["state"], hold["outcome"]) == ("routed", "escalated" if verdict == "escalate" else "staff")
     if verdict == "escalate":
         shown = env["client"].get(f"/api/issues/{issue_id}", headers=env["admin"]).json()["triage"]["moves"][-1]
-        assert (shown["move"], shown["actor"], shown["actor_source"]) == ("answer_routed", "Answer bot", "connector")
+        assert (shown["move"], shown["actor"], shown["actor_source"]) == (
+            "answer_routed",
+            "Answer bot",
+            "issue_connector",
+        )
     run_route(issue_id)
     assert env["filed"] == [issue_id]
     sent: list[dict] = []
