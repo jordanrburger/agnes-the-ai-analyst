@@ -1402,7 +1402,7 @@ def test_a_group_refused_twice_is_checked_once_its_group_has_a_member(world, mon
     proposal = _create_proposal("Group BENCH-NEW statement", scope=f"group:{group_id}")
     _settled(proposal["id"], "audience_not_checkable")
     _settled(proposal["id"], "audience_group_unavailable")
-    _run(_executor())
+    assert _run(_executor())["requeued"] == 0
     assert _latest(proposal["id"])["reason"] == "audience_group_unavailable"
     world.add_user("fin1")
     user_group_members_repo().add_member("fin1", group_id, "admin", "admin1")
