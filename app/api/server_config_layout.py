@@ -4138,15 +4138,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.table_connection_edit": {
-        "label": "Choose a table's connection",
-        "area": "data",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Lets an admin choose which source connection a Keboola table is read from: in the table's Edit "
-        "panel and over MCP (register with a connection, edit a registered table). Off by default.",
-        "control": "toggle",
-    },
     "features.cant_answer_reports": {
         "label": "Can't-Answer Reports and Data Requests",
         "area": "knowledge",

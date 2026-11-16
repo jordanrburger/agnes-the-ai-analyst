@@ -127,7 +127,6 @@
   .adp-section .fbar-chips { margin: 0 0 10px; }
   .fbar__end { margin-left: auto; }
   .fbar__count { font-size: var(--fs-12-5, 12.5px); line-height: var(--lhr-12-5); color: var(--ds-text-muted); white-space: nowrap; }
-  .adp-noresults { padding: 22px 14px; text-align: center; color: var(--ds-text-muted); font-size: var(--fs-13, 13px); line-height: var(--lhr-13); }
 
   /* The unpackaged pile used to be a page-local tray — a dashed amber card
      with a wall of up to 24 mono table-name chips in it. It said the same KIND

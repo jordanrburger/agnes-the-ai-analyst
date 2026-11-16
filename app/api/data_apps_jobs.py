@@ -45,7 +45,10 @@ class DataAppJobRunOut(BaseModel):
     finished_at: datetime | None = None
     exit_code: int | None = Field(default=None, description="The command's exit code once the run finished.")
     summary: str = Field(description="The last line the run printed, at most 200 characters, or why it did not start.")
-    triggered_by: str = Field(description="`schedule`, or the id of the person who started the run by hand.")
+    triggered_by: str = Field(
+        description="Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, "
+        "or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow."
+    )
     triggered_by_email: str | None = Field(default=None, description="The email of the person who started it.")
     deployment_id: str | None = Field(default=None, description="The deployment whose code and jobs file it ran.")
     timeout_s: int = Field(description="How long the run may take before it is stopped, in seconds.")
