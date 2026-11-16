@@ -5,6 +5,8 @@ TEAG-1705. Finishes the plan the product owner approved on 2026-11-11 (the "Orga
 - **The route has no People-page UI.** A person asks their own Chief of Staff (or any agent); the agent knows the organisation through tools. REST and CLI give the same answer for parity.
 - **The unit home is a unit panel** on the People page, like the person and agent panels, not a page of its own.
 - **Everything ships under the `people` switch;** no new switch.
+- **Everything else goes through any agent or chat** (16 Nov, later the same day): the route, role addresses and changes are tools in every chat and with every agent, not only the Chief of Staff; a handed-over question arrives as a card in the person's chat and in the inbox, and the person answers it there (an agent never answers for its person); an admin transfers a departed person's agents in chat with the existing admin tools.
+- **The Operations and Coverage lenses are in** (16 Nov): two more views on the org chart, next to the unit panel.
 
 From 2026-11-11 (unchanged): an unanswered agent question moves to the backup after a set time and then up the line, and everyone in the chain sees why they got it; workflows and approvals address a role instead of a name; Job Description suggestions come only from public traces (built); the unit home shows people and agents, Responsibilities, operations, coverage gaps and everything the unit owns.
 
@@ -17,12 +19,12 @@ Research behind this document: the agent question lifecycle (`src/agent_tasks/qu
 3. **Question handover.** An agent question to the agent's owner that stays unanswered for `people.handover_after_hours` (working hours, default 4, live) is handed to the agent's backup, then to the owner's manager, then up the line, until it is answered or expires. Each new addressee gets an inbox item (and the Slack/Telegram outbox) that says why ("You are Ondřej's backup; he did not answer for 4 hours"). Everyone in the chain may answer; the first answer wins and the rest are resolved. Who answered is recorded.
 4. **Role addresses.** `resolve(address)` turns `lead:<unit path>`, `manager:<email>` or `responsible:<topic>` into the current person, with since when and why. A workflow binding of kind `role` carries an address and is resolved at run time wherever a person binding is used (approver, human task assignee, email recipient); the run log says whom it resolved to.
 5. **Changes.** `changes(since)` lists who joined, left, moved unit, changed manager or title, and which agents lost their accountable person, from a new `directory_changes` log written where effective values change.
-6. **Unit panel.** `?unit_panel=<path>` opens a panel with: the unit's lead (derived), people and agents with counts, the unit's Responsibilities (from members' Job Descriptions), operations (questions to members in the last 7 days, median answer time), coverage gaps (agents without a backup or an active accountable person, Responsibilities whose holder has no backup, topics only one person holds) and what the unit owns (artifacts, data apps, Metric Owner metrics, decision and curated domains), each filtered to what the caller may see. Unit links in the panels open it; it offers "Filter by this unit".
+6. **Operations and Coverage lenses.** Two more views on the chart: `operations` marks people who got agent questions in the last 7 days, with the count on the card and a stronger tint for more; `coverage` marks the gaps (an agent without a backup or an active accountable person, a person whose Responsibilities have no backup, a topic only one person holds), with the reason on the card. Same `highlight` mechanics as W7 (`highlight_match`, `highlight_below`, reveal), for everyone, each card limited to what the caller may see.
+7. **Unit panel.** `?unit_panel=<path>` opens a panel with: the unit's lead (derived), people and agents with counts, the unit's Responsibilities (from members' Job Descriptions), operations (questions to members in the last 7 days, median answer time), coverage gaps (agents without a backup or an active accountable person, Responsibilities whose holder has no backup, topics only one person holds) and what the unit owns (artifacts, data apps, Metric Owner metrics, decision and curated domains), each filtered to what the caller may see. Unit links in the panels open it; it offers "Filter by this unit".
 
 ## Non-goals
 
 - A People-page "ask the organisation" box (decided 16 Nov).
-- New chart lenses for operations and coverage; they live in the unit panel.
 - "Return to Ondřej" on a handed-over question, and handover of questions to contacts other than the owner: the owner is the accountable person the 11 Nov decision names. Later if asked for.
 - Automatic transfer of a departed person's agents (stays an admin action, as decided 7 Nov).
 - A stored unit lead; it is derived from managers.
@@ -40,7 +42,7 @@ Research behind this document: the agent question lifecycle (`src/agent_tasks/qu
 ### Question handover (`src/agent_tasks/handover.py`, migration)
 - New table `agent_question_hops (question_id, seq, user_id, role[owner|backup|manager], reason, handed_at)`; the original addressee is hop 0. `agent_questions` gains `answered_by_user_id` and `handover_at`.
 - `ask_contact` sets `handover_at = add_working_time(now, hours)` when the addressee is the owner and `people` is on.
-- `sweep_questions` hands over due questions: next hop = backup (active, not yet in the chain), then the manager of the last person in the line (`manager_email` → active account); none left → wait for expiry. Each hop: insert the hop, update `addressee_user_id` to the new person, set the next `handover_at`, add an inbox item `agent_question` with the reason, queue the outbox. Expiry is unchanged.
+- `sweep_questions` hands over due questions: next hop = backup (active, not yet in the chain), then the manager of the last person in the line (`manager_email` → active account); none left → wait for expiry. Each hop: insert the hop, update `addressee_user_id` to the new person, set the next `handover_at`, post the question card into the person's chat (their main conversation with the asking agent when they may run it, else their Chief of Staff conversation when `chief_of_staff` is on), add an inbox item `agent_question` with the reason, queue the outbox. Expiry is unchanged.
 - Answering: allowed for any user in the hops; `answered_by_user_id` is set; other hops' inbox items are resolved; capability evidence credits `answered_by_user_id`.
 - The question view gains `handed_to` (the chain with roles and times) and `why` for the viewer. The chat card and the inbox item show the why line.
 
@@ -71,4 +73,4 @@ Three PRs stacked on W7, each ready-to-merge with green CI and E2E on a dev imag
 
 - **W8 (#?)**: route, context, question handover (migration 1).
 - **W9 (#?)**: role addresses and workflow `role` bindings, directory changes (migration 2, chained after W8's).
-- **W10 (#?)**: unit panel.
+- **W10 (#?)**: unit panel and the Operations and Coverage lenses.
