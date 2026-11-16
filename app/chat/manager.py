@@ -220,8 +220,10 @@ def reclaim_paused_sandbox_from_thread(timeout: float = 60.0) -> bool:
             return False
     except RuntimeError:
         pass
+    deadline = time.monotonic() + timeout
+    future = asyncio.run_coroutine_threadsafe(manager.reclaim_paused_sandbox_before(deadline), loop)
     try:
-        return bool(asyncio.run_coroutine_threadsafe(manager._reclaim_paused_sandbox(), loop).result(timeout))
+        return bool(future.result(timeout * 2))
     except Exception:
         logger.warning("host memory reclaim: freeing a paused chat sandbox failed", exc_info=True)
         return False
@@ -14541,6 +14543,12 @@ class ChatManager:
         Returns True when a slot was actually freed. Never raises.
         """
         async with self._reclaim_lock:
+            return await self._reclaim_oldest_paused_sandbox()
+
+    async def reclaim_paused_sandbox_before(self, deadline: float) -> bool:
+        async with self._reclaim_lock:
+            if time.monotonic() >= deadline:
+                return False
             return await self._reclaim_oldest_paused_sandbox()
 
     async def _reclaim_oldest_paused_sandbox(self) -> bool:

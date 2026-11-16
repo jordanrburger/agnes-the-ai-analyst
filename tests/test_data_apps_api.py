@@ -788,30 +788,63 @@ class TestDeploy:
     def test_full_host_frees_a_paused_chat_sandbox_and_retries(
         self, client_as_user, monkeypatch, seeded_repo_with_commit
     ):
+        import asyncio
+        import threading
+        import types
+
         import app.api.data_apps as data_apps_api
         import app.chat.manager as chat_manager
 
-        calls = []
-
-        class _FullOnceRunner:
-            def up(self, slug, spec, config_json):
-                calls.append(slug)
-                if len(calls) == 1:
-                    raise RunnerError(503, "host_memory_capacity_exceeded")
-                return {"status": "started"}
-
-            def status(self, slug):
-                return {"container": "running", "ready": True}
-
+        loop = asyncio.new_event_loop()
+        thread = threading.Thread(target=loop.run_forever, daemon=True)
+        thread.start()
         reclaims = []
-        monkeypatch.setattr(data_apps_api, "_runner", lambda: _FullOnceRunner())
-        monkeypatch.setattr(chat_manager, "reclaim_paused_sandbox_from_thread", lambda: reclaims.append(1) or True)
-        r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
-        assert r.status_code in (200, 202), r.text
-        assert calls == ["sapp", "sapp"] and reclaims == [1]
+
+        async def _reclaim_oldest():
+            reclaims.append(1)
+            return True
+
+        stub = types.SimpleNamespace(_reclaim_oldest_paused_sandbox=_reclaim_oldest)
+        stub.reclaim_paused_sandbox_before = types.MethodType(
+            chat_manager.ChatManager.reclaim_paused_sandbox_before, stub
+        )
+
+        async def _install():
+            stub._reclaim_lock = asyncio.Lock()
+            chat_manager.set_current_chat_manager(stub)
+
+        asyncio.run_coroutine_threadsafe(_install(), loop).result(5)
+        try:
+            calls = []
+
+            class _FullOnceRunner:
+                def up(self, slug, spec, config_json):
+                    calls.append(slug)
+                    if len(calls) == 1:
+                        raise RunnerError(503, "host_memory_capacity_exceeded")
+                    return {"status": "started"}
+
+                def status(self, slug):
+                    return {"container": "running", "ready": True}
+
+            monkeypatch.setattr(data_apps_api, "_runner", lambda: _FullOnceRunner())
+            r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
+            assert r.status_code in (200, 202), r.text
+            assert calls == ["sapp", "sapp"] and reclaims == [1]
+
+            asyncio.run_coroutine_threadsafe(stub._reclaim_lock.acquire(), loop).result(5)
+            assert chat_manager.reclaim_paused_sandbox_from_thread(timeout=0.2) is False
+            loop.call_soon_threadsafe(stub._reclaim_lock.release)
+            asyncio.run_coroutine_threadsafe(asyncio.sleep(0.1), loop).result(5)
+            assert reclaims == [1]
+        finally:
+            chat_manager._current_manager = None
+            chat_manager._current_loop = None
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(5)
+            loop.close()
 
         calls.clear()
-        monkeypatch.setattr(chat_manager, "reclaim_paused_sandbox_from_thread", lambda: False)
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 502
         assert r.json()["detail"] == "runner_error: host_memory_capacity_exceeded"
