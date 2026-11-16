@@ -1604,6 +1604,23 @@ class ArtifactMediaConversion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+class ArtifactTextEdit(Base):
+    __tablename__ = "artifact_text_edits"
+    __table_args__ = (
+        CheckConstraint("companion IN ('none', 'patched')", name="ck_artifact_text_edits_companion"),
+        ForeignKeyConstraint(
+            ["artifact_id"], ["artifacts.id"], name="fk_artifact_text_edits_artifact", ondelete="CASCADE"
+        ),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    publish_token: Mapped[str] = mapped_column(Text, primary_key=True)
+    request_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    replacements: Mapped[int] = mapped_column(Integer, nullable=False)
+    companion: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class ArtifactPageVersion(Base):
     __tablename__ = "artifact_page_versions"
     __table_args__ = (
