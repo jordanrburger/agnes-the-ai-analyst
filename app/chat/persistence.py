@@ -600,6 +600,10 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.record_shared_reads(chat_id, owner_user_id, paths)
 
+    def set_model(self, chat_id: str, model: str | None) -> None:
+        if self._sessions_pg is not None:
+            self._sessions_pg.set_model(chat_id, model)
+
     def shared_reads(self, chat_id: str) -> dict[str, list[str]]:
         return self._sessions_pg.shared_reads(chat_id) if self._sessions_pg is not None else {}
 

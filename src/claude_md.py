@@ -271,6 +271,12 @@ def _cant_answer_reports_enabled() -> bool:
     return bool(switch_value("cant_answer_reports"))
 
 
+def _metric_governance_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("metric_governance"))
+
+
 def _answer_card_enabled() -> bool:
     from app.switches import switch_value
 
@@ -321,9 +327,9 @@ def _graph_enabled() -> bool:
     tools; the tools themselves (`graph_repo()`) enforce per-caller
     visibility on every call regardless of what this file says.
     """
-    from app.instance_config import feature_enabled_with_legacy
+    from app.instance_config import graph_guidance_enabled
 
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+    return graph_guidance_enabled()
 
 
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: Any) -> list[dict[str, Any]]:
@@ -493,10 +499,12 @@ def build_claude_md_context(
     for the former; template sections that need to say something different
     for a laptop workspace branch on this flag.
     """
+    from app.auth.public_url import shareable_origin
     from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 
     now = datetime.now(UTC) if now is None else now
     parsed = urlparse(server_url)
+    public_url = shareable_origin() or ("" if is_sandbox else server_url)
     reader = user if access_reader is None else access_reader
     tables = _list_tables(conn, user=reader)
     semantic_models = _semantic_layer_models(conn, user=reader)
@@ -508,6 +516,7 @@ def build_claude_md_context(
         "server": {
             "url": server_url,
             "hostname": parsed.hostname or "",
+            "public_url": public_url,
         },
         "sync_interval": get_sync_interval(),
         "data_source": {
@@ -533,6 +542,7 @@ def build_claude_md_context(
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "metric_governance": {"enabled": _metric_governance_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},

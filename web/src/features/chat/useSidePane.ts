@@ -1,6 +1,14 @@
 import { useCallback, useMemo, useState } from 'react'
 
-export type SidePaneKind = 'files' | 'artifact' | 'deck' | 'citation' | 'app' | 'agent' | 'run'
+export type SidePaneKind =
+  | 'files'
+  | 'artifact'
+  | 'deck'
+  | 'citation'
+  | 'app'
+  | 'agent'
+  | 'run'
+  | 'computer'
 
 export interface SidePane {
   active: SidePaneKind | null

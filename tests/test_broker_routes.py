@@ -646,6 +646,41 @@ def test_anthropic_proxy_api_key_mode_injects_x_api_key(broker_app, monkeypatch)
     assert "authorization" not in h
 
 
+@pytest.mark.parametrize(
+    ("switch", "needs_claude", "status"),
+    [(True, False, 503), (True, True, 200), (False, False, 200)],
+    ids=["runs-without-claude", "needs-claude", "switch-off"],
+)
+def test_anthropic_proxy_without_a_claude_key_refuses_only_when_chat_runs_without_claude(
+    broker_app, monkeypatch, switch, needs_claude, status
+):
+    import app.api.broker as broker_mod
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("app.chat.llm_main.switch_on", lambda: switch)
+    monkeypatch.setattr("app.chat.copilot_providers.chat_needs_claude", lambda cfg: needs_claude)
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _HeaderCapturingClient)
+    _HeaderCapturingClient._captured = {}
+    tok = ticket_repo().mint(f"chat_noclaude_{switch}_{needs_claude}", "main", ttl_seconds=60)
+
+    async def _run():
+        transport = httpx.ASGITransport(app=broker_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.post(
+                "/api/broker/anthropic/v1/messages",
+                headers={"Authorization": f"Bearer {tok}"},
+                content=b'{"model":"x"}',
+            )
+
+    r = asyncio.run(_run())
+    assert r.status_code == status
+    if status == 503:
+        assert r.json()["detail"]["code"] == "chat_no_claude_provider"
+        assert _HeaderCapturingClient._captured == {}
+    else:
+        assert _lower_keys(_HeaderCapturingClient._captured).get("x-api-key") == ""
+
+
 def test_anthropic_proxy_never_asks_upstream_for_an_encoding_it_cannot_decode(broker_app, monkeypatch):
     """The in-sandbox SDK asks for Brotli; this forward must not pass that on.
 
@@ -1358,6 +1393,68 @@ def test_gateway_refuses_other_paths_and_never_falls_back_to_anthropic(broker_ap
     monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "other.internal")
     r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_gw_host")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_llm_gateway_host_not_allowed")
+    assert _UrlCapturingClient._captured_url == ""
+
+
+@pytest.fixture
+def main_chat_config(broker_app, e2e_env, monkeypatch):
+    import types
+
+    from cryptography.fernet import Fernet
+
+    import app.api.broker as broker_mod
+    from app.api import broker_count_tokens_cache
+    from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from src.repositories import system_secrets_repo
+
+    prev = getattr(broker_app.state, "chat_config", None)
+    broker_count_tokens_cache.clear()
+
+    def configure(**overrides) -> None:
+        broker_app.state.chat_config = types.SimpleNamespace(
+            **{
+                "llm_auth": "api_key",
+                "llm_provider": "anthropic",
+                "follows_main": True,
+                "main_kind": "anthropic",
+                "agent_api_utility_models": [],
+                "agent_api_budget_cache_ttl_s": 60,
+                **overrides,
+            }
+        )
+
+    configure()
+    monkeypatch.delenv("LLM_DISPATCHER_URL", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-KEY")
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    system_secrets_repo().upsert("ai/api_key", "sk-ant-main-KEY")
+    monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _UrlCapturingClient)
+    yield configure
+    broker_app.state.chat_config = prev
+    _reset_ephemeral_key_for_tests()
+
+
+@pytest.mark.parametrize("subpath", ["/v1/messages", "/v1/messages/count_tokens"])
+def test_main_provider_sends_the_main_key_never_the_chat_key(broker_app, main_chat_config, subpath):
+    r = _post_broker_anthropic(broker_app, subpath, f"chat_main_{subpath.count('/')}")
+    assert r.status_code == 200
+    assert _UrlCapturingClient._captured_url == f"https://api.anthropic.com{subpath}"
+    sent = _lower_keys(_UrlCapturingClient._captured)
+    assert (sent.get("x-api-key"), sent.get("authorization")) == ("sk-ant-main-KEY", None)
+
+
+def test_main_provider_refuses_without_a_key_or_claude_and_never_falls_back(broker_app, main_chat_config):
+    from src.repositories import system_secrets_repo
+
+    main_chat_config(llm_provider="main", main_kind="openai")
+    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_main_openai")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_main_provider_not_claude")
+    main_chat_config()
+    system_secrets_repo().delete("ai/api_key")
+    r = _post_broker_anthropic(broker_app, "/v1/messages", "chat_main_nokey")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "chat_main_provider_no_key")
+    assert "sk-ant" not in r.text
     assert _UrlCapturingClient._captured_url == ""
 
 

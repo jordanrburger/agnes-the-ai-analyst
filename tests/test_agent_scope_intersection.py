@@ -594,7 +594,7 @@ def test_artifact_reach_on_includes_a_direct_user_grant(monkeypatch):
     captured = {}
 
     class _Repo:
-        def reachable_ids_for_user(self, user_id, group_ids, include_everyone=True):
+        def reachable_ids_for_user(self, user_id, group_ids, include_everyone):
             captured["args"] = (user_id, group_ids, include_everyone)
             return ["direct_grant_artifact"]
 

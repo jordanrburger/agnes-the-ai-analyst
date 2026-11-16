@@ -106,6 +106,9 @@ class PolicyIdentityUnresolvable(Exception):
     refused, never silently treated as passthrough or bound to a guess.
     """
 
+    def detail(self) -> dict[str, Any]:
+        return {"reason": "policy_identity_unresolvable"}
+
 
 class PolicyMappingEmpty(Exception):
     """A ``policy_mapping`` table (§15) a policy joins against has zero
@@ -562,9 +565,17 @@ def _resolve_identity(principal, *, table_id: str):
     the live group-membership read at all — ``policied_relation`` only
     calls it when the policy text needs it.
     """
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, MonitoringPrincipal, SessionPrincipal
     from app.auth.human_caller import resolve_human_caller
 
+    if isinstance(principal, MonitoringPrincipal):
+        if not principal.personal_user_id:
+            raise PolicyIdentityUnresolvable("shared monitoring has no per-person policy identity")
+        return (
+            principal.personal_user_id,
+            principal.personal_email,
+            lambda: _live_groups(principal.personal_user_id),
+        )
     if isinstance(principal, SessionPrincipal):
         raise PolicyIdentityUnresolvable(
             f"table {table_id!r} has a per-user access policy; this session has "

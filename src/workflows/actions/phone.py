@@ -14,6 +14,7 @@ from src.workflows.actions.common import (
     build_plan,
     contract_for,
     reauthorize,
+    remaining_seconds,
     rendered_input,
     require_switch,
     verify_destinations,
@@ -240,22 +241,6 @@ def plan_snapshot(plan: EffectPlan) -> dict[str, Any]:
         "evidence": dict(plan.evidence) if plan.evidence is not None else None,
         "policy": dict(plan.policy) if plan.policy is not None else None,
     }
-
-
-def remaining_seconds(ctx: StepContext) -> int | None:
-    from src.repositories import workflow_engine_repo
-
-    now = datetime.now(UTC)
-    limits: list[float] = []
-    if ctx.deadline_at is not None:
-        limits.append((ctx.deadline_at - now).total_seconds())
-    definition, _ = disclosure.pinned_definition(ctx)
-    minutes = (definition.get("budget") or {}).get("minutes")
-    root = workflow_engine_repo().get_run(ctx.root_run_id)
-    started = (root or {}).get("started_at")
-    if minutes and started:
-        limits.append((started + timedelta(minutes=int(minutes)) - now).total_seconds())
-    return int(min(limits)) if limits else None
 
 
 def affordable_seconds(ctx: StepContext) -> int | None:

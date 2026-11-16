@@ -16,8 +16,7 @@ import duckdb
 import hashlib
 import pytest
 from contextlib import contextmanager
-from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 
 from connectors.bigquery.access import BqAccess, BqProjects
 from src.repositories.table_registry import TableRegistryRepository

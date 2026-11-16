@@ -76,6 +76,15 @@ def advance_clock(backend, monkeypatch):
 
 
 class TestKV:
+    def test_get_many_preserves_order_duplicates_and_expiry(self, backend, advance_clock):
+        backend.kv_set("kept", "current", ttl_s=60)
+        backend.kv_set("gone", "old", ttl_s=1)
+        advance_clock(2)
+
+        assert backend.kv_get_many([]) == []
+        assert backend.kv_get_many(["gone", "kept", "missing", "kept"]) == [None, "current", None, "current"]
+        assert backend.kv_get("kept") == "current"
+
     def test_set_get_roundtrip(self, backend):
         backend.kv_set("k1", "v1", ttl_s=60)
         assert backend.kv_get("k1") == "v1"
@@ -186,7 +195,6 @@ class TestIncr:
         assert backend.incr_existing("c8", amount=5) is None
         assert backend.kv_get("c8") is None
 
-
     def test_permits_are_used_one_each_and_never_go_negative(self, backend, advance_clock):
         assert backend.permit_take("p1") is False
         assert backend.permit_add("p1", ttl_s=60) == 1
@@ -201,6 +209,20 @@ class TestIncr:
         assert backend.permit_take("p1") is True
         advance_clock(11)
         assert backend.permit_take("p1") is False
+
+
+class TestMemoryExpiredKeysAreSwept:
+    def test_an_expired_key_nobody_touches_again_is_removed(self, monkeypatch):
+        backend = MemoryCoordinationBackend()
+        offset = [0.0]
+        real_now = backend._now
+        monkeypatch.setattr(backend, "_now", lambda: real_now() + offset[0])
+        for n in range(50):
+            backend.incr(f"used:{n}", ttl_s=30)
+        offset[0] += 60
+        for n in range(20):
+            backend.incr(f"live:{n}", ttl_s=300)
+        assert not [key for key in backend._kv if key.startswith("used:")]
 
 
 class TestLease:
@@ -370,6 +392,8 @@ class TestRedisUnavailable:
         backend = self._unreachable_backend()
         with pytest.raises(CoordinationUnavailable):
             backend.kv_set("k", "v", ttl_s=60)
+        with pytest.raises(CoordinationUnavailable):
+            backend.kv_get_many(["k"])
 
     def test_lease_acquire_raises_coordination_unavailable(self):
         backend = self._unreachable_backend()

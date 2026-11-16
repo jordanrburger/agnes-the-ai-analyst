@@ -30,7 +30,7 @@
 [data-theme="paper"] body {
     font-family: var(--ds-font);
     font-size: var(--fs-15, 15px);
-    line-height: 1.55;
+    line-height: var(--lhr-15, 1.55);
     -webkit-font-smoothing: antialiased;
     background: var(--ds-bg);
     color: var(--ds-text-primary);
@@ -44,13 +44,34 @@
    written to beat one attribute — search boxes lost their tint, table headers
    and headings changed weight, inputs grew rounder, in LIGHT mode, for
    everyone (found by the 2026-09-23 regression sweep). */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) h1 {
+:where(:root:not([data-look="next"][data-palette="next"]):is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"])) h1 {
     font-weight: var(--fw-700, 700);
     letter-spacing: -0.6px;
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) h2 {
+:where(:root:not([data-look="next"][data-palette="next"]):is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"])) h2 {
     font-weight: var(--fw-600, 600);
+    letter-spacing: -0.15px;
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.page-header__title, .agents-welcome__title, .actor-header__name, .chat-landing__agent) {
+    font-weight: var(--fw-700, 700);
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.agents-welcome__title, .actor-header__name, .chat-landing__agent) {
+    letter-spacing: -0.6px;
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) .split-view__column--pane .page-header__title {
+    font-weight: var(--fw-600, 600);
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.prose-view__toc-title, .chat-landing__title) {
+    font-weight: var(--fw-600, 600);
+    letter-spacing: -0.15px;
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])):where(:not([data-look="next"][data-palette="next"])) :is(.side-panel__lead-title, .apg-sechead__title) {
     letter-spacing: -0.15px;
 }
 
@@ -67,8 +88,8 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-primary {
-    background: var(--ds-primary);
-    border-color: var(--ds-primary);
+    background: var(--ds-action);
+    border-color: var(--ds-action);
     color: var(--ds-primary-ink);
 }
 
@@ -80,12 +101,12 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary {
     background: var(--ds-primary-tint);
     border-color: transparent;
-    color: var(--ds-primary);
+    color: var(--ds-action);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
-    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
-    color: var(--ds-primary-dark, var(--ds-primary));
+    background: color-mix(in srgb, var(--ds-action) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-action));
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {
@@ -122,7 +143,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input:focus-visible:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:focus-visible:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:focus-visible:where(:not(.tailwindcss-preflight *)) {
-    border-color: var(--ds-primary);
+    border-color: var(--ds-accent);
 }
 
 /* Custom dropdown (#1055) claims controls paired via
@@ -473,6 +494,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     display: block;
     margin-right: auto;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -542,6 +564,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__label {
     margin: 0;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -551,6 +574,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region__hint {
     margin: 0;
     font-size: var(--fs-12, 12px);
+    line-height: var(--lhr-12);
     color: var(--ds-text-muted);
 }
 
@@ -571,6 +595,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     border-top: 1px solid var(--ds-border-light);
     border-radius: 0;
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
 }
 
 /* Shared label column. Each block already carries a heading in its first
@@ -590,6 +615,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     grid-row: 1;
     margin: 0;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -618,6 +644,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     flex: 0 0 calc(var(--manage-label-col) - 16px);
     margin-right: 16px;
     font-size: var(--fs-11, 11px);
+    line-height: var(--lhr-11);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.06em);
     text-transform: var(--tt-label, uppercase);
@@ -681,6 +708,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .manage-region > .vis-banner.blocked > h3 {
     margin: 0 0 6px;
     font-size: var(--fs-14, 14px);
+    line-height: var(--lhr-14);
     font-weight: var(--fw-600, 600);
     letter-spacing: 0;
     text-transform: none;

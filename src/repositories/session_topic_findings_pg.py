@@ -49,6 +49,7 @@ def _conv_sql(path_column: str) -> str:
         f"p.{path_column} AS node_id FROM session_conversation_paths p "
         "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
         f"WHERE p.placement = 'placed' AND p.{path_column} IS NOT NULL AND f.is_probe IS FALSE "
+        "AND f.correct_refusal IS NOT TRUE "
         "AND f.conversation_end >= :since AND f.conversation_end < :until "
         f"AND {not_private_sql('f')}"
     )
@@ -60,7 +61,8 @@ def _signal_family_sql() -> str:
 
 _BASELINE = sa.text(
     "WITH conv AS (SELECT f.source, f.thread_id, f.task_succeeded FROM session_facets f "
-    "WHERE f.is_probe IS FALSE AND f.conversation_end >= :since AND f.conversation_end < :until "
+    "WHERE f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
+    "AND f.conversation_end >= :since AND f.conversation_end < :until "
     f"AND {not_private_sql('f')}) "
     "SELECT (SELECT count(*) FROM conv) AS conversations, "
     "(SELECT count(*) FROM conv WHERE task_succeeded) AS succeeded, "
@@ -98,7 +100,7 @@ _AGENT_CONV = (
     "SELECT f.source, f.thread_id, f.user_id, f.agent_id, f.task_succeeded, f.conversation_end, p.topic_id, "
     "(NOT f.task_succeeded AND f.failure_type = ANY(:behavioural)) AS behavioural "
     "FROM session_conversation_paths p JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-    "WHERE p.placement = 'placed' AND p.topic_id IS NOT NULL AND f.is_probe IS FALSE "
+    "WHERE p.placement = 'placed' AND p.topic_id IS NOT NULL AND f.is_probe IS FALSE AND f.correct_refusal IS NOT TRUE "
     "AND f.conversation_end >= :since AND f.conversation_end < :until "
     f"AND {not_private_sql('f')} "
     "AND (f.source <> 'chat' OR EXISTS (SELECT 1 FROM chat_sessions cs WHERE cs.id = f.thread_id "
@@ -499,7 +501,8 @@ class SessionTopicFindingsPgRepository:
         stmt = sa.text(
             "SELECT f.task_label, f.task_summary, f.improvement_suggestion FROM session_conversation_paths p "
             "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
-            "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE AND f.task_succeeded "
+            "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE "
+            "AND f.correct_refusal IS NOT TRUE AND f.task_succeeded "
             "AND f.conversation_end >= :since AND f.conversation_end < :until "
             f"AND {not_private_sql('p')} "
             "ORDER BY f.conversation_end DESC, f.source, f.thread_id LIMIT :limit"
@@ -514,6 +517,7 @@ class SessionTopicFindingsPgRepository:
             "JOIN session_facets f ON f.source = p.source AND f.thread_id = p.thread_id "
             "JOIN memory_signals ms ON ms.source = p.source AND ms.thread_id = p.thread_id "
             "WHERE p.placement = 'placed' AND p.topic_id = :node_id AND f.is_probe IS FALSE "
+            "AND f.correct_refusal IS NOT TRUE "
             "AND f.conversation_end >= :since AND f.conversation_end < :until "
             f"AND {CURRENT_SIGNAL_SQL} AND ms.signal_kind = :kind AND coalesce(ms.statement, '') <> '' "
             f"AND {not_private_sql('p')} "

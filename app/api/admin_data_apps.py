@@ -10,21 +10,24 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import (
+    _delete_data_app_row,
     _feature_gate,
     _get_db,
     _get_row_or_404,
+    _revoke_job_credentials,
     _revoke_service_token,
     _runner,
-    delete_data_app,
     release_op_lease,
     require_op_lease,
 )
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin_not_agent_token
+from app.instance_config import get_data_app_trash_enabled
 from app.switches import switch_value
 from src.audit_helpers import log_safe
-from src.data_apps.identity import data_identity_of
+from src.data_apps import alerts as app_alerts
+from src.data_apps.identity import data_identity_of, service_account_of
 from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 from src.data_apps.usage import MAX_DAYS, counts_every_open
 from src.repositories import (
@@ -33,6 +36,7 @@ from src.repositories import (
     data_app_tables_repo,
     data_app_usage_repo,
     data_apps_repo,
+    use_pg,
     users_repo,
 )
 from src.service_accounts import HUMAN_KIND
@@ -62,6 +66,8 @@ class AdminAppRow(BaseModel):
     opens_unique: int | None = None
     last_opened_at: datetime | None = None
     tables: int = 0
+    trashed_at: datetime | None = None
+    trashed_by_email: str | None = None
 
 
 class AdminUsageResponse(BaseModel):
@@ -94,6 +100,8 @@ class GcRequest(BaseModel):
     confirm: bool = False
     slugs: list[str] | None = Field(default=None, max_length=MAX_GC_PER_RUN)
     delete_tables: bool = False
+    trash: bool = False
+    trash_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class GcCandidate(BaseModel):
@@ -168,7 +176,9 @@ def _notify_transfer(app: dict, previous_id: str, new_id: str, admin: dict) -> N
             {
                 "kind": "data_app_transferred",
                 "title": name,
-                "body": row_body("Now yours, redeploy it to start it", by),
+                "body": row_body(
+                    "Now yours" if service_account_of(app) is not None else "Now yours, redeploy it to start it", by
+                ),
                 "url": f"/apps/detail/{app['slug']}",
                 "event_key": f"data_app_transferred:{app['id']}:{new_id}:{stamp}",
                 "target_type": "data_app",
@@ -190,8 +200,11 @@ def _notify_transfer(app: dict, previous_id: str, new_id: str, admin: dict) -> N
         logger.warning("transfer: notices failed for %s", app.get("slug"), exc_info=True)
 
 
-def _list_apps() -> list[dict]:
-    return [r for r in data_apps_repo().list(include_drafts=False, limit=100000) if r.get("state") != "linked_hidden"]
+def _list_apps(*, include_trashed: bool = False, trashed_only: bool = False) -> list[dict]:
+    rows = data_apps_repo().list(
+        include_drafts=False, include_trashed=include_trashed, trashed_only=trashed_only, limit=100000
+    )
+    return [r for r in rows if r.get("state") != "linked_hidden"]
 
 
 @router.get("/usage", response_model=AdminUsageResponse)
@@ -203,8 +216,9 @@ def admin_data_apps_usage(
     if not switch_value("open_counts"):
         days = None
     since = None if days is None else datetime.now(UTC).date() - timedelta(days=days - 1)
-    rows = _list_apps()
+    rows = _list_apps(include_trashed=True)
     emails = _owner_emails(rows)
+    trasher_emails = users_repo().get_by_ids(list({r["trashed_by"] for r in rows if r.get("trashed_by")}))
     every_open = counts_every_open()
     if every_open:
         counted = {r["id"] for r in rows if r.get("repo_mode") != "linked"}
@@ -236,6 +250,10 @@ def admin_data_apps_usage(
                 opens_unique=None if found is None else found.get("unique", 0),
                 last_opened_at=None if found is None else _aware(found.get("last_opened_at")),
                 tables=table_counts.get(r["id"], 0),
+                trashed_at=_aware(r.get("trashed_at")),
+                trashed_by_email=(trasher_emails.get(r["trashed_by"]) or r["trashed_by"])
+                if r.get("trashed_by")
+                else None,
             )
         )
     apps.sort(key=lambda a: (a.idle_days is None, -(a.idle_days or 0)))
@@ -252,7 +270,7 @@ def transfer_data_app_ownership(
     admin: dict = Depends(require_super_admin_not_agent_token),
 ) -> TransferResponse:
     _feature_gate()
-    row = _get_row_or_404(slug)
+    row = _get_row_or_404(slug, user=admin)
     if row.get("repo_mode") == "linked":
         raise HTTPException(status_code=400, detail="linked_app_has_no_owner_to_transfer")
     if row.get("is_draft"):
@@ -281,6 +299,7 @@ def transfer_data_app_ownership(
     holder = require_op_lease(slug)
     try:
         moved = data_apps_repo().transfer_owner(row["id"], new_id)
+        app_alerts.on_owner_changed(row["id"], by_user_id=admin["id"])
         try:
             collaborators = data_app_collaborators_repo()
             keep = [
@@ -291,13 +310,15 @@ def transfer_data_app_ownership(
             collaborators.replace_for_app(row["id"], keep, admin["id"])
         except RequiresPostgresBackend:
             pass
-        _revoke_service_token(row)
-        data_apps_repo().update(row["id"], service_token_id="")
-        try:
-            _runner().stop(slug, "recreate")
-        except (RunnerUnavailable, RunnerError):
-            logger.warning("transfer: runner stop failed for %s (continuing)", slug)
-        data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
+        if service_account_of(row) is None:
+            _revoke_service_token(row)
+            data_apps_repo().update(row["id"], service_token_id="")
+            _revoke_job_credentials(row)
+            try:
+                _runner().stop(slug, "recreate")
+            except (RunnerUnavailable, RunnerError):
+                logger.warning("transfer: runner stop failed for %s (continuing)", slug)
+            data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
         for draft in data_apps_repo().list_drafts(row["id"]):
             _revoke_service_token(draft)
             data_apps_repo().update(draft["id"], service_token_id="")
@@ -331,7 +352,7 @@ def transfer_data_app_ownership(
         previous_owner_email=str(previous),
         new_owner_email=str(target.get("email") or email),
         drafts_moved=max(0, moved - 1),
-        redeploy_required=True,
+        redeploy_required=service_account_of(row) is None,
         new_owner_can_deploy=can_deploy,
         notice=notice,
     )
@@ -347,16 +368,34 @@ async def collect_idle_data_apps(
     if not payload.dry_run and (not payload.confirm or not payload.slugs):
         raise HTTPException(status_code=400, detail="gc_needs_confirmation")
     now = datetime.now(UTC)
-    rows = await run_in_threadpool(_list_apps)
-    emails = await run_in_threadpool(_owner_emails, rows)
-    cutoff = timedelta(days=payload.idle_days)
+    window_days = payload.idle_days
     stale: list[tuple[dict, int]] = []
-    for r in rows:
-        if r.get("repo_mode") == "linked" or r.get("state") == "deploying":
-            continue
-        basis = _aware(r.get("last_request_at")) or _aware(r.get("last_deploy_at")) or _aware(r.get("created_at"))
-        if basis is not None and now - basis >= cutoff:
-            stale.append((r, (now - basis).days))
+    if payload.trash:
+        if not get_data_app_trash_enabled():
+            raise HTTPException(status_code=404, detail="data_app_trash_disabled")
+        if not use_pg():
+            raise HTTPException(status_code=501, detail="postgres_backend_required")
+        from src.data_apps.trash import retention_days
+
+        window_days = payload.trash_days or retention_days()
+        if window_days <= 0:
+            raise HTTPException(status_code=400, detail="trash_retention_off")
+        rows = await run_in_threadpool(lambda: _list_apps(trashed_only=True))
+        cutoff = timedelta(days=window_days)
+        for r in rows:
+            basis = _aware(r.get("trashed_at"))
+            if basis is not None and now - basis >= cutoff:
+                stale.append((r, (now - basis).days))
+    else:
+        rows = await run_in_threadpool(_list_apps)
+        cutoff = timedelta(days=payload.idle_days)
+        for r in rows:
+            if r.get("repo_mode") == "linked" or r.get("state") == "deploying":
+                continue
+            basis = _aware(r.get("last_request_at")) or _aware(r.get("last_deploy_at")) or _aware(r.get("created_at"))
+            if basis is not None and now - basis >= cutoff:
+                stale.append((r, (now - basis).days))
+    emails = await run_in_threadpool(_owner_emails, rows)
     table_counts = _table_counts()
     candidates = [
         GcCandidate(
@@ -381,7 +420,14 @@ async def collect_idle_data_apps(
         remaining = max(0, len(candidates) - len(to_delete))
         for candidate in to_delete:
             try:
-                await delete_data_app(candidate.slug, admin, conn, delete_tables=payload.delete_tables)
+                await _delete_data_app_row(
+                    candidate.slug,
+                    admin,
+                    conn,
+                    payload.delete_tables,
+                    require_trashed=payload.trash,
+                    trashed_before=now - timedelta(days=window_days) if payload.trash else None,
+                )
                 deleted.append(candidate.slug)
             except HTTPException as exc:
                 failed.append({"slug": candidate.slug, "error": str(exc.detail)})
@@ -405,7 +451,8 @@ async def collect_idle_data_apps(
         action="data_app.gc_run",
         resource="data_app:*",
         params={
-            "idle_days": payload.idle_days,
+            "idle_days": window_days,
+            "trash": payload.trash,
             "dry_run": payload.dry_run,
             "candidates": len(candidates),
             "deleted": deleted,
@@ -416,7 +463,7 @@ async def collect_idle_data_apps(
     )
     return GcResponse(
         dry_run=payload.dry_run,
-        idle_days=payload.idle_days,
+        idle_days=window_days,
         candidates=candidates[:MAX_GC_PER_RUN] if payload.dry_run else candidates,
         deleted=deleted,
         failed=failed,
@@ -426,3 +473,59 @@ async def collect_idle_data_apps(
         tables_deleted=tables_deleted,
         tables_kept=tables_kept,
     )
+
+
+class AutoscalingRunResponse(BaseModel):
+    ran: bool
+    reason: str | None = None
+    run_id: str | None = None
+    mode: str | None = None
+    evaluated: int = 0
+    actions: int = 0
+    applied: int = 0
+    notified: int = 0
+
+
+@router.post("/autoscaling/passes", response_model=AutoscalingRunResponse)
+async def run_autoscaling(admin: dict = Depends(require_admin)) -> AutoscalingRunResponse:
+    from src.data_apps import autoscaling_run
+
+    _feature_gate()
+    result = await run_in_threadpool(autoscaling_run.run_once)
+    return AutoscalingRunResponse(**result)
+
+
+class ScalingDecision(BaseModel):
+    slug: str
+    run_id: str
+    created_at: datetime
+    mode: str
+    criticality: int
+    classification: str
+    action: str
+    reason: str
+    from_size: str
+    to_size: str | None = None
+    applied: bool
+    signals: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScalingDecisionsResponse(BaseModel):
+    decisions: list[ScalingDecision]
+    total: int
+
+
+@router.get("/autoscaling/decisions", response_model=ScalingDecisionsResponse)
+async def list_autoscaling_decisions(
+    app: str | None = Query(None, description="Only this app's slug"),
+    limit: int = Query(100, ge=1, le=500),
+    admin: dict = Depends(require_admin),
+) -> ScalingDecisionsResponse:
+    from src.repositories import data_app_scaling_decisions_repo
+
+    _feature_gate()
+    if not switch_value("data_app_autoscaling"):
+        raise HTTPException(status_code=404, detail="Autoscaling is not enabled on this instance")
+    rows = await run_in_threadpool(lambda: data_app_scaling_decisions_repo().list(app_slug=app, limit=limit))
+    decisions = [ScalingDecision(**{k: v for k, v in row.items() if k not in ("id", "app_id")}) for row in rows]
+    return ScalingDecisionsResponse(decisions=decisions, total=len(decisions))

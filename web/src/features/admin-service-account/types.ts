@@ -1,0 +1,24 @@
+import type { components } from '../../api/schema'
+
+type Schemas = components['schemas']
+
+export type ServiceAccountDetail = Schemas['ServiceAccountDetailResponse']
+export type AccountGroup = Schemas['ServiceAccountGroup']
+export type AccountRight = Schemas['ServiceAccountRight']
+export type AccountToken = Schemas['ServiceAccountToken']
+export type AccountBoundApp = Schemas['ServiceAccountBoundApp']
+export type AccountAppJob = Schemas['ServiceAccountAppJob']
+export type AccountChange = Schemas['UpdateServiceAccountRequest']
+export type NewServiceAccount = Schemas['CreateServiceAccountRequest']
+
+export interface PolicyTableAllowance {
+  table_id: string
+  table_name: string
+  granted_at: string
+}
+
+export const READ_DATA_SCOPE = 'read:data'
+
+export type MintRequest =
+  | { kind: 'telemetry'; name: string }
+  | { kind: 'general'; name: string; scopes: string[]; expiresInDays: number | null }

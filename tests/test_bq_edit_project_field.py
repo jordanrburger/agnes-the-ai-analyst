@@ -13,10 +13,7 @@ path. Flagged as a follow-up during PR #990's review.
 
 from __future__ import annotations
 
-import json
 import pathlib
-import re
-import subprocess
 
 import pytest
 

@@ -26,6 +26,17 @@ describe('replyIdFromUrl', () => {
 })
 
 describe('panelFor kinds', () => {
+  it('gives an ownership offer its panel by transfer id, with or without a url', () => {
+    expect(
+      panelFor({
+        kind: 'artifact_ownership_offer',
+        url: null,
+        target_type: 'artifact_ownership_transfer',
+        target_id: 'tr_1',
+      }),
+    ).toEqual({ name: 'ownership_offer', transferId: 'tr_1' })
+  })
+
   it('opens the review for an agent share request in the admin queue only', () => {
     const base = { kind: 'admin_queue', url: '/x', target_id: 'r1' }
     expect(panelFor({ ...base, target_type: 'agent_share_requests' })).toEqual({

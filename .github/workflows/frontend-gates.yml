@@ -3,6 +3,7 @@ name: Frontend gates
 on:
   pull_request:
     branches: [main, integration]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # Inert until this workflow is a required check, and it has to be here BEFORE
@@ -50,12 +51,16 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           MQ_BASE: ${{ github.event.merge_group.base_sha }}
           MQ_HEAD: ${{ github.event.merge_group.head_sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
              python3 -m scripts.ci.queue_job_passed --repo "$GITHUB_REPOSITORY" --workflow frontend-gates.yml --job frontend-gates --sha "$GITHUB_SHA"; then
             echo "the merge queue's run already passed on $GITHUB_SHA"
             printf 'mode=none\ntotal=0\nshards=[]\ngrep=\npages=[]\n' > "$RUNNER_TEMP/scope.txt"
+          elif [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ]; then
+            echo "draft pull request: the gates run when it is marked ready for review"
+            printf 'mode=none\ntotal=0\nshards=[]\ngrep=\npages=[]\n# reason: draft pull request; the gates run when it is marked ready for review\n' > "$RUNNER_TEMP/scope.txt"
           else
             case "$EVENT" in
               pull_request) range=("$PR_BASE" "$PR_HEAD") ;;

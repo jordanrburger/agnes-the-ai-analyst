@@ -207,3 +207,36 @@ def notify_sync_completed(synced_tables: dict[str, list[str]], *, error_count: i
                     )
     except Exception:
         logger.exception("sync-completed notifier failed")
+
+
+DISK_WAIT_KIND = "disk_guard_waiting"
+DISK_WAIT_EVENT_KEY = "disk_guard:waiting"
+DISK_WAIT_URL = "/admin/tables"
+
+
+def notify_disk_waiting(title: str, body: str) -> None:
+    try:
+        url = _alert_webhook_url()
+        if url:
+            from services.telegram_bot.sender import post_webhook
+
+            post_webhook(url, {"text": f"Agnes: {title}. {body}"})
+    except Exception:
+        logger.exception("disk-wait webhook notification failed")
+    try:
+        from app.notifications import admin_recipients
+
+        payload = {
+            "kind": DISK_WAIT_KIND,
+            "title": title,
+            "body": body,
+            "url": DISK_WAIT_URL,
+            "event_key": DISK_WAIT_EVENT_KEY,
+        }
+        for admin in admin_recipients():
+            try:
+                publish_notification(str(admin["id"]), payload, reopen=True)
+            except Exception:
+                logger.warning("disk-wait notification dropped for admin %s", admin["id"], exc_info=True)
+    except Exception:
+        logger.exception("disk-wait admin notification failed")

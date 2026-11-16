@@ -158,6 +158,36 @@ PY
     [ "$_acf_egress" = "allowlist" ]
 }
 
+agnes_chat_docker_network() {
+    _acf_netdir=$1
+    _acf_network=""
+    if [ -f "$_acf_netdir/instance.yaml" ] && ! python3 -c 'import yaml' 2>/dev/null; then
+        echo "WARN: python3-yaml missing; cannot read chat.docker_network from $_acf_netdir/instance.yaml, hardening agnes-apps only" >&2
+    elif [ -f "$_acf_netdir/instance.yaml" ]; then
+        _acf_network=$(python3 - "$_acf_netdir/instance.yaml" <<'PY'
+import re
+import sys
+
+import yaml
+
+try:
+    doc = yaml.safe_load(open(sys.argv[1])) or {}
+except Exception:
+    print("WARN: instance.yaml is unreadable; hardening agnes-apps only", file=sys.stderr)
+    sys.exit(0)
+chat = doc.get("chat") if isinstance(doc, dict) else None
+network = (chat or {}).get("docker_network") if isinstance(chat, dict) else None
+name = str(network or "agnes-apps")
+if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
+    print(f"WARN: chat.docker_network {name!r} is not a Docker network name; hardening agnes-apps only", file=sys.stderr)
+    sys.exit(0)
+print(name)
+PY
+)
+    fi
+    printf '%s\n' "${_acf_network:-agnes-apps}"
+}
+
 # agnes_gcp_logging_active <compose_dir>
 #
 # True (exit 0) when the GCP Cloud Logging overlay
@@ -334,7 +364,18 @@ agnes_resolve_compose_file() {
         _acf_list="$_acf_list:docker-compose.gcp-logging.yml"
     fi
 
+    _acf_list="$_acf_list$(agnes_memory_limit_overlays "$_acf_compose_dir" "$_acf_backend")"
+
     printf '%s' "$_acf_list"
+}
+
+agnes_memory_limit_overlays() {
+    if [ -f "$1/docker-compose.caddy-memory.yml" ]; then
+        printf '%s' ":docker-compose.caddy-memory.yml"
+    fi
+    if [ "$2" = "side_car" ] && [ -f "$1/docker-compose.postgres-memory.yml" ]; then
+        printf '%s' ":docker-compose.postgres-memory.yml"
+    fi
 }
 
 # The closed set of overlays agnes_resolve_compose_file decides on by
@@ -346,7 +387,8 @@ agnes_resolve_compose_file() {
 AGNES_MANAGED_OVERLAYS="docker-compose.yml docker-compose.prod.yml \
 docker-compose.postgres.yml docker-compose.host-mount.yml \
 docker-compose.postgres-host-mount.yml docker-compose.tls.yml \
-docker-compose.gcp-logging.yml"
+docker-compose.gcp-logging.yml docker-compose.caddy-memory.yml \
+docker-compose.postgres-memory.yml"
 
 # agnes_compose_file_reconcile <resolved> <candidate>
 #

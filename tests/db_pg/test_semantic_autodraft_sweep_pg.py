@@ -271,6 +271,26 @@ class TestDrafterAccess:
 
         assert table_registry_repo().get("ungranted")["semantic_draft_pending_at"] is None
 
+    def test_a_table_with_an_access_policy_is_never_drafted(
+        self, state_backend, seeded_app_both, fake_chat_manager, monkeypatch
+    ):
+        _skip_unless_pg(state_backend)
+        from src.repositories import table_registry_repo
+
+        _register_uncovered("open")
+        _register_uncovered("ruled")
+        table_registry_repo().set_access_policy(
+            "ruled", "SELECT * FROM ruled WHERE owner = $user_email", None, "admin@example.com"
+        )
+        calls = _patch_run_one_shot(monkeypatch)
+
+        c = seeded_app_both["client"]
+        r = c.post("/api/admin/semantic-auto-draft-sweep", headers=_auth(seeded_app_both["admin_token"]))
+        assert r.status_code == 200, r.text
+        assert r.json()["triggered"] == 1
+        assert ["ruled" in call["prompt"] for call in calls] == [False]
+        assert table_registry_repo().get("ruled")["semantic_draft_pending_at"] is None
+
 
 class TestConcurrencyCapDegradation:
     def test_cap_hit_is_counted_not_raised(self, state_backend, seeded_app_both, fake_chat_manager, monkeypatch):

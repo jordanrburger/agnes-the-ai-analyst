@@ -449,7 +449,11 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
 
 
 def enforce_passthrough_access(
-    tool: Dict[str, Any], caller: Any, before_rate_limit: Optional[Callable[[], None]] = None
+    tool: Dict[str, Any],
+    caller: Any,
+    before_rate_limit: Optional[Callable[[], None]] = None,
+    *,
+    consume_rate_limit: bool = True,
 ) -> None:
     """Full authorization gate for a single passthrough invocation.
 
@@ -494,6 +498,8 @@ def enforce_passthrough_access(
     """
     authority = caller_authority(caller)
     _enforce_access_gates(tool, authority)
+    if not consume_rate_limit:
+        return
     if before_rate_limit is not None:
         before_rate_limit()
     check_rate_limit(tool.get("tool_id"), authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
@@ -509,13 +515,13 @@ def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, i
 
 
 def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
     from src.repositories import tool_registry_repo
 
     tool_id = tool.get("tool_id")
     group_ids: List[str] = []
     if not authority.is_admin:
-        group_ids = list(_user_group_ids(authority.user_id)) if authority.user_id else []
+        group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id else []
         if not tool_registry_repo().is_granted_to_groups(tool_id, group_ids):
             raise GrantDenied(f"no grant on tool {tool_id!r} for your groups")
         if not mcp_source_is_visible_to(authority.user_id, tool.get("source_id")):
@@ -712,9 +718,9 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
         raise ReaderSignInRequired(label)
     if not user_may_use_tool(tool, reader):
         raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
 
-    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(reader)))
+    check_mutating(tool, is_admin=False, group_ids=list(tool_grant_group_ids(reader)))
     return reader
 
 
@@ -814,11 +820,11 @@ def forwarding_user_id(authority: CallerAuthority, source: Dict[str, Any]) -> Op
 def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
     if not user_id:
         return False
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
     from src.repositories import tool_registry_repo
     from src.request_memo import memoized
 
-    group_ids = sorted(_user_group_ids(user_id))
+    group_ids = sorted(tool_grant_group_ids(user_id))
     tool_id = tool.get("tool_id")
     granted_ids = memoized(
         ("granted_tool_ids", tuple(group_ids)),
@@ -836,9 +842,9 @@ def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> No
         return
     if not driver_may_use_tool(tool, authority):
         raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
-    from app.auth.access import _user_group_ids
+    from app.auth.access import tool_grant_group_ids
 
-    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(str(authority.driver_user_id))))
+    check_mutating(tool, is_admin=False, group_ids=list(tool_grant_group_ids(str(authority.driver_user_id))))
 
 
 class SignInUnavailable(GrantDenied):

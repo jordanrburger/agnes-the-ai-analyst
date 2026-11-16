@@ -4,6 +4,7 @@ import {
   EMPTY_SP_FORM,
   connectSharePoint,
   loadSpLevel,
+  parentScopeProposals,
   pemCheck,
   scopeBody,
   type SpConnectClient,
@@ -73,5 +74,31 @@ describe('sharepoint', () => {
       [{ id: 'site1', name: 'Finance' }],
     )
     expect(sites.map((s) => s.id)).toEqual(['site1'])
+  })
+})
+
+describe('parentScopeProposals', () => {
+  const site = { id: 'site', name: 'Site' }
+  const drive = { id: 'drive', name: 'Docs' }
+  const parent = { id: 'p', name: 'Customers' }
+  const folders = ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+    id,
+    name: id.toUpperCase(),
+    selectable: true,
+  }))
+  const levels = new Map([['p', { trail: [site, drive, parent], folders }]])
+
+  it('suggests the parent once three and at least half of its folders are scopes', () => {
+    const [proposal] = parentScopeProposals(levels, new Set(['a', 'b', 'c']))
+    expect(proposal?.parent.node.id).toBe('p')
+    expect(proposal?.parent.path).toBe('Site / Docs / Customers')
+    expect(proposal?.picked.map((pick) => pick.node.id)).toEqual(['a', 'b', 'c'])
+    expect(proposal?.folders).toBe(5)
+  })
+
+  it('stays quiet below the threshold or when the parent is covered', () => {
+    expect(parentScopeProposals(levels, new Set(['a', 'b']))).toEqual([])
+    expect(parentScopeProposals(levels, new Set(['a', 'b', 'c', 'p']))).toEqual([])
+    expect(parentScopeProposals(levels, new Set(['a', 'b', 'c', 'drive']))).toEqual([])
   })
 })

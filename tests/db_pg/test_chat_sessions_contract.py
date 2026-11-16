@@ -36,17 +36,15 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
     from app.chat.persistence import ChatRepository
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
 
-    conn = _open_duckdb(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return ChatRepository(conn)
 
 
@@ -1084,3 +1082,22 @@ def test_runner_protocol_proof_rejects_previous_gateway_with_identical_refs(pg_e
             assert successor.result(timeout=3) > replacement
     finally:
         sa.event.remove(pg_engine_at_head, "before_cursor_execute", observe)
+
+
+def test_teams_threads_list_the_open_sessions_of_a_conversation(pg_engine_at_head):
+    from src.repositories.teams_threads_pg import TeamsThreadsPgRepository
+
+    sessions = _make_pg_repo(pg_engine_at_head)
+    threads = TeamsThreadsPgRepository(pg_engine_at_head)
+    first = sessions.create_session(user_email="a@x.com", surface=Surface.TEAMS_THREAD)
+    second = sessions.create_session(user_email="b@x.com", surface=Surface.TEAMS_THREAD)
+    thread = "19:c@thread.tacv2;messageid=1"
+    threads.record(chat_id=first.id, conversation_id=thread, user_email="a@x.com")
+    threads.record(chat_id=first.id, conversation_id=thread, user_email="a@x.com")
+    threads.record(chat_id=second.id, conversation_id=thread, user_email="b@x.com")
+    assert sorted((s.chat_id, s.user_email) for s in threads.open_sessions(thread)) == sorted(
+        [(first.id, "a@x.com"), (second.id, "b@x.com")]
+    )
+    assert threads.open_sessions("19:c@thread.tacv2;messageid=2") == []
+    sessions.archive_session(first.id)
+    assert [s.chat_id for s in threads.open_sessions(thread)] == [second.id]

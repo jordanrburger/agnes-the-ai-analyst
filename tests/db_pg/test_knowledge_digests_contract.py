@@ -10,6 +10,8 @@ from pathlib import Path
 
 import duckdb
 import pytest
+import sqlalchemy as sa
+from tests._system_db import migrated_system_db
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,11 +22,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _make_duckdb_repo(tmp_path):
-    from src.db import _ensure_schema
     from src.repositories.knowledge_digests import KnowledgeDigestsRepository
 
-    conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "duck.duckdb"))
     return KnowledgeDigestsRepository(conn), conn
 
 
@@ -105,7 +105,7 @@ def test_get_by_slug_returns_none_when_missing(repo):
 
 def test_slug_unique(repo):
     repo.create(slug="dup", title="A", instructions="i", source_corpus_ids=[], created_by="u")
-    with pytest.raises(Exception):
+    with pytest.raises((duckdb.ConstraintException, sa.exc.IntegrityError)):
         repo.create(slug="dup", title="B", instructions="i", source_corpus_ids=[], created_by="u")
 
 

@@ -8,7 +8,6 @@ from tests._page_refusal import refused_with
 
 PRIVATE_CONTENT_SUPER_ADMIN_ROUTES: list[tuple[str, str]] = [
     ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"),
-    ("POST", "/api/admin/artifacts/{artifact_id}/transfer-ownership"),
     ("POST", "/api/admin/data-apps/{slug}/transfer-ownership"),
     ("POST", "/api/admin/ops-export/setup"),
     ("PUT", "/api/admin/ops-export/token"),
@@ -93,7 +92,7 @@ def test_admin_pass_through_to_a_private_artifact_needs_a_super_admin(seeded_app
     from app.artifacts import access
 
     monkeypatch.setattr(access, "_level_for_groups", lambda *args: None)
-    monkeypatch.setattr(access, "_read_grant_matches", lambda *args: False)
+    monkeypatch.setattr(access, "_read_grant_matches", lambda *args, **kw: False)
     monkeypatch.setattr(access, "_level_for_user", lambda *args: None)
     private = {"id": "art1", "owner_user_id": "analyst1", "visibility": "private", "instance_audience": None}
     everyone = {**private, "visibility": "instance", "instance_audience": "everyone"}
@@ -272,7 +271,7 @@ def test_memory_impact_withholds_topic_names_without_transcript_access(seeded_ap
         "categories": [node],
         "themes": [node],
     }
-    monkeypatch.setattr(impact, "compute_impact", lambda days, now: dict(body))
+    monkeypatch.setattr(impact, "compute_impact", lambda days, now, **_: dict(body))
     client = seeded_app["client"]
     mode()
     shown = client.get("/api/memory/impact", headers=ADMIN).json()

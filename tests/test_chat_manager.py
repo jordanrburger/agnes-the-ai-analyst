@@ -4293,7 +4293,7 @@ def test_spawn_live_passes_previously_profiled_when_row_profile_resolves_to_none
                 return real_prepare(*args, **kwargs)
 
             manager._workdir_mgr.prepare_session_dir = _spy
-            live = await manager._spawn_live(s)
+            await manager._spawn_live(s)
             try:
                 assert captured.get("profile") is None
                 assert captured.get("previously_profiled") is True
@@ -5596,7 +5596,7 @@ def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path, caplog):
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
             ws = FakeWS()
             attach_tasks.append(asyncio.create_task(mgr.attach(s.id, ws)))
-            await _wait_until(lambda sid=s.id: _ws_seated(mgr, sid, ws))
+            await _wait_until(lambda sid=s.id, ws=ws: _ws_seated(mgr, sid, ws))
             sessions.append(s)
 
         drained: list[str] = []
@@ -6066,6 +6066,35 @@ def test_orphan_sweep_keeps_a_sandbox_its_row_still_points_at(manager: ChatManag
             [{"name": "agnes-chatsbx-live-1", "chat_id": s.id, "age_seconds": 3600.0}],
         )
         assert await manager.reap_orphan_sandboxes() == 0
+        assert destroyed == []
+
+    asyncio.run(_run())
+
+
+def test_orphan_sweep_retires_a_referenced_sandbox_without_the_metadata_guard(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        manager._repo.set_sandbox_ref(s.id, sandbox_id="agnes-chatsbx-legacy-1", runner_pid=1)
+        destroyed = _orphan_provider(
+            manager,
+            [
+                {
+                    "name": "agnes-chatsbx-legacy-1",
+                    "chat_id": s.id,
+                    "age_seconds": 3600.0,
+                    "metadata_guarded": False,
+                    "container_id": "c" * 64,
+                }
+            ],
+        )
+        retired: list[tuple[str, str]] = []
+
+        async def _retire(*, sandbox_id, container_id):
+            retired.append((sandbox_id, container_id))
+
+        manager._provider.destroy_exact = _retire
+        assert await manager.reap_orphan_sandboxes() == 1
+        assert retired == [("agnes-chatsbx-legacy-1", "c" * 64)]
         assert destroyed == []
 
     asyncio.run(_run())

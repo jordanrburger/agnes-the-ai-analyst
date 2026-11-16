@@ -21,6 +21,8 @@ export const NO_AREA = 'No subject'
 export const CONFLICT = 'Conflict'
 export const OUT_OF_DATE = 'Out of date'
 export const CHECKED = 'Checked'
+export const VERIFIED = 'Verified'
+export const APPLIED_WITHOUT_CHECKS = 'Applied without checks'
 export const WAITING_ON_YOU = 'Waiting on you'
 
 const STATE_HINTS: Record<string, string> = {
@@ -51,26 +53,40 @@ export function memoryStateOf(item: Pick<KnowledgeMemoryItem, 'state' | 'dismiss
   return item.state === 'retired' || item.dismissed ? HISTORY : IN_USE
 }
 
-export function memoryMark(item: KnowledgeMemoryItem): { tone: StatusTone; label: string } | null {
+export interface MemoryWords {
+  checks?: boolean
+}
+
+export function memoryMark(
+  item: KnowledgeMemoryItem,
+  words: MemoryWords = {},
+): { tone: StatusTone; label: string } | null {
   if (item.state === 'retired' || item.dismissed) return null
   if (item.disputed) return { tone: 'failed', label: CONFLICT }
   if (item.settled_by && item.settled_by.status !== 'pending')
     return { tone: 'needs-you', label: OUT_OF_DATE }
   if (item.verification === 'failing') return { tone: 'needs-you', label: OUT_OF_DATE }
-  if (item.verification === 'verified') return { tone: 'nothing-new', label: CHECKED }
+  if (item.verification === 'verified')
+    return { tone: 'nothing-new', label: words.checks ? VERIFIED : CHECKED }
   return null
 }
 
-function rowMark(item: KnowledgeMemoryItem): NonNullable<KnowledgeMemoryRow['mark']> {
+function rowMark(
+  item: KnowledgeMemoryItem,
+  words: MemoryWords,
+): NonNullable<KnowledgeMemoryRow['mark']> {
   if (item.state === 'retired') return { tone: 'stopped', label: 'Retired' }
   if (item.dismissed) return { tone: 'stopped', label: 'Dismissed' }
-  const mark = memoryMark(item)
+  const mark = memoryMark(item, words)
   if (mark?.label === CONFLICT) return mark
   if (item.needs_action) return { tone: 'needs-you', label: WAITING_ON_YOU }
-  return mark ?? { tone: 'draft', label: NOT_CHECKED }
+  return mark ?? { tone: 'draft', label: words.checks ? APPLIED_WITHOUT_CHECKS : NOT_CHECKED }
 }
 
-export function fromMemoryItem(item: KnowledgeMemoryItem): KnowledgeMemoryRow {
+export function fromMemoryItem(
+  item: KnowledgeMemoryItem,
+  words: MemoryWords = {},
+): KnowledgeMemoryRow {
   return {
     key: item.id,
     title: item.title || 'Untitled',
@@ -78,7 +94,7 @@ export function fromMemoryItem(item: KnowledgeMemoryItem): KnowledgeMemoryRow {
     area: item.domain_names[0] ?? null,
     areas: item.domain_names,
     state: memoryStateOf(item),
-    mark: rowMark(item),
+    mark: rowMark(item, words),
     when: item.updated_at ?? '',
     needsAction: item.needs_action,
     searchText: [item.title, item.statement, ...item.domain_names],
@@ -144,9 +160,21 @@ export const MEMORY_ORDERINGS: readonly IndexOrdering<KnowledgeMemoryRow>[] = [
   },
 ]
 
-const MARKS = [CONFLICT, WAITING_ON_YOU, OUT_OF_DATE, CHECKED, NOT_CHECKED, 'Retired', 'Dismissed']
+const MARKS = [
+  CONFLICT,
+  WAITING_ON_YOU,
+  OUT_OF_DATE,
+  CHECKED,
+  VERIFIED,
+  NOT_CHECKED,
+  APPLIED_WITHOUT_CHECKS,
+  'Retired',
+  'Dismissed',
+]
 
 export const APPLIES_TO = 'Applies to'
+export const REACHES = 'Reaches'
+export const reachesWord = (checks: boolean) => (checks ? REACHES : APPLIES_TO)
 
 const MEMORY_FACETS: readonly Facet<KnowledgeMemoryRow>[] = [
   { key: 'status', label: 'Status', values: (row) => [row.state], order: [IN_USE, HISTORY] },
@@ -169,8 +197,13 @@ const MEMORY_FACETS: readonly Facet<KnowledgeMemoryRow>[] = [
   },
 ]
 
-export function memoryFacets(rows: readonly KnowledgeMemoryRow[]): Facet<KnowledgeMemoryRow>[] {
-  const facets = MEMORY_FACETS
+export function memoryFacets(
+  rows: readonly KnowledgeMemoryRow[],
+  words: MemoryWords = {},
+): Facet<KnowledgeMemoryRow>[] {
+  const facets = words.checks
+    ? MEMORY_FACETS.map((f) => (f.key === 'applies' ? { ...f, label: REACHES } : f))
+    : MEMORY_FACETS
   if (!rows.some((row) => row.needsAction)) return [...facets]
   return [
     {
@@ -216,9 +249,11 @@ const MEMORY_ASK_WORDS: Record<string, string> = {
   dismissed: HISTORY,
 }
 
-export function memoryAskVocabulary(): AskVocabulary {
+export function memoryAskVocabulary(words: MemoryWords = {}): AskVocabulary {
   return {
-    kinds: MEMORY_ASK_WORDS,
+    kinds: words.checks
+      ? { ...MEMORY_ASK_WORDS, checked: VERIFIED, verified: VERIFIED }
+      : MEMORY_ASK_WORDS,
     people: [],
     labels: { kind: 'Status', text: 'Search' },
   }

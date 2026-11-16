@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -156,14 +157,70 @@ def _materialize_prompt_links(session_dir: Path, workspace: Path | None) -> None
             temporary.unlink(missing_ok=True)
 
 
-def _copy_context_directory(directory: int, destination: int, budget: list[int], depth: int = 0) -> None:
+DEFAULT_MARKETPLACE_MAX_FILE_BYTES = 16 * 1024 * 1024
+DEFAULT_MARKETPLACE_MAX_TOTAL_BYTES = 128 * 1024 * 1024
+DEFAULT_MARKETPLACE_MAX_ENTRIES = 10000
+_COPY_CHUNK_BYTES = 1024 * 1024
+
+
+@dataclass
+class _CopyBudget:
+    max_file_bytes: int
+    max_total_bytes: int
+    max_entries: int
+    entries: int = 0
+    total_bytes: int = 0
+
+
+def _positive_int(value: Any, default: int) -> int:
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return number if number > 0 else default
+
+
+def _marketplace_copy_budget() -> _CopyBudget:
+    from app.instance_config import get_value
+
+    def setting(key: str, default: int) -> int:
+        return _positive_int(get_value("chat", "marketplace_delivery", key, default=None), default)
+
+    return _CopyBudget(
+        max_file_bytes=setting("max_file_bytes", DEFAULT_MARKETPLACE_MAX_FILE_BYTES),
+        max_total_bytes=setting("max_total_bytes", DEFAULT_MARKETPLACE_MAX_TOTAL_BYTES),
+        max_entries=setting("max_entries", DEFAULT_MARKETPLACE_MAX_ENTRIES),
+    )
+
+
+def _copy_regular_file(source: int, destination: int, name: str, mode: int, budget: _CopyBudget) -> None:
+    output = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode & 0o777, dir_fd=destination)
+    copied = 0
+    with os.fdopen(source, "rb", closefd=False) as reader, os.fdopen(output, "wb") as writer:
+        while chunk := reader.read(_COPY_CHUNK_BYTES):
+            copied += len(chunk)
+            budget.total_bytes += len(chunk)
+            if copied > budget.max_file_bytes or budget.total_bytes > budget.max_total_bytes:
+                raise ValueError(
+                    f"Marketplace content size limit exceeded: {name} "
+                    f"(chat.marketplace_delivery max_file_bytes={budget.max_file_bytes}, "
+                    f"max_total_bytes={budget.max_total_bytes})"
+                )
+            writer.write(chunk)
+
+
+def _copy_context_directory(directory: int, destination: int, budget: _CopyBudget, depth: int = 0) -> None:
     if depth > 32:
         raise ValueError("Marketplace directory depth limit exceeded")
     with os.scandir(directory) as entries:
         for entry in entries:
-            budget[0] += 1
-            if budget[0] > 10000:
-                raise ValueError("Marketplace file count limit exceeded")
+            budget.entries += 1
+            if budget.entries > budget.max_entries:
+                raise ValueError(
+                    f"Marketplace file count limit exceeded (chat.marketplace_delivery max_entries={budget.max_entries})"
+                )
             descriptor = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
             try:
                 mode = os.fstat(descriptor).st_mode
@@ -175,19 +232,7 @@ def _copy_context_directory(directory: int, destination: int, budget: list[int],
                     finally:
                         os.close(child)
                 elif stat.S_ISREG(mode):
-                    with os.fdopen(descriptor, "rb", closefd=False) as stream:
-                        content = stream.read(16 * 1024 * 1024 + 1)
-                    budget[1] += len(content)
-                    if len(content) > 16 * 1024 * 1024 or budget[1] > 128 * 1024 * 1024:
-                        raise ValueError("Marketplace content size limit exceeded")
-                    output = os.open(
-                        entry.name,
-                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                        mode & 0o777,
-                        dir_fd=destination,
-                    )
-                    with os.fdopen(output, "wb") as stream:
-                        stream.write(content)
+                    _copy_regular_file(descriptor, destination, entry.name, mode, budget)
                 else:
                     raise ValueError("Marketplace entries must be regular files or directories")
             finally:
@@ -242,7 +287,7 @@ def refresh_session_marketplace(session_dir: Path, workspace: Path) -> None:
             target_mode = None
         if target_mode is not None and not stat.S_ISDIR(target_mode):
             raise ValueError("Session marketplace must not be a symbolic link")
-        budget = [0, 0]
+        budget = _marketplace_copy_budget()
 
         staging_name = f".marketplace-{uuid4().hex}"
         os.mkdir(staging_name, mode=0o700, dir_fd=descriptors[1])
@@ -339,7 +384,7 @@ def refresh_ephemeral_session_context(session_dir: Path, template: Path, allowed
         os.mkdir(staging_name, mode=0o700, dir_fd=root)
         staging = os.open(staging_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
         try:
-            budget = [0, 0]
+            budget = _marketplace_copy_budget()
             for index, parts in enumerate(names):
                 if "/".join(parts) not in allowed:
                     continue

@@ -1,6 +1,6 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
-import { APP, APP_STATES, HOSTING, PAGE, appStateWord, hostingOf, kindOf } from './appRows'
+import { APP, APP_STATES, HOSTING, PAGE, SPACE, appStateWord, hostingOf, kindOf } from './appRows'
 import { accessShort, ownerName } from './columns'
 import {
   DRAFT,
@@ -62,6 +62,8 @@ export interface TagMatch {
   onTopicMatchChange?: (match: FacetMatch) => void
 }
 
+const spaceTitles = new Map<string, string>()
+
 export function rowFacets(
   me: string | null,
   place: Place,
@@ -75,8 +77,8 @@ export function rowFacets(
       label: 'Kind',
       values: (row) =>
         !row.app && (row.verifiable_numbers ?? 0) > 0 ? [kindOf(row), REPORT] : [kindOf(row)],
-      order: [PAGE, REPORT, APP],
-      options: [PAGE, REPORT, APP],
+      order: [PAGE, SPACE, REPORT, APP],
+      options: [PAGE, SPACE, REPORT, APP],
     },
     {
       key: 'hosting',
@@ -131,6 +133,19 @@ export function rowFacets(
       label: 'Origin',
       values: (row) => [row.origin ?? 'person'],
       display: originLabel,
+      single: true,
+    },
+    {
+      key: 'space',
+      label: 'In space',
+      values: (row) => {
+        if (row.is_space && row.title) spaceTitles.set(row.id, row.title)
+        return (row.spaces ?? []).map((space) => {
+          spaceTitles.set(space.id, space.title)
+          return space.id
+        })
+      },
+      display: (id) => spaceTitles.get(id) ?? id,
       single: true,
     },
     {

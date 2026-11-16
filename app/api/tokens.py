@@ -4,7 +4,7 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Optional, List
 
 import duckdb
@@ -20,7 +20,7 @@ from app.auth.dependencies import (
     _get_db,
 )
 from app.auth.jwt import create_access_token
-from app.auth.pat_resolver import TELEMETRY_SCOPE
+from app.auth.pat_resolver import TELEMETRY_SCOPE, TOKEN_SCOPES_CLAIM
 from app.auth.super_admin import guard_protected_account
 from app.cursor import MAX_OFFSET
 
@@ -34,6 +34,7 @@ from src.repositories import (
 logger = logging.getLogger(__name__)
 
 MAX_PAT_TTL_DAYS = 365
+DEFAULT_PAT_TTL_DAYS = 90
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
 
@@ -43,7 +44,7 @@ admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
 
 class CreateTokenRequest(BaseModel):
     name: str
-    expires_in_days: Optional[int] = 90
+    expires_in_days: Optional[int] = DEFAULT_PAT_TTL_DAYS
     # Informational tag carried in the JWT (`scope` claim) and the audit log.
     # The special value "bootstrap-analyst" force-clamps the resolved TTL to
     # at most 1 hour regardless of the requested lifetime, so the bootstrap
@@ -56,6 +57,14 @@ class CreateTokenRequest(BaseModel):
     # (catalog/query follow the owner's stack even for admins; the value is
     # inert for non-admins, whose read surface is stack-scoped regardless).
     surface: str = "all"
+    scopes: list[str] | None = Field(
+        default=None,
+        description=(
+            "Token scopes: the routes the token may call, never wider than its account's grants (`read:data`). "
+            "Only a service account's token takes them; on `POST /auth/tokens` any "
+            "scope answers `422 token_scopes_service_accounts_only`."
+        ),
+    )
 
 
 MAX_ACTIVE_TELEMETRY_TOKENS = 20
@@ -78,6 +87,7 @@ class CreateTokenResponse(BaseModel):
     token: str  # raw token — returned exactly once
     expires_at: Optional[str]
     created_at: str
+    scopes: list[str] = Field(default_factory=list, description="The token scopes; empty when the token has none.")
 
 
 class TokenListItem(BaseModel):
@@ -144,6 +154,7 @@ def mint_pat(
     *,
     store: Callable[..., None] | None = None,
     lineage: dict | None = None,
+    scopes: Sequence[str] = (),
 ) -> CreateTokenResponse:
     """The one PAT-creation pipeline (validation → JWT mint → DB row).
 
@@ -196,6 +207,9 @@ def mint_pat(
 
     repo = access_token_repo()
     token_id = str(uuid.uuid4())
+    claims: dict[str, object] = {"scope": payload.scope, **(lineage or {})}
+    if scopes:
+        claims[TOKEN_SCOPES_CLAIM] = list(scopes)
     # Build the JWT that embeds jti=token_id and typ=pat
     jwt_token = create_access_token(
         user_id=user_id,
@@ -204,7 +218,7 @@ def mint_pat(
         typ="pat",
         expires_delta=expires_delta,
         omit_exp=never_expires,
-        extra_claims={"scope": payload.scope, **(lineage or {})},
+        extra_claims=claims,
     )
     # Prefix: first 8 chars of the jti (UUID) — uniquely identifies the token in UI
     # without exposing JWT headers (which all start with "eyJhbGci…" and are useless
@@ -212,16 +226,19 @@ def mint_pat(
     prefix = token_id.replace("-", "")[:8]
     # token_hash = sha256(raw JWT). Used in verify_token as defense-in-depth.
     token_hash = hashlib.sha256(jwt_token.encode()).hexdigest()
-    (store or repo.create)(
-        id=token_id,
-        user_id=user_id,
-        name=payload.name.strip(),
-        token_hash=token_hash,
-        prefix=prefix,
-        expires_at=expires_at,
-        surface=payload.surface,
-        scopes=payload.scope,
-    )
+    row: dict[str, object] = {
+        "id": token_id,
+        "user_id": user_id,
+        "name": payload.name.strip(),
+        "token_hash": token_hash,
+        "prefix": prefix,
+        "expires_at": expires_at,
+        "surface": payload.surface,
+        "scopes": payload.scope,
+    }
+    if scopes:
+        row["token_scopes"] = list(scopes)
+    (store or repo.create)(**row)
     return CreateTokenResponse(
         id=token_id,
         name=payload.name.strip(),
@@ -229,6 +246,7 @@ def mint_pat(
         token=jwt_token,  # returned EXACTLY ONCE; never retrievable again
         expires_at=None if expires_at is None else str(expires_at),
         created_at=str(datetime.now(timezone.utc)),
+        scopes=list(scopes),
     )
 
 
@@ -245,6 +263,15 @@ async def create_token(
                 "scope must be 'general' or 'bootstrap-analyst'; a telemetry token is issued only by "
                 "POST /auth/tokens/telemetry (agnes telemetry enable)"
             ),
+        )
+    if payload.scopes:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "token_scopes_service_accounts_only",
+                "message": "Token scopes are set only on a service account's token: "
+                "POST /api/admin/service-accounts/{service_account_id}/tokens.",
+            },
         )
     result = mint_pat(user["id"], user["email"], payload)
     _audit(

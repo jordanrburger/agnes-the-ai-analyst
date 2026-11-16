@@ -40,7 +40,9 @@ export function subjectName(row: TopicFinding): string {
   return row.node_name ?? row.agent_name ?? 'Not named yet'
 }
 
-function qualificationSummary(row: TopicFinding): string {
+type Summarized = Pick<TopicFinding, 'kind' | 'metrics' | 'qualification'>
+
+function qualificationSummary(row: Summarized): string {
   const q = row.qualification
   if (!q) return ''
   if (q.qualifies) return ' It qualifies for an Instruction Proposal.'
@@ -56,7 +58,7 @@ function count(value: number | null | undefined): number {
   return typeof value === 'number' ? value : 0
 }
 
-export function findingSummary(row: TopicFinding): string {
+export function findingSummary(row: Summarized): string {
   const m = row.metrics
   if (row.kind === 'agent_low_success')
     return `${percent(m.success_rate)} succeeded, against ${percent(m.instance_success_rate)} for the rest of the instance on the same Topics; ${percent(m.behavioral_share)} of failures were misunderstandings, incomplete or poor answers.${qualificationSummary(row)}`

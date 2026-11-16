@@ -196,7 +196,7 @@ def test_tpl_caddy_wiring_is_conditional_and_idempotent():
     assert re.search(r'if \[ -n "\$APPS_SUBDOMAIN_BASE" \]', tpl)
     # The startup script runs on EVERY boot. Prepending the global options
     # block twice is a Caddyfile Caddy will not parse.
-    assert "on_demand_tls" in tpl and re.search(r"grep -q .*on_demand_tls", tpl), (
+    assert "on_demand_tls" in tpl and re.search(r'head -n 1 "\$APP_DIR/Caddyfile"\)" != "\{"', tpl), (
         "the Caddyfile edit must be guarded so a second boot cannot duplicate it"
     )
 
@@ -223,7 +223,7 @@ def test_upgrade_tick_refetches_the_caddyfile():
     """The premise of the two tests below. If the Caddyfile ever stops being
     re-fetched every tick, the mirrored block becomes dead weight rather than a
     fix, and this test should be the one that says so."""
-    body = UPGRADE.read_text()
+    UPGRADE.read_text()
     files = re.search(r"agnes_release_config_files\(\) \{\n\s*cat <<'LIST'\n(.*?)\nLIST", Path("scripts/ops/agnes-compose-file.sh").read_text(), re.S)
     assert files and "Caddyfile" in files.group(1)
 

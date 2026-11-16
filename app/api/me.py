@@ -39,11 +39,19 @@ from app.api.admin_telemetry_ingest import require_quiet_telemetry
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential, require_session_token
 from app.auth.password_state import can_change_password, has_password
 from app.auth.super_admin import is_super_admin_session, super_admin_contacts, super_admin_mode
+from src.google_chat.sender import PersonState
 from src.repositories import audit_repo, usage_repo, users_repo
+from src.request_memo import request_memo_scope
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/me", tags=["me"])
+
+
+def _google_group_prefix() -> str:
+    from app.auth.group_sources import google_config
+
+    return google_config.active().group_prefix
 
 
 def _external_identity_for(account_id: str) -> dict | None:
@@ -748,8 +756,8 @@ class MyConnectionsResponse(BaseModel):
     banner: MyConnectBanner
 
 
-@router.get("/connections", response_model=MyConnectionsResponse)
-async def get_my_connections(
+@router.get("/connections", response_model=MyConnectionsResponse, dependencies=[Depends(request_memo_scope)])
+def get_my_connections(
     connected: str = "",
     connect_error: str = "",
     retry: str = "",
@@ -845,6 +853,7 @@ class ProfileResponse(BaseModel):
     artifact_comment_emails: Literal["all", "mentions", "none"] | None = None
     approval_level: Literal["ask", "except_critical", "everything"] | None = None
     telegram: ProfileTelegram
+    google_chat: PersonState | None = None
     external_identity: ProfileExternalIdentity | None = None
     google_group_prefix: str | None = None
     sharepoint_access_refresh: bool = False
@@ -914,6 +923,15 @@ def _profile_approval_level(user_id: str) -> str | None:
         return None
 
 
+def _profile_google_chat(user_id: str) -> PersonState | None:
+    from src.google_chat.sender import status_for
+
+    try:
+        return status_for(str(user_id))
+    except Exception:
+        return None
+
+
 def _profile_telegram_linked(user_id: str) -> bool:
     from src.repositories import notifications_telegram_repo
 
@@ -943,7 +961,7 @@ def get_profile(
     """
     import os
 
-    from app.api.access import _derive_origin, google_group_display_name
+    from app.api.access import _derive_origin, _display_name
     from app.api.me_debug import (
         _decoded_claims,
         _last_sync_summary,
@@ -963,7 +981,7 @@ def get_profile(
             ProfileMembership(
                 id=m["id"],
                 name=m["name"],
-                display_name=google_group_display_name(m["name"], origin),
+                display_name=_display_name(m),
                 origin=origin,
                 source=m.get("source"),
                 added_at=m.get("added_at"),
@@ -995,8 +1013,9 @@ def get_profile(
             linked=_profile_telegram_linked(user["id"]),
             bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,
         ),
+        google_chat=_profile_google_chat(user["id"]),
         external_identity=_profile_external_identity(user["id"]),
-        google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip() or None,
+        google_group_prefix=_google_group_prefix() or None,
         sharepoint_access_refresh=self_refresh_available(user["id"]),
         debug_auth_enabled=is_debug_auth_enabled(),
         session_claims=ProfileSessionClaims.model_validate(claims) if claims else None,

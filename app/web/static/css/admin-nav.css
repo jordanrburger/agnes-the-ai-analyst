@@ -254,6 +254,7 @@ html[data-ui-layout="rail"] .admin-split.admin-split--single {
 html[data-ui-layout="rail"] .admin-nav .admin-nav__link,
 html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13, 1.2);
 }
 
 /* ── Head: the column's title ─────────────────────────────────────────── */
@@ -278,7 +279,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     letter-spacing: var(--ls-label, 0.08em);
     text-transform: var(--tt-label, uppercase);
     font-weight: var(--fw-700, 700);
-    line-height: 1.2;
+    line-height: var(--lhr-11-5, 1.2);
     color: var(--ds-text-primary);
 }
 
@@ -310,7 +311,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     letter-spacing: -0.015em;
     text-transform: none;
     font-weight: var(--fw-650, 650);
-    line-height: 1.25;
+    line-height: var(--lhr-16, 1.25);
 }
 
 /* The instance chip. Deliberately the quietest thing in the head: it answers a
@@ -333,7 +334,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     color: var(--ds-text-muted);
     font-family: var(--ds-font-mono);
     font-size: var(--fs-10-5, 10.5px);
-    line-height: 1.5;
+    line-height: var(--lhr-10-5, 1.5);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -349,7 +350,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     margin: 0 0 14px;
     padding: 0 var(--admin-nav-inset);
     font-size: var(--fs-11-5, 11.5px);
-    line-height: 1.4;
+    line-height: var(--lhr-11-5, 1.4);
     color: var(--ds-text-muted);
 }
 
@@ -507,6 +508,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     border-radius: var(--ds-radius-btn);
     font: inherit;
     font-size: var(--fs-14, 14px);
+    line-height: var(--lhr-14);
     font-weight: var(--fw-500, 500);
     color: var(--ds-text-secondary);
     cursor: pointer;
@@ -619,7 +621,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
        happens to measure). */
     font-size: var(--fs-14, 14px);
     font-weight: var(--fw-500, 500);
-    line-height: 1.2;
+    line-height: var(--lhr-14, 1.2);
     color: var(--ds-text-secondary);
     text-decoration: none;
     text-align: left;
@@ -650,6 +652,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     padding: 6px var(--admin-nav-inset) 8px;
     margin-bottom: 4px;
     font-size: var(--fs-12-5, 12.5px);
+    line-height: var(--lhr-12-5);
     font-weight: var(--fw-600, 600);
     color: var(--ds-text-muted);
     text-decoration: none;
@@ -683,6 +686,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
 
 .admin-nav__divider span {
     font-size: var(--fs-10, 10px);
+    line-height: var(--lhr-10);
     font-weight: var(--fw-700, 700);
     letter-spacing: var(--ls-label, 0.09em);
     text-transform: var(--tt-label, uppercase);
@@ -743,6 +747,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
     gap: 6px;
     color: var(--ds-text-muted);
     font-size: var(--fs-13, 13px);
+    line-height: var(--lhr-13);
 }
 
 /* The outward arrow — the row leaves the admin area, and that is worth one
@@ -787,7 +792,7 @@ html[data-ui-layout="rail"] .admin-nav .admin-nav__group-hd {
 .admin-nav__gloss {
     font-size: var(--fs-11-5, 11.5px);
     font-weight: var(--fw-400, 400);
-    line-height: 1.35;
+    line-height: var(--lhr-11-5, 1.35);
     color: var(--ds-text-muted);
     /* Two lines maximum, then ellipsis: a gloss that wraps to three lines is
        a description, and the page it opens is where those belong. */

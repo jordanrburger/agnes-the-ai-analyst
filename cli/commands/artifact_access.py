@@ -66,24 +66,36 @@ def access_requests_list(
             typer.echo(f"    message: {row['message']}")
 
 
-def _decide(request_id: str, verb: str, as_json: bool) -> None:
-    resp = api_post(f"{_BASE}/{request_id}/decision", json={"decision": verb})
+def _decide(request_id: str, verb: str, as_json: bool, role: str | None = None) -> None:
+    body: dict[str, str] = {"decision": verb}
+    if role:
+        body["level"] = role
+    resp = api_post(f"{_BASE}/{request_id}/decision", json=body)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"Request {body.get('id')}: {body.get('status')}")
+    granted = f" as {body['granted_level']}" if body.get("granted_level") else ""
+    typer.echo(f"Request {body.get('id')}: {body.get('status')}{granted}")
 
 
 @access_requests_app.command("approve")
 def access_requests_approve(
     request_id: str = typer.Argument(..., help="The request's id (from `artifact access-requests list`)"),
+    role: str | None = typer.Option(
+        None,
+        "--role",
+        help="reader (default) | commenter | editor; a role other than reader needs the artifact_quick_share switch",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Give the requester Reader access. Other grants stay as they are."""
-    _decide(request_id, "approve", as_json)
+    """Give the requester access, as Reader unless --role says otherwise.
+
+    Other grants stay as they are.
+    """
+    _decide(request_id, "approve", as_json, role)
 
 
 @access_requests_app.command("decline")

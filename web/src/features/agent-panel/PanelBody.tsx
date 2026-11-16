@@ -83,6 +83,7 @@ export function PanelBody({
       <Body
         query={query}
         tab={tab ?? 'about'}
+        panelApi={api.panel}
         schedules={api.schedules}
         standing={api.standing}
         handoffs={api.handoffs}
@@ -96,6 +97,7 @@ export function PanelBody({
 function Body({
   query,
   tab,
+  panelApi,
   schedules,
   standing,
   handoffs,
@@ -103,6 +105,7 @@ function Body({
 }: {
   query: { data?: AgentPanel; isPending: boolean; error: Error | null }
   tab: PanelTab
+  panelApi: AgentPanelApi
   schedules: AgentSchedulesApi
   standing: StandingApi
   handoffs: HandoffsApi
@@ -142,7 +145,7 @@ function Body({
               onEditing={onEditing}
             />
           ) : (
-            <AboutTab panel={panel} />
+            <AboutTab panel={panel} api={panelApi} />
           )}
         </div>
       ))}

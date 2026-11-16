@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json as json_lib
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
 import typer
 
 from cli.lib.snapshot import (
@@ -33,7 +32,6 @@ from cli.snapshot_meta import (
 )
 from cli.v2_client import V2ClientError, api_post_arrow_with_headers, api_post_json
 from src.parquet_publish import atomic_publish
-from src.sql_ident import quote_ident
 
 snapshot_app = typer.Typer(help="Manage local snapshots")
 

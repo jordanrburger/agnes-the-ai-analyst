@@ -179,6 +179,7 @@ def _row_to_session(row) -> ChatSession:
         origin=row.get("origin"),
         private_since=row.get("private_since"),
         knowledge_repository_touched_at=row.get("knowledge_repository_touched_at"),
+        model=row.get("model"),
         delegated_from=row.get("delegated_from"),
         agent_thread=row.get("agent_thread"),
         thread_agent_post_seq=int(row.get("thread_agent_post_seq") or 0),
@@ -935,6 +936,13 @@ class ChatSessionPgRepository:
             conn.execute(
                 sa.text("UPDATE chat_sessions SET title = :title WHERE id = :id"),
                 {"title": title, "id": chat_id},
+            )
+
+    def set_model(self, chat_id: str, model: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET model = :model WHERE id = :id"),
+                {"model": model, "id": chat_id},
             )
 
     def set_title_if_unset(self, chat_id: str, title: str) -> bool:

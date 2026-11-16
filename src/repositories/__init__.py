@@ -111,6 +111,7 @@ __all__ = [
     "notifications_script_repo",
     "notifications_inbox_repo",
     "admin_queue_notification_state_repo",
+    "support_pull_state_repo",
     "admin_queue_items_repo",
     # Telemetry
     "session_processor_state_repo",
@@ -174,6 +175,7 @@ __all__ = [
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
+    "extraction_coverage_repo",
     # Fleet-level provider-refusal conditions (TCRD-296 synthesis F.25)
     "extraction_conditions_repo",
     # Table access-policy revision history (#1979)
@@ -207,6 +209,7 @@ __all__ = [
     "knowledge_repositories_repo",
     "knowledge_repository_index_repo",
     "knowledge_repository_leases_repo",
+    "knowledge_repository_share_stops_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -235,6 +238,7 @@ __all__ = [
     "memory_detection_runs_repo",
     "memory_signals_repo",
     "semantic_annotations_repo",
+    "semantic_dataset_links_repo",
     "memory_items_repo",
     "memory_notes_repo",
     "memory_item_links_repo",
@@ -268,6 +272,7 @@ __all__ = [
     # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
     "issue_reports_repo",
     "issue_triage_repo",
+    "issue_connectors_repo",
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
@@ -288,11 +293,15 @@ __all__ = [
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
+    "owned_groups_repo",
+    "user_lookup_repo",
     "source_enforcement_snapshot_repo",
     "materialized_result_bases_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_deployments_repo",
+    "data_app_jobs_repo",
+    "access_policy_writers_repo",
     "data_app_usage_repo",
     "data_app_collaborators_repo",
     "data_app_files_repo",
@@ -310,6 +319,7 @@ __all__ = [
     "product_events_repo",
     "ops_export_repo",
     "artifact_access_requests_repo",
+    "artifact_ownership_transfers_repo",
     "artifact_comments_repo",
     "design_systems_repo",
     "content_system_example_imports_repo",
@@ -319,10 +329,14 @@ __all__ = [
     "artifact_visits_repo",
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
+    "data_app_alerts_repo",
     "data_app_user_tags_repo",
+    "data_app_scaling_decisions_repo",
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_recent_opens_repo",
+    "artifact_sheet_drafts_repo",
     "artifact_working_copies_repo",
     "artifact_editor_assist_spend_repo",
     "personal_agent_settings_repo",
@@ -335,6 +349,8 @@ __all__ = [
     "agent_notify_outbox_repo",
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
+    "artifact_access_ends_repo",
+    "artifact_guests_repo",
     "workflows_repo",
     "workflow_activations_repo",
     "workflow_borrowed_copies_repo",
@@ -348,6 +364,9 @@ __all__ = [
     "workflow_engine_repo",
     "workflow_event_webhooks_repo",
     "workflow_triggers_repo",
+    "workflow_retention_repo",
+    "workflow_job_grants_repo",
+    "workflow_job_links_repo",
     "workflow_watch_repo",
     "report_action_runs_repo",
     "report_action_dispatches_repo",
@@ -366,6 +385,9 @@ __all__ = [
     "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
+    "computers_repo",
+    "computer_logins_repo",
+    "computer_recordings_repo",
     "agent_pauses_repo",
     "agent_run_shadows_repo",
     "agent_avatars_repo",
@@ -396,12 +418,15 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
+    "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
     "teams_identities_repo",
+    "teams_threads_repo",
 ]
 
 
@@ -803,6 +828,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "extraction_conditions": {
         PG: ("src.repositories.extraction_conditions_pg", "ExtractionConditionsPgRepository"),
     },
+    "extraction_coverage": {
+        PG: ("src.repositories.extraction_coverage_pg", "ExtractionCoveragePgRepository"),
+    },
     # Table access-policy revision history (#1979 K1-sweep finding 1) —
     # PG-only, A3 ratchet: no DuckDB backend. Deliberately NOT audit_log:
     # `audit_log.params` redacts `access_policy_sql`, so the trail records
@@ -892,6 +920,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
+    },
+    "knowledge_repository_share_stops": {
+        PG: ("src.repositories.knowledge_repository_share_stops_pg", "KnowledgeRepositoryShareStopsPgRepository"),
     },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
@@ -1028,6 +1059,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "semantic_annotations": {
         PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
     },
+    "semantic_dataset_links": {
+        PG: ("src.repositories.semantic_dataset_links_pg", "SemanticDatasetLinksPgRepository"),
+    },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
     },
@@ -1139,6 +1173,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "issue_triage": {
         PG: ("src.repositories.issue_triage_pg", "IssueTriagePgRepository"),
     },
+    "issue_connectors": {
+        PG: ("src.repositories.issue_connectors_pg", "IssueConnectorsPgRepository"),
+    },
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
     # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
     # worker job resolves ``llm_calls_repo()`` (itself PG-only) FIRST and
@@ -1166,6 +1203,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "group_sync_state": {
         PG: ("src.repositories.group_sync_state_pg", "GroupSyncStatePgRepository"),
     },
+    "owned_groups": {
+        PG: ("src.repositories.owned_groups_pg", "OwnedGroupsPgRepository"),
+    },
+    "user_lookup": {
+        PG: ("src.repositories.user_lookup_pg", "UserLookupPgRepository"),
+    },
     "source_enforcement_snapshot": {
         PG: ("src.repositories.source_enforcement_snapshot_pg", "SourceEnforcementSnapshotPgRepository"),
     },
@@ -1183,6 +1226,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "data_app_deployments": {
         PG: ("src.repositories.data_app_deployments_pg", "DataAppDeploymentsPgRepository"),
+    },
+    "access_policy_writers": {
+        PG: ("src.repositories.access_policy_writers_pg", "AccessPolicyWritersPgRepository"),
+    },
+    "data_app_jobs": {
+        PG: ("src.repositories.data_app_jobs_pg", "DataAppJobsPgRepository"),
     },
     "data_app_usage": {
         PG: ("src.repositories.data_app_usage_pg", "DataAppUsagePgRepository"),
@@ -1227,11 +1276,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_access_requests": {
         PG: ("src.repositories.artifact_access_requests_pg", "ArtifactAccessRequestsPgRepository"),
     },
+    "artifact_ownership_transfers": {
+        PG: ("src.repositories.artifact_ownership_transfers_pg", "ArtifactOwnershipTransfersPgRepository"),
+    },
     "notifications_inbox": {
         PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
     },
     "admin_queue_notification_state": {
         PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
+    },
+    "support_pull_state": {
+        PG: ("src.repositories.support_pull_state_pg", "SupportPullStatePgRepository"),
     },
     "admin_queue_items": {
         PG: ("src.repositories.admin_queue_items_pg", "AdminQueueItemsPgRepository"),
@@ -1265,8 +1320,14 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_user_tags": {
         PG: ("src.repositories.artifact_user_tags_pg", "ArtifactUserTagsPgRepository"),
     },
+    "data_app_alerts": {
+        PG: ("src.repositories.data_app_alerts_pg", "DataAppAlertsPgRepository"),
+    },
     "data_app_user_tags": {
         PG: ("src.repositories.data_app_user_tags_pg", "DataAppUserTagsPgRepository"),
+    },
+    "data_app_scaling_decisions": {
+        PG: ("src.repositories.data_app_scaling_decisions_pg", "DataAppScalingDecisionsPgRepository"),
     },
     # Artifact watches (migration 0159_artifact_watches) — POSTGRES-ONLY,
     # A3 ratchet: brand-new app-state table, no DuckDB backend.
@@ -1275,6 +1336,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
+    "artifact_access_ends": {
+        PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
+    },
+    "artifact_guests": {
+        PG: ("src.repositories.artifact_guests_pg", "ArtifactGuestsPgRepository"),
     },
     "workflows": {
         PG: ("src.repositories.workflows_pg", "WorkflowsPgRepository"),
@@ -1315,6 +1382,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "workflow_triggers": {
         PG: ("src.repositories.workflow_triggers_pg", "WorkflowTriggersPgRepository"),
     },
+    "workflow_retention": {
+        PG: ("src.repositories.workflow_retention_pg", "WorkflowRetentionPgRepository"),
+    },
+    "workflow_job_grants": {
+        PG: ("src.repositories.workflow_job_grants_pg", "WorkflowJobGrantsPgRepository"),
+    },
+    "workflow_job_links": {
+        PG: ("src.repositories.workflow_job_links_pg", "WorkflowJobLinksPgRepository"),
+    },
     "workflow_watch": {
         PG: ("src.repositories.workflow_watch_pg", "WorkflowWatchPgRepository"),
     },
@@ -1323,6 +1399,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "artifact_recent_opens": {
+        PG: ("src.repositories.artifact_recent_opens_pg", "ArtifactRecentOpensPgRepository"),
+    },
+    "artifact_sheet_drafts": {
+        PG: ("src.repositories.artifact_sheet_drafts_pg", "ArtifactSheetDraftsPgRepository"),
     },
     "artifact_working_copies": {
         PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
@@ -1404,6 +1486,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_execution_profiles": {
         PG: ("src.repositories.agent_execution_profiles_pg", "AgentExecutionProfilesPgRepository"),
     },
+    "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
+    "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
+    "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
     # POSTGRES-ONLY under the A3 ratchet. The MCP forward path tolerates the
     # DuckDB-side RequiresPostgresBackend (no agent credential exists there);
@@ -1506,8 +1591,14 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
+    "monitoring": {
+        PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
+    },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "google_chat_bindings": {
+        PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
     },
     "agent_voice_extensions": {
         PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
@@ -1520,6 +1611,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "teams_identities": {
         PG: ("src.repositories.teams_identities_pg", "TeamsIdentitiesPgRepository"),
+    },
+    "teams_threads": {
+        PG: ("src.repositories.teams_threads_pg", "TeamsThreadsPgRepository"),
     },
 }
 
@@ -1924,6 +2018,10 @@ def extraction_runs_repo() -> Any:
     return _build("extraction_runs")
 
 
+def extraction_coverage_repo() -> Any:
+    return _build("extraction_coverage")
+
+
 def extraction_conditions_repo() -> Any:
     """Fleet-level provider-refusal conditions (workspace/usage-limit
     exhaustion, a saturated region×model quota bucket, billing disabled)
@@ -2029,6 +2127,10 @@ def knowledge_repository_leases_repo() -> Any:
     return _build("knowledge_repository_leases")
 
 
+def knowledge_repository_share_stops_repo() -> Any:
+    return _build("knowledge_repository_share_stops")
+
+
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
 # propagate to the 501 handler, write paths swallow it.
@@ -2103,6 +2205,10 @@ def memory_signals_repo() -> Any:
 
 def semantic_annotations_repo() -> Any:
     return _build("semantic_annotations")
+
+
+def semantic_dataset_links_repo() -> Any:
+    return _build("semantic_dataset_links")
 
 
 def memory_items_repo() -> Any:
@@ -2234,6 +2340,10 @@ def issue_triage_repo() -> Any:
     return _build("issue_triage")
 
 
+def issue_connectors_repo() -> Any:
+    return _build("issue_connectors")
+
+
 # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; the ledger sink
 # (src.observability.llm_ledger.record_call) and UsageAccumulator.flush()
@@ -2308,6 +2418,14 @@ def group_sync_state_repo() -> Any:
     return _build("group_sync_state")
 
 
+def owned_groups_repo() -> Any:
+    return _build("owned_groups")
+
+
+def user_lookup_repo() -> Any:
+    return _build("user_lookup")
+
+
 def source_enforcement_snapshot_repo() -> Any:
     return _build("source_enforcement_snapshot")
 
@@ -2330,6 +2448,10 @@ def data_app_files_repo() -> Any:
 
 def data_app_deployments_repo() -> Any:
     return _build("data_app_deployments")
+
+
+def data_app_jobs_repo() -> Any:
+    return _build("data_app_jobs")
 
 
 def data_app_usage_repo() -> Any:
@@ -2362,6 +2484,10 @@ def artifact_access_requests_repo() -> Any:
     return _build("artifact_access_requests")
 
 
+def artifact_ownership_transfers_repo() -> Any:
+    return _build("artifact_ownership_transfers")
+
+
 def notifications_inbox_repo() -> Any:
     """Per-user notification inbox (PG-only)."""
     return _build("notifications_inbox")
@@ -2370,6 +2496,11 @@ def notifications_inbox_repo() -> Any:
 def admin_queue_notification_state_repo() -> Any:
     """Last announced count per admin queue (PG-only)."""
     return _build("admin_queue_notification_state")
+
+
+def support_pull_state_repo() -> Any:
+    """The support mirror's pull cursor and pending results (PG-only)."""
+    return _build("support_pull_state")
 
 
 def admin_queue_items_repo() -> Any:
@@ -2421,8 +2552,16 @@ def artifact_user_tags_repo() -> Any:
     return _build("artifact_user_tags")
 
 
+def data_app_alerts_repo() -> Any:
+    return _build("data_app_alerts")
+
+
 def data_app_user_tags_repo() -> Any:
     return _build("data_app_user_tags")
+
+
+def data_app_scaling_decisions_repo() -> Any:
+    return _build("data_app_scaling_decisions")
 
 
 def artifact_watches_repo() -> Any:
@@ -2438,6 +2577,15 @@ def artifact_events_repo() -> Any:
 def artifact_follows_repo() -> Any:
     """A person's follow list of artifacts (PG-only)."""
     return _build("artifact_follows")
+
+
+def artifact_recent_opens_repo() -> Any:
+    """Each person's own history of artifacts they opened (PG-only)."""
+    return _build("artifact_recent_opens")
+
+
+def artifact_sheet_drafts_repo() -> Any:
+    return _build("artifact_sheet_drafts")
 
 
 def artifact_working_copies_repo() -> Any:
@@ -2495,6 +2643,15 @@ def artifact_decisions_repo() -> Any:
     return _build("artifact_decisions")
 
 
+def artifact_access_ends_repo() -> Any:
+    """End dates of an artifact's access targets (PG-only)."""
+    return _build("artifact_access_ends")
+
+
+def artifact_guests_repo() -> Any:
+    return _build("artifact_guests")
+
+
 def workflows_repo() -> Any:
     return _build("workflows")
 
@@ -2549,6 +2706,18 @@ def workflow_event_webhooks_repo() -> Any:
 
 def workflow_triggers_repo() -> Any:
     return _build("workflow_triggers")
+
+
+def workflow_retention_repo() -> Any:
+    return _build("workflow_retention")
+
+
+def workflow_job_grants_repo() -> Any:
+    return _build("workflow_job_grants")
+
+
+def workflow_job_links_repo() -> Any:
+    return _build("workflow_job_links")
 
 
 def report_action_runs_repo() -> Any:
@@ -2609,6 +2778,18 @@ def mcp_source_instructions_repo() -> Any:
 # which turns that into "no profile".
 def agent_execution_profiles_repo() -> Any:
     return _build("agent_execution_profiles")
+
+
+def computers_repo() -> Any:
+    return _build("computers")
+
+
+def computer_logins_repo() -> Any:
+    return _build("computer_logins")
+
+
+def computer_recordings_repo() -> Any:
+    return _build("computer_recordings")
 
 
 # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -2741,8 +2922,16 @@ def home_pins_repo() -> Any:
     return _build("home_pins")
 
 
+def monitoring_repo() -> Any:
+    return _build("monitoring")
+
+
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def google_chat_bindings_repo() -> Any:
+    return _build("google_chat_bindings")
 
 
 def agent_voice_extensions_repo() -> Any:
@@ -2759,6 +2948,10 @@ def voice_dtmf_failures_repo() -> Any:
 
 def teams_identities_repo() -> Any:
     return _build("teams_identities")
+
+
+def teams_threads_repo() -> Any:
+    return _build("teams_threads")
 
 
 def artifact_pages_repo() -> Any:
@@ -2791,3 +2984,7 @@ def artifact_spaces_repo() -> Any:
 
 def artifact_agent_content_grants_repo() -> Any:
     return _build("artifact_agent_content_grants")
+
+
+def access_policy_writers_repo() -> Any:
+    return _build("access_policy_writers")

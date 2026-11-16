@@ -103,13 +103,12 @@ export function pageLinkTitles(getTargets: () => readonly LinkTarget[]) {
   })
 }
 
-export function applyLink(editor: Editor, href: string, label?: string): void {
+export function applyLink(editor: Editor, href: string, label?: string, embed?: boolean): void {
+  const attrs = embed === undefined ? { href } : { href, embed }
   const chain = editor.chain().focus()
   if (label && editor.state.selection.empty && !editor.isActive('link')) {
-    chain
-      .insertContent({ type: 'text', text: label, marks: [{ type: 'link', attrs: { href } }] })
-      .run()
+    chain.insertContent({ type: 'text', text: label, marks: [{ type: 'link', attrs }] }).run()
   } else {
-    chain.extendMarkRange('link').setLink({ href }).run()
+    chain.extendMarkRange('link').setLink(attrs).run()
   }
 }

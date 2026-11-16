@@ -209,7 +209,7 @@ def test_an_agent_step_run_through_the_job_entry_point_sees_engine_shaped_bindin
         return StepBlocked("captured")
 
     monkeypatch.setattr(agent_steps, "_switch_on", lambda: True)
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_works", lambda: True)
     monkeypatch.setattr(agent_steps.AgentStepExecutor, "run", capture)
     monkeypatch.setattr(
         agent_steps.AgentStepExecutor,

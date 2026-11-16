@@ -34,7 +34,8 @@ said. You need:
 
 1. **Goal.** One sentence the process always heads for.
 2. **Trigger.** By hand, every N minutes or hours (at least 15 minutes), a
-   cron schedule, a signed call from another system, or a new Jira issue in one
+   cron schedule, N minutes or hours after the previous run finished (at least
+   1 minute; needs `budget.minutes`), a signed call from another system, or a new Jira issue in one
    project (an event start).
 3. **Steps.** What happens in order. Which steps need judgement (an agent) and
    which are one fixed action.
@@ -78,7 +79,8 @@ validate it and continue as below.
 YAML or JSON. Keep it small.
 
 - `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
-  cron, `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
+  cron, `{schedule: "after 5m"}` (5 minutes after the previous run finished; needs
+  `budget.minutes`), `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
   or `{form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.person]}}`
   to start from a form: flat shorthand fields only, and nobody in `by` may also be a
   `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and

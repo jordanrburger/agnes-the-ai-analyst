@@ -66,6 +66,7 @@ export interface TranscriptProps {
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
+  waitingLabel?: string | null
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -133,6 +134,7 @@ export const Transcript = ({
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
+  waitingLabel = null,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -178,6 +180,7 @@ export const Transcript = ({
         return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
   const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
@@ -327,7 +330,7 @@ export const Transcript = ({
           if (hidden > (hideAbove ? clearedAt : 0)) flush()
           else if (hasOlder && !hideAbove) onOlder()
         }}
-        className={`chat-gutter tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
+        className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         aria-live="polite"
         aria-label="Messages"
@@ -345,8 +348,8 @@ export const Transcript = ({
           {cardsAt(END)}
           {thinking && (
             <ChatThinking
-              label={activityLabel(state.activity)}
-              moment={activityMoment(state.activity)}
+              label={waiting ?? activityLabel(state.activity)}
+              moment={waiting ? 'connecting' : activityMoment(state.activity)}
             />
           )}
         </div>

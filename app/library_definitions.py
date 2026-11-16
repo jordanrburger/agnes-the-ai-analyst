@@ -126,11 +126,24 @@ def package_definitions(table_names: list[str], user: Any, conn: Any) -> list[di
 def definition_usage(packages: list[dict[str, Any]], user: Any, conn: Any) -> dict[str, list[dict[str, str]]]:
     metrics = _readable_metrics(user, conn)
     terms = _readable_terms(user)
+    metrics_by_table: dict[str, dict[str, dict[str, Any]]] = {}
+    for metric in metrics:
+        for table in _metric_tables(metric):
+            metrics_by_table.setdefault(table, {})[metric["id"]] = metric
+    metric_keys = {metric["id"]: _metric_keys(metric) for metric in metrics}
+    term_keys = [(term, _term_keys(term)) for term in terms]
     usage: dict[str, list[dict[str, str]]] = {}
     for pkg in packages:
         names = {n for n in pkg["table_names"] if n}
         if not names:
             continue
-        for d in _definitions_for(names, metrics, terms):
-            usage.setdefault(f"def:{d['kind']}:{d['id']}", []).append({"slug": pkg["slug"], "name": pkg["name"]})
+        matched = {metric_id: metric for name in names for metric_id, metric in metrics_by_table.get(name, {}).items()}
+        keys = set().union(*(metric_keys[metric_id] for metric_id in matched)) if matched else set()
+        definitions = [
+            ("metric", metric["id"])
+            for metric in sorted(matched.values(), key=lambda metric: metric_reader_name(metric).lower())
+        ]
+        definitions.extend(("term", term["id"]) for term, aliases in term_keys if aliases & keys)
+        for kind, definition_id in definitions:
+            usage.setdefault(f"def:{kind}:{definition_id}", []).append({"slug": pkg["slug"], "name": pkg["name"]})
     return usage
