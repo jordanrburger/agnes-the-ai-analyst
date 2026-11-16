@@ -87,7 +87,7 @@ export function SchedulesSection({
             the top and its schedules start on their own cadence.
           </Note>
         )}
-        {personal && <PersonalAgentRuns settings={personal} />}
+        <PersonalAgentRuns state={personal} />
         {state.rows.length === 0 ? (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             {enabled
@@ -144,7 +144,7 @@ export function SchedulesSection({
       number={number}
       title="Schedules"
       note="when it runs on its own"
-      summary={personal && state.rows?.length === 0 ? personalRunsSummary(personal) : summary}
+      summary={(state.rows?.length === 0 && personalRunsSummary(personal)) || summary}
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Run this agent unattended on a cadence — each schedule sends its own prompt. Changes here
