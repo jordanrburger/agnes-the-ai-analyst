@@ -1,15 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
-from src.repositories.client_sessions_pg import Owner
+from src.repositories.client_sessions_pg import IdentityHint, Owner
 from src.service_accounts import HUMAN_KIND, is_service_account
 from src.session_telemetry.claude_code import is_claude_code
 from src.session_telemetry.codex import is_codex
 from src.session_telemetry.events import as_id
-from src.session_telemetry.otlp import LogRecord, Span
+from src.session_telemetry.otlp import LogRecord, Span, UndecodableBatch, decode_logs, decode_traces
 
 
 @dataclass(frozen=True)
@@ -111,28 +112,38 @@ def hints_enabled() -> bool:
     return bool(switch_value("telemetry_identity_hints"))
 
 
-def unmatched_emails(
+def _unmatched_emails(
     claims: SessionClaims, user_by_email: Callable[[str], dict | None]
 ) -> tuple[str | None, str | None] | None:
     emails = (claims.client_email, claims.management_email)
     if not any(emails):
         return None
-    if any(_active_human(user_by_email(email)) for email in emails if email):
+    if any(_active_human(user_by_email(email)) for email in (claims.management_email, claims.client_email) if email):
         return (None, None)
     return emails
 
 
-def better_hint(
-    current: tuple[str | None, str | None] | None, found: tuple[str | None, str | None] | None
-) -> tuple[str | None, str | None] | None:
-    return found if found is not None and (current is None or any(found)) else current
+def identity_hints(
+    claims: Mapping[tuple[str, str], SessionClaims],
+    keys: Iterable[tuple[str, str]],
+    user_by_email: Callable[[str], dict | None],
+    hinting: bool,
+    seen_at: datetime,
+) -> dict[ClientIdentity, IdentityHint | None]:
+    found: dict[ClientIdentity, tuple[str | None, str | None] | None] = {}
+    for key in keys:
+        claim = claims.get(key)
+        if claim and claim.identity:
+            emails = _unmatched_emails(claim, user_by_email) if hinting else None
+            current = found.get(claim.identity)
+            found[claim.identity] = emails if emails is not None and (current is None or any(emails)) else current
+    return {identity: None if emails is None else IdentityHint(*emails, seen_at) for identity, emails in found.items()}
 
 
-def masked_hints(rows: list[dict]) -> list[dict]:
+def mask_hints(rows: list[dict]) -> None:
     if not hints_enabled():
         for row in rows:
             row.update(dict.fromkeys(("hint_user_email", "hint_agnes_user", "hint_seen_at")))
-    return rows
 
 
 def resolve_owner(
@@ -155,8 +166,7 @@ def resolve_owner(
 
 
 def _sent(value: Any) -> str | None:
-    text = as_id(value)
-    return text.strip()[:256] or None if text else None
+    return (as_id(value) or "").strip()[:256] or None
 
 
 def _session_of(record: LogRecord | Span) -> str | None:
@@ -166,8 +176,6 @@ def _session_of(record: LogRecord | Span) -> str | None:
 
 
 def identity_claims(signal: str, body: bytes, session_ids: set[str]) -> dict[str, Any]:
-    from src.session_telemetry.otlp import UndecodableBatch, decode_logs, decode_traces
-
     try:
         records: list[LogRecord] | list[Span] = decode_logs(body) if signal == "logs" else decode_traces(body)
     except UndecodableBatch:

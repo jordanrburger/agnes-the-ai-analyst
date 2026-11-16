@@ -24,6 +24,7 @@ from src.session_telemetry.ledger import (
     REFUSED_OUTCOMES,
     RETENTION_DAYS,
 )
+from src.session_telemetry.ownership import mask_hints
 from src.session_telemetry.policy import required_group_names
 
 WINDOWS: dict[str, timedelta] = {
@@ -414,11 +415,9 @@ def _reason_text(reason: str, scheme: str) -> str:
 
 
 def _coverage(period: Period) -> dict[str, Any]:
-    from src.session_telemetry.ownership import masked_hints
-
     sessions = client_sessions_repo()
     nobody = sessions.sessions_without_account(period.since, period.until, LISTED_IDENTITIES)
-    masked_hints(nobody["identities"])
+    mask_hints(nobody["identities"])
     return {
         "required": _required_people(period.since),
         "senders": sessions.senders(period.since, period.until),

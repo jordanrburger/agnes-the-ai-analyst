@@ -262,6 +262,8 @@ def identity_of(owner_source: str | None, owner_user_id: str | None) -> str:
 def _hint_is_news(known: Any, hint: IdentityHint) -> bool:
     if known.hint_seen_at is not None and hint.seen_at < known.hint_seen_at:
         return False
+    if not (hint.user_email or hint.agnes_user):
+        return known.hint_seen_at is not None
     changed = (hint.user_email, hint.agnes_user) != (known.hint_user_email, known.hint_agnes_user)
     return changed or known.hint_seen_at is None or known.hint_seen_at < hint.seen_at - _IDENTITY_SEEN_REFRESH
 
@@ -732,11 +734,13 @@ class ClientSessionsPgRepository:
         hint: IdentityHint | None = None,
     ) -> tuple[str, str | None]:
         at = _utc(seen_at)
-        hinted = {
-            "hu": hint.user_email if hint else None,
-            "ha": hint.agnes_user if hint else None,
-            "hat": _utc(hint.seen_at) if hint and (hint.user_email or hint.agnes_user) else None,
-        }
+        hinted = dict.fromkeys(("hu", "ha", "hat"))
+        if hint is not None:
+            hinted = {
+                "hu": hint.user_email,
+                "ha": hint.agnes_user,
+                "hat": _utc(hint.seen_at) if hint.user_email or hint.agnes_user else None,
+            }
         known = conn.execute(
             sa.text(
                 "select id, user_id, last_seen_at, hint_user_email, hint_agnes_user, hint_seen_at "
@@ -754,29 +758,27 @@ class ClientSessionsPgRepository:
                     f"hint_user_email = {_NEWER_HINT}excluded.hint_user_email else client_identities.hint_user_email end, "
                     f"hint_agnes_user = {_NEWER_HINT}excluded.hint_agnes_user else client_identities.hint_agnes_user end, "
                     f"hint_seen_at = {_NEWER_HINT}excluded.hint_seen_at else client_identities.hint_seen_at end "
-                    "returning id, user_id, last_seen_at, hint_user_email, hint_agnes_user, hint_seen_at"
+                    "returning id, user_id, last_seen_at"
                 ),
                 {"id": str(uuid.uuid4()), "kind": identity.kind, "value": identity.value, "at": at, **hinted},
             ).one()
             sightings = [_utc(when) for when in later]
-            hint = None
+            news = False
         else:
             sightings = [at, *(_utc(when) for when in later)]
+            news = hint is not None and _hint_is_news(known, hint)
         seen = known.last_seen_at
         for when in sightings:
             if seen is None or seen < when - _IDENTITY_SEEN_REFRESH:
                 seen = when if seen is None else max(seen, when)
-        news = hint is not None and _hint_is_news(known, hint)
         if seen != known.last_seen_at or news:
+            hint_sets = ", hint_user_email = :hu, hint_agnes_user = :ha, hint_seen_at = :hat" if news else ""
             conn.execute(
                 sa.text(
-                    "update client_identities set last_seen_at = greatest(last_seen_at, :at), "
-                    "hint_user_email = case when :news then :hu else hint_user_email end, "
-                    "hint_agnes_user = case when :news then :ha else hint_agnes_user end, "
-                    "hint_seen_at = case when :news then :hat else hint_seen_at end "
+                    f"update client_identities set last_seen_at = greatest(last_seen_at, :at){hint_sets} "
                     "where id = (select id from client_identities where id = :id for no key update skip locked)"
                 ),
-                {"id": known.id, "at": seen, "news": news, **hinted},
+                {"id": known.id, "at": seen, **hinted},
             )
         return known.id, known.user_id
 
@@ -2055,7 +2057,7 @@ class ClientSessionsPgRepository:
                 sa.text("update client_identities set assigned_by = null where assigned_by = :u"), {"u": user_id}
             )
             if email:
-                hinted = list(
+                hinted = (
                     conn.execute(
                         sa.text(
                             "update client_identities set hint_user_email = null, hint_agnes_user = null, "
@@ -2063,7 +2065,9 @@ class ClientSessionsPgRepository:
                             "returning id"
                         ),
                         {"e": email.strip()},
-                    ).scalars()
+                    )
+                    .scalars()
+                    .all()
                 )
                 if hinted:
                     conn.execute(

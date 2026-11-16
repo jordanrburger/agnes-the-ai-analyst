@@ -11,7 +11,7 @@ from urllib.parse import quote
 import typer
 
 from cli.chat_cost_format import format_chat_cost
-from cli.client import api_delete, api_get, api_post, api_put, get_client
+from cli.client import api_delete, api_get, api_post, api_put, error_detail_object, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
 _SECTION_USAGE = "Usage & cost"
@@ -1186,10 +1186,8 @@ _IDENTITIES_PATH = "/api/admin/telemetry/identities"
 
 
 def _error_code(resp) -> str | None:
-    try:
-        return (resp.json().get("detail") or {}).get("code")
-    except Exception:
-        return None
+    detail = error_detail_object(resp)
+    return detail.get("code") if isinstance(detail, dict) else None
 
 
 def _identity_error(resp, context: str) -> None:

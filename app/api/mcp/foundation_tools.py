@@ -2264,6 +2264,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
     ),
     (SHARED_KNOWLEDGE_TOOL_NAMES | OWNER_SHARE_TOOL_NAMES, "features", "knowledge_repository_sharing", "", False),
     (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
+    (frozenset({"admin_telemetry_identity_claims"}), "features", "telemetry_identity_hints", "", False),
     (ISSUE_CONNECTOR_TOOL_NAMES, "features", "issue_connectors", "", False),
     (
         frozenset(DATA_APP_TOOL_NAMES)
@@ -2818,10 +2819,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden |= COLLABORATIVE_SESSION_TOOL_NAMES
     if not quiet_on:
         hidden.update(("admin_telemetry_quiet", "telemetry_status"))
-    from src.session_telemetry.ownership import hints_enabled
-
-    if not hints_enabled():
-        hidden.add("admin_telemetry_identity_claims")
     try:
         from app.api.cant_answer import enabled as cant_answer_enabled
 
