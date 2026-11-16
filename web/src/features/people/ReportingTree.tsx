@@ -60,6 +60,8 @@ export function ReportingTree({
   unit,
   filter,
   onAgents,
+  selected,
+  onOpenPerson,
   levels,
   from,
   focus,
@@ -75,6 +77,8 @@ export function ReportingTree({
   unit?: string
   filter?: ReactNode
   onAgents?: (shown: boolean) => void
+  selected?: string
+  onOpenPerson?: (email: string) => void
   levels: number
   from: string | undefined
   focus: string | undefined
@@ -130,9 +134,16 @@ export function ReportingTree({
       ?.focus({ preventScroll: true })
   }, [focus, focusId])
 
+  const openRef = useRef(onOpenPerson)
+  openRef.current = onOpenPerson
+  const canOpen = onOpenPerson !== undefined
+  const opener = useMemo(
+    () => (canOpen ? (email: string) => openRef.current?.(email) : undefined),
+    [canOpen],
+  )
   const chartTree = useMemo(
-    () => toChartTree(tree, you, isOpen, { group, unit }),
-    [tree, you, isOpen, group, unit],
+    () => toChartTree(tree, you, isOpen, { group, unit, onOpenPerson: opener }),
+    [tree, you, isOpen, group, unit, opener],
   )
   const stubs = useMemo(
     () => (!full && path.size > 1 ? stubPlan(chartTree, [...path], new Set(siblings)) : undefined),
@@ -264,9 +275,13 @@ export function ReportingTree({
     ) : revealed > 0 && revealed < highlightTotal ? (
       <span>
         {`Showing ${formatNumber(revealed)} of ${formatNumber(highlightTotal)} · `}
-        <Button variant="inline" disabled={revealing} onClick={showWhere}>
-          {`Show the next ${formatNumber(Math.min(REVEAL_PAGE, highlightTotal - revealed))}`}
-        </Button>
+        {revealing ? (
+          'Opening the paths…'
+        ) : (
+          <Button variant="inline" onClick={showWhere}>
+            {`Show the next ${formatNumber(Math.min(REVEAL_PAGE, highlightTotal - revealed))}`}
+          </Button>
+        )}
       </span>
     ) : (
       <span>
@@ -274,9 +289,13 @@ export function ReportingTree({
         {revealed === 0 && (
           <>
             {' · '}
-            <Button variant="inline" disabled={revealing} onClick={showWhere}>
-              Show where
-            </Button>
+            {revealing ? (
+              'Opening the paths…'
+            ) : (
+              <Button variant="inline" onClick={showWhere}>
+                Show where
+              </Button>
+            )}
           </>
         )}
       </span>
@@ -357,6 +376,7 @@ export function ReportingTree({
         exportName="reporting-lines"
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
         summary={summary}
+        selected={selected ? personId(selected) : undefined}
       />
       {outside > 0 && !from && (
         <ListRow

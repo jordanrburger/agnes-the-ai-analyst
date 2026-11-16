@@ -12,8 +12,16 @@ import { DEFAULT_LEVELS } from './chartLevels'
 import { personHref } from './model'
 import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
 import { PeopleTabs } from './PeopleTabs'
+import { usePersonAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
-import { PEOPLE_GROUPS, agentsShown, peopleHref, type PeopleSearch } from './peopleView'
+import {
+  NOT_IN_DIRECTORY_PARAM,
+  PEOPLE_GROUPS,
+  agentsShown,
+  peopleHref,
+  personPanelHref,
+  type PeopleSearch,
+} from './peopleView'
 
 export const NEEDS_FIXING = 'Needs fixing'
 
@@ -41,10 +49,25 @@ export function usePeopleChartPage({
   ]
   const groupHref = (id: string) =>
     peopleHref({ ...search, group: PEOPLE_GROUPS.find((value) => value === id) }, 'chart')
-  const unitFacet = peopleFacets(units.data?.units ?? [], { ...search, agents: false }).list.filter(
-    (facet) => facet.key === 'unit',
-  )
+  const unitFacet = peopleFacets(units.data?.units ?? [], { ...search, agents: false })
+    .list.filter((facet) => facet.key === 'unit')
+    .map((facet) => ({
+      ...facet,
+      options: facet.options?.filter((option) => option !== NOT_IN_DIRECTORY_PARAM),
+    }))
   const selection: FacetSelection = search.unit ? { unit: [search.unit] } : {}
+  const openPerson = (picked: string | undefined) =>
+    void navigate({
+      href: personPanelHref(search, 'chart', picked),
+      replace: true,
+      resetScroll: false,
+    })
+  const aside = usePersonAside({
+    email: search.person,
+    onClose: () => openPerson(undefined),
+    onPick: openPerson,
+    onStartChart: (picked) => go({ from: picked, focus: undefined, person: undefined }, true),
+  })
   return {
     header: {
       title: 'People',
@@ -53,6 +76,7 @@ export function usePeopleChartPage({
     },
     secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
     tabs: <PeopleTabs active="chart" search={search} />,
+    aside,
     views: (
       <ViewTabs
         views={views.map((view) => ({ id: view.id, label: view.label, href: groupHref(view.id) }))}
@@ -75,6 +99,8 @@ export function usePeopleChartPage({
           />
         }
         onAgents={(shown) => go({ agents: shown ? undefined : false })}
+        selected={search.person}
+        onOpenPerson={openPerson}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
         focus={search.focus}

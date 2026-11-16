@@ -23,7 +23,15 @@ import {
 import { peopleColumns, rowHref } from './PeopleTable'
 import { PeopleTabs } from './PeopleTabs'
 import { personHref, type PeopleSearchRow } from './model'
-import { PEOPLE_GROUPS, agentsShown, peopleHref, type PeopleSearch } from './peopleView'
+import {
+  NOT_IN_DIRECTORY_PARAM,
+  PEOPLE_GROUPS,
+  agentsShown,
+  peopleHref,
+  personPanelHref,
+  type PeopleSearch,
+} from './peopleView'
+import { usePersonAside } from './PersonPanel'
 
 export function usePeopleListPage({
   search,
@@ -40,10 +48,11 @@ export function usePeopleListPage({
   const { term, setTerm } = useUrlSearchTerm('q', enabled)
 
   const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units, enabled })
+  const outside = search.unit === NOT_IN_DIRECTORY_PARAM
   const query = {
     q: search.q,
     view: search.group === 'needs_fixing' ? undefined : search.group,
-    unit: search.unit,
+    unit: outside ? undefined : search.unit,
     includeAgents: agentsShown(search) || search.group === 'agents',
   }
   const list = useInfiniteQuery({
@@ -56,15 +65,28 @@ export function usePeopleListPage({
   const first = list.data?.pages[0]
   const directoryEmpty = first?.directory_empty === true
   const unavailable = first?.view_unavailable ?? null
-  const rows = useMemo<PeopleSearchRow[] | undefined>(
-    () => list.data?.pages.flatMap((page) => page.data),
-    [list.data],
-  )
+  const rows = useMemo<PeopleSearchRow[] | undefined>(() => {
+    const found = list.data?.pages.flatMap((page) => page.data)
+    return outside ? found?.filter((row) => row.kind === 'person' && !row.in_directory) : found
+  }, [list.data, outside])
   const nobody =
     directoryEmpty && rows?.length === 0 && !search.q && !search.unit && !agentsShown(search)
   const facets = peopleFacets(units.data?.units ?? [], search)
   const back = peopleHref(search, 'list')
-  const open = (row: PeopleSearchRow) => void navigate({ href: rowHref(row, back) })
+  const open = (row: PeopleSearchRow) =>
+    void navigate({
+      href:
+        row.kind === 'person'
+          ? personPanelHref(search, 'list', row.email ?? row.key)
+          : rowHref(row, back),
+      resetScroll: false,
+    })
+  const aside = usePersonAside({
+    email: search.person,
+    onClose: () => go({ ...search, person: undefined }),
+    onPick: (picked) => go({ ...search, person: picked }),
+    onStartChart: (picked) => void navigate({ href: peopleHref({ from: picked }, 'chart') }),
+  })
   const go = (next: PeopleSearch) =>
     void navigate({ href: peopleHref(next, 'list'), replace: true, resetScroll: false })
   const setSelection = (next: FacetSelection) =>
@@ -83,6 +105,7 @@ export function usePeopleListPage({
     tabs: <PeopleTabs active="list" search={search} />,
     secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
     notice: directoryEmpty && isAdmin && !nobody ? <AccountsOnlyNote /> : undefined,
+    aside,
     views: directoryEmpty ? undefined : (
       <ViewTabs
         views={PEOPLE_VIEWS.map((view) => ({

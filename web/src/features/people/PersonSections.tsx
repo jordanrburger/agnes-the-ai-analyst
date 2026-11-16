@@ -13,7 +13,7 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
-import { TeamFocus } from './FocusView'
+import { PersonTeam } from './PersonTeam'
 import { chartFromHref } from './peopleView'
 import { PersonFace } from './PeopleTable'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
@@ -258,7 +258,7 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
       id: 'team',
       title: 'Team',
       frame: false,
-      body: <TeamFocus person={person} />,
+      body: <PersonTeam person={person} />,
     })
   if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
     sections.push({

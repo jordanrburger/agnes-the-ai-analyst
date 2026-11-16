@@ -23,6 +23,7 @@ import type { PeopleGroup } from './peopleView'
 export interface ChartLens {
   group?: PeopleGroup
   unit?: string
+  onOpenPerson?: (email: string) => void
 }
 
 export const lensOn = (lens: ChartLens | undefined): boolean =>
@@ -173,7 +174,9 @@ function chartNode(
     noteTone: fix || personStatusLabel(node) ? 'warning' : undefined,
     muted: on && !node.highlight_match,
     tooltip: [name, sub, note].filter(Boolean).join(' · '),
-    href: nodeHref(node),
+    ...(node.kind === 'person' && node.email && lens?.onOpenPerson
+      ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }
+      : { href: nodeHref(node) }),
     current: node.id === you,
     group: unit
       ? {
