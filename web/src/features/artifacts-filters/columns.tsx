@@ -900,10 +900,10 @@ function GridPreview({
     <div className="artifact-card__media">
       <PreviewLink row={row} ctx={ctx} preview={preview} />
       {where && <span className="artifact-card__where">{where}</span>}
-      <span className="artifact-card__select">
+      <span className="artifact-card__select card-control card-control--select">
         <SelectCell row={row} ctx={ctx} />
       </span>
-      <span className="artifact-card__actions" data-row-actions>
+      <span className="artifact-card__actions card-control" data-row-actions>
         <WatchButton row={row} ctx={ctx} />
         <RowMenu row={row} ctx={ctx} />
       </span>
@@ -1030,6 +1030,7 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
     ...(seen(ctx, 'edited')
       ? [{ key: 'edited', node: <span title={edited.title}>{edited.label}</span> }]
       : []),
+    ...(status ? [{ key: 'status', node: status }] : []),
     ...(seen(ctx, 'created')
       ? [
           {
@@ -1043,7 +1044,6 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
     ...(seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
       ? [{ key: 'opens', node: <span>{opensText(row).label}</span> }]
       : []),
-    ...(status ? [{ key: 'status', node: status }] : []),
     ...(seen(ctx, 'access') && row.access_label === 'only_owner'
       ? [{ key: 'access', node: <span>{ACCESS_SHORT.only_owner}</span> }]
       : []),
@@ -1051,7 +1051,6 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
 }
 
 function CardMeta({ parts }: { parts: { key: string; node: ReactNode }[] }) {
-  if (parts.length === 0) return null
   return (
     <span className="artifact-card__meta">
       {parts.map((part, i) => (
@@ -1087,25 +1086,31 @@ function CardContext({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   )
 }
 
+function CardOverlay({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const where = <CardContext row={row} ctx={ctx} />
+  const hasWhere =
+    Boolean(inSpaces(row)) ||
+    (seen(ctx, 'topics') && (row.all_topics ?? []).length > 0) ||
+    (seen(ctx, 'tags') && (row.my_tags ?? []).length > 0)
+  if (flags.length === 0 && !hasWhere) return null
+  return (
+    <span className="card-overlay">
+      {flags.length > 0 && <span className="card-overlay__rest">{flags}</span>}
+      {hasWhere && <span className="card-overlay__hover">{where}</span>}
+    </span>
+  )
+}
+
 function folderLabel(row: ArtifactRowData): string {
   const count = row.space_member_count ?? 0
   if (count === 0) return 'Empty'
   return pluralize(count, 'artifact')
 }
 
-function CardExtras({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const summary = seen(ctx, 'summary') || ctx.searchMode === true
-  return (
-    <>
-      {summary && (
-        <SummaryLine row={row} summary search={ctx.searchMode === true} compact withFacts={false} />
-      )}
-      {flags.length > 0 && (
-        <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">{flags}</span>
-      )}
-    </>
-  )
+function SearchSnippet({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (ctx.searchMode !== true || !row.search_snippet) return null
+  return <SummaryLine row={row} summary search compact withFacts={false} />
 }
 
 function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
@@ -1115,7 +1120,7 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
       titles={row.space_preview ?? []}
       cover={coverImageUrl(row)}
       label={folderLabel(row)}
-      overlay={<CardContext row={row} ctx={ctx} />}
+      overlay={<CardOverlay row={row} ctx={ctx} />}
       selecting={ctx.checked.size > 0}
       checked={ctx.checked.has(row.id)}
       select={<SelectCell row={row} ctx={ctx} />}
@@ -1134,7 +1139,10 @@ function SpaceCard({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         showFlags={false}
       />
       <CardMeta parts={cardParts(row, ctx)} />
-      <CardExtras row={row} ctx={ctx} />
+      <SearchSnippet row={row} ctx={ctx} />
+      {(row.space_preview ?? []).length > 0 && (
+        <span className="tw:sr-only">{`Contains ${(row.space_preview ?? []).join(', ')}`}</span>
+      )}
     </SpaceFolderCard>
   )
 }
@@ -1217,18 +1225,22 @@ function CoverCard({
 }) {
   const parts = cardParts(row, ctx)
   return (
-    <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
+    <div
+      className="artifact-card"
+      data-selecting={ctx.checked.size > 0 ? '' : undefined}
+      data-checked={ctx.checked.has(row.id) ? '' : undefined}
+    >
+      <div className="artifact-card__body">
+        <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
+        <CardMeta parts={parts} />
+        <SearchSnippet row={row} ctx={ctx} />
+      </div>
       <GridPreview
         row={row}
         ctx={ctx}
         preview={preview}
-        where={<CardContext row={row} ctx={ctx} />}
+        where={<CardOverlay row={row} ctx={ctx} />}
       />
-      <div className="artifact-card__body">
-        <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
-        <CardMeta parts={parts} />
-        <CardExtras row={row} ctx={ctx} />
-      </div>
     </div>
   )
 }

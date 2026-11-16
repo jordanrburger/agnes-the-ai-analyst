@@ -760,11 +760,22 @@ describe('ArtifactsFiltersPage', () => {
     mount({}, '/artifacts', false, true, true)
     await screen.findByRole('link', { name: /^Rough notes/ })
     await user.click(screen.getByRole('button', { name: /^Display/ }))
-    await user.click(await screen.findByRole('checkbox', { name: 'Summary' }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Marks' }))
     cleanup()
     mount()
     await screen.findByRole('link', { name: /^Rough notes/ })
     expect(screen.queryAllByText('pricing').length).toBeGreaterThan(0)
+  })
+
+  it('leaves Summary out of the grid Display options because the card sheet shows it', async () => {
+    lookNext()
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount()
+    await screen.findByRole('link', { name: /^Rough notes/ })
+    await user.click(screen.getByRole('button', { name: /^Display/ }))
+    await screen.findByRole('checkbox', { name: 'Marks' })
+    expect(screen.queryByRole('checkbox', { name: 'Summary' })).toBeNull()
   })
 
   describe('editing from the overview', () => {

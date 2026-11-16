@@ -171,6 +171,7 @@
 
 .artifact-card__media {
   position: relative;
+  order: -1;
   overflow: hidden;
   background: var(--ds-surface-dim);
 }
@@ -192,23 +193,6 @@
   line-height: 20px;
 }
 
-.artifact-card__row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.artifact-card__lead {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  color: var(--ds-text-muted);
-}
-
 .artifact-card__facts {
   min-width: 0;
   color: var(--ds-text-muted);
@@ -218,7 +202,9 @@
 
 .artifact-card__meta {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  height: var(--lh-12-5, 18px);
+  mask-image: linear-gradient(90deg, black calc(100% - 28px), transparent);
   align-items: center;
   gap: 2px 14px;
   min-width: 0;
@@ -290,32 +276,60 @@
   display: flex;
 }
 
-.artifact-card__where,
-.space-folder-card__overlay {
-  opacity: 0;
-  transform: translateY(4px);
+.card-overlay {
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.card-overlay > * {
+  grid-area: 1 / 1;
+  align-self: end;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
   transition:
     opacity 0.16s ease,
     transform 0.2s ease;
 }
 
-.index-card:is(:hover, :focus-within) .artifact-card__where,
-.index-card:is(:hover, :focus-within) .space-folder-card__overlay {
+.card-overlay__rest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.card-overlay__hover {
+  display: flex;
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.index-card:is(:hover, :focus-within) .card-overlay__hover {
   opacity: 1;
   transform: none;
 }
 
+.index-card:is(:hover, :focus-within) .card-overlay__rest:has(+ .card-overlay__hover) {
+  opacity: 0;
+}
+
 @media (hover: none) {
-  .artifact-card__where,
-  .space-folder-card__overlay {
+  .card-overlay {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .card-overlay__hover {
     opacity: 1;
     transform: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .artifact-card__where,
-  .space-folder-card__overlay {
+  .card-overlay > * {
     transition: none;
   }
 }
@@ -402,51 +416,61 @@ button.card-tags__tag:hover {
   color: var(--ds-warn-ink);
 }
 
-.artifact-card__select,
-.artifact-card__actions {
+.card-control {
   position: absolute;
-  top: 8px;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   border-radius: var(--ds-radius-md);
-  background: color-mix(in srgb, var(--ds-surface) 92%, transparent);
-  box-shadow: 0 0 0 1px var(--ds-border-light);
+  background: color-mix(in srgb, var(--ds-surface) 94%, transparent);
+  box-shadow:
+    0 0 0 1px var(--ds-border-light),
+    0 2px 6px -2px color-mix(in srgb, var(--ds-shadow-color) 18%, transparent);
   opacity: 0;
   backdrop-filter: blur(6px);
   transition: opacity 0.12s ease;
 }
 
-.artifact-card__select {
-  left: 8px;
+.card-control--select {
   padding: 4px;
 }
 
-.artifact-card__actions {
-  right: 8px;
+.card-control:not(.card-control--select) {
   gap: 2px;
   padding: 2px;
 }
 
-.index-card:hover .artifact-card__select,
-.index-card:hover .artifact-card__actions,
-.artifact-card:focus-within .artifact-card__select,
-.artifact-card:focus-within .artifact-card__actions,
-.artifact-card__actions:has([data-state='open']),
-.artifact-card[data-selecting] .artifact-card__select {
+.artifact-card__select {
+  top: 8px;
+  left: 8px;
+}
+
+.artifact-card__actions {
+  top: 8px;
+  right: 8px;
+}
+
+.index-card:is(:hover, :focus-within) .card-control,
+.card-control:has([data-state='open']),
+[data-selecting] > .card-control--select,
+.artifact-card[data-selecting] .card-control--select {
   opacity: 1;
 }
 
 @media (hover: none) {
-  .artifact-card__select,
-  .artifact-card__actions {
+  .card-control {
     opacity: 1;
   }
 }
 
+:root .artifact-cards.index-cards > .index-card:has(.artifact-card[data-checked]) {
+  border-color: var(--ds-accent);
+  box-shadow: 0 0 0 1px var(--ds-accent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root .artifact-cards.index-cards > .index-card,
-  .artifact-card__select,
-  .artifact-card__actions {
+  .card-control {
     transition: none;
   }
 

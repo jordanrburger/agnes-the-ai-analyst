@@ -385,11 +385,13 @@ export function ArtifactDisplayMenu({
       }}
       fields={{
         label: 'Show on each artifact',
-        items: PROPERTIES.map((key) => ({
-          key,
-          label: PROPERTY_LABELS[key],
-          hint: PROPERTY_HINTS[key],
-        })),
+        items: PROPERTIES.filter((key) => !(cards && layout === 'grid' && key === 'summary')).map(
+          (key) => ({
+            key,
+            label: PROPERTY_LABELS[key],
+            hint: PROPERTY_HINTS[key],
+          }),
+        ),
         shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list', cardTags)),
         onChange: (shown) =>
           onChange(

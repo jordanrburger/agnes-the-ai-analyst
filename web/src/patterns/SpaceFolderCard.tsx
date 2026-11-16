@@ -77,11 +77,15 @@ export function SpaceFolderCard({
       <div className="space-folder-card__pocket" aria-hidden="true">
         {pocket ? pocket(drawn) : drawn}
       </div>
-      {overlay && <div className="space-folder-card__overlay">{overlay}</div>}
       <div className="space-folder-card__front">{children}</div>
-      {select && <span className="space-folder-card__select">{select}</span>}
+      {overlay && <div className="space-folder-card__overlay">{overlay}</div>}
+      {select && (
+        <span className="space-folder-card__select card-control card-control--select">
+          {select}
+        </span>
+      )}
       {actions && (
-        <span className="space-folder-card__actions" data-row-actions>
+        <span className="space-folder-card__actions card-control" data-row-actions>
           {actions}
         </span>
       )}
