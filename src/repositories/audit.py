@@ -249,8 +249,8 @@ class AuditRepository:
             if since is None:
                 where.append("timestamp >= ?")
                 params.append(datetime.now(timezone.utc) - timedelta(days=7))
-            where.append("CAST(params AS VARCHAR) LIKE ?")
-            params.append(f"%{q}%")
+            where.append("(CAST(params AS VARCHAR) LIKE ? OR action LIKE ? OR resource LIKE ?)")
+            params.extend([f"%{q}%"] * 3)
         return where, params
 
     def query(

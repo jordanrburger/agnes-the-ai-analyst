@@ -628,6 +628,68 @@ html.agnes-presenting .pubstatus-badge {
     }
   }
 
+  var progressBar = null;
+  var progressPhase = null;
+
+  function joinNames(names) {
+    if (names.length < 2) { return names.join(""); }
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
+
+  function progressText(progress) {
+    if (!progress || progress.state !== "running") { return null; }
+    if (progress.phase === "computing") { return "Computing numbers…"; }
+    var fetches = Array.isArray(progress.fetches) ? progress.fetches : [];
+    if (!fetches.length) { return null; }
+    var names = [];
+    var pending = {};
+    var received = 0;
+    var expected = 0;
+    var allKnown = true;
+    for (var i = 0; i < fetches.length; i++) {
+      var f = fetches[i] || {};
+      var name = typeof f.source === "string" && f.source ? f.source : "the source";
+      if (names.indexOf(name) < 0) { names.push(name); }
+      if (f.state !== "done" && f.state !== "failed") { pending[name] = true; }
+      received += Number(f.pages_received) || 0;
+      if (typeof f.pages_expected === "number") { expected += f.pages_expected; } else { allKnown = false; }
+    }
+    var finished = 0;
+    for (var j = 0; j < names.length; j++) {
+      if (!pending[names[j]]) { finished += 1; }
+    }
+    var pages = allKnown
+      ? received + " of " + expected + (expected === 1 ? " page" : " pages")
+      : received + (received === 1 ? " page received" : " pages received");
+    return "Fetching numbers from " + joinNames(names) + ": " + finished + " of " + names.length +
+      (names.length === 1 ? " source done, " : " sources done, ") + pages;
+  }
+
+  function renderProgress(progress) {
+    var text = progressText(progress);
+    if (!text) {
+      if (progressBar) { progressBar.parentNode.removeChild(progressBar); progressBar = null; resize(); }
+      progressPhase = null;
+      return;
+    }
+    if (!progressBar) {
+      progressBar = el("div", "pubstatus-bar pubstatus-bar--valid");
+      progressBar.setAttribute("role", "status");
+      stack.insertBefore(progressBar, collapsibleGroup);
+    }
+    progressBar.textContent = text;
+    var phase = progress.phase === "computing" ? "computing" : "fetching";
+    if (phase !== progressPhase) {
+      progressPhase = phase;
+      announce(phase === "computing" ? "Computing numbers…" : "Fetching numbers");
+    }
+    resize();
+  }
+
+  document.addEventListener("agnes:data-progress", function (event) {
+    renderProgress(event && event.detail);
+  });
+
   /* `agnes-artifact.js`'s tag is appended AFTER this one (`_tail`'s order),
      so `window.Agnes` does not exist yet when this script first runs; poll
      for it rather than assuming it never arrives, and give up after 10s so a

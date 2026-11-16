@@ -1,6 +1,7 @@
 import { describeCondition } from './conditions'
 import { describeApproval, describeReferences, loopScope } from './plain'
 import type { Fact } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import type {
   Definition,
@@ -79,6 +80,7 @@ function clock(hour: number, minute: number): string {
 }
 
 const INTERVAL = /^every (\d+)([mh])$/
+const AFTER = /^after (\d+)([mh])$/
 const CRON = /^cron ((?:\S+\s+){4}\S+)$/
 const MIN_INTERVAL_MINUTES = 15
 const MAX_INTERVAL_MINUTES = 366 * 24 * 60
@@ -134,6 +136,11 @@ export function scheduleText(schedule: string): string {
     if (count === 24) return `every day${COUNTED}`
     if (count === 168) return `every week${COUNTED}`
     return `every ${count} hours${COUNTED}`
+  }
+  const after = AFTER.exec(text)
+  if (after) {
+    const count = Number(after[1])
+    return `${pluralize(count, after[2] === 'h' ? 'hour' : 'minute')} after the previous run finished`
   }
   const cron = CRON.exec(text)
   if (cron) {

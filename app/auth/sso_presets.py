@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from ipaddress import ip_address
 from typing import Any
@@ -21,6 +22,7 @@ CALLBACK_PATH = "/auth/sso/callback"
 
 _ENTRA_DISCOVERY = "https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration"
 _WELL_KNOWN = "/.well-known/openid-configuration"
+_TENANT_GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,26 @@ def uses_issuer(preset: str) -> bool:
 
 def normalize_issuer(issuer: str | None) -> str:
     return (issuer or "").strip().rstrip("/")
+
+
+def realm_ignores_case(provider_type: str) -> bool:
+    return provider_type == PROVIDER_TYPES[ENTRA]
+
+
+def normalize_realm(provider_type: str, realm: str | None) -> str:
+    if realm_ignores_case(provider_type):
+        return (realm or "").strip().lower()
+    return normalize_issuer(realm)
+
+
+def realm_error(provider_type: str, realm: str | None) -> str | None:
+    if provider_type not in PRESET_BY_PROVIDER_TYPE:
+        return f"provider type must be one of {', '.join(PROVIDER_TYPES.values())}"
+    if realm_ignores_case(provider_type):
+        if _TENANT_GUID.match(normalize_realm(provider_type, realm)):
+            return None
+        return f"{provider_type} needs the directory (tenant) ID, e.g. 00000000-0000-0000-0000-000000000000"
+    return issuer_error(normalize_realm(provider_type, realm))
 
 
 def issuer_error(issuer: str | None) -> str | None:

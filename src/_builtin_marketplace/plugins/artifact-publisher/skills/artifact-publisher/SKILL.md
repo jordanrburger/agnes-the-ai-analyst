@@ -32,6 +32,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | skill `artifact-live-data` | the numbers must update after publishing (a dashboard, a per-reader view) |
 | skill `artifact-content-systems` | the user asks for a kind of document (design proposal, data report, findings report, strategy brief, living register, runbook, company strategy, product feature, end-to-end test plan, or a Store content system), or the artifact already carries one |
 | skill `artifact-collaboration` | reviewing someone else's artifact, working through the comments on your own, mentioning a person, linking to a comment, recording decisions |
+| skill `artifact-outreach` | sending it to someone outside the organisation (a prospect, client or partner): guest invitations, public or password links, UTM links, who read it, proposals, SOWs, offers, contracts |
 
 ## Choose the surface
 
@@ -225,8 +226,10 @@ Policy blocks every external host:
 
 Where the instance has embeds on, mark an ordinary link and Agnes does the
 rest: `<a href="https://www.youtube.com/watch?v=ID" data-agnes-embed>Title
-you want shown</a>`. The attribute is the whole interface; do not write an
-`<iframe>`.
+you want shown</a>`. In a Markdown page write `{embed}` right after the
+link, with no space: `[Title you want shown](https://www.youtube.com/watch?v=ID){embed}`
+(`\{embed}` keeps the text literal). The marker is the whole interface; do
+not write an `<iframe>`.
 
 - YouTube, Vimeo, Loom and Figma links become a card with the provider and
   your link text as the title; the reader presses Play and the player opens
@@ -370,7 +373,7 @@ form hand an answer to the reader's confirmation window (see *Feedback form*).
 and never repeat it back. It needs at least 8 characters; if the user's is
 shorter, ask them for a longer one. Passwords protect public links only; Editors
 read without it. People outside Agnes can read a public
-link but cannot comment.
+link but cannot comment; to let a named outsider comment, invite them as a guest (skill `artifact-outreach`).
 
 **Access requests.** A signed-in person who opens a link they cannot read lands
 on the web request page and asks there; when the instance enables it, the page
@@ -379,6 +382,12 @@ Owners and admins answer with `agnes artifact access-requests
 list|approve|decline` or the MCP tools `artifact_access_requests` and
 `artifact_access_request_decide`. An agent cannot send an access request on
 someone's behalf.
+
+## Sending an artifact outside the organisation
+
+To send an artifact to a prospect, client or partner (a proposal, SOW, offer,
+contract draft, questionnaire or marketing page), invite them as a guest or
+build a tracked public link, and follow who read it: read skill `artifact-outreach`.
 
 ## Handing an artifact to someone else
 

@@ -2334,7 +2334,7 @@ def data_app_stop(slug: str) -> dict:
 def data_app_trash(slug: str) -> dict:
     """Move a hosted or linked app to trash - owner/Admin only.
 
-    The app is moved to trash and its container is stopped. Its source code stays in the background and its slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. Its drafts are deleted. You can restore it from the trash.
+    The app is moved to trash. A hosted app is stopped and keeps its source code in the background, a linked app is only hidden. The slug stays reserved, so no other app can use it. People it was shared with cannot open it until you restore it. A hosted app's drafts are deleted. You can restore it from the trash.
 
     Args:
         slug: The app's slug.
@@ -2352,7 +2352,7 @@ def data_app_trash(slug: str) -> dict:
 def data_app_restore(slug: str) -> dict:
     """Restore an app from trash - owner/Admin only.
 
-    The app comes back with its code, settings, collaborators and sharing, stopped until it is deployed.
+    The app comes back with its settings, collaborators and sharing; a hosted app also keeps its code and, if it was running, stays stopped until it is deployed. A linked app is simply listed again.
 
     Args:
         slug: The app's slug.

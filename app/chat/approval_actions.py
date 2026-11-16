@@ -361,10 +361,15 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
         try:
             from app.auth.access import is_user_admin
             from app.services.library_sharing import share_targets
+            from src.group_refs import AmbiguousGroup, match_group
 
-            for t in share_targets(uid, is_admin=is_user_admin(uid)):
-                if t.id == ref or (t.name or "").lower() == ref.lower():
-                    return _bounded(t.name or ref)
+            targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
+            try:
+                match = match_group(ref, [t.as_dict() for t in targets.values()])
+            except AmbiguousGroup:
+                return _bounded(ref)
+            if match in targets:
+                return _bounded(targets[match].name or ref)
         except Exception:
             logger.debug("action approval preview: group lookup failed", exc_info=True)
     return _bounded(ref)
@@ -568,6 +573,7 @@ _READER_MENU = {
     "present": "Present",
     "versions": "Versions",
     "markdown": "Markdown export",
+    "xlsx": "xlsx download",
     "chat": "Chat",
     "copy_for_ai": "Copy for AI",
     "about": "About",
@@ -916,10 +922,32 @@ def _access_request(ctx: _Ctx, request_id: Any) -> tuple[dict | None, dict | Non
         return None, None, None
 
 
+_REQUEST_ROLES = {
+    "reader": ("Reader", "They can open and read it; nobody else's access changes."),
+    "commenter": ("Commenter", "They can read and comment on it; nobody else's access changes."),
+    "editor": (
+        "Editor",
+        "They can publish new versions and change its settings; nobody else's access changes.",
+    ),
+}
+
+
+def _quick_share_enabled() -> bool:
+    try:
+        from src.artifacts.access_requests import quick_share_enabled
+
+        return quick_share_enabled()
+    except Exception:
+        logger.debug("action approval preview: quick share switch lookup failed", exc_info=True)
+        return False
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
     decision = ctx.get("decision")
+    role_arg = ctx.get("role")
+    role, role_note = _REQUEST_ROLES.get(role_arg if isinstance(role_arg, str) else "", _REQUEST_ROLES["reader"])
     row, artifact, requester = _access_request(ctx, ctx.get("request_id"))
     if artifact:
         ctx.artifact, ctx.readable = artifact, True
@@ -930,7 +958,7 @@ def _access_request_decide(ctx: _Ctx) -> None:
         name, email = requester.get("name"), requester.get("email")
         who = f"{name} ({email})" if name and email else (name or email)
     if decision == "approve":
-        ctx.strong("give " + (str(who) if who else "the person who asked") + " Reader access")
+        ctx.strong("give " + (str(who) if who else "the person who asked") + f" {role} access")
         ctx.text(" to ")
     elif decision == "decline":
         ctx.strong("decline " + (f"the request from {who}" if who else "a request"))
@@ -941,8 +969,12 @@ def _access_request_decide(ctx: _Ctx) -> None:
     ctx.target()
     if row:
         ctx.fact("Their message", _str(row.get("message")))
+    if decision == "approve" and role != "Reader" and not _quick_share_enabled():
+        ctx.refuse(f"Only Reader can be given when answering a request here, so {role} will be refused.")
+    if decision != "approve" and isinstance(role_arg, str) and role_arg:
+        ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":
-        ctx.note("They can open and read it; nobody else's access changes.")
+        ctx.note(role_note)
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")
 
@@ -1117,6 +1149,29 @@ def _follow_remove(ctx: _Ctx) -> None:
     ctx.strong("stop following")
     ctx.text(" ")
     ctx.target()
+
+
+def _recent_remove(ctx: _Ctx) -> None:
+    ctx.get("artifact_id")
+    ctx.strong("remove one artifact from your Recently opened history")
+
+
+def _recent_clear(ctx: _Ctx) -> None:
+    ctx.strong("clear your whole Recently opened history")
+    ctx.warn("This cannot be undone.")
+
+
+def _recent_settings(ctx: _Ctx) -> None:
+    days = ctx.get("retention_days")
+    reset = ctx.get("reset")
+    if reset is True:
+        ctx.strong("keep your Recently opened history for the instance's limit")
+    elif isinstance(days, int) and not isinstance(days, bool):
+        ctx.strong("change how long your Recently opened history is kept")
+        ctx.fact("Keep for", f"{days} days")
+        ctx.note("Entries older than that are deleted at once.")
+    else:
+        ctx.strong("read how long your Recently opened history is kept")
 
 
 def _rule_set(ctx: _Ctx) -> None:
@@ -1731,6 +1786,51 @@ def _section_replace(ctx: _Ctx) -> None:
     ctx.note("Everything outside the section is kept as it is. A section that changed since it was read is refused.")
 
 
+def _sheet_create(ctx: _Ctx) -> None:
+    title = _str(ctx.get("title"))
+    ctx.strong("create a Sheet")
+    if title:
+        ctx.text(" ")
+        ctx.quoted(title)
+    ctx.fact("Starts from", "an uploaded xlsx workbook" if ctx.get("xlsx_base64") else "an empty workbook")
+    ctx.note("The new Sheet is private: only its creator can open it until it is shared.")
+
+
+def _sheet_write(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("write cells in the Sheet")
+    ctx.text(" ")
+    ctx.target()
+    cells = ctx.get("cells")
+    if isinstance(cells, list) and cells:
+        ctx.fact("Cells", str(len(cells)))
+        for position, item in enumerate(cells[:5], start=1):
+            if isinstance(item, dict):
+                sheet = item.get("sheet")
+                where = f"{sheet}!" if isinstance(sheet, str) and sheet else ""
+                ctx.fact(f"Cell {position}", _raw(f"{where}{item.get('cell')} = {item.get('input')}"))
+    else:
+        ctx.refuse("supply the cells to write")
+    base = _int(ctx.get("base_revision"))
+    ctx.fact("Based on revision", str(base) if base is not None else "the current one")
+    generation = _int(ctx.get("generation"))
+    ctx.fact("Draft generation", str(generation) if generation is not None else None)
+    ctx.fact("Retry key", _str(ctx.get("idempotency_key")))
+    ctx.note("Every editor of the Sheet sees the change at once; readers only after it is published.")
+
+
+def _sheet_publish(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("publish a new version of the Sheet")
+    ctx.text(" ")
+    ctx.target()
+    revision = _int(ctx.get("revision"))
+    ctx.fact("Draft revision", str(revision) if revision is not None else "the current one")
+    generation = _int(ctx.get("generation"))
+    ctx.fact("Draft generation", str(generation) if generation is not None else None)
+    ctx.note("Everyone who can open the Sheet sees the new version, unless another version is pinned.")
+
+
 def _convert_media(ctx: _Ctx) -> None:
     _page_target(ctx, "move the inline media of a page into stored assets")
     ctx.get("idempotency_key")
@@ -1825,6 +1925,8 @@ def _space_member_add(ctx: _Ctx) -> None:
         "Position",
         str(position) if position is not None else "Append a new member; preserve an existing member's position",
     )
+    label = ctx.get("group_label")
+    ctx.fact("Group", str(label) if isinstance(label, str) and label.strip() else "Keep the current group")
     ctx.note("Membership does not grant access to the member artifact. Its sharing stays independent.")
 
 
@@ -1863,6 +1965,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
+    "artifact_sheet_create": ("Create a Sheet", _sheet_create),
+    "artifact_sheet_write": ("Write cells in a Sheet", _sheet_write),
+    "artifact_sheet_publish": ("Publish a Sheet version", _sheet_publish),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
     "artifact_page_move": ("Move a page in the tree", _page_move),
@@ -1907,6 +2012,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_follow_add": ("Follow an artifact", _follow_add),
     "personal_agent_settings_update": ("Change your personal agent settings", _personal_agent_settings_update),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
+    "artifact_recent_remove": ("Remove from Recently opened", _recent_remove),
+    "artifact_recent_clear": ("Clear Recently opened", _recent_clear),
+    "artifact_recent_settings": ("Change how long Recently opened is kept", _recent_settings),
     "personal_agent_rule_set": ("Propose a rule for your personal agent", _rule_set),
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
     "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),

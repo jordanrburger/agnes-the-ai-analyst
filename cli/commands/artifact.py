@@ -1184,6 +1184,8 @@ def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(Fals
         typer.echo(
             f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<36} {v.get('note') or ''}"
         )
+    if body.get("reader_version") is not None:
+        typer.echo(f"Readers see version {body['reader_version']} until the current version passes its security check.")
 
 
 @artifact_app.command("diff", rich_help_panel=_SECTION_VERSIONS)
@@ -2985,6 +2987,8 @@ def _print_code_review(row: dict) -> None:
     )
     if not row.get("automatic"):
         typer.echo("  no automatic check on this instance: an Admin approves each version")
+    if row.get("readers_message"):
+        typer.echo(f"  {row['readers_message']}")
     if row.get("note"):
         typer.echo(f"  note: {row['note']}")
     for finding in row.get("findings") or []:
@@ -3082,8 +3086,15 @@ def reads(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, 
         return
     summary = body.get("summary") or {}
     typer.echo(f"total={summary.get('total', 0)} unique_readers={summary.get('unique_readers', 0)}")
+    names: dict[str, str] = {}
+    for reader in body.get("readers") or []:
+        key = reader.get("guest_id") or reader.get("user_id")
+        if not key:
+            continue
+        names[key] = reader.get("name") or reader.get("email") or key
     for r in body.get("recent") or []:
-        who = r.get("user_id") or "anonymous"
+        key = r.get("guest_id") or r.get("user_id")
+        who = names.get(key, key) if key else "anonymous"
         typer.echo(f"  {r.get('read_at')} v{r.get('version_number')} {who} ({r.get('source')})")
 
 
@@ -3260,6 +3271,7 @@ from cli.commands.artifact_access import access_requests_app as _access_requests
 from cli.commands.artifact_decision import decision_app as _decision_app
 from cli.commands.artifact_follow import events as _events_command
 from cli.commands.artifact_follow import follow_app as _follow_app
+from cli.commands.artifact_recent import recent_app as _recent_app
 from cli.commands.artifact_transfer import transfer_app as _transfer_app
 from cli.commands.artifact_watch import channel_app as _watch_channel_app
 from cli.commands.artifact_watch import watch_app as _watch_app
@@ -3268,6 +3280,7 @@ from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
 artifact_app.add_typer(_watch_channel_app, name="channel", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_watch_app, name="watch", rich_help_panel=_SECTION_FOLLOW)
 artifact_app.add_typer(_follow_app, name="follow", rich_help_panel=_SECTION_FOLLOW)
+artifact_app.add_typer(_recent_app, name="recent", rich_help_panel=_SECTION_FIND)
 artifact_app.command("events", rich_help_panel=_SECTION_FOLLOW)(_events_command)
 artifact_app.add_typer(_decision_app, name="decision", rich_help_panel=_SECTION_REVIEW)
 artifact_app.add_typer(_access_requests_app, name="access-requests", rich_help_panel=_SECTION_SHARING)
@@ -3286,6 +3299,10 @@ from cli.commands.artifact_page import page_app as _page_app
 
 artifact_app.add_typer(_page_app, name="page", rich_help_panel=_SECTION_FIND)
 
+from cli.commands.artifact_sheet import sheet_app as _sheet_app
+
+artifact_app.add_typer(_sheet_app, name="sheet", rich_help_panel=_SECTION_PUBLISH)
+
 from cli.commands.artifact_asset import asset_app as _asset_app
 
 artifact_app.add_typer(_asset_app, name="asset", rich_help_panel=_SECTION_FIND)
@@ -3293,3 +3310,7 @@ artifact_app.add_typer(_asset_app, name="asset", rich_help_panel=_SECTION_FIND)
 from cli.commands.artifact_agent_access import agent_access_app as _agent_access_app
 
 artifact_app.add_typer(_agent_access_app, name="agent-access", rich_help_panel=_SECTION_SHARING)
+
+from cli.commands.artifact_guest import guests_app as _guests_app
+
+artifact_app.add_typer(_guests_app, name="guests", rich_help_panel=_SECTION_SHARING)

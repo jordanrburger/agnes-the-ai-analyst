@@ -130,6 +130,14 @@ class TestRuleFourTableReferences:
         assert e.value.reason == "policy_unlisted_table_reference"
         assert "user_access" in e.value.detail
 
+    def test_accepts_sequential_ctes_and_nested_local_scope(self):
+        sql = (
+            'WITH "Eligible" AS (SELECT id FROM invoices), allowed_ids AS (SELECT id FROM ELIGIBLE) '
+            "SELECT invoices.* FROM invoices SEMI JOIN allowed_ids ON invoices.id = allowed_ids.id "
+            "WHERE invoices.id IN (WITH local_ids AS (SELECT id FROM invoices) SELECT id FROM local_ids)"
+        )
+        assert _validate(sql) is None
+
 
 class TestRuleFiveVariables:
     """Rule 5: $vars are known, value-position only, never a pattern."""

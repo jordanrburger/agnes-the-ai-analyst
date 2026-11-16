@@ -57,6 +57,10 @@ def _print_job(job: dict) -> None:
     if job.get("finished_at"):
         typer.echo(f"  finished_at:     {job.get('finished_at')}")
     typer.echo(f"  payload:         {json.dumps(job.get('payload') or {})}")
+    result = (job.get("payload") or {}).get("result")
+    waiting = result.get("waiting_for_disk") if isinstance(result, dict) else None
+    if waiting:
+        typer.echo(f"  waiting for disk: {', '.join(waiting)}")
 
 
 @admin_jobs_app.command("enqueue")

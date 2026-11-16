@@ -165,6 +165,25 @@ def test_publish_retry_returns_the_same_version_and_never_publishes_twice(env):
     assert _version_count(body["artifact_id"]) == 1
 
 
+def test_publish_reports_a_hidden_google_embed_from_this_write_only(env, monkeypatch):
+    from app import switches
+
+    patched = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "artifact_embeds" else patched(name))
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"form_responses": True}, headers=owner).status_code == 200
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    sheet = "https://docs.google.com/spreadsheets/d/" + "1" * 44 + "/edit"
+    saved = _save(env, wc, markdown=f"# Memo\n\n[Budget]({sheet}){{embed}}\n").json()
+    first = _publish(env, saved)
+    assert first.status_code == 200, first.text
+    assert [notice["code"] for notice in first.json()["notices"]] == ["embeds_google_hidden"]
+    retried = _publish(env, saved)
+    assert retried.status_code == 200 and retried.json()["version"] == first.json()["version"]
+    assert retried.json()["notices"] == []
+
+
 def test_publish_of_an_older_revision_that_never_published_is_stale(env):
     wc = _new(env)
     _save(env, wc, markdown="# Plan\n\nnewer")
@@ -208,6 +227,23 @@ def test_editing_an_existing_artifact_seeds_the_source_and_surfaces_base_not_hea
     assert refused.status_code == 409
     assert refused.json()["detail"]["error"] == "base_not_head" and refused.json()["detail"]["head_version"] == 2
     assert env["c"].get(f"{BASE}/{wc['id']}", headers=owner).json()["markdown"] == "# Memo\n\nmy edit"
+
+
+def test_the_viewer_says_when_the_caller_has_unpublished_changes(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    url = f"/api/artifacts/{pub['id']}?include=viewer"
+
+    def draft_at() -> str | None:
+        return c.get(url, headers=owner).json()["viewer"]["edit"]["draft_saved_at"]
+
+    assert draft_at() is None
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    assert draft_at() is None
+    saved = _save(env, wc, markdown="# Memo\n\nmy edit").json()
+    assert draft_at() is not None
+    assert _publish(env, saved).status_code == 200
+    assert draft_at() is None
 
 
 def test_publish_of_an_existing_artifact_copies_the_summary_unless_told_otherwise(env):

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any
 
 import sqlalchemy as sa
 
+from src.facts.match_keys import INITIAL_FORM, INITIAL_INDEX, TypeIdentity, match_keys
 from src.facts.resolution import (
     DEFAULT_MAX_BLOCK,
     Name,
@@ -254,3 +256,162 @@ def plan_to_csv(plan: dict[str, Any]) -> str:
                 }
             )
     return buffer.getvalue()
+
+
+RESOLUTION_PLAN_TIER = "match_keys"
+_SUGGESTION_MIN_NODES = 5
+_SUGGESTION_MIN_UNIQUE_SHARE = 0.95
+
+
+def _fact_attrs(conn) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = defaultdict(dict)
+    rows = conn.execute(
+        sa.text("SELECT fact_id, attrs FROM claims WHERE fact_id IS NOT NULL AND attrs IS NOT NULL ORDER BY id")
+    )
+    for fact_id, attrs in rows:
+        if isinstance(attrs, str):
+            try:
+                attrs = json.loads(attrs)
+            except ValueError:
+                continue
+        if isinstance(attrs, dict):
+            out[fact_id].update({k: v for k, v in attrs.items() if v not in (None, "", [], {})})
+    return out
+
+
+def _keep_apart_groups(conn) -> list[tuple[str, set[str], set[str]]]:
+    groups: dict[str, tuple[str, set[str], set[str]]] = {}
+    for apart_id, side, type_, natural_key in conn.execute(
+        sa.text("SELECT apart_id, side, type, natural_key FROM graph_keep_apart")
+    ).all():
+        _, left, right = groups.setdefault(apart_id, (type_, set(), set()))
+        (right if int(side) else left).add(natural_key)
+    return list(groups.values())
+
+
+def identifier_suggestions(
+    attrs_by_fact: dict[str, dict[str, Any]], type_by_fact: dict[str, str], identity: dict[str, TypeIdentity]
+) -> list[dict[str, Any]]:
+    seen: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for fact_id, attrs in attrs_by_fact.items():
+        type_ = type_by_fact.get(fact_id)
+        if not type_:
+            continue
+        for attr, value in attrs.items():
+            if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
+                seen[(type_, attr)].append(str(value).strip().lower())
+    flagged = {(t, a) for t, ident in identity.items() for a in ident.identifiers | ident.aliases | ident.person_names}
+    out = []
+    for (type_, attr), values in sorted(seen.items()):
+        if (type_, attr) in flagged or attr == "name" or len(values) < _SUGGESTION_MIN_NODES:
+            continue
+        share = len(set(values)) / len(values)
+        if share >= _SUGGESTION_MIN_UNIQUE_SHARE:
+            out.append({"type": type_, "attr": attr, "nodes": len(values), "distinct_share": round(share, 3)})
+    return out
+
+
+def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[str, Any]:
+    rows = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
+    attrs_by_fact = _fact_attrs(conn)
+    kept_apart = _keep_apart_groups(conn)
+    aliases_by_fact: dict[str, list[str]] = defaultdict(list)
+    type_by_fact: dict[str, str] = {}
+    index: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    rules_by_key: dict[tuple[str, str, str], str] = {}
+    keys_by_alias: dict[tuple[str, str], list[Any]] = {}
+    for row in rows:
+        type_, natural_key, fact_id = row["type"], row["natural_key"], row["fact_id"]
+        aliases_by_fact[fact_id].append(natural_key)
+        type_by_fact[fact_id] = type_
+        keys = match_keys(natural_key, type_, attrs_by_fact.get(fact_id), identity.get(type_))
+        keys_by_alias[(type_, natural_key)] = keys
+        for key in keys:
+            if key.automatic:
+                index[(type_, key.kind, key.value)].add(fact_id)
+                rules_by_key[(type_, key.kind, key.value)] = key.rule
+
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    rules: dict[str, set[str]] = defaultdict(set)
+
+    def join(facts: Sequence[str], rule: str) -> None:
+        ordered = sorted(facts)
+        for other in ordered[1:]:
+            ra, rb = find(ordered[0]), find(other)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+        rules[ordered[0]].add(rule)
+
+    ambiguous_initials = 0
+    for (type_, kind, value), facts in index.items():
+        if kind in (INITIAL_FORM, INITIAL_INDEX) or len(facts) < 2:
+            continue
+        join(list(facts), rules_by_key[(type_, kind, value)])
+    for (type_, kind, value), facts in index.items():
+        if kind != INITIAL_FORM:
+            continue
+        people = {find(f) for f in index.get((type_, INITIAL_INDEX, value), ())}
+        if len(people) == 1:
+            join([*facts, next(iter(people))], rules_by_key[(type_, kind, value)])
+        elif len(people) > 1:
+            ambiguous_initials += len(facts)
+
+    components: dict[str, list[str]] = defaultdict(list)
+    for fact_id in list(parent):
+        components[find(fact_id)].append(fact_id)
+    component_rules: dict[str, set[str]] = defaultdict(set)
+    for first, rule_set in rules.items():
+        component_rules[find(first)] |= rule_set
+
+    merges: list[dict[str, Any]] = []
+    excluded = {"kept_apart": 0, "different_collections": 0}
+    for root, members in sorted(components.items()):
+        if len(members) < 2:
+            continue
+        type_ = type_by_fact[members[0]]
+        names = {f: aliases_by_fact.get(f, []) for f in members}
+        clash = any(
+            (set(names[f]) & left and set(names[g]) & right) or (set(names[f]) & right and set(names[g]) & left)
+            for t, left, right in kept_apart
+            if t == type_
+            for i, f in enumerate(members)
+            for g in members[i + 1 :]
+        )
+        if clash:
+            excluded["kept_apart"] += 1
+            continue
+        entry = _plan_entry(conn, type_, members, aliases_by_fact, None)
+        entry["rules"] = sorted(component_rules.get(root, set()))
+        for merged in entry["merged"]:
+            if merged["disjoint_evidence"] or merged["evidence_unknown"]:
+                excluded["different_collections"] += 1
+        merges.append(entry)
+
+    merges.sort(key=lambda entry: (entry["type"], entry["canonical_name"]))
+    rule_counts: dict[str, int] = defaultdict(int)
+    for entry in merges:
+        for rule in entry["rules"]:
+            rule_counts[rule] += len(entry["merged"])
+    return {
+        "tier": RESOLUTION_PLAN_TIER,
+        "anchors_applied": False,
+        "merges": merges,
+        "excluded": excluded,
+        "skipped_blocks": [],
+        "ambiguous_initials": ambiguous_initials,
+        "rules": dict(sorted(rule_counts.items())),
+        "identifier_suggestions": identifier_suggestions(attrs_by_fact, type_by_fact, identity),
+        "keys": keys_by_alias,
+        "totals": {
+            "merges": len(merges),
+            "nodes_to_remove": sum(len(entry["merged"]) for entry in merges),
+            "disjoint": sum(1 for entry in merges for m in entry["merged"] if m["disjoint_evidence"]),
+        },
+    }

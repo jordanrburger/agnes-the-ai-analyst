@@ -22,6 +22,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import distribution_signed_urls_mode
 from app.job_correlation import stamp_request_id
 from app.utils import get_data_dir as _get_data_dir
+from app.services import disk_guard_alert
 from src import disk_guard
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.distribution import cached_mirror_index
@@ -324,14 +325,15 @@ def _skip_bigquery_materialize_in_passthrough(
     )
 
 
-def _begin_disk_guard_pass() -> disk_guard.LowDisk | None:
+def _begin_disk_guard_pass() -> disk_guard.DiskBudget | None:
     from connectors.keboola.storage_api import get_temp_root
 
-    return disk_guard.begin_pass(_get_data_dir(), get_temp_root())
+    return disk_guard.begin_budget(_get_data_dir(), get_temp_root())
 
 
 def _record_disk_wait(state, sync_key: str, sync_kind: str, state_row: dict | None, low: disk_guard.LowDisk) -> None:
     reason, wait_until, wait_state = disk_guard.wait_record(state_row, low, datetime.now(UTC))
+    disk_guard_alert.note_wait()
     state.set_skipped(sync_key, reason, key_kind=sync_kind, wait_until=wait_until, wait_state=wait_state)
 
 
@@ -341,17 +343,97 @@ def _waiting_keys_not_released(registry_rows: list, synced_table_names: set) -> 
     return frozenset(disk_guard.waiting_keys(sync_state_repo().get_all_states()) - released)
 
 
-def _hold_keboola_rows_for_disk(table_configs: list, state_repo, low: disk_guard.LowDisk) -> list[str]:
-    held = [tc for tc in table_configs if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local"]
-    held_ids = {id(tc) for tc in held}
-    table_configs[:] = [tc for tc in table_configs if id(tc) not in held_ids]
+def _keboola_local_path(row: dict) -> str | None:
+    from app.switches import switch_value
+
+    if (row.get("sync_strategy") or "full_refresh") != "full_refresh":
+        return None
+    if switch_value("keboola_export_full_refresh"):
+        return disk_guard.PATH_STORAGE_EXPORT
+    return disk_guard.PATH_LEGACY_DOWNLOAD if row.get("where_filters") else disk_guard.PATH_EXTENSION
+
+
+def _last_known_size(state_row: dict | None) -> int | None:
+    if not state_row:
+        return None
+    return state_row.get("file_size_bytes") or state_row.get("uncompressed_size_bytes") or None
+
+
+def _last_scratch_peak(state_row: dict | None) -> int | None:
+    return (state_row or {}).get("scratch_peak_bytes")
+
+
+def _record_scratch_peak(
+    state, sync_key: str, table: str, path: str | None, peak: int, output_bytes: int | None
+) -> None:
+    try:
+        state.set_scratch_peak(sync_key, peak)
+    except Exception:
+        logger.exception("could not record the scratch peak of %s", table)
+        return
+    logger.info(
+        "Scratch peak %s: path=%s output_bytes=%s scratch_peak_bytes=%d", table, path or "unknown", output_bytes, peak
+    )
+
+
+def _record_extractor_scratch_peaks(registry_rows: list, peaks: dict[str, int]) -> None:
+    if not peaks:
+        return
+    try:
+        state = sync_state_repo()
+        registry_by_name = {r["name"]: r for r in registry_rows}
+        for name, peak in peaks.items():
+            row = registry_by_name.get(name)
+            sync_key, _ = resolve_sync_state_key_and_kind(name, row)
+            stored = state.get_table_state(sync_key) or {}
+            _record_scratch_peak(
+                state, sync_key, name, _keboola_local_path(row) if row else None, peak, stored.get("file_size_bytes")
+            )
+    except Exception:
+        logger.exception("could not record the scratch peaks of this sync")
+
+
+def _keboola_storage_sizes(rows: list) -> dict[str | None, dict[str, int]]:
+    from connectors.keboola.extract_init import group_keboola_rows_by_connection
+    from connectors.keboola.size_probe import table_sizes
+
+    sizes: dict[str | None, dict[str, int]] = {}
+    for conn_id in group_keboola_rows_by_connection(rows):
+        try:
+            url, token = _resolve_keboola_credentials(conn_id)
+        except Exception as exc:
+            logger.warning("Keboola table size probe skipped (%s)", type(exc).__name__)
+            continue
+        sizes[conn_id] = table_sizes(url, token)
+    return sizes
+
+
+def _hold_keboola_rows_for_disk(table_configs: list, state_repo, budget: disk_guard.DiskBudget) -> list[str]:
+    from connectors.keboola.size_probe import full_table_id
+
+    candidates = [tc for tc in table_configs if _is_keboola_row(tc) and (tc.get("query_mode") or "local") == "local"]
+    estimated = budget.headroom_bytes >= 0 and any(_keboola_local_path(tc) for tc in candidates)
+    sizes = _keboola_storage_sizes(candidates) if estimated else {}
+    held_ids: set[int] = set()
     names: list[str] = []
-    for tc in held:
+    for tc in candidates:
         name = tc.get("name") or tc.get("id")
         sync_key, sync_kind = resolve_sync_state_key_and_kind(name, tc)
         state_row = fetch_sync_state_row_for_registry_row(tc, state_repo.get_table_state)
+        need = disk_guard.estimate_need_bytes(
+            "keboola",
+            _keboola_local_path(tc),
+            storage_size_bytes=sizes.get(tc.get("connection_id"), {}).get(full_table_id(tc)),
+            last_size_bytes=_last_known_size(state_row),
+            last_scratch_peak_bytes=_last_scratch_peak(state_row),
+        )
+        low = budget.admit(need)
+        if low is None:
+            continue
         _record_disk_wait(state_repo, sync_key, sync_kind, state_row, low)
+        held_ids.add(id(tc))
         names.append(name)
+    table_configs[:] = [tc for tc in table_configs if id(tc) not in held_ids]
     return names
 
 
@@ -420,6 +502,7 @@ def _run_materialized_pass(
     kb_output_dir = Path(_get_data_dir()) / "extracts" / "keboola" / "data"
     dbx_output_dir = str(Path(_get_data_dir()) / "extracts" / "databricks")
     sf_output_dir = str(Path(_get_data_dir()) / "extracts" / "snowflake")
+    ce_output_dir = str(Path(_get_data_dir()) / "extracts" / "claude_enterprise")
 
     # Sentinel: max_bytes <= 0 (or None) disables the guardrail. `get_value()`
     # treats YAML `null` as "missing" → returns the default; operators must use
@@ -566,7 +649,7 @@ def _run_materialized_pass(
     mode_resolver: ModeResolver | None = None
 
     disk_guard_on = disk_guard.enabled()
-    low_disk = _begin_disk_guard_pass()
+    disk_budget = _begin_disk_guard_pass()
     waiting_keys = disk_guard.waiting_keys(state.get_all_states()) if disk_guard_on else set()
 
     for row in registry.list_all():
@@ -660,6 +743,18 @@ def _run_materialized_pass(
             if not explicitly_targeted and disk_guard.wait_pending(state_row, datetime.now(UTC)):
                 summary["skipped"].append({"table": ref_name, "reason": "wait_timer"})
                 continue
+            low_disk = (
+                disk_budget.admit(
+                    disk_guard.estimate_need_bytes(
+                        row_source_type,
+                        disk_guard.PATH_MATERIALIZE,
+                        last_size_bytes=_last_known_size(state_row),
+                        last_scratch_peak_bytes=_last_scratch_peak(state_row),
+                    )
+                )
+                if disk_budget is not None
+                else None
+            )
             if low_disk is not None:
                 _record_disk_wait(state, sync_key, sync_kind, state_row, low_disk)
                 summary["skipped"].append({"table": ref_name, "reason": "waiting_for_disk"})
@@ -678,6 +773,7 @@ def _run_materialized_pass(
                 _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
                 continue
 
+        scratch_peak: int | None = None
         # Dispatch by source_type. BQ rows keep using `_materialize_table`
         # (the existing test seam); Keboola rows use the new Keboola
         # materialize_query via a lazily-initialized KeboolaAccess.
@@ -725,6 +821,7 @@ def _run_materialized_pass(
                 from connectors.keboola.extractor import (
                     materialize_query as kb_materialize_query,
                 )
+                from connectors.keboola.scratch_meter import measure_scratch
 
                 # Storage API needs the bucket+table split — registry rows
                 # carry both fields per the standard register-table schema.
@@ -744,14 +841,16 @@ def _run_materialized_pass(
                 # against when the snapshot was requested, not when the
                 # parquet landed (see `_KeboolaMaterializedChangeCheck`).
                 kb_started_at = datetime.now(UTC)
-                kb_stats = kb_materialize_query(
-                    table_id=ref_name,
-                    bucket=bucket,
-                    source_table=source_table,
-                    source_query=row.get("source_query"),
-                    storage_client=keboola_access,
-                    output_dir=kb_output_dir,
-                )
+                with measure_scratch() as scratch:
+                    kb_stats = kb_materialize_query(
+                        table_id=ref_name,
+                        bucket=bucket,
+                        source_table=source_table,
+                        source_query=row.get("source_query"),
+                        storage_client=keboola_access,
+                        output_dir=kb_output_dir,
+                    )
+                scratch_peak = scratch.peak
                 kb_change_check.record_extracted(row, keboola_access, keboola_urls.get(conn_id), kb_started_at)
                 # Normalize Keboola materialize_query output to the shape the
                 # BQ branch uses for downstream sync_state updates. KB returns
@@ -829,6 +928,27 @@ def _run_materialized_pass(
                     settings=sf_settings,
                     max_bytes=sf_max_bytes,
                 )
+            elif row_source_type == "claude_enterprise":
+                from app.switches import switch_value
+
+                if not switch_value("claude_enterprise_analytics"):
+                    summary["skipped"].append({"table": ref_name, "reason": "feature_disabled"})
+                    continue
+                from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
+                from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
+
+                ce_settings = resolve_claude_enterprise_settings(row.get("connection_id"))
+                if ce_settings is None:
+                    ce_error = "Claude Enterprise connection missing or its API key is not stored"
+                    summary["errors"].append({"table": ref_name, "error": ce_error})
+                    state.set_error(sync_key, ce_error, key_kind=sync_kind)
+                    continue
+                stats = ce_materialize_query(
+                    table_id=ref_name,
+                    output_dir=ce_output_dir,
+                    source_table=row.get("source_table"),
+                    settings=ce_settings,
+                )
             else:
                 summary["errors"].append(
                     {
@@ -899,6 +1019,7 @@ def _run_materialized_pass(
                 "bigquery": bq_output_dir,
                 "databricks": dbx_output_dir,
                 "snowflake": sf_output_dir,
+                "claude_enterprise": ce_output_dir,
                 "keboola": str(kb_output_dir.parent),
             }.get(row_source_type)
             if output_dir_for_hash is None:
@@ -927,6 +1048,10 @@ def _run_materialized_pass(
             hash=parquet_hash,
             key_kind=sync_kind,
         )
+        if scratch_peak is not None:
+            _record_scratch_peak(
+                state, sync_key, ref_name, disk_guard.PATH_MATERIALIZE, scratch_peak, stats["size_bytes"]
+            )
         # #3077: the pass summary only counts tables. One line per table is
         # what lets an operator prove afterwards that a given table refreshed.
         logger.info(
@@ -1089,6 +1214,7 @@ def _invoke_keboola_extractor_subprocess(
     synced_table_names: set,
     merge: bool = False,
     cancel_event: threading.Event | None = None,
+    scratch_peaks: dict[str, int] | None = None,
 ) -> None:
     """Run the Keboola extractor subprocess once for ``table_configs``
     against ``env`` (must carry ``KEBOOLA_STACK_URL`` + ``KEBOOLA_STORAGE_
@@ -1310,6 +1436,8 @@ _leave(compute_exit_code(result, len(configs)))
         # for the 500-char stdout tail above.
         extractor_stats = _parse_extractor_stats(result.stdout)
         extractor_table_errors = (extractor_stats or {}).get("errors") or []
+        if scratch_peaks is not None:
+            scratch_peaks.update((extractor_stats or {}).get("scratch_peak_bytes") or {})
         if extractor_table_errors:
             err_state = sync_state_repo()
             # One registry read for this batch of errors, not one
@@ -1919,6 +2047,8 @@ def _run_sync(
         )
         return None
 
+    disk_waiting_before = disk_guard_alert.waiting_before_pass()
+
     # Accumulates per-table failures across the sync (materialized pass +
     # extractor) so both the per-table operator alert below and the fatal-path
     # alert in the outer `except` can report the same context.
@@ -1933,6 +2063,7 @@ def _run_sync(
     # passing it straight through spammed a "tables refreshed" notification
     # on every scheduler tick even when nothing was due).
     synced_table_names: set = set()
+    scratch_peaks: dict[str, int] = {}
 
     # `_run_materialized_pass`'s summary (#1620) — surfaced via
     # `result_sink` below. Stays None if the pass never ran or blew up
@@ -2094,9 +2225,9 @@ def _run_sync(
                 except Exception as e:
                     logger.warning("Auto-discovery failed: %s", e)
 
-        low_disk = _begin_disk_guard_pass()
-        if low_disk is not None:
-            waiting_for_disk.extend(_hold_keboola_rows_for_disk(table_configs, sync_state_repo(), low_disk))
+        disk_budget = _begin_disk_guard_pass()
+        if disk_budget is not None:
+            waiting_for_disk.extend(_hold_keboola_rows_for_disk(table_configs, sync_state_repo(), disk_budget))
 
         # CRITICAL: don't early-return when local-mode tables are empty.
         # `list_local("bigquery")` is always empty on BQ-only deployments
@@ -2234,6 +2365,7 @@ def _run_sync(
                         synced_table_names,
                         merge=not (_first_group and _covers_keboola_surface),
                         cancel_event=cancel_event,
+                        scratch_peaks=scratch_peaks,
                     )
                     _first_group = False
                     continue
@@ -2259,6 +2391,7 @@ def _run_sync(
                     synced_table_names,
                     merge=not (_first_group and _covers_keboola_surface),
                     cancel_event=cancel_event,
+                    scratch_peaks=scratch_peaks,
                 )
                 _first_group = False
 
@@ -2405,6 +2538,7 @@ def _run_sync(
         if disk_guard.enabled():
             orch.sync_state_skip_keys = _waiting_keys_not_released(registry_rows, synced_table_names)
         views = orch.rebuild()
+        _record_extractor_scratch_peaks(registry_rows, scratch_peaks)
         print(
             f"[SYNC] Orchestrator rebuild: {{{', '.join(f'{k}: {len(v)}' for k, v in views.items())}}}",
             file=_sys.stderr,
@@ -2596,6 +2730,7 @@ def _run_sync(
             if waiting:
                 result_sink["waiting_for_disk"] = waiting
         _sync_lock.release()
+        disk_guard_alert.after_pass(disk_waiting_before)
 
 
 # ---- Manifest ----

@@ -1,4 +1,5 @@
 import { Button, DateInput, FormGroup, Label } from '@keboola/design'
+import { useState } from 'react'
 import { dayOfEnd, endFromDay, lastDayBefore } from './accessEnds'
 import { endSummary } from './sharing'
 
@@ -38,11 +39,28 @@ export function AccessEndField({
   const last = limit && limit < furthest ? limit : furthest
   const closed = last < today
   const clearBlocked = Boolean(latest)
+  const [open, setOpen] = useState(false)
+  if (!endsAt && !open && !problem)
+    return (
+      <div>
+        <Button
+          variant="invisible"
+          size="small"
+          disabled={disabled}
+          disabledReason={disabled ? disabledReason : undefined}
+          aria-label={`Add an access end date for ${target}`}
+          onClick={() => setOpen(true)}
+        >
+          Add end date
+        </Button>
+      </div>
+    )
   return (
     <FormGroup>
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <Label>Access ends</Label>
         <DateInput
+          autoFocus={open && !endsAt}
           aria-label={`Access ends for ${target}`}
           placeholder="No end date"
           value={dayOfEnd(endsAt)}
@@ -59,7 +77,10 @@ export function AccessEndField({
             disabled={disabled || clearBlocked}
             disabledReason={disabled ? disabledReason : clearBlocked ? latestReason : undefined}
             aria-label={`Clear the access end date for ${target}`}
-            onClick={() => onChange(null)}
+            onClick={() => {
+              onChange(null)
+              setOpen(false)
+            }}
           >
             Clear
           </Button>

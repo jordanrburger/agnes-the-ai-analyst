@@ -304,6 +304,8 @@ def code_review_decide(
         f"{artifact_id} v{row.get('version')}: {row.get('previous_state') or 'none'} -> {row.get('state')} "
         f"(data_released={row.get('data_released')})"
     )
+    if row.get("readers_message"):
+        typer.echo(f"  {row['readers_message']}")
 
 
 @admin_artifacts_app.command("audience", rich_help_panel=_PANEL_OPERATIONS)

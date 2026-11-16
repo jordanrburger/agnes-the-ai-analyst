@@ -53,6 +53,7 @@ The flow offers:
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
+| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Only offered once **Claude Enterprise usage sync** is switched on in [Instance settings](/admin/server-config). Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -60,16 +61,22 @@ Each source card on [Data sources](/admin/data-sources) shows the source's
 sync status. The **Sync** cell links to the run log. Credentials for data
 sources are kept encrypted in [Instance secrets](/admin/datasource-credentials).
 
-When you edit a Keboola table on [Tables](/admin/tables), **Test connection**
-checks the Keboola project selected in that window, using the token stored for
-that project. Only the **Instance-level Keboola (legacy)** choice checks the
-instance-wide token.
+With the `Choose a table's connection` setting on [Instance settings](/admin/server-config)
+turned on, the **Source connection** field in the Edit panel of a Keboola table on
+[Tables](/admin/tables) says which Keboola project the table is read from. It opens on the
+table's own connection; a table registered without one shows **Default Keboola
+connection**, the project its sync reads. Pick another connection and save to
+move the table to that project on the next sync; pick the default to return to
+it. Saving other fields keeps the connection as it is. **Test connection**
+checks the connection selected in that window, using the token stored for it;
+only the default choice checks the instance-wide token.
 
-The project picker opens on the table's own project. A table registered
-without a project opens on **Instance-level Keboola (legacy)**, because that is
-the project its sync reads. When your instance's main data source is not
-Keboola, Discover cannot browse that instance-level project; pick a Keboola
-project to discover its tables.
+The connection of a registered table can be changed outside the page too:
+`agnes admin update-table <table> --connection-id <id>` (`--connection-id=`
+with no value returns it to the default) and, with the same setting on, the
+`admin_update_table` MCP tool. `agnes admin register-table --connection-id` and,
+with the setting on, the `connection_id` argument of the `admin_register_table`
+MCP tool register a table from a named connection; leave it out for the default.
 
 A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
 
@@ -78,6 +85,17 @@ A failed rebuild of a remote table is shown as an error on [Tables](/admin/table
 A source can hold thousands of tables. Only the ones you register are
 managed and synced, and appear in analysts' catalogs. That keeps sync time,
 storage and the catalog under control.
+
+Synced copies are stored as files on the instance's data disk. There is no
+per-table or per-source quota: the limit is the free space on that disk. When
+the `admin_server_resources` switch is on, the [admin dashboard](/admin) shows
+a **Server resources** card with the data disk (used and free), the size of the
+synced copies per source, memory and CPU. The disk is graded the way the
+disk guard grades it, against its free-space floor:
+the card turns amber when free space is under twice the floor and red when it is
+under the floor, and **Data disk almost full** appears under Needs fixing. Ask
+whoever runs {{ brand }} to grow the data disk, or unregister tables you no
+longer need. `agnes admin resources` prints the same numbers.
 
 You can choose tables in the **+ Add source** flow, or open
 [Tables](/admin/tables) to see every registered table. On Tables you can
@@ -273,7 +291,13 @@ compute anything, so this step pays off quickly.
   and `agnes admin semantic source sync` say "nothing pruned" with the
   reason, and every admin gets a Needs you item in the Inbox that resolves
   itself after the next sync without problems. A model you removed at the
-  source stays until then.
+  source stays until then. For a private git
+  repository, paste an access token in the **Access token** field of the
+  form, or use **Set token** on the source's row later. {{ brand }} keeps it
+  encrypted, never shows it again, and uses it for that source's clones;
+  **Remove token** deletes it. This needs the setting "Store semantic source
+  git tokens in the vault" to be on. Changing the repository's host or
+  deleting the source removes the token.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed. Tables
@@ -351,6 +375,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   <folder>` once the `marketplace_manifest_dir` switch is on; plugin sources
   in it resolve from that folder, as Claude Code resolves them. Pin such a
   marketplace to a release tag.
+  A chat copies the plugin files of the person's stack into its session when
+  it starts. It does not start if one file is over 16 MiB, the files total
+  over 128 MiB, or there are over 10,000 files and folders. A plugin that
+  ships a large data file needs higher limits: raise **Largest plugin file in
+  a chat** and **Largest plugin content in a chat** (`chat.marketplace_delivery`
+  in [Instance settings](/admin/server-config)). Both size limits must fit the
+  plugin. A stack with more files and folders needs a higher **Most plugin
+  files in a chat**. A save applies to the next chat that starts, without a
+  restart.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
@@ -365,18 +398,20 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Server** in [Instance settings](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
-  It is shared with **Everyone** as soon as it is registered: everyone sees it
-  under Settings › Connections, can sign in with their own account, and gets its tools
-  as they are added, except tools that change data, which stay off until you
-  allow them. Pick groups before saving to share it with those groups
-  instead, or change them later on its edit page. **Register and sign in**
+  It is shared with **Everyone** as soon as it is registered: every person on
+  the instance, whatever groups they are in, sees it under Settings › Connections,
+  can sign in with their own account, and gets its tools as they are added,
+  except tools that change data, which stay off until you allow them. Service
+  accounts are not included in Everyone. Pick groups before saving to share it
+  with those groups instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
   you to the service's sign-in page. When you come back, Agnes lists its
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
-  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
-  register a client automatically, so when Google sign-in is configured
+  Google's own MCP servers (Gmail, Google Calendar, Google Chat, Google
+  Drive, Google Docs and Google Sheets) cannot register a client
+  automatically, so when Google sign-in is configured
   Agnes signs people in with the instance's Google sign-in app instead and
   requests the scopes the server publishes. Before anyone connects, add the
   redirect URL shown on **Sign-in ready** to that app's authorized redirect
@@ -385,7 +420,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>`: people in those groups see it under Settings › Connections
+  --group <group id>` (or `--group everyone` for every person): people in those
+  groups see it under Settings › Connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
@@ -455,6 +491,16 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   then shortened before the chat model sees it, and a note says so: a list
   keeps whole items with a count, any other text is cut. It is off until you
   switch it on, and a change applies to the next tool call.
+  A tool can also return an image, such as a dashboard view rendered as a
+  picture. Switch on **Images from MCP tools** in
+  [Instance settings](/admin/server-config) and the image reaches the agent
+  as an image. Agnes checks each one first: PNG, JPEG, GIF or WebP, not
+  animated, and within the image limits in the same group (default 3.5 MB an
+  image, 7 MB and 4 images a result, 8,000 pixels a side). An image that
+  fails a check is withheld, never cut, and a one-line note in the tool
+  result says what was returned and what was withheld. Images from a tool
+  that masks personal fields, and from a call that failed, are always
+  withheld, because an image cannot be masked.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from. Its
   **Repository** tab links a Git repository (HTTPS URL, optional branch,
@@ -530,6 +576,14 @@ now**. Secret values are masked; re-enter a secret to change it.
 A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
+
+For API patches, unknown top-level keys in `features`, `mcp`, `voice`,
+`access_policies`, `memory` and `acl_sync` are refused with HTTP 422 rather than silently saved.
+The response names the unknown keys and the known settings. You can still
+remove a previously saved unknown key by sending `null`.
+`corporate_memory_v2.auto_audience_hints` accepts only a list of `org-wide`
+and `team`; an empty list uses `org-wide`, and `null` restores the default.
+An invalid hint or a value that is not a list is refused before anything is saved.
 
 Changes to sign-in or server settings, and changes to a non-empty raw HTML, SVG
 or script value, need an explicit danger confirmation. API clients must send
@@ -650,6 +704,20 @@ the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
+
+The worker takes the jobs someone is waiting for first: an artifact's
+security check, then a reader's filtered run, a chat file conversion or a
+call result, then a refresh, import or workflow run a person started. Scheduled
+maintenance comes after those, and session telemetry processing comes last, so
+the usage pages fall behind while the worker is busy and catch up when
+it is not.
+
+With the **Background job retention** switch on, an hourly cleanup deletes
+finished jobs (done or failed) after 30 days, so the job list, and views that
+look back further such as the memory pipeline's 90-day range, cover only that
+long. Change the window in **Retention** → **Keep finished background jobs
+for**; 0 keeps them forever. Queued and running jobs and agent runs are never
+deleted.
 
 The Slack bot's secrets (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` and, for
 Socket Mode, `SLACK_APP_TOKEN`) are saved on the **Slack bot** card in
@@ -810,6 +878,94 @@ column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
 
+### AI providers in one list
+
+Turn on **Show AI providers as one list** (the `ai_settings_redesign` switch,
+under **AI → Advanced settings** in [Instance settings](/admin/server-config))
+to see every AI provider of your instance in one place. The AI area then shows
+an **AI providers** list instead of its Connections, with one card each for:
+
+- the **main provider**, which {{ brand }}'s own AI calls use (summaries,
+  analysis and checks);
+- each named provider;
+- **chat's provider**, while chat is on. Chat sends its Claude calls where the
+  Chat area says, with its own key, so this card shows it apart from the main
+  provider. It is read-only here and links to the Chat area.
+
+Chat can use the main provider instead of its own. **Use the main provider…**
+on the **Chat's provider** card asks first and says what changes: chat's Claude
+calls go to the main provider with its key, or in its Google Cloud project, and
+the chat key stays stored but is no longer used. After that, the main
+provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
+calls, and there is no separate card for chat. **Give chat its own provider…**
+on the main provider's card switches back to Anthropic with the chat key. Both
+apply after {{ brand }} restarts; use the banner at the top of the page. The
+action is unavailable, and says why, when the main provider can't run chat:
+it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
+or the server signs chat in to Anthropic in a way that can't use it. While chat
+uses the main provider, the AI company can only be changed to another
+provider that serves Claude. If you later turn **Show AI providers as one list**
+off, chat keeps using the main provider.
+
+Each card says what kind of provider it is (Anthropic, Google Cloud (Vertex
+AI), OpenAI, Google Gemini or another compatible service) and what uses it:
+{{ brand }}'s own calls, a model tier or route that names one of its models,
+chat, or a Copilot chat model setting. Open a card to see the models it
+serves, save or replace its key and test it. **Edit** opens a form with the
+type and only the fields that type needs: an address for a compatible service,
+a project and region for Google Cloud. **Add provider** opens the same form
+for a named provider, with its name, the list of models it serves and its key;
+it needs **Route AI calls by task** on, and says so while it is off. A type
+that needs **Run AI calls on any provider** is shown greyed out until that
+switch is on. **Remove provider…** is inside a named provider's card. It is
+unavailable, and says why, while a setting still uses the provider; otherwise
+it asks first, and {{ brand }} keeps the provider when an agent still runs on
+one of its models. The list sits above the area's other settings.
+The list replaces the **AI company**, address, Vertex
+project and region, and **Named providers** fields, and saves to the same
+settings, so `agnes admin config export` and `apply` work as before. How calls
+are sent does not change.
+
+Under the list, the area says which model does what:
+
+- **Model for {{ brand }}'s own work** is the model for summaries, analysis
+  and checks. It does not change chat.
+- **Model for chat** depends on the chat engine of your instance. On the
+  Copilot engine it is a picker whose first option is **Automatic**:
+  {{ brand }} picks the light, standard or heavy tier for each message. The
+  other options are models of your other providers; picking one runs every
+  conversation on that one model. An agent set to its own model keeps it. On the
+  other engines it is one line that says which model chat runs on, if
+  {{ brand }} knows it, and who sets it.
+
+On the Copilot engine the rest of chat's model settings are in the **Chat
+models** group under **Advanced settings**: the model for agent runs, the
+three models **Automatic** picks from (for simple messages, harder work and
+the hardest work), the reasoning efforts, **Model choice in chat** with
+**Models people can choose**, and **Chat on models from other providers**.
+They moved there from **Server & operations**. Every picker offers only the models chat can run
+now. A model that needs a switch that is off shows greyed out with the switch
+to turn on, and a saved model that no provider serves any more stays shown as
+the current value until you pick another. The area's summary at the top names
+what {{ brand }}'s own work runs on and what chat runs on.
+
+Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
+or OpenAI-compatible provider as a named provider, turn on **Chat on models
+from other providers**, and pick its models for **Model for chat** and
+**Model for agent runs** (or leave either on **Automatic** and pick its models
+for the three models **Automatic** picks from). Chat then starts without an
+Anthropic key, and the **Chat key** card says no key is needed. While chat has
+no Claude provider, Claude models show as unavailable in every chat model
+picker, including **Models people can choose**, and a save that would put chat
+back on a Claude model, turn one of those switches off or change the chat
+engine is refused with the reason next to the setting. To use Claude models
+again, give chat a Claude provider first: chat's own Anthropic key, or the main
+provider when it is Anthropic or Google Cloud (Vertex AI).
+While a chat setting still uses a Claude model, the overview names it and
+offers to pick a named provider's model for it or to add the chat key. Once
+the last one is moved, the overview says chat starts only when {{ brand }}
+restarts, so ask whoever runs the server to restart it.
+
 ### Route AI calls by task
 
 By default every server-side AI call uses the model its own feature names, or
@@ -866,7 +1022,7 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused. When **Copilot on named providers** is on,
+  until it is, the save is refused. When **Chat on models from other providers** is on,
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
@@ -986,10 +1142,13 @@ document removed, replaced or extracted again since the merge cannot come back;
 undo tells you how many. So undo works best before those documents are next
 extracted.
 
-Merge after your last planned re-extraction. A later extraction with another
-model or prompt can name an entity differently, which creates a new entity to
-review, or stop naming it, which removes the entity and the merge with it. After
-any such change, build and review a new list.
+Without **Join new names to the Node they belong to** (below), merge after your
+last planned re-extraction. A later extraction with another model or prompt can
+name an entity differently, which creates a new entity to review, or stop naming
+it, which removes the entity and the merge with it. After any such change, build
+and review a new list. With that setting on, a merge is remembered by name: an
+entity that is dropped and named again comes back as one, and an undone merge or
+a separation keeps its names apart from then on.
 
 To pull apart an entity that fused two things, use `agnes admin graph separate
 <node> --alias <name> --file-glob '<pattern>'` (or `--claim-id`). Quotes on its
@@ -1001,6 +1160,73 @@ merge would change what the correction covers. If the same quote gives the two
 entities different values for one attribute, the merge is also refused until you
 set `keep_canonical_attr_values` to `true` on it; the other value comes back on
 undo.
+
+### Keep one entity on one Node as documents are extracted
+
+Two settings in **Server configuration**, both off by default, stop duplicates
+from forming in the first place:
+
+- **Join new names to the Node they belong to.** When extraction writes a name
+  the graph has not seen, it joins the existing entity whose name is the same
+  once case, punctuation, legal forms ("Ltd", "GmbH", "Incorporated") and a
+  trailing type word ("Store") are dropped. It also joins on an **Identifying
+  Attribute** the ontology marks (below). A name that matches two entities
+  becomes a review item, and so does a name match where the two entities give
+  different values for the same Identifying Attribute.
+- **Merge Nodes that turn out to be one entity.** After each extraction batch,
+  it merges entities that the same rules now match, for example when a product's
+  SKU arrives after both of its names were written. At most 50 merges a batch;
+  each appears in `agnes admin graph merges` and can be undone like yours. It
+  works without the first setting too: names are recorded but not joined as
+  they arrive. The entity kept is the one with the most names, then the first
+  by name, so the same documents give the same merges every time. When the
+  match is on the name, a different spelling of the name itself does not block
+  the merge: the kept entity keeps its name and the other stays one of its
+  names. A different value for any other attribute still turns the merge into a
+  review item. When matching entities cannot all be merged together, because
+  of their collections or a keep-apart, each one joins the first group, in
+  that same order, it can join with every member; the groups that result
+  become review items against each other.
+
+Whether a match may join entities from different collections follows **Who can
+see a graph node**:
+
+- **If any of its supporting documents is readable** (the default): a match
+  joins or merges across collections. Each reader still sees only the names,
+  values, relationships and quotes from collections they can read, and nothing
+  shows them that the entity was joined with one they cannot read.
+- **Only if all of them are**: a match joins only an entity whose documents are
+  in the same collections, and a match across collections becomes a review item.
+  In this mode an entity with evidence from several collections is hidden from
+  anyone who cannot read all of them, so joining across collections would hide
+  entities people could see before.
+
+Switching to the second mode later does not split entities already joined.
+
+A name is remembered only while a document that names it still exists. Deleting
+a document or a collection removes its names from what these settings match,
+while extracting a document again keeps them. That is what lets a merge survive
+re-extraction, and it means editing a name out of a document and extracting it
+again does not forget the name: while the file stays, so does what it once
+named. To erase a name, delete the file or the collection that held it; once
+its entity has no other documents, a keep-apart that named it goes too.
+
+Mark Identifying Attributes in the ontology with `identity`:
+`identity: true` for an identifier unique to one entity (a SKU, a project code),
+`identity: alias` for another stated name such as a former name, and
+`identity: person_name` for a person's name, so "Nakamura, Quinn" matches
+"Quinn Nakamura" and "Q. Nakamura" joins only while exactly one person has that
+initial and surname. A value matches only the same attribute: a SKU of 42 never
+matches a serial number of 42. Never mark an attribute that points at another
+entity, such as a customer id. The ontology-building guide has the details.
+
+Before you turn either on for a graph that already exists, build a list to
+review (technical): `scripts/facts_resolution_plan.py --out plan.json --csv
+plan.csv`. It reads only, uses the same rules, leaves out anything kept apart,
+and suggests attributes that look like identifiers. Apply it as above, with
+`agnes admin graph merge --plan`. Add `--write-keys` once to record the names
+already in the graph, so the settings recognise them, and to keep together the
+names of every entity merged before; it merges nothing.
 
 ## SharePoint
 

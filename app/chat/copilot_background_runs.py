@@ -11,6 +11,7 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.chat.copilot_policy import CopilotModelPolicy
+from src.job_priority import PERSON_WAITING
 from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
 WORKER_POLICY = CopilotModelPolicy("claude-opus-5-5", "high")
@@ -481,7 +482,9 @@ def wake_result_delivery(job_id: str) -> None:
         return
     job = jobs_repo().get(job_id)
     if job is not None and job["status"] in ("done", "failed"):
-        jobs_repo().enqueue("agent-job-deliveries", {}, idempotency_key="agent-job-deliveries:" + job_id)
+        jobs_repo().enqueue(
+            "agent-job-deliveries", {}, priority=PERSON_WAITING, idempotency_key="agent-job-deliveries:" + job_id
+        )
 
 
 def _publish_result(binding: dict[str, Any], result: dict[str, Any]) -> None:
@@ -512,6 +515,25 @@ def _publish_result(binding: dict[str, Any], result: dict[str, Any]) -> None:
     coordination().publish(status_channel(actor["email"]), json.dumps(frame.model_dump()))
 
 
+def _retry_here_possible(binding: dict[str, Any]) -> bool:
+    from app.agent_execution_policy import load_effective_profile
+
+    try:
+        profile = load_effective_profile(binding["agent_id"], strict=True) or {}
+        caps = [
+            _positive(v)
+            for v in ((binding.get("limits") or {}).get("root_budget_usd"), profile.get("run_budget_usd"))
+            if v is not None
+        ]
+        if not caps:
+            return True
+        spent = sum(session_spend(s) for s in repository().cost_sessions(binding["parent_session_id"]))
+        return spent < min(caps)
+    except Exception:
+        logger.warning("run budget for %s not readable", binding.get("parent_session_id"), exc_info=True)
+        return False
+
+
 def deliver_result(delivery: dict[str, Any]) -> str:
     from app.worker.kinds_agent_job_deliveries import DEFERRED, DELIVERED, PERMANENT
     from src.source_access.session_audience import may_read_repository
@@ -530,7 +552,7 @@ def deliver_result(delivery: dict[str, Any]) -> str:
     if not enabled():
         return DEFERRED
     try:
-        result = repository().append_bound_result(binding["job_id"])
+        result = repository().append_bound_result(binding["job_id"], retry_here=_retry_here_possible(binding))
     except BackgroundRunRefused:
         return PERMANENT
     if result is not None:

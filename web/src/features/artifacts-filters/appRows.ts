@@ -32,7 +32,7 @@ export function appDetailsHref(app: DataAppRow): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
 }
 
-type AppLike = Pick<DataAppRow, 'kind' | 'state'>
+type AppLike = Pick<DataAppRow, 'kind' | 'state'> & { trashed_at?: string | null }
 
 export function canOpenApp(
   app: Pick<DataAppRow, 'reachable' | 'url'> & { trashed_at?: string | null },
@@ -64,6 +64,7 @@ export function visibleAsAdmin(
 }
 
 export function appStatus(app: AppLike): { label: string; tone: StatusTone } | null {
+  if (app.trashed_at) return { label: 'In trash', tone: 'stopped' }
   if (app.kind === 'linked') return null
   if (app.state === 'error' || app.state === 'failed') return { label: 'Failed', tone: 'failed' }
   if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
@@ -75,6 +76,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
   return {
     id: `${APP_PREFIX}${app.slug}`,
     title: app.name || plainDescription(app.effective_description) || app.slug,
+    content_kind: 'document',
     url: canOpenApp(app) ? app.url : null,
     owner_user_id: app.owner_user_id,
     owner_email: app.owner_email,

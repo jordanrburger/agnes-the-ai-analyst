@@ -81,12 +81,16 @@ def resolve_link(share_id: str) -> dict | None:
     return artifact
 
 
+def may_ask_for_access(user: Any) -> bool:
+    return _is_person_account(user) and not _view_as_active()
+
+
 def request_eligible(artifact: dict, user: Any) -> bool:
     from app.artifacts.reader_auth import reader_level
 
     if artifact.get("status") == "trashed":
         return False
-    if not _is_person_account(user) or _view_as_active():
+    if not may_ask_for_access(user):
         return False
     return reader_level(user, artifact) is None
 
@@ -412,7 +416,57 @@ def _as_artifact_error(exc: HTTPException) -> ArtifactError:
     return ArtifactError(str(detail), exc.status_code, str(detail))
 
 
-def approve(request_id: str, decider: Any) -> dict:
+def quick_share_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_quick_share"))
+
+
+def approval_level(raw: str | None) -> str:
+    from app.artifacts.access import normalize_level
+
+    if raw is None:
+        return REQUEST_LEVEL
+    level = normalize_level(raw)
+    if level is None:
+        raise ArtifactError("invalid_level", 422, "The role must be Reader, Commenter or Editor.", extra={"level": raw})
+    if level != REQUEST_LEVEL and not quick_share_enabled():
+        raise ArtifactError("level_not_available", 422, "An access request can only be approved as Reader.")
+    return level
+
+
+def _may_grant(artifact: dict, user: Any) -> bool:
+    from app.api.sharing import _admin_shares_for_others
+
+    owner = artifact.get("owner_user_id")
+    if str(owner) == str(user["id"]):
+        return True
+    return _admin_shares_for_others(user, "artifact", str(artifact["id"]), owner)
+
+
+def get_for_decider(request_id: str, user: Any) -> dict:
+    from src.repositories import users_repo
+
+    _gate()
+    repo = _repo()
+    if not quick_share_enabled() or not _is_person_account(user) or _view_as_active():
+        raise NotFound("request not found")
+    row = repo.get(request_id)
+    if row is None:
+        raise NotFound("request not found")
+    artifact = _artifacts().get(row["artifact_id"])
+    if artifact is None or not _may_decide(artifact, user) or not _may_grant(artifact, user):
+        raise NotFound("request not found")
+    requester = users_repo().get_by_id(row["requester_user_id"]) or {}
+    return {
+        **row,
+        "artifact_title": artifact.get("title"),
+        "requester_name": requester.get("name"),
+        "requester_email": requester.get("email"),
+    }
+
+
+def approve(request_id: str, decider: Any, level: str = REQUEST_LEVEL) -> dict:
     from app.api.sharing import add_artifact_user_grant
     from src.repositories import users_repo
 
@@ -431,16 +485,14 @@ def approve(request_id: str, decider: Any) -> dict:
             raise RequestClosed("this request was already answered")
 
     def _mark_approved(conn) -> None:
-        if not repo.transition(
-            conn, request_id, to="approved", decided_by=str(decider["id"]), granted_level=REQUEST_LEVEL
-        ):
+        if not repo.transition(conn, request_id, to="approved", decided_by=str(decider["id"]), granted_level=level):
             raise RequestClosed("this request was already answered")
 
     try:
         diff = add_artifact_user_grant(
             artifact["id"],
             row["requester_user_id"],
-            REQUEST_LEVEL,
+            level,
             actor=decider,
             in_transaction=_mark_approved,
             should_grant=_still_needed,

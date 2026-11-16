@@ -131,6 +131,7 @@ What to know:
 - Reindex after your upload has finished. A file that is still uploading when the reindex starts may be left for the next sync.
 - The button appears for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, paste a link to it instead: in SharePoint, copy the folder's address from the browser or use **Copy link**, paste it into the collection's search box and search. The page shows that folder with the **Reindex folder** button. A link to a folder outside this collection, or to a file, is refused.
 - A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
+- By default, a reindex stops after 15 minutes, and the notice says it did not finish. The files it indexed by then stay. Reindex the remaining subfolders one at a time, or ask an admin to raise **Folder reindex time limit** in [Instance settings](/admin/server-config).
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
 - Under the Document read model, new and changed files wait for a permission check before anyone finds them, usually a few minutes. The status says **Waiting for a permission check** instead of reloading the page. Afterwards each person finds only the files they may open in SharePoint.
 - Under the Document read model, the counts in the status and in the notice include only files you may read, also when you joined someone else's reindex, and the status and the notice name no folder or file. A folder you cannot open gets the same answer as a folder that does not exist.
@@ -190,6 +191,13 @@ It takes one value per thing per period. A value stated in two documents counts 
 - **unparsed**: the value isn't a plain number, such as `$90,000`.
 - **no value**: there's no value for that attribute in that period.
 
+If an admin has also turned on **Mark facts from drafts as provisional**, every fact keeps the status of the document it came from, such as draft or final. A value that only a draft, proposal or superseded document gives is **provisional**:
+
+- In search results and a thing's details, a value that also appears in a final document shows the final one. A value that only drafts give is marked `provisional`, and each piece of evidence you can read carries its document's status.
+- An exact answer leaves provisional values out and counts them next to the number as **provisional**. Add `--include-provisional` to count them; the answer then says so, and marks each provisional row.
+
+The status comes from the source when it reports one for the file. Otherwise it comes from the document itself: the status the graph read off it, a `Status:` line near the top, a status word in its first heading such as "(draft)", or one in its file name. A sentence in the body that mentions a draft doesn't count. A draft that says so nowhere in those places still goes unmarked. An admin sets which statuses count as provisional, and can turn off a place that marks final documents by mistake, such as file names on an instance with a `proposal-template` folder; each extraction pass reports how many documents each place marked.
+
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
 ### The knowledge map
@@ -202,7 +210,7 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 

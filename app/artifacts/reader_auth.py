@@ -65,7 +65,7 @@ import re
 import secrets as _secrets
 import zlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -277,6 +277,10 @@ class ReaderContext:
     #: reader menu's "Discuss in Agnes" link (``agent_read_level``).
     user: Any = field(default=None, repr=False)
     asset_binding: dict | None = None
+    opened_at: datetime | None = None
+    speculative: bool = False
+    current_version: int | None = None
+    guest: Any = field(default=None, repr=False)
 
     @property
     def share_id(self) -> str:
@@ -290,7 +294,13 @@ class ReaderContext:
     def service_actor(self) -> dict:
         """The actor to hand the service: the signed-in user, or ``{}`` for
         an anonymous public-link reader."""
-        return self.actor if self.actor is not None else {}
+        if self.actor is not None:
+            return self.actor
+        if self.guest is not None:
+            from src.artifacts.guests import guest_actor
+
+            return guest_actor(self.guest)
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -386,6 +396,7 @@ class _Credentials:
     #: The browser holds a reader session that a view-as change made stale.
     stale: bool = False
     binding: dict | None = None
+    guest: Any = field(default=None, repr=False)
 
 
 def view_as_read_only_error() -> Exception:
@@ -585,6 +596,28 @@ def origin_credential(request: Request) -> dict | None:
         except (TypeError, ValueError):
             return None
     return None
+
+
+def interactive_origin(origin: Any) -> bool:
+    from app.auth.dependencies import is_local_dev_mode
+
+    if not isinstance(origin, dict):
+        return False
+    kind = origin.get("k")
+    return kind == "session" or (kind == "dev" and is_local_dev_mode())
+
+
+def interactive_self(request: Request, user: Any) -> str | None:
+    from app.artifacts.access import real_person
+    from app.auth.dependencies import non_interactive_credential_kind
+    from src.source_access.principal import is_view_as
+
+    person = real_person(user)
+    if person is None or not isinstance(user, dict) or is_view_as(user):
+        return None
+    if non_interactive_credential_kind(request) is not None:
+        return None
+    return person if interactive_origin(origin_credential(request)) else None
 
 
 def origin_binding(request: Request, user_id: str) -> dict | None:
@@ -843,7 +876,28 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
             binding=binding,
         )
 
+    guest = _guest_credentials(request, artifact)
+    if guest is not None:
+        return guest
     return _Credentials(stale=session is not None and session_is_stale(session))
+
+
+def _guest_credentials(request: Request, artifact: dict) -> _Credentials | None:
+    from app.artifacts.guest_auth import GUEST_COOKIE, resolve_guest
+
+    if not request.cookies.get(cookie_name(request, GUEST_COOKIE)):
+        return None
+    principal = resolve_guest(request, artifact)
+    if principal is None:
+        return None
+    return _Credentials(level=principal.level, guest=principal)
+
+
+def _guest_cookie_held(request: Request) -> bool:
+    from app.artifacts.guest_auth import GUEST_COOKIE
+    from src.artifacts.guests import guests_enabled
+
+    return bool(request.cookies.get(cookie_name(request, GUEST_COOKIE))) and guests_enabled()
 
 
 def origin_allowed(request: Request) -> bool:
@@ -951,6 +1005,11 @@ def _handoff_location(share_id: str, nonce: str) -> str:
     return f"{base}/artifacts/handoff?share={quote(share_id, safe='')}&n={nonce_hash(nonce)}"
 
 
+def sign_in_challenge(share_id: str) -> HandoffRequired:
+    nonce = _secrets.token_urlsafe(32)
+    return HandoffRequired(share_id=share_id, nonce=nonce, location=_handoff_location(share_id, nonce))
+
+
 def resolve_reader_context(
     request: Request,
     share_id: str,
@@ -967,10 +1026,17 @@ def resolve_reader_context(
     """
     from app.artifacts.access import at_least, public_link_active
     from app.instance_config import artifacts_config
+    from src.artifacts.recent_opens import speculative_request
+    from src.audit_context import request_started_at
     from src.repositories import artifacts_repo
 
+    opened_at = request_started_at()
     if request.method in _MUTATING:
-        require_own_origin(request, cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE))))
+        require_own_origin(
+            request,
+            cookie_authenticated=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE)))
+            or _guest_cookie_held(request),
+        )
 
     artifact = prefetched_artifact if prefetched_artifact is not None else artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed" or artifact.get("share_id") != share_id:
@@ -988,14 +1054,14 @@ def resolve_reader_context(
     # an anonymous caller passes; `deny` collapses public down to instance,
     # which is the whole point of the switch.
     needs_identity = not public_link_active(artifact) or external_denied
-    if needs_identity and credentials.actor is None:
+    if needs_identity and credentials.actor is None and credentials.guest is None:
         nonce = _secrets.token_urlsafe(32)
         raise HandoffRequired(
             share_id=str(artifact["share_id"]),
             nonce=nonce,
             location=_handoff_location(str(artifact["share_id"]), nonce),
         )
-    if credentials.stale and credentials.actor is None:
+    if credentials.stale and credentials.actor is None and credentials.guest is None:
         # A browser that WAS signed in here, under a view-as state that has
         # since changed, is signed in again rather than silently read as
         # anonymous: on a public link that would show the wrong person's
@@ -1019,14 +1085,20 @@ def resolve_reader_context(
         else:
             raise PasswordChallenge(share_id=str(artifact["share_id"]))
 
+    from src.artifacts.code_review import as_seen_at
+
     return ReaderContext(
-        artifact=artifact,
+        artifact=as_seen_at(artifact, credentials.level),
+        current_version=artifact.get("head_version"),
         actor=credentials.actor,
         level=credentials.level,
         unlocked=unlocked,
         read_only=credentials.read_only,
         binding=credentials.binding,
         user=credentials.user,
+        opened_at=opened_at,
+        speculative=speculative_request(request.headers),
+        guest=credentials.guest,
     )
 
 
@@ -1195,6 +1267,7 @@ class DataContext:
     user: dict
     level: str
     claims: dict
+    current_version: int | None = None
 
     @property
     def artifact_id(self) -> str:
@@ -1324,6 +1397,10 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     artifact = artifacts_repo().get_by_share_id(share_id)
     if artifact is None or artifact.get("status") == "trashed":
         raise NotFound("no such artifact")
+    from src.artifacts.code_review import reader_view
+
+    current_version = artifact.get("head_version")
+    artifact = reader_view(artifact)
     if str(claims.get("art") or "") != str(artifact["id"]):
         raise ArtifactError("invalid_data_token", 403, "this data token is for another artifact")
     if int(claims.get("gen", -1)) != int(artifact.get("share_generation") or 0):
@@ -1375,7 +1452,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
         from src.source_access.principal import with_read_actor
 
         reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
-    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims)
+    return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version)
 
 
 def renew_data_token(request: Request, share_id: str) -> tuple[str, int]:
@@ -1579,6 +1656,7 @@ __all__ = [
     "UNLOCK_PER_ARTIFACT_PER_HOUR",
     "VIEWER_COOKIE",
     "AccessRequestable",
+    "sign_in_challenge",
     "DataContext",
     "HandoffRequired",
     "HandoffUnavailable",

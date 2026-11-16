@@ -196,7 +196,7 @@ def test_tpl_caddy_wiring_is_conditional_and_idempotent():
     assert re.search(r'if \[ -n "\$APPS_SUBDOMAIN_BASE" \]', tpl)
     # The startup script runs on EVERY boot. Prepending the global options
     # block twice is a Caddyfile Caddy will not parse.
-    assert "on_demand_tls" in tpl and re.search(r"grep -q .*on_demand_tls", tpl), (
+    assert "on_demand_tls" in tpl and re.search(r'head -n 1 "\$APP_DIR/Caddyfile"\)" != "\{"', tpl), (
         "the Caddyfile edit must be guarded so a second boot cannot duplicate it"
     )
 

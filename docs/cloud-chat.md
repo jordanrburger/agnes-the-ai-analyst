@@ -190,10 +190,17 @@ and archives it so the next message starts a new one. `TeamsSinkBridge`
 suggested questions as an Adaptive Card (schema 1.5, built by
 `services/teams_bot/cards.py`): a native `Table` (at most 30 rows and 8 columns,
 numeric columns right-aligned, signed change columns coloured, a note for what
-was cut), each chart as an inline PNG (`app/chat/chart_image.py` at zoom 1,
-quantised to 32 colours, sent as a `data:` URL of at most 18,000 bytes, else
-the chart's text rendering), code in a `CodeBlock` with a monospace fallback for
-mobile, the suggested questions as `messageBack` buttons that send the question
+was cut), each chart as a native Adaptive Card chart drawn by the Teams client
+(bar as `Chart.VerticalBar`, or `Chart.VerticalBar.Grouped` for several series,
+line as `Chart.Line`, pie as `Chart.Pie`, with explicit `categorical*` colours and
+the chart's text rendering as the element `fallback`), an area chart, which Teams
+cannot draw, as an inline PNG (`app/chat/chart_image.py` at zoom 1, quantised to
+32 colours, sent as a `data:` URL of at most 18,000 bytes, else the text
+rendering), code in a `CodeBlock` with a monospace fallback for
+mobile, the answer card (`sources.card` of the `assistant_message` frame, present
+only with the `answer_card` switch on) as an emphasis `Container` with the
+label and period, the value in `ExtraLarge` and the change, placed after the
+headline sentence, with the "Based on" line as a subtle note at the end, the suggested questions as `messageBack` buttons that send the question
 back as an ordinary message, and an "Open in web chat" button. A button's data carries
 `agnes_prompt` with the session ID, so a click counts as addressed to the bot (in a
 channel it has no mention) and is refused privately when the clicker's current session
@@ -2461,6 +2468,77 @@ chat:
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
 
+## LLM provider: the main provider
+
+`chat.llm.provider: main` sends chat's Claude calls to the instance's main AI
+provider, the one the `ai:` section describes and Agnes's own AI calls use, so
+an admin sets up one provider and one key instead of two:
+
+```yaml
+ai:
+  provider: anthropic        # or vertex
+chat:
+  llm:
+    provider: main
+```
+
+- **Main provider Anthropic:** the broker forwards to the first-party API with
+  the main AI key, resolved the way Agnes's own calls resolve it (the key saved
+  on `/admin/server-config` or with `agnes admin ai-key set`, else
+  `ai.api_key`), read on every call, so a new main key applies from chat's next
+  call. The chat key (`ANTHROPIC_API_KEY`) is never used and may stay stored.
+  The sandbox CLI stays in first-party mode.
+- **Main provider Vertex:** chat runs in Vertex mode exactly as
+  `chat.llm.provider: vertex` does (see above), with `ai.vertex.project_id` and
+  `ai.vertex.region` in place of `chat.llm.vertex.*`, resolved as for Agnes's
+  own calls (`ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION` when they are
+  unset, region `global` last), signed with the server's Google credentials.
+- **Any other main provider** (`openai_compat`, `openai`, `google`) serves no
+  Claude model over the Anthropic Messages format every chat engine needs, so
+  it is refused: on save (`422 chat_main_provider_not_claude`, also when a save
+  changes `ai.provider` away from Claude while chat follows it) and at boot,
+  where chat does not start. There is no fallback to another credential.
+- **Also refused:** beside `chat.llm.auth: workload_identity`
+  (`chat_main_provider_workload_identity`) or a set `LLM_DISPATCHER_URL`
+  (`chat_main_provider_dispatcher`), on save and at boot. A main provider
+  with no key (Anthropic) or no Google Cloud project (Vertex) keeps chat from
+  starting; while chat is running, a call without a main key answers
+  `503 chat_main_provider_no_key` and nothing goes upstream.
+- **Rollout:** setting `main` through `POST /api/admin/server-config` or
+  `agnes admin config apply` needs the `ai_settings_redesign` switch on
+  (`422 chat_main_provider_switch_off`). With the switch off chat does not
+  start on `main`: turning the switch off while `chat.llm.provider` is `main`
+  is refused with the same code (give chat its own provider first), and so is
+  turning it off while a saved change of `chat.llm.provider` still waits for a
+  restart, because chat may still be running on `main` until then. An instance
+  file that has `main` with the switch off does not start chat. The switch is
+  read when chat starts and at these saves, not on each call: where a restart
+  happened outside Agnes's own restart tracking, a chat that is already running
+  keeps the route it started with until its next restart. Unset still means
+  `anthropic` with the chat key; no default changed.
+- **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
+  after Agnes restarts. While chat follows the main provider, a change of
+  `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat
+  after the next restart; the main key itself is read per call. The server
+  calls that share chat's credential outside the broker (agent avatars, the
+  artifacts code review) use the route chat started with, so they change at
+  that restart too. Until that
+  restart the settings overview lists it under what needs attention
+  (`chat_main_restart`), and the save's confirmation says so.
+- **Everything that uses chat's credential follows it:** auto-titles, **Test
+  chat**, the readiness card (`follows_main: true`, a `main_ai_key` entry
+  instead of `anthropic_api_key`), and the server calls that use the chat
+  credentials (`src/llm_client_select.py`). The `llm_calls` ledger records
+  the real upstream (`anthropic` or `vertex`). Saving `main` asks for no
+  subprocessor acknowledgement: the instance already sends data to its main
+  provider.
+
+In the AI area of `/admin/server-config` (with `ai_settings_redesign` on),
+**Use the main provider…** on the **Chat's provider** card switches chat over,
+and **Give chat its own provider…** on the **Main provider** card switches it
+back to unset. The overview's `ai_chat_main` says whether chat follows the main
+provider and, when it can't, why.
+
 ## LLM provider: a named provider's model (Copilot engine)
 
 On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
@@ -2633,6 +2711,90 @@ chat:
   (`ai_provider_model_still_default`). An instance file edited by hand into
   that state still starts chat, and every turn with no pinned model then fails
   to start until the setting or the switch is corrected.
+
+### Where an admin sets these
+
+Without the `ai_settings_redesign` rollout switch, the settings above are
+free-text fields in the **Chat** group of **Server & operations** in
+`/admin/server-config`. With it on, they are pickers in the AI area, under the
+list of AI providers: `chat.copilot.conversation.model` is **Model for chat**
+among the essentials, with *Automatic* as its first option (any Claude model,
+so automatic model tiers choose), and the rest sit in the **Chat models**
+group (**Model for agent runs**, the three tiers, the efforts,
+`chat.copilot.choice.models`, `copilot_model_providers`,
+`copilot_model_choice`). The options come from `chat_models` in
+`app/api/server_config_ai_providers.py`, returned as `ai_chat` by
+`GET /api/admin/server-config/overview`: the Claude models the engine serves
+and each named provider's model, with a reason in place of the ones a save
+would refuse now (`chat_model_block` in `app/chat/copilot_providers.py`, the
+check `_validate_copilot_activation` makes). On the `kai-agent` and
+`claude-code` engines the AI area shows one read-only line instead, since
+those engines take no model setting from Agnes.
+
+### Chat with no Claude provider
+
+Behind the `ai_settings_redesign` rollout switch, chat starts on an instance
+that has no Claude credential at all (no `ANTHROPIC_API_KEY`, no complete
+workload-identity federation, `chat.llm.provider` neither `vertex`,
+`gateway` nor `main` on an Anthropic main provider with its key), as long as
+chat needs no Claude. One function decides it, `claude_needs` in
+`app/chat/copilot_providers.py`; the boot gate, the save check, the settings
+overview, the readiness card and the model pickers all ask it. Chat needs no
+Claude only when all of these hold:
+
+- the engine is Copilot (`chat.provider: docker`, `chat.harness: copilot`);
+  `kai-agent` and `claude-code` always need Claude;
+- `ai_settings_redesign`, `copilot_model_providers` and `llm_model_routing`
+  are on;
+- every model chat picks without a person choosing it is a named provider's
+  model that can run now (`chat_model_block`, so an `openai` provider also
+  needs `inprocess_llm_runtime`): `chat.copilot.conversation.model` and
+  `chat.copilot.work.model`, and, for each of the two left on a Claude model
+  (*Automatic*), the three tier models it then runs on.
+
+What changes when that holds and no Claude credential exists:
+
+- **Start-up.** The `ANTHROPIC_API_KEY` gate lets chat start. Every other
+  gate is unchanged, and `chat.llm.provider: main` with a main provider that
+  is not Claude is still refused, since it only says where chat's Claude calls
+  go and there are none.
+- **Saves.** A save that would make chat need Claude again is refused with
+  `422 chat_no_claude_provider` on the field that does it: a Claude model in
+  one of the settings above (or *Automatic* on Claude tiers), one of the three
+  switches off, or another engine. A save that leaves chat needing Claude when
+  it already did, or with chat off, is not refused.
+- **Pickers.** The Claude models in every chat model picker, **Models people
+  can choose** included, are unavailable with the reason
+  (`blocked: chat_no_claude_provider` in `ai_chat`).
+- **Readiness.** `GET /api/admin/chat/readiness` returns
+  `runs_without_claude: true` and does not list the chat key as needed;
+  **Test chat** checks the sandbox only. The settings overview raises no
+  missing-key item. Readiness lists `chat_provider_keys` as missing while a
+  named provider those models come from has no key, so chat does not read as
+  ready when its first turn would be refused.
+- **Overview while chat still needs Claude.** On the Copilot engine with the
+  switch on and no Claude credential, the `chat_no_key` item names both ways
+  out (the chat key, or a named provider's model for each setting still on
+  Claude, or the switch to turn on) and, when a named provider's model can
+  serve chat now, opens that chat model setting in the AI area instead of the
+  chat key card.
+- **Restart after the last model moves.** The start-up gate runs once, so a
+  process whose chat start was refused for the missing Claude credential
+  remembers it, and once chat needs no Claude the overview raises
+  `chat_start_restart` and shows the chat area as "On after restart". A
+  process that never ran chat's start-up gates (a split role) shows nothing.
+- **Claude calls that still arrive.** A model a person picked, an agent's
+  own Claude model or a stale conversation can still send a Claude call: the
+  broker answers `503 chat_no_claude_provider` instead of forwarding an empty
+  key, and the same under `chat.llm.auth: workload_identity` with incomplete
+  federation settings. Fast replies and background runs never start, since they need Claude
+  tiers. Auto-titles fall back to the first sentence of the message, as on any
+  instance without a Claude credential.
+
+The Copilot model settings are read on every call while the start-up gate
+runs once, which is why the save check exists: without it, a later save could
+point a running chat at Claude with no credential behind it. With the switch
+off, start-up, saves and pickers behave as before.
 
 ## A person's model choice (Copilot engine)
 
@@ -3232,7 +3394,7 @@ chat turn a recorded thing instead of an in-memory one. See
   backend (see § Host requirements); without it chat refuses to start on
   `UVICORN_WORKERS > 1`.
 - **Bundled workspace ships no sub-agents.** `app/initial_workspace_default/.claude/agents/` is empty. Sub-agent dispatch (Task tool) requires the operator to install marketplace plugins that ship `agnes-*.md` agent definitions; without them the chat agent will answer directly without sub-agent delegation. The E2E test `tests/e2e/test_sub_agent_dispatch.py::F.9` auto-skips when no agents are present in the workspace.
-- **Startup gates refuse chat with a clear log line on any missing prerequisite.** `ANTHROPIC_API_KEY` + `JWT_SECRET_KEY` always; `KAI_HOST_JWT_SECRET` + a well-formed `chat.kai_agent_url` under `provider: kai-agent`; a non-loopback rails URL + a reachable sidecar with the sandbox image present under `provider: docker`.
+- **Startup gates refuse chat with a clear log line on any missing prerequisite.** `ANTHROPIC_API_KEY` (unless chat needs no Claude, see *Chat with no Claude provider*) + `JWT_SECRET_KEY` always; `KAI_HOST_JWT_SECRET` + a well-formed `chat.kai_agent_url` under `provider: kai-agent`; a non-loopback rails URL + a reachable sidecar with the sandbox image present under `provider: docker`.
 - **A "Continue on web" click that lands on another replica loses the pending approval.** `attach()` resolves a session owned by a different gateway through a claim-then-respawn takeover, and a fresh runner has no memory of the suspended tool call — the old sandbox's gate dies with it. The user sees the turn restart rather than the card. Single-replica deployments are unaffected; on a multi-replica one, answer from a browser attached to the owning gateway (or just re-ask).
 - **Slash-command sessions get no approval nudge of their own.** `EphemeralCommandSink` posts to a `response_url` and carries no `chat_id`/`web_base` to build a deep link from, so it stays silent on `approval_request`. In practice those sessions also carry a `SlackSinkBridge`, which does post the nudge.
 - **The approval gate sees every tool call, under the `docker` provider only.** One catch-all PreToolUse matcher routes each call through `app/chat/runner.py::_BUILTIN_GATES`. `Bash` goes to the workspace file hook, unchanged. MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS` for the stdio `agnes` server, `_READ_ONLY_FOUNDATION_MCP_TOOLS` for the HTTP `agnes-foundation` server) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook has no opinion on any non-Bash tool). `ExitPlanMode` always asks and never consults the file hook. The rest of the CLI's builtins (`Read`/`Write`/`Edit`/`WebFetch`/…) are classified UNGATED and still run unasked: the bundled workspace hook has no opinion on any non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would still find them inert in cloud chat — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency). A builtin the table does not classify at all asks rather than runs. The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card.

@@ -29,7 +29,10 @@
 	# behind it is user-authored.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
+		}
 	}
 	reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {
 		header_up X-Forwarded-Proto https

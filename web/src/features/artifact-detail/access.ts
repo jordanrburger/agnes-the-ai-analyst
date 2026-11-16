@@ -2,6 +2,7 @@ import { ApiError } from '../../api/errors'
 import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
 import type { ArtifactDetail } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export type Reach = 'public' | 'everyone' | 'private'
 
@@ -17,6 +18,16 @@ export const isReach = (value: string): value is Reach =>
 
 export function reachChoices(brand: string, publicLinks: boolean) {
   return [
+    {
+      value: 'private' as const,
+      title: 'Only people with access',
+      description: 'Only you and the people and groups above can open it.',
+    },
+    {
+      value: 'everyone' as const,
+      title: SHARING_LABEL.everyone,
+      description: `Anyone signed in to ${brand} can open it.`,
+    },
     ...(publicLinks
       ? [
           {
@@ -26,16 +37,6 @@ export function reachChoices(brand: string, publicLinks: boolean) {
           },
         ]
       : []),
-    {
-      value: 'everyone' as const,
-      title: SHARING_LABEL.everyone,
-      description: `Everyone signed in to ${brand} can open it.`,
-    },
-    {
-      value: 'private' as const,
-      title: 'Only the people and groups above',
-      description: 'Only you and the people and groups listed above.',
-    },
   ]
 }
 
@@ -43,6 +44,18 @@ export const ROLE_ITEMS = LEVELS.map(([value, label]) => ({ value, label }))
 
 export const roleLabel = (level: string | null | undefined) =>
   LEVELS.find(([value]) => value === (level || 'read'))?.[1] ?? 'Reader'
+
+export const ROLE_LEGEND =
+  'Reader reads. Commenter reads and comments. Editor publishes new versions and changes settings.'
+
+export function groupAudience(group: {
+  is_everyone?: boolean | null
+  members?: number | null
+}): string | null {
+  if (group.is_everyone) return SHARING_LABEL.everyone
+  if (group.members == null) return null
+  return pluralize(group.members, 'member')
+}
 
 export function addPersonProblem(
   people: readonly { email: string }[],

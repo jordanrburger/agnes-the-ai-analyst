@@ -45,6 +45,7 @@ from connectors.mcp.client import (
 from src.agent_credentials import AgentCredentialUnavailable
 from src.artifacts.action_dispatch import DispatchRefused, action_recheck, forward_guarded, prepare_guard
 from src.audit_helpers import log_safe
+from src.mcp_images import NO_IMAGES, ImageOutcome, effective_is_error, image_policy, screen_images
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 from src.request_memo import without_request_memo
@@ -82,6 +83,7 @@ class PassthroughContext:
     attribution: Attribution | None = None
     max_response_bytes: int | None = None
     executor: Any = None
+    sessions: Any = None
 
     @property
     def reader_only(self) -> bool:
@@ -100,6 +102,7 @@ class PassthroughOutcome:
     is_error: bool = False
     response_bytes: int = 0
     tool: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    images: ImageOutcome = field(default=NO_IMAGES, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
@@ -338,6 +341,7 @@ async def call_passthrough(
         if held is not None:
             return replace(held, source_id=held.source_id or source_id, tool=tool)
 
+    images_policy = image_policy()
     try:
         result = await forward_guarded(
             guard,
@@ -350,6 +354,7 @@ async def call_passthrough(
                 **({"before_call": before_call} if before_call is not None else {}),
                 **({"reader_credential_only": True} if ctx.reader_credential_only or ctx.reader_only else {}),
                 **({"max_text_bytes": ctx.max_response_bytes} if ctx.max_response_bytes is not None else {}),
+                **({"sessions": ctx.sessions} if ctx.sessions is not None else {}),
             ),
         )
     except DispatchRefused as exc:
@@ -383,9 +388,12 @@ async def call_passthrough(
         )
 
     pii_fields = tool.get("pii_fields") if isinstance(tool.get("pii_fields"), list) else None
+    images = await screen_images(
+        result, pii_fields=pii_fields, is_error=effective_is_error(result), policy=images_policy
+    )
     size = _response_bytes(result, ctx.max_response_bytes) if ctx.max_response_bytes is not None else 0
     if ctx.max_response_bytes is not None and (getattr(result, "too_large", False) or size > ctx.max_response_bytes):
-        _audit_call(ctx, tool_id, tool, source, plan, result)
+        _audit_call(ctx, tool_id, tool, source, plan, result, images)
         return PassthroughOutcome(
             TOO_LARGE,
             "response_too_large",
@@ -399,7 +407,7 @@ async def call_passthrough(
         shaped = await _off_loop(ctx, _shape, result, pii_fields, source, tool, authority.is_admin)
     else:
         shaped = _shape(result, pii_fields, source, tool, authority.is_admin)
-    _audit_call(ctx, tool_id, tool, source, plan, result)
+    _audit_call(ctx, tool_id, tool, source, plan, result, images)
     text, data, error_detail = shaped
     if ctx.reader_only and pii_fields and result.data is None and not result.is_error:
         return PassthroughOutcome(
@@ -423,7 +431,9 @@ async def call_passthrough(
             response_bytes=size,
             tool=tool,
         )
-    return PassthroughOutcome(OK, "ok", source_id=source_id, text=text, data=data, response_bytes=size, tool=tool)
+    return PassthroughOutcome(
+        OK, "ok", source_id=source_id, text=text, data=data, response_bytes=size, tool=tool, images=images
+    )
 
 
 PII_ERROR_WITHHELD = "the tool's error message is withheld because it may contain personal data"
@@ -469,6 +479,7 @@ def _audit_call(
     source: dict[str, Any],
     plan: _Plan,
     result: ToolCallResult,
+    images: ImageOutcome = NO_IMAGES,
 ) -> None:
     authority = ctx.authority
     sign_in_user = plan.sign_in_user
@@ -489,5 +500,6 @@ def _audit_call(
             ),
             **({"agent_id": ctx.agent_id} if ctx.agent_id else {}),
             **(ctx.attribution.audit_params() if ctx.attribution is not None else {}),
+            **images.audit_params(),
         },
     )

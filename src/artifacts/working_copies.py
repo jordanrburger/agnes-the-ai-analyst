@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from src.artifacts import asset_refs, covers, ids
 from src.artifacts.builder import derived_markdown_title, slides_mode
 from src.artifacts.editor_editability import REASON_SIZE, editor_editability
+from src.artifacts.embeds import carried_embed_flags, publish_notices
 from src.artifacts.errors import (
     ArtifactError,
     BaseNotHead,
@@ -443,27 +444,37 @@ class WorkingCopies:
         head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
         return head, False
 
-    def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None]:
+    def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None, Any]:
+        if artifact.get("content_kind") == "sheet":
+            return "sheet", None, None
         page_id = normalize_page_id(page_id, artifact["id"])
         if page_id is not None:
             _page, closed = self._page_gate(artifact["id"], page_id)
             if closed is not None:
-                return closed
+                return (*closed, None)
         existing = self.repo.get_for_artifact(artifact["id"], user_id, page_id)
         if existing is not None:
-            return self._route_for(str(existing.get("markdown") or ""))
+            route, reason = self._route_for(str(existing.get("markdown") or ""))
+            return route, reason, self._unpublished_at(existing)
         if page_id is not None:
-            return self._page_edit_route(artifact["id"], page_id)
+            return (*self._page_edit_route(artifact["id"], page_id), None)
         try:
             version, _ = self._seed_version(artifact)
         except NotFound:
-            return "none", None
+            return "none", None, None
         if version.get("source_type") != "markdown":
-            return "agnes", None
+            return "agnes", None, None
         stored = self.artifacts.read_source(artifact["id"], int(version["number"]))
         if stored is None:
-            return "agnes", None
-        return self._route_for(stored[1])
+            return "agnes", None, None
+        return (*self._route_for(stored[1]), None)
+
+    @staticmethod
+    def _unpublished_at(row: dict) -> Any:
+        published = row.get("published_revision")
+        if int(row["revision"]) <= int(published if published is not None else 1):
+            return None
+        return row.get("updated_at")
 
     def _page_gate(self, artifact_id: str, page_id: str) -> tuple[dict | None, tuple[str, str | None] | None]:
         if not pages_switch_on():
@@ -820,8 +831,11 @@ class WorkingCopies:
     def publish_body(self, result: dict) -> dict:
         home = self.published_body(result)
         pages = []
+        written = [result["version"]]
         for page in result.get("pages") or []:
             receipt = page.get("receipt")
+            if receipt is not None:
+                written.append(receipt["version"])
             pages.append(
                 {
                     "working_copy_id": page["working_copy_id"],
@@ -831,7 +845,8 @@ class WorkingCopies:
                     "unpublished_changes": bool(page.get("unpublished_changes")),
                 }
             )
-        return {**home, "status": result.get("status", "complete"), "home": home, "pages": pages}
+        notices = publish_notices(carried_embed_flags(*written), result["artifact"])
+        return {**home, "status": result.get("status", "complete"), "home": home, "pages": pages, "notices": notices}
 
     def _page_pair(self, row: dict) -> dict:
         if row.get("artifact_id") is None:
@@ -1128,6 +1143,7 @@ class WorkingCopies:
         revision: int,
         number: int,
         outcome: str,
+        flags: dict[str, bool] | None = None,
     ) -> dict:
         try:
             attached = self.repo.attach_child(
@@ -1154,7 +1170,7 @@ class WorkingCopies:
         receipt = {
             "working_copy": attached,
             "artifact": artifact,
-            "version": {**(page_version or {"number": number}), "artifact_id": artifact_id},
+            "version": {**(page_version or {"number": number}), "artifact_id": artifact_id, **(flags or {})},
             "page": page,
             "page_id": child["planned_page_id"],
             "pinned": False,
@@ -1229,6 +1245,7 @@ class WorkingCopies:
             revision=revision,
             number=int(written["number"]),
             outcome="published",
+            flags=carried_embed_flags(written),
         )
 
     def _reconcile(self, user: Any, user_id: str, row: dict) -> dict:
@@ -1276,7 +1293,7 @@ class WorkingCopies:
             return self._publish_page(user, user_id, row, token, summary, keywords)
         if row["artifact_id"] is None:
             cfg = self.config
-            self.artifacts.create(
+            created = self.artifacts.create(
                 actor=actor,
                 title=row["title"] or None,
                 content={"markdown": markdown},
@@ -1293,7 +1310,7 @@ class WorkingCopies:
             version = self.artifact_repo.find_version_by_publish_token(token)
             if version is None:
                 raise NotFound("the published version is missing")
-            return version
+            return {**version, **carried_embed_flags(created)}
         artifact, level = self._editable_artifact(user, row["artifact_id"])
         base_number = row["base_version"]
         base = self.artifact_repo.get_version(artifact["id"], int(base_number)) if base_number is not None else None

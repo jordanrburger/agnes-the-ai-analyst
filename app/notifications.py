@@ -65,6 +65,7 @@ _REASONS: dict[str, str] = {
     "agent_schedule_attention": "You own this schedule",
     "agent_task_failed": "You own this agent",
     "agent_question": "An agent you can run asked you a question",
+    "computer_hand_request": "An agent on your computer needs you to take over",
     "agent_question_expired": "You own this agent",
     "agent_question_late_answer": "You own this agent",
     "agent_exchange_reply": "Your agent asked another person's agent",
@@ -80,6 +81,7 @@ _REASONS: dict[str, str] = {
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "service_account_token_expiry": "You are an admin on this instance",
     "service_problem": "You are an admin on this instance",
+    "disk_guard_waiting": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
@@ -108,6 +110,9 @@ _REASONS: dict[str, str] = {
     "memory_curator": "You curate this memory area",
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
+    "issue_responder_reply": "Your group responds to this report",
+    "issue_connector_paused": "You are an admin on this instance",
+    "monitoring_finding": "You follow this indicator",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -120,6 +125,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "agent_schedule_attention",
         "agent_task_failed",
         "agent_question",
+        "computer_hand_request",
         "agent_share_declined",
         "template_share_declined",
         "artifact_expiry",
@@ -136,8 +142,11 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "knowledge_report",
         "memory_curator",
         "issue_responder",
+        "issue_responder_reply",
+        "issue_connector_paused",
         "issue_awaiting_reply",
         "semantic_sync_prune_skipped",
+        "monitoring_finding",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

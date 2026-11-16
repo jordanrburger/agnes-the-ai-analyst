@@ -611,6 +611,14 @@ for PINNED_IMAGE in "${caddy_image}" "${postgres_image}"; do
 done
 # --- third-party-image-registry-auth end ---
 %{ endif ~}
+%{ if redis_image != "" ~}
+REDIS_IMAGE="${redis_image}"
+REDIS_IMAGE_HOST="$${REDIS_IMAGE%%/*}"
+case "$REDIS_IMAGE_HOST" in
+    *-docker.pkg.dev) gcloud auth configure-docker "$REDIS_IMAGE_HOST" --quiet \
+        || echo "WARN: gcloud auth configure-docker $REDIS_IMAGE_HOST failed — the $REDIS_IMAGE pull will likely fail" >&2 ;;
+esac
+%{ endif ~}
 docker pull "$${IMAGE_REPO}:$${IMAGE_TAG}"
 EXTRACT_CONTAINER=$(docker create "$${IMAGE_REPO}:$${IMAGE_TAG}")
 trap "docker rm '$EXTRACT_CONTAINER' >/dev/null 2>&1 || true" EXIT
@@ -1264,24 +1272,28 @@ fi
 # Only when a base is configured: `*.` with an empty value is a site address
 # Caddy refuses to parse, taking the PRIMARY site down with it — the same way
 # an empty DOMAIN_ALIAS once did.
-#
-# The global options block must be FIRST in a Caddyfile, so it is prepended,
-# not appended. Guarded on its own marker because this script runs on EVERY
-# boot and a second copy is a file Caddy cannot parse. (The boot-time image
-# extract normally restores a pristine Caddyfile first; the guard covers the
-# paths that do not.)
-if [ -n "$APPS_SUBDOMAIN_BASE" ] && [ -f "$APP_DIR/Caddyfile" ]; then
-    if [ ! -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
-        echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
-    elif grep -q on_demand_tls "$APP_DIR/Caddyfile"; then
-        :  # already wired this boot — idempotent
-    else
-        {
-            printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n'
-            cat "$APP_DIR/Caddyfile"
+if [ -f "$APP_DIR/Caddyfile" ] && [ "$(head -n 1 "$APP_DIR/Caddyfile")" != "{" ]; then
+    APPS_WIRED=""
+    if [ -n "$APPS_SUBDOMAIN_BASE" ]; then
+        if [ -f "$APP_DIR/Caddyfile.apps-subdomain" ]; then
+            APPS_WIRED=1
+        else
+            echo "WARN: Caddyfile.apps-subdomain missing from the image — data apps will not be reachable on *.$APPS_SUBDOMAIN_BASE" >&2
+        fi
+    fi
+    {
+        printf '{\n\tlog default {\n\t\toutput stderr\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>headers>Cf-Access-Jwt-Assertion replace REDACTED\n\t\t}\n\t}\n'
+        if [ -n "$APPS_WIRED" ]; then
+            printf '\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n'
+        fi
+        printf '}\n\n'
+        cat "$APP_DIR/Caddyfile"
+        if [ -n "$APPS_WIRED" ]; then
             printf '\n'
             cat "$APP_DIR/Caddyfile.apps-subdomain"
-        } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+        fi
+    } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"
+    if [ -n "$APPS_WIRED" ]; then
         echo "INFO: data-app subdomains wired for *.$APPS_SUBDOMAIN_BASE (per-app certs via on-demand TLS)"
     fi
 fi
@@ -1496,6 +1508,22 @@ fi
 # below.
 if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
+fi
+
+%{ if caddy_mem_limit != "" ~}
+printf 'services:\n  caddy:\n    mem_limit: %s\n' "${caddy_mem_limit}" > "$APP_DIR/docker-compose.caddy-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.caddy-memory.yml"
+%{ endif ~}
+%{ if postgres_mem_limit != "" ~}
+printf 'services:\n  postgres:\n    mem_limit: %s\n' "${postgres_mem_limit}" > "$APP_DIR/docker-compose.postgres-memory.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.postgres-memory.yml"
+%{ endif ~}
+if command -v agnes_memory_limit_overlays >/dev/null 2>&1; then
+    COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE$(agnes_memory_limit_overlays "$APP_DIR" "$PERSISTED_BACKEND")"
+elif [ -f "$APP_DIR/docker-compose.caddy-memory.yml" ] || [ -f "$APP_DIR/docker-compose.postgres-memory.yml" ]; then
+    echo "WARNING: this image's compose-file resolver predates the memory-limit overlays — postgres_mem_limit / caddy_mem_limit are not applied; move the VM to an image that ships agnes_memory_limit_overlays" >&2
 fi
 
 %{ if dispatcher_enabled ~}
@@ -1718,7 +1746,7 @@ esac
 cat > "$APP_DIR/docker-compose.extraction.yml" <<'EXTRYAML'
 services:
   redis:
-    image: redis:7-alpine
+    image: ${redis_image_ref}
     # Coordination data is ephemeral by design — see the overlay comment in
     # the startup script that writes this file.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
@@ -2459,6 +2487,12 @@ else
     echo "WARN: chat sandbox image unavailable — chat.provider=docker will refuse to start"
 fi
 %{ endif ~}
+%{ if extraction_worker_enabled ~}
+if ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFILES_ARG pull redis \
+    || ! COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE" docker compose $COMPOSE_PROFILES_ARG up -d --wait --wait-timeout 60 redis; then
+    echo "WARN: redis coordination backend failed to pull or become healthy; the app starts without its coordination subscriptions — bring redis up with docker compose up -d redis, then restart the app container" >&2
+fi
+%{ endif ~}
 # Retry `up`: on a first boot the app can exceed its healthcheck start window
 # (fresh image, DuckDB->PG data migration, keboola table attach), which makes
 # `up -d` exit non-zero on the dependency gate — and under `set -e` that used
@@ -2586,15 +2620,6 @@ if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
 fi
 %{ endif ~}
 %{ if extraction_worker_enabled ~}
-# Now the extraction lane, tolerantly (same posture as the kai engine
-# above). Redis FIRST and in its own step: the strict phase just started the
-# app with redis coordination declared in .env, so every second without the
-# redis service is a second of degraded coordination (leases/tickets) — and
-# a broken WORKER image must not take redis down with it. The worker's own
-# pull is where a private-registry failure would land; on failure the .env
-# keeps the FULL list, so the next auto-upgrade tick (and any operator
-# `docker compose up -d`) retries with no state to repair.
-#
 # --scale threads RESOLVED_EXTRACTION_WORKER_REPLICAS through so a VM whose
 # operator raised extraction_worker_replicas boots with that many containers
 # from the start, not one recreate later (TCRD-296 gap #76). The recurring
@@ -2602,10 +2627,6 @@ fi
 # back from .env and applies its own --scale, so a routine recreate never
 # silently collapses it back to one.
 export COMPOSE_FILE="$EXTRACTION_FULL_COMPOSE_FILE"
-if ! docker compose $COMPOSE_PROFILES_ARG pull redis \
-    || ! docker compose $COMPOSE_PROFILES_ARG up -d redis; then
-    echo "WARN: redis coordination backend failed to pull or start; the app runs with degraded coordination until it appears — re-run docker compose up -d redis (or wait for the auto-upgrade tick)" >&2
-fi
 if ! docker compose $COMPOSE_PROFILES_ARG pull extraction-worker \
     || ! docker compose $COMPOSE_PROFILES_ARG up -d --scale "extraction-worker=$RESOLVED_EXTRACTION_WORKER_REPLICAS" extraction-worker; then
     echo "WARN: extraction-worker failed to pull or start; base stack is up — check the image ref/registry access and re-run docker compose up -d (or wait for the auto-upgrade tick)" >&2
