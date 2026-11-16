@@ -563,6 +563,8 @@ class LiveDataService:
             results = self._entitled(manifest, viewer, (cached or {}).get("results") or {}) if cached else {}
             if cached and any((res := results.get(name)) is None or res.get("error") for name in manifest.names):
                 return None
+            if cached and self._viewer_records_missing(artifact, viewer, cached.get("results") or {}):
+                return None
             last = _aware_iso((cached or {}).get("refreshed_at"))
             fetch_names = [q.name for q in manifest.queries if getattr(q, "over_fetches", False)]
             if cached and fetch_names:
@@ -1188,7 +1190,7 @@ class LiveDataService:
         protected: set[str] | frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         prefix = result_records.VIEWER_INDEX_PREFIX
-        ledger_key = f"artvr-ledger:{artifact['id']}:{self._viewer_id(viewer)}"
+        ledger_key = self._viewer_ledger_key(artifact, viewer)
         keep = min(50, max(1, int(self.limits.get("viewer_results_per_query", 5) or 5)))
         cap = max(0, int(self.limits.get("max_viewer_cache_bytes_per_reader", VIEWER_CACHE_BYTES_DEFAULT) or 0))
         if cap:
@@ -1216,7 +1218,7 @@ class LiveDataService:
             if not (entry.get("result_id") and not entry.get("error") and entry.get("binding")):
                 continue
             raw = json.dumps({**entry, "enforcement_mode": enforcement_mode}, allow_nan=False)
-            if cap and used + len(raw) > cap:
+            if cap and used and used + len(raw) > cap:
                 refusal = _viewer_cache_full(used + len(raw), cap)
                 prior = previous.get(name) or {}
                 prior_id = str(prior.get("result_id") or "")
@@ -2235,6 +2237,31 @@ class LiveDataService:
         except ValueError:
             return None
         return record if isinstance(record, dict) else None
+
+    def _viewer_ledger_key(self, artifact: dict, viewer: dict | None) -> str:
+        return f"artvr-ledger:{artifact['id']}:{self._viewer_id(viewer)}"
+
+    def _viewer_records_missing(self, artifact: dict, viewer: dict | None, results: dict[str, Any]) -> bool:
+        wanted = {
+            str(entry["result_id"])
+            for entry in results.values()
+            if isinstance(entry, dict) and entry.get("result_id") and "rows" not in entry
+        }
+        if not wanted:
+            return False
+        with _viewer_cache_reachable():
+            raw = self.cache.kv_get(self._viewer_ledger_key(artifact, viewer))
+        try:
+            items = json.loads(raw or "{}").get("items") or []
+        except (ValueError, AttributeError):
+            return True
+        now = datetime.now(UTC).timestamp()
+        held = {
+            str(item.get("id"))
+            for item in items
+            if isinstance(item, dict) and isinstance(item.get("expires"), (int, float)) and item["expires"] > now
+        }
+        return not wanted <= held
 
     def _viewer_rows(self, artifact: dict, viewer: dict | None, entry: dict) -> list | None:
         record = self._viewer_record(entry["result_id"])
