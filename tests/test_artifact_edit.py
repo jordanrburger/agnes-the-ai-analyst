@@ -3,19 +3,24 @@ from __future__ import annotations
 import pytest
 
 from src.artifacts.errors import ArtifactError
-from src.artifacts.text_edit import plan, validate
+from src.artifacts.artifact_edit import validate
+from src.artifacts.text_edit import Planned, Replacement, outline, plan
+
+
+def _plan(document: str, companion: str | None, pairs: list[tuple[str, str]]) -> Planned:
+    return plan(document, companion, [Replacement(new=new, old=old) for old, new in pairs])
 
 
 def _refused(document: str, pairs: list[tuple[str, str]], companion: str | None = None) -> ArtifactError:
     with pytest.raises(ArtifactError) as refused:
-        plan(document, companion, pairs)
+        _plan(document, companion, pairs)
     return refused.value
 
 
 def test_character_references_match_their_decoded_text_and_untouched_spellings_stay():
     document = "<p>A &amp; B&nbsp;C &#169; &#x2014; &copy2024 end</p>"
 
-    edited = plan(document, None, [("A & B", "A < B"), ("\u2014", "-"), ("2024", "2025")]).html
+    edited = _plan(document, None, [("A & B", "A < B"), ("\u2014", "-"), ("2024", "2025")]).html
 
     assert edited == "<p>A &lt; B&nbsp;C &#169; - &copy2025 end</p>"
     assert _refused(document, [("B C", "x")]).code == "text_not_found"
@@ -65,7 +70,7 @@ def test_every_byte_outside_the_replaced_text_is_kept():
         "<p>\U0001f600 emoji</p></body>\r\n</html>  "
     )
 
-    edited = plan(document, None, [("žluťoučký kůň", "bílý kůň")])
+    edited = _plan(document, None, [("žluťoučký kůň", "bílý kůň")])
 
     expected = document.replace("žluťoučký kůň</P>", "bílý kůň</P>").encode("utf-8")
     assert edited.html.encode("utf-8") == expected
@@ -78,13 +83,13 @@ def test_the_companion_is_patched_in_its_text_and_keeps_its_structure():
     companion = "# Revenue\n\nEMEA total was 4.1M, see `EMEA total` and [EMEA total](https://x/a(b)EMEA total)\n"
     replacement = '*EMEA* total was [4.3M] & <rising> "fast" -- [[w]] www.example.com'
 
-    edited = plan("<p>EMEA total was 4.1M</p>", companion, [("EMEA total was 4.1M", replacement)])
+    edited = _plan("<p>EMEA total was 4.1M</p>", companion, [("EMEA total was 4.1M", replacement)])
 
     before, after = structure(companion), structure(edited.companion)
     assert after[0] == before[0] and after[2] == before[2]
     assert after[1] == [text.replace("EMEA total was 4.1M", replacement) for text in before[1]]
     for lead in ("   # heading", "    code", "- item", "1. first", "> quote", "trailing  "):
-        patched = plan("<p>Top</p>", "Top\n", [("Top", lead)]).companion
+        patched = _plan("<p>Top</p>", "Top\n", [("Top", lead)]).companion
         assert structure(patched)[0] == structure("Top\n")[0], lead
         assert structure(patched)[1] == [lead], lead
 
@@ -121,7 +126,7 @@ def test_tag_names_references_and_declarations_are_read_the_way_a_browser_reads_
     for document, code in refused.items():
         old = "AB Target" if "&#" in document else "Target"
         assert _refused(document, [(old, "CHANGED")]).code == code, document
-    kept = plan("<p>a&#1;b &#128;</p>", None, [("b \u20ac", "c")]).html
+    kept = _plan("<p>a&#1;b &#128;</p>", None, [("b \u20ac", "c")]).html
     assert kept == "<p>a&#1;c</p>"
 
 
@@ -140,11 +145,32 @@ def test_text_sent_as_page_source_is_named_and_candidates_stay_short():
     assert all(len(candidate) <= 200 for candidate in ambiguous.extra["candidates"])
 
 
-def test_values_that_cannot_be_stored_are_refused_before_anything_is_planned():
-    for replacements in ([], [{"old_text": "", "new_text": "x"}], [{"old_text": "a\x00", "new_text": "x"}]):
+def test_values_that_cannot_be_stored_or_ops_that_do_not_exist_are_refused_before_planning():
+    for ops in (
+        [],
+        [{"op": "replace_text", "old": "", "new": "x"}],
+        [{"op": "replace_text", "old": "a\x00", "new": "x"}],
+        [{"op": "replace_text", "old": "a", "span": "s0_000000000000", "new": "x"}],
+        [{"op": "replace_text", "old": "a", "new": "\ud800"}],
+    ):
         with pytest.raises(ArtifactError) as refused:
-            validate(replacements, "key", None, 1)
-        assert (refused.value.code, refused.value.status) == ("invalid_text_edit", 422)
-    with pytest.raises(ArtifactError) as surrogate:
-        validate([{"old_text": "a", "new_text": "\ud800"}], "key", None, 1)
-    assert surrogate.value.code == "invalid_text_edit"
+            validate(ops, "key", None, 1, None)
+        assert (refused.value.code, refused.value.status) == ("invalid_edit", 422), ops
+    with pytest.raises(ArtifactError) as unknown:
+        validate([{"op": "set_block", "block_id": "b1", "html": "<p>x</p>"}], "key", None, 1, None)
+    assert (unknown.value.code, unknown.value.status) == ("unsupported_op", 422)
+    assert unknown.value.extra["supported_ops"] == ["replace_text"]
+
+
+def test_outline_spans_edit_their_own_version_and_are_refused_on_another():
+    document = "<html><head><title>T</title></head><body><h1> Q3 report </h1>\n<p>EMEA &amp; APAC</p></body></html>"
+    spans = outline(document, 0, 10)["spans"]
+
+    edited = plan(document, None, [Replacement(new="Q4 report", span=spans[0]["id"])])
+    stale = document.replace("Q3", "Q2")
+
+    assert [span["text"] for span in spans] == ["Q3 report", "EMEA & APAC"]
+    assert edited.html == document.replace(" Q3 report ", " Q4 report ")
+    with pytest.raises(ArtifactError) as refused:
+        plan(stale, None, [Replacement(new="x", span=spans[0]["id"])])
+    assert (refused.value.code, refused.value.status) == ("span_not_found", 409)
