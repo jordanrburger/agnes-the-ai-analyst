@@ -11061,10 +11061,16 @@ requires_postgres_backend` on DuckDB).
 "except_critical" | "everything"}`; session token or user PAT, own value only.
 
 `PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
-{"level": ...}`. Interactive session only: a PAT, an agent PAT or a chat
-sandbox credential gets `403`, so an agent can never raise its own level.
-Any other value → `422`. Audit action `user.approval_level.update`. No CLI or
-MCP surface; the page is `/settings/notifications`.
+{"level": ...}`. Interactive session only (with `agent_surface_parity` on, also
+a person's own full-surface PAT; never a service account's): a stack-surface
+PAT, an agent PAT, a connector or a chat sandbox credential gets `403`, so an
+agent can never raise its own level.
+Any other value → `422`. Audit action `user.approval_level.update`. The page is
+`/settings/notifications`. With `agent_surface_parity` on, `GET` also accepts the
+person's CLI login token and Claude connector (never a chat sandbox), and `PUT`
+also accepts the person's own full-surface personal token (never a stack-surface
+token, a connector or an agent run). CLI `agnes agent approval-level show|set`;
+MCP `approval_level_get` (read-only, a person's own connector only).
 
 - /api/me/preferences/approval-level
 
@@ -11073,8 +11079,9 @@ MCP surface; the page is `/settings/notifications`.
 The caller's own override for one agent they own, administer or were shared
 (`404 agent_not_found` otherwise). `GET` → `200 {"agent_id", "level": ... |
 null, "effective": ...}` (`level` null = the caller's default applies). `PUT`
-with `{"level": ... | null}` sets or clears it, interactive session only (as
-above). It applies to the caller only, never to the agent's owner or other
+with `{"level": ... | null}` sets or clears it, interactive session only, or
+with `agent_surface_parity` on also the person's own full-surface personal token
+(as above). It applies to the caller only, never to the agent's owner or other
 users. Audit action `user.approval_level.agent_update`. Same switch and backend
 rules as above; the control is in the agent builder's Unattended approvals
 section.

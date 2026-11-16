@@ -75,6 +75,7 @@ work — that is worse than not having the flag.
 | `agnes app jobs list\|runs\|show` | an app's jobs and their runs are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
+| `agnes agent approval-level show` | a person's approval levels are per-user server app-state, never pulled locally; text output ends with `source: server`, `--json` carries `"source": "server"`. |
 | `agnes agent handoff chains\|show` | chains of work handed between a person's agents are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes computer list\|show\|files\|services` | computers, their state, their files and their containers are server app-state and live on the server's runner, never pulled locally; text output ends with `source: server`. |
 | `agnes agent computer [show] <agent>` | the computer an agent works on, its state and its source are server app-state on the server's runner, never pulled locally; text output ends with `source: server`. |
