@@ -75837,7 +75837,8 @@
               {
                 "enum": [
                   "agnes",
-                  "support_tracker"
+                  "support_tracker",
+                  "connector"
                 ],
                 "type": "string"
               },
@@ -75845,7 +75846,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "description": "Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), or the Issue Connector that answered or passed the report on.",
             "title": "Actor Source"
           },
           "confidence": {
@@ -112803,7 +112804,8 @@
               {
                 "enum": [
                   "agnes",
-                  "support_tracker"
+                  "support_tracker",
+                  "connector"
                 ],
                 "type": "string"
               },
@@ -112811,7 +112813,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "description": "Where `actor` comes from: an Agnes user, a name the support tracker sent (who declined), or the Issue Connector that answered or passed the report on.",
             "title": "Actor Source"
           },
           "confidence": {

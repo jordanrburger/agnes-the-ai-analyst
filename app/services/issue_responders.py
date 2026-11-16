@@ -255,7 +255,8 @@ def _actor(move: Mapping[str, Any], emails: Mapping[str, str]) -> dict[str, str 
         email = emails.get(str(move["actor_id"]))
         return {"actor": email, "actor_source": "agnes" if email else None}
     if move.get("actor_name"):
-        return {"actor": move["actor_name"], "actor_source": "support_tracker"}
+        source = "support_tracker" if move["move"] in SUPPORT_MOVES else "connector"
+        return {"actor": move["actor_name"], "actor_source": source}
     return {"actor": None, "actor_source": None}
 
 

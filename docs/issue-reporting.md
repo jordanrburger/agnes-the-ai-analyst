@@ -847,9 +847,10 @@ and `support_follow_up` (a reply on a closed ticket moved a resolved report to
 a follow-up ticket and reopened it; the reason names the new ticket). Admins
 see the same history in the `/admin/issues` drawer.
 These rows name the report's current responder and do not bump the version.
-A move whose actor is not an Agnes user (a decline carries the name of the
-person who declined in the support tracker) shows that name with
-`actor_source: support_tracker`; moves that came from the support tracker
+A move whose actor is not an Agnes user shows that name with
+`actor_source: support_tracker` for a decline (the person who declined in the
+support tracker) or `connector` for an Issue Connector's answer or escalation;
+moves that came from the support tracker
 carry `from_support: true`. A report still waiting for triage has no responder
 to record a resolve against, so it gets no entry.
 

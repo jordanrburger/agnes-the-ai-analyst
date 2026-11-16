@@ -145,10 +145,9 @@ def test_comments_and_resolve(state_backend, seeded_app_both):
     again = c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=adm)
     assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved"
 
-    assert [x["body"] for x in c.get(f"/api/issues/{row['id']}", headers=tok).json()["comments"]] == [
-        "more detail",
-        "on it",
-    ]
+    assert [
+        (x["body"], x["author_display_name"]) for x in c.get(f"/api/issues/{row['id']}", headers=tok).json()["comments"]
+    ] == [("more detail", "Analyst"), ("on it", "Admin")]
 
 
 def test_resolve_of_an_unknown_issue_is_a_404(state_backend, seeded_app_both):

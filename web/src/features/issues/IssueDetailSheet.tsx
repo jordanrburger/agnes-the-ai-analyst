@@ -235,7 +235,12 @@ function CommentItem({
   return (
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
-        <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
+        <span
+          style={COMMENT_AUTHOR}
+          title={comment.author_display_name ? (comment.author_email ?? undefined) : undefined}
+        >
+          {authorName(comment)}
+        </span>
         <Badge variant="pill">{comment.author_team ?? facet.label}</Badge>
         <Timestamp value={comment.created_at} />
       </div>

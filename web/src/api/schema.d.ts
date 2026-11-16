@@ -36824,7 +36824,7 @@ export interface components {
         };
         IssueResponderMoveView: {
             actor?: string | null;
-            actor_source?: ("agnes" | "support_tracker") | null;
+            actor_source?: ("agnes" | "support_tracker" | "connector") | null;
             confidence?: number | null;
             created_at: string;
             from_name?: string | null;
@@ -42394,7 +42394,7 @@ export interface components {
         };
         ResponderHistoryMove: {
             actor?: string | null;
-            actor_source?: ("agnes" | "support_tracker") | null;
+            actor_source?: ("agnes" | "support_tracker" | "connector") | null;
             confidence?: number | null;
             created_at: string;
             from_id?: string | null;
