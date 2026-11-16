@@ -945,6 +945,23 @@ describe('chat stream: close codes', () => {
     },
   )
 
+  it('gives a newly opened conversation its own start-failure budget', async () => {
+    const t = await connected()
+    for (let attempt = 0; attempt < 10 && t.phase() !== 'failed'; attempt += 1) {
+      t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+      await vi.advanceTimersByTimeAsync(10_000)
+      const next = t.last()
+      if (next.closed) continue
+      next.open = true
+      next.handlers.onOpen()
+    }
+    expect(t.phase()).toBe('failed')
+    await t.stream.open('c2')
+    t.accept(t.last(), { type: 'admission_ready', protocol: 1 })
+    t.drop(CLOSE.sandboxStartFailed, 'sandbox_start_failed')
+    expect(t.phase()).not.toBe('failed')
+  })
+
   it('treats a 1012 close as a restart: shows the notice and keeps retrying past three attempts', async () => {
     const t = await connected()
     t.drop(CLOSE.serviceRestart)

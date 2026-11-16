@@ -876,6 +876,7 @@ export const createChatStream = (deps: StreamDeps) => {
       restart = null
     }
     attempts = 0
+    startFailures = 0
     chatId = id
     if (readOnly || revoked) return
     status('connecting')
@@ -936,6 +937,7 @@ export const createChatStream = (deps: StreamDeps) => {
     const id = chatId
     if (!live && !reopening) {
       attempts = 0
+      startFailures = 0
       await open(chatId, undefined, false)
     }
     if (!live && reopening) await reopening
