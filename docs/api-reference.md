@@ -2480,7 +2480,11 @@ reports `findings` as `{"available": false}`.
 `last_analyst_run`, `last_failure` and `hierarchy`.
 `waiting_count` is the number of session-store sessions that are quiet for 30
 minutes and not yet analysed at their latest revision, and `oldest_waiting_at`
-is the latest event time of the one that has waited longest. Both are `null` while the analyst corpus is off or the backend is DuckDB. It needs Transcript
+is the latest event time of the one that has waited longest. Both are `null` while the analyst corpus is off or the backend is DuckDB.
+`skipped_unchanged_7d` is the number of session-store revisions recorded in the
+last 7 days with no AI call because they render the same prompt as the
+analysed one, and `last_skip_at` is when the newest of them was recorded
+(`null` when none was). Both are `null` while the analyst corpus is off. It needs Transcript
 access. CLI: `agnes admin session-analysis status`. MCP:
 `admin_session_analysis_status`.
 

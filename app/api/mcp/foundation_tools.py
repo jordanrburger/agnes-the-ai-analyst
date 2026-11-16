@@ -8918,6 +8918,10 @@ def register_foundation_tools(
         when the oldest of them last received an event. Both are null while the
         analyst corpus is off or the backend is not Postgres. A count that
         keeps growing between runs means the schedule does not keep up.
+        ``skipped_unchanged_7d`` counts session revisions recorded in the last
+        7 days with no AI call because they render the same prompt as the
+        analysed one, and ``last_skip_at`` is the newest such skip in that
+        window; both are null while the analyst corpus is off.
 
         Reads ``GET /api/admin/session-analysis/status``; mirrors ``agnes
         admin session-analysis status``. No conversation content. Listed only
