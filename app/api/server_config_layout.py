@@ -7968,6 +7968,15 @@ FIELDS: dict[str, _Field] = {
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
         "control": "toggle",
     },
+    "corporate_memory_v2.question_offers": {
+        "label": "Offer open knowledge questions in chat",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
+        "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.impact_honest_numbers": {
         "label": "Honest numbers on Health & impact",
         "area": "knowledge",

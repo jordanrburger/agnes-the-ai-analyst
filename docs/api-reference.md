@@ -11159,6 +11159,43 @@ MCP surface. `GET /api/me/profile` reports the caller's Google Chat state in
 
 - /api/me/preferences/google-chat-notifications
 
+### `/api/me/preferences/question-offers` — open questions offered in chat
+
+Whether Agnes may offer the caller open knowledge questions colleagues raised,
+under a finished web chat answer. Session token or user PAT, own value only.
+Behind the rollout switch `memory_question_offers` (and `corporate_memory_v2`):
+while either is off both methods answer `404 {"error": "question_offers_disabled"}`.
+Postgres-only.
+
+`GET /api/me/preferences/question-offers` → `200 {"question_offers": true | false}`
+(`true` until set). `PUT` with `{"question_offers": false}` → `200` with the
+stored value; audit action `user.question_offers.update`. No CLI or MCP
+surface; the page is `/settings/memory`.
+
+- /api/me/preferences/question-offers
+
+### `/api/chat/{chat_id}/question-offer` and `/api/question-offers` — the offer line
+
+Web chat only, for the caller's own conversation; same switch and errors as
+above. Never reachable from an agent, the API or a schedule by design, so no
+CLI or MCP surface.
+
+`GET /api/chat/{chat_id}/question-offer` → `200 {"offer": {ask_id, question,
+turn_id, outcome} | null}`. `POST` with `{"turn_id": "…"}` after a finished
+turn offers one open question the conversation is on the topic of, if any, and
+returns it (or the conversation's earlier offer); see
+[corporate-memory-v2.md](corporate-memory-v2.md) → *Offered in chat* for who
+is offered what. `POST /api/question-offers/{ask_id}/answer` with
+`{"answer": "…"}` records the answer as a taught memory signal for review;
+`POST /api/question-offers/{ask_id}/not-me` declines it. Both return the
+settled offer; `404 ask_not_found` for an offer that is not the caller's,
+`409 ask_settled` once settled, `409 question_decided` when the question was
+answered meanwhile.
+
+- /api/chat/{chat_id}/question-offer
+- /api/question-offers/{ask_id}/answer
+- /api/question-offers/{ask_id}/not-me
+
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory-domain-suggestions

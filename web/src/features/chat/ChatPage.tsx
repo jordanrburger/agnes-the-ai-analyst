@@ -158,6 +158,8 @@ import { useRailSync } from './useRailSync'
 import { useNotifyNudge } from './useNotifyNudge'
 import { useWelcomeTour } from './useWelcomeTour'
 import { NotifyOfferCard } from './NotifyOfferCard'
+import { QuestionOfferCard } from './QuestionOfferCard'
+import { useQuestionOffer } from './useQuestionOffer'
 import { GapResolverCard } from './GapResolverCard'
 import { GAP_INTRO, gapCandidates, gapDone } from './gapResolver'
 import type { StackCandidate } from './addCommand'
@@ -211,6 +213,7 @@ export interface ChatPageProps {
   handoffChains?: boolean
   quickChoices?: boolean
   approvalAskAgain?: boolean
+  questionOffers?: boolean
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
@@ -330,6 +333,7 @@ export const ChatPage = ({
   handoffChains = false,
   quickChoices = false,
   approvalAskAgain = false,
+  questionOffers = false,
   onCreated,
   onOpen,
   onClearLink,
@@ -1135,6 +1139,14 @@ export const ChatPage = ({
     turnInFlight: session.state.turnInFlight,
     client: lifecycle,
   })
+  const questionOffer = useQuestionOffer({
+    enabled: questionOffers && !readOnly,
+    chatId,
+    turnInFlight: session.state.turnInFlight,
+    waiting: Object.values(session.state.decisions).some((card) => card.decision === null),
+    items: session.state.items,
+    client,
+  })
   useWelcomeTour({
     eligible:
       chatId === null &&
@@ -1918,6 +1930,16 @@ export const ChatPage = ({
               candidates={gap.candidates}
               seed={agent.seed}
               onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
+            />
+          </div>
+        )}
+        {!showLanding && chatId && questionOffer && (
+          <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
+            <QuestionOfferCard
+              offer={questionOffer}
+              chatId={chatId}
+              seed={agent.seed}
+              client={client}
             />
           </div>
         )}

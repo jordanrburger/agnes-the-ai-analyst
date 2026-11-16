@@ -3096,6 +3096,22 @@ _EXEMPT: dict[str, str] = {
         "caller's own choice of which artifact comments email them - profile "
         "page only; a personal notification setting, never an agent's choice"
     ),
+    "/api/me/preferences/question-offers": (
+        "caller's own choice of whether Agnes offers them open knowledge questions in chat - Settings, Memory "
+        "only; a personal setting, never an agent's choice"
+    ),
+    "/api/chat/{chat_id}/question-offer": (
+        "the line under a finished web chat answer that offers an open knowledge question - web chat only by "
+        "design: it must never run in agent, API or scheduled conversations, so it has no CLI or MCP surface"
+    ),
+    "/api/question-offers/{ask_id}/answer": (
+        "answers an open knowledge question offered under a web chat answer - web chat only; admins answer "
+        "questions through /api/memory/open-questions, which the CLI and MCP already reach"
+    ),
+    "/api/question-offers/{ask_id}/not-me": (
+        "declines an open knowledge question offered under a web chat answer - web chat only, a person's own "
+        "choice, never an agent's"
+    ),
     "/api/me/preferences/google-chat-notifications": (
         "caller's own choice of whether Agnes sends them Google Chat direct "
         "messages - profile page only; a personal notification setting, never "

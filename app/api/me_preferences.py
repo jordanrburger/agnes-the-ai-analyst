@@ -124,6 +124,38 @@ def set_google_chat_notifications(
     return GoogleChatNotifications(google_chat_notifications=value)
 
 
+class QuestionOffers(BaseModel):
+    """Whether Agnes may offer the caller open knowledge questions colleagues raised, under a finished chat answer. `true` until they turn it off."""
+
+    question_offers: bool
+
+
+def _require_question_offers() -> None:
+    if not (switches.switch_value("corporate_memory_v2") and switches.switch_value("memory_question_offers")):
+        raise HTTPException(status_code=404, detail={"error": "question_offers_disabled"})
+
+
+@router.get("/question-offers", response_model=QuestionOffers)
+def get_question_offers(user: dict = Depends(current_user)) -> QuestionOffers:
+    """Whether Agnes may offer the caller open knowledge questions in chat. On until they turn it off."""
+    _require_question_offers()
+    return QuestionOffers(question_offers=user_preferences_repo().get_question_offers(str(user["id"])))
+
+
+@router.put("/question-offers", response_model=QuestionOffers)
+def set_question_offers(body: QuestionOffers, user: dict = Depends(current_user)) -> QuestionOffers:
+    """Turn offers of open knowledge questions in chat on or off for the caller. Offers already shown stay answerable."""
+    _require_question_offers()
+    value = user_preferences_repo().set_question_offers(str(user["id"]), body.question_offers)
+    log_safe(
+        user_id=user["id"],
+        action="user.question_offers.update",
+        resource=f"user:{user['id']}",
+        params={"question_offers": value},
+    )
+    return QuestionOffers(question_offers=value)
+
+
 ApprovalLevelValue = Literal["ask", "except_critical", "everything"]
 
 
