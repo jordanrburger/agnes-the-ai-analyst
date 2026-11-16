@@ -228,12 +228,18 @@ NON_TYPE_BEARING_BOUND_KEYWORDS = {
     "string": frozenset({"minLength", "maxLength"}),
 }
 
+NON_TYPE_BEARING_TEXT_KEYWORDS = frozenset({"description", "summary", "title"})
+
 
 def _without_bounds(node: object) -> object:
     if isinstance(node, dict):
         node_type = node.get("type")
         bounds = NON_TYPE_BEARING_BOUND_KEYWORDS.get(node_type, frozenset()) if isinstance(node_type, str) else frozenset()
-        return {key: _without_bounds(value) for key, value in node.items() if key not in bounds}
+        return {
+            key: _without_bounds(value)
+            for key, value in node.items()
+            if key not in bounds and not (key in NON_TYPE_BEARING_TEXT_KEYWORDS and isinstance(value, str))
+        }
     if isinstance(node, list):
         return [_without_bounds(item) for item in node]
     return node

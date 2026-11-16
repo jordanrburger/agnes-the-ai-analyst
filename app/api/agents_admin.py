@@ -40,6 +40,7 @@ from app.agent_avatar import ACCESSORIES, GLASS_COLORS, GLASS_SHAPES, ROLES, pur
 from app.agent_looks import AgentAvatarLook, avatars_enabled, look_for_agent, looks_for_agents, looks_payload_for_user
 from app.agent_templates import BUILTIN_PREFIX
 from app.agents_model import (
+    REASON_PERSONAL_AGENT_UNDELETABLE,
     build_agent_card,
     is_admin_manageable_system_agent,
     may_manage_agent,
@@ -2725,6 +2726,14 @@ def refuse_undeletable(row: dict[str, Any]) -> None:
 
     if is_chief_of_staff(row):
         raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
+    from src.personal_agent.provisioning import is_personal_agent
+
+    if is_personal_agent(str(row.get("id") or "")):
+        raise _err(
+            409,
+            REASON_PERSONAL_AGENT_UNDELETABLE,
+            "your personal agent cannot be deleted; pause it in Agent settings instead",
+        )
 
 
 def delete_agent_profile(

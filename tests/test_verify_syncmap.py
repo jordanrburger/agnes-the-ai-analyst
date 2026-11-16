@@ -608,6 +608,29 @@ def test_openapi_bound_only_refresh_needs_no_regeneration():
     )
 
 
+def _described_snapshot(description: str) -> str:
+    schema = {"type": "object", "properties": {"flag": {"type": "boolean", "description": description}}}
+    return _snapshot(components={"schemas": {"Thing": schema}})
+
+
+def test_openapi_description_only_refresh_needs_no_regeneration():
+    """`gen:api` prints with `removeComments`, so a reworded description writes nothing."""
+    assert (
+        check_openapi_spa_types(
+            ["tests/snapshots/openapi.json"], _described_snapshot("before"), _described_snapshot("after")
+        )
+        == []
+    )
+
+
+def test_openapi_property_named_description_still_blocks():
+    before = _snapshot(components={"schemas": {"Thing": {"type": "object", "properties": {}}}})
+    after = _snapshot(
+        components={"schemas": {"Thing": {"type": "object", "properties": {"description": {"type": "string"}}}}}
+    )
+    assert len(check_openapi_spa_types(["tests/snapshots/openapi.json"], before, after)) == 1
+
+
 def test_openapi_property_named_like_a_bound_still_blocks():
     before = _snapshot(components={"schemas": {"Range": {"type": "object", "properties": {}}}})
     after = _snapshot(
