@@ -553,6 +553,30 @@ def _describe(
     }
 
 
+def _initial_joins(groups: list[list[str]], before: _Clusters, plain: _Clusters) -> int:
+    plain_roots: dict[str, set[str]] = defaultdict(set)
+    for fact_id, root in before.roots.items():
+        plain_roots[root].add(plain.roots[fact_id])
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    total = 0
+    for members in groups:
+        for member in members:
+            first, *rest = sorted(plain_roots[member])
+            for other in rest:
+                ra, rb = find(first), find(other)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+        total += len({find(min(plain_roots[member])) for member in members}) - 1
+    return total
+
+
 def identity_suggestions(
     aliases_by_fact: Mapping[str, Sequence[str]],
     attrs_by_fact: Mapping[str, Mapping[str, Any]],
@@ -598,9 +622,8 @@ def identity_suggestions(
             candidate = candidates.pop(attr)
             entry = {k: v for k, v in candidate.items() if k != "roles"}
             if role == PERSON_NAME:
-                identities = ({type_: current}, {type_: _with_role(current, role, attr)})
-                before_plain, after_plain = (_clusters(aliases, types, attrs, i, initials=False) for i in identities)
-                entry["initial_only_joins"] = (after_plain.count - after.count) - (before_plain.count - state.count)
+                plain = _clusters(aliases, types, attrs, {type_: _with_role(current, role, attr)}, initials=False)
+                entry["initial_only_joins"] = _initial_joins(_joined_groups(state, after), state, plain)
             accepted.append(
                 (
                     {

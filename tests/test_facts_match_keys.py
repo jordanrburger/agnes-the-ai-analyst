@@ -192,3 +192,21 @@ def test_a_suggestion_unlocked_by_another_follows_it_and_counts_initials_from_th
         coded[f"person:employee-{i}-0"] = {"name": f"{full.title()} {last.title()}"}
         coded[f"person:employee-{i}-1"] = {"name": f"{full[0].upper()}. {last.title()}"}
     assert _suggest(coded) == [("name", "person_name", 5, 5)]
+    rows = [
+        ("william-smith", "William Smith", "William Smith"),
+        ("w-smith", "W. Smith", "W. Smith"),
+        ("walter-smith", "Walter Smith", "Walter Jones"),
+        ("quinn-nakamura", "Quinn Nakamura", "Quinn Oda"),
+        ("nakamura-quinn", "Nakamura, Quinn", "Quinn Nakamura"),
+        ("lynne-rose", "Lynne Rose", "Lynne Blake"),
+        ("rose-lynne", "Rose, Lynne", "Lynne Rose"),
+    ]
+    from src.facts.merge_plan import identity_suggestions
+
+    found = identity_suggestions(
+        {nk: [f"person:{nk}"] for nk, _, _ in rows},
+        {nk: {"name": name, "legal_name": legal} for nk, name, legal in rows},
+        {nk: "person" for nk, _, _ in rows},
+        identity_from_mapping({"person": {"legal_name": "person_name"}}),
+    )
+    assert [(s["attr"], s["initial_only_joins"]) for s in found] == [("name", 0)]
