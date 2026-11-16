@@ -3023,7 +3023,9 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   padding: calc(2 * var(--space-4)) 0 0 32px;
 }
 .sidenav-page__main > .detail-page,
-.sidenav-page__main > .index-page {
+.sidenav-page__main > .index-page,
+.sidenav-page__main > .index-page-frame,
+.sidenav-page__main > .page-skeleton {
   width: 100%;
   max-width: 960px;
   margin-inline: auto;
@@ -5617,7 +5619,29 @@ button.resource-chip:active {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 720px;
+  max-width: 760px;
+}
+
+.page-skeleton__with-nav {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+
+.page-skeleton__article {
+  max-width: 760px;
+  min-width: 0;
+}
+
+@media (max-width: 860px) {
+  .page-skeleton__with-nav {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page-skeleton__nav {
+    display: none;
+  }
 }
 
 .index-row-skeleton td {
