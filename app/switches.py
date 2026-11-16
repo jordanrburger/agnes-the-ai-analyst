@@ -6709,6 +6709,27 @@ SWITCHES: tuple[Switch, ...] = (
             "are kept forever, as before. Read on every run."
         ),
     ),
+    Switch(
+        name="workflow_version_test_runs",
+        purpose="rollout",
+        issue=5670,
+        introduced="2026-11-16",
+        config_keys=("features", "workflow_version_test_runs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Workflow test runs of any saved version: the owner and the workflow's Editors start a test run of "
+            "any saved version, not only the active one. Reads run for real with the owner's access, every write "
+            "is simulated and shown, approvals are not asked and a person step asks the person who started the "
+            "test. A version that is not active needs a readiness check with no blocker except the data-sharing "
+            "acknowledgements, and the run shows those data-sharing sentences. Needs `agent_workflows`. Off: only "
+            "the owner starts a test run, and only of the active version. Read on every request."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

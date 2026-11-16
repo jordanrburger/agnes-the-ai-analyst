@@ -68,6 +68,7 @@ export const SHOW: WorkflowShow = {
   deputy_view: false,
   viewer_is_deputy: false,
   can_manage: true,
+  can_test_versions: false,
   instance: false,
   job_grant: null,
   versions: [

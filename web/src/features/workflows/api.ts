@@ -340,6 +340,17 @@ export function workflowsApi(api: ApiClient) {
           },
         }),
       ),
+    startVersionTest: (
+      id: string,
+      version: number,
+      input?: Record<string, unknown>,
+    ): Promise<WorkflowRun> =>
+      unwrap(
+        api.POST('/api/workflows/{artifact_id}/test-runs', {
+          params: { path: { artifact_id: id } as never },
+          body: { version, ...(input ? { input } : {}) },
+        }),
+      ),
     startReplay: (
       id: string,
       runId: string,

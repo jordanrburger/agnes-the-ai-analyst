@@ -34,7 +34,7 @@ PAUSE_REASONS: tuple[str, ...] = (
     "owner_request",
 )
 WATCH_OUTCOMES: tuple[str, ...] = ("failed", "blocked", "outcome_unknown")
-ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired")
+ACTIVATION_STATES: tuple[str, ...] = ("active", "superseded", "retired", "test")
 RUN_STATES: tuple[str, ...] = (
     "queued",
     "running",
@@ -191,7 +191,7 @@ class WorkflowActivation(Base):
         ),
         CheckConstraint(_in("state", ACTIVATION_STATES), name="ck_workflow_activations_state"),
         CheckConstraint("char_length(note) <= 500", name="ck_workflow_activations_note_length"),
-        CheckConstraint("(state = 'active') = (retired_at IS NULL)", name="ck_workflow_activations_retired"),
+        CheckConstraint("(state IN ('active', 'test')) = (retired_at IS NULL)", name="ck_workflow_activations_retired"),
         Index(
             "uq_workflow_activations_active",
             "artifact_id",

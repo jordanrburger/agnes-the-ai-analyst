@@ -242,6 +242,23 @@ def detail_view(
         "definition_version": definition.get("version_number"),
         "definition": definition.get("definition"),
         "field_origins": _field_origins(definition.get("definition")),
+        **_version_test(root, definition),
+    }
+
+
+def _version_test(root: dict[str, Any], definition: dict[str, Any]) -> dict[str, Any]:
+    from src.repositories import workflow_activations_repo
+
+    if definition.get("activation_state") != "test":
+        return {"version_test": False, "disclosure_not_acknowledged": []}
+    snapshot = workflow_activations_repo().get(root["activation_id"]) or {}
+    return {
+        "version_test": True,
+        "disclosure_not_acknowledged": [
+            str(item["text"])
+            for item in snapshot.get("acknowledgements") or []
+            if isinstance(item, dict) and item.get("text")
+        ],
     }
 
 

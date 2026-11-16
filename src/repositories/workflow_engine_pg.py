@@ -623,10 +623,10 @@ class WorkflowEnginePgRepository:
                 conn.execute(
                     sa.text(
                         "WITH RECURSIVE chain AS ("
-                        "SELECT id, parent_run_id, artifact_id, activation_id, authority_epoch, state, cancel_requested_at "
-                        "FROM workflow_runs WHERE id = :run "
+                        "SELECT id, parent_run_id, artifact_id, activation_id, authority_epoch, state, cancel_requested_at, "
+                        "mode FROM workflow_runs WHERE id = :run "
                         "UNION ALL SELECT p.id, p.parent_run_id, p.artifact_id, p.activation_id, p.authority_epoch, "
-                        "p.state, p.cancel_requested_at "
+                        "p.state, p.cancel_requested_at, p.mode "
                         "FROM workflow_runs p JOIN chain c ON p.id = c.parent_run_id) "
                         "SELECT r.state AS run_state, r.cancel_requested_at AS run_cancel, "
                         "r.authority_epoch AS run_epoch, r.mode AS mode, root.state AS root_state, "
@@ -635,7 +635,8 @@ class WorkflowEnginePgRepository:
                         "JOIN workflows w ON w.artifact_id = c.artifact_id) AS workflow_paused, "
                         "(SELECT COALESCE(bool_or(w.authority_epoch <> c.authority_epoch), FALSE) FROM chain c "
                         "JOIN workflows w ON w.artifact_id = c.artifact_id) AS epoch_moved, "
-                        "(SELECT COALESCE(bool_or(a.state <> 'active' OR a.authority_epoch <> c.authority_epoch), FALSE) "
+                        "(SELECT COALESCE(bool_or(NOT (a.state = 'active' OR (a.state = 'test' AND c.mode = 'test')) "
+                        "OR a.authority_epoch <> c.authority_epoch), FALSE) "
                         "FROM chain c JOIN workflow_activations a ON a.id = c.activation_id) AS activation_inactive, "
                         "(SELECT COALESCE(bool_or(c.cancel_requested_at IS NOT NULL OR c.state = 'cancelled'), FALSE) "
                         "FROM chain c) AS chain_cancelled, "

@@ -91,6 +91,104 @@ def _require_owner(workflow: dict[str, Any], caller_user_id: str, principal: Any
         raise RunRefused("not_owner", "only the workflow's owner starts a run", 403)
 
 
+def version_tests_on() -> bool:
+    from app.instance_config import get_workflow_version_test_runs_enabled
+
+    return get_workflow_version_test_runs_enabled()
+
+
+def may_test_versions(user: Any, workflow: dict[str, Any] | None, caller_user_id: str) -> bool:
+    if workflow is None or not version_tests_on():
+        return False
+    try:
+        _require_tester(workflow, caller_user_id, user, editors=True)
+    except RunRefused:
+        return False
+    return True
+
+
+def _require_tester(workflow: dict[str, Any], caller_user_id: str, principal: Any, *, editors: bool) -> None:
+    from app.artifacts.access import PRINCIPAL_TYPES, at_least
+
+    from src.workflows import exposure
+
+    try:
+        _require_owner(workflow, caller_user_id, principal, "test_run")
+        return
+    except RunRefused:
+        if not editors or exposure.is_instance_workflow(workflow) or isinstance(principal, PRINCIPAL_TYPES):
+            raise
+    if not at_least(_level(principal, workflow["artifact_id"]), "manage"):
+        raise RunRefused("not_owner", "only the workflow's owner or one of its Editors starts a test run", 403)
+
+
+def _start_version_test(
+    *,
+    caller_user_id: str,
+    artifact_id: str,
+    version_number: int,
+    idempotency_key: str | None,
+    input_value: Any,
+) -> dict[str, Any]:
+    import json
+    from datetime import UTC
+
+    from src.repositories import workflow_runs_repo, workflows_repo
+    from src.workflows.errors import ActivationConflict, EpochMismatch, PayloadConflict
+    from src.workflows.readiness import readiness
+
+    version = workflows_repo().get_version(artifact_id, version_number)
+    if version is None:
+        raise RunRefused("version_not_found", f"this workflow has no version {version_number}", 404)
+    definition = version.get("definition") or {}
+    test_input = _test_input(definition, input_value, False)
+    report = readiness(artifact_id, version_number, probe=True)
+    if report.blocking_count or not report.checks or report.digest is None or report.authority_epoch is None:
+        count = report.blocking_count or 1
+        raise RunRefused(
+            "not_ready",
+            f"version {version_number} is not ready to test: its readiness check lists {count} "
+            f"{'problem' if count == 1 else 'problems'} to fix first",
+        )
+    stamp = datetime.now(UTC).isoformat()
+    disclosure = [
+        {
+            "pair_id": pair["pair_id"],
+            "source": pair["source"],
+            "destination": pair["destination"],
+            "text": pair["text"],
+            "shown_to": caller_user_id,
+            "at": stamp,
+        }
+        for pair in report.disclosure["acknowledgements_required"]
+    ]
+    usd = (definition.get("budget") or {}).get("usd")
+    try:
+        run, created = workflow_runs_repo().create_version_test_run(
+            artifact_id=artifact_id,
+            version_number=version_number,
+            expected_digest=report.digest,
+            expected_epoch=report.authority_epoch,
+            initiator_user_id=caller_user_id,
+            pins=json.loads(json.dumps(report.pins, default=str)),
+            execution_snapshot=json.loads(json.dumps(report.execution_snapshot, default=str)),
+            disclosure=json.loads(json.dumps(disclosure, default=str)),
+            trigger_key=f"test:{idempotency_key}" if idempotency_key else None,
+            budget_cap_usd=Decimal(str(usd)) if usd is not None else None,
+            input_value=test_input,
+        )
+    except WorkflowPaused as exc:
+        raise RunRefused("workflow_paused", exc.message) from exc
+    except (EpochMismatch, PayloadConflict) as exc:
+        raise RunRefused("readiness_changed", f"{exc.message}; try again") from exc
+    except ActivationConflict as exc:
+        raise RunRefused("not_ready", exc.message) from exc
+    except ActivationInactive as exc:
+        raise RunRefused("activation_inactive", exc.message) from exc
+    kick_run(run["id"], priority=PERSON_STARTED)
+    return {**run, "created": created}
+
+
 def start_run(
     *, caller_user_id: str, artifact_id: str, idempotency_key: str | None = None, principal: Any = None
 ) -> dict[str, Any]:
@@ -131,12 +229,34 @@ def start_test_run(
     input_value: Any = None,
     replay_run_id: str | None = None,
     expected_activation_id: str | None = None,
+    version_number: int | None = None,
 ) -> dict[str, Any]:
-    from src.repositories import workflow_runs_repo, workflows_repo
+    from src.repositories import workflow_activations_repo, workflow_runs_repo, workflows_repo
     from src.workflows import service as workflow_service
 
     workflow = _workflow(artifact_id)
-    _require_owner(workflow, caller_user_id, user, "test_run")
+    versions_on = version_tests_on()
+    plain = from_step is None and seed_run_id is None and replay_run_id is None
+    if version_number is not None and not versions_on:
+        raise RunRefused(
+            "feature_disabled", "a test run of a version that is not active is switched off on this instance"
+        )
+    if version_number is not None and not plain:
+        raise RunRefused(
+            "invalid_request", "version cannot be combined with from_step, seed_run_id or replay_run_id", 422
+        )
+    _require_tester(workflow, caller_user_id, user, editors=versions_on and plain)
+    current = workflow_activations_repo().get_active(artifact_id)
+    if version_number is not None and (current is None or int(current["version_number"]) != version_number):
+        return _start_version_test(
+            caller_user_id=caller_user_id,
+            artifact_id=artifact_id,
+            version_number=version_number,
+            idempotency_key=idempotency_key,
+            input_value=input_value,
+        )
+    if current is None and versions_on and plain:
+        raise RunRefused("not_activated", "this workflow has no active version; name a saved version to test")
     activation = _active(artifact_id)
     if (from_step is None) != (seed_run_id is None):
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
@@ -521,9 +641,11 @@ __all__ = [
     "cancel_run",
     "inspect_run",
     "list_runs",
+    "may_test_versions",
     "paths_report",
     "run_for",
     "runs_exist",
     "start_run",
     "start_test_run",
+    "version_tests_on",
 ]

@@ -3271,6 +3271,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets workflows create Jira issues through the Atlassian connection, in a project and issue type "
         "fixed by the workflow. Needs agentic workflows. Off by default.",
     },
+    "features.workflow_version_test_runs": {
+        "label": "Workflow test runs of any version",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Lets the owner and Editors of a workflow test any saved version before it is activated: reads "
+        "run for real and every write is only simulated. Needs agentic workflows. Off by default.",
+    },
     "features.workflow_phone_calls": {
         "label": "Workflow phone calls",
         "area": "server",

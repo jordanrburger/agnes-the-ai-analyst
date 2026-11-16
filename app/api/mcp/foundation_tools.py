@@ -19503,8 +19503,9 @@ def register_foundation_tools(
         input: dict[str, Any] | None = None,
         replay_run_id: str | None = None,
         expected_activation_id: str | None = None,
+        version: int | None = None,
     ) -> dict:
-        """Start a test run: reads run live, writes are simulated and labelled. Only the owner may.
+        """Start a test run: reads run live, writes are simulated and labelled. Only the owner may, and with the version test switch on also the workflow's Editors.
 
         Args:
             artifact_id:     The workflow's artifact id, share id, or reader link.
@@ -19517,6 +19518,10 @@ def register_foundation_tools(
                              event context. Not combined with ``from_step`` or ``seed_run_id``.
             expected_activation_id: With ``replay_run_id``: refuse with ``version_changed`` if the active
                              activation is another one.
+            version:         A saved version to test instead of the active one, while the instance's
+                             ``workflow_version_test_runs`` switch is on. Its readiness check must show no problem
+                             except the data-sharing acknowledgements (``409 not_ready`` otherwise). Not combined
+                             with ``from_step``, ``seed_run_id`` or ``replay_run_id``.
 
         Returns the run. Mirrors ``POST /api/workflows/{id}/test-runs`` and ``agnes workflow test-run``.
         """
@@ -19530,6 +19535,7 @@ def register_foundation_tools(
                 "input": input,
                 "replay_run_id": replay_run_id,
                 "expected_activation_id": expected_activation_id,
+                "version": version,
             }.items()
             if v is not None
         }

@@ -76,6 +76,9 @@ def workflow_test_run(
     input_text: str | None = typer.Option(
         None, "--input", help="For a workflow that starts from a form: the answers as JSON, @FILE or - for stdin."
     ),
+    version: int | None = typer.Option(
+        None, "--version", min=1, help="Test this saved version instead of the active one (switch-gated)."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Start a test run: reads run live, writes are simulated."""
@@ -87,6 +90,7 @@ def workflow_test_run(
             "idempotency_key": key,
             "replay_run_id": replay,
             "expected_activation_id": expect_activation,
+            "version": version,
         }.items()
         if v
     }

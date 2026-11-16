@@ -211,10 +211,11 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
 
 def _check_activation(gate: _Gate, activation: dict[str, Any], workflow: dict[str, Any], run: dict[str, Any]) -> None:
     from src.repositories import workflow_activations_repo
+    from src.workflows.locks import activation_runs
 
-    if activation["state"] != "active":
+    if not activation_runs(activation["state"], run.get("mode")):
         gate.refuse("activation_inactive", "the activation is no longer the active one")
-    else:
+    elif activation["state"] == "active":
         current = workflow_activations_repo().get_active(activation["artifact_id"])
         if current is None or current["id"] != activation["id"]:
             gate.refuse("activation_inactive", "the activation is no longer the active one")
