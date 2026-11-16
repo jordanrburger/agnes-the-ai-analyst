@@ -395,12 +395,6 @@ def _gate_artifact_sheets() -> bool:
     return _gate_artifacts() and bool(switch_value("artifact_sheets"))
 
 
-def _gate_artifact_content_and_design_separation() -> bool:
-    from src.artifacts.text_edit import enabled
-
-    return _gate_artifacts() and enabled()
-
-
 def _gate_home_dashboard() -> bool:
     from app.instance_config import get_home_dashboard_enabled
 
@@ -527,7 +521,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifact_recently_opened": _gate_artifact_recently_opened,
     "artifact_guests": _gate_artifact_guests,
     "artifact_sheets": _gate_artifact_sheets,
-    "artifact_content_and_design_separation": _gate_artifact_content_and_design_separation,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "claude_enterprise_analytics": _gate_claude_enterprise_analytics,

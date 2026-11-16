@@ -1165,6 +1165,38 @@ the better way to reach them.
 `--html` needs the Space reader, which your administrator turns on. Without it
 the command answers `404`.
 
+### Changing only the text of an HTML artifact
+
+When your administrator has turned on text edit, an Editor, or an agent the owner allowed to edit the
+artifact's content, can change chosen text on the home page of an HTML artifact without republishing
+the page. Only the text you name changes; markup, styles and scripts stay as they are. How the page looks
+is not checked, so open the new version and look at it: longer words can wrap or overflow, and a script
+that reads the text can behave differently.
+
+```bash
+agnes artifact text-edit <id> --base-version 12 --old "Q3 revenue" --new "Q4 revenue"
+```
+
+Repeat `--old` and `--new` to change several places at once, or put the pairs in a JSON file and pass
+`--replacements-file`. Your assistant does the same with its text edit tool.
+
+- Write the text exactly as a reader sees it, with the same capital letters, spaces and punctuation:
+  `Tom & Jerry`, not the `Tom &amp; Jerry` of the page source.
+- It must appear exactly once. When it appears more often you are shown the places, so you can add some
+  of the words around it.
+- It must sit inside one element. Text split by formatting, such as a bold word in the middle, has to be
+  changed piece by piece.
+- Text inside scripts, styles, comments, the page title, form fields, charts drawn as SVG and attributes
+  such as alt text cannot be changed this way.
+- A page with a Markdown companion gets the same change in its companion. When the companion cannot take
+  exactly the same change in its plain text, nothing is published, so the two never disagree.
+- The edit applies to the newest version. When readers are pinned to an older version, they keep seeing
+  it until you show the new one, and the answer tells you so.
+- The new version gets its own security review, like any other version. To bring back an older design,
+  first publish that older version again as a new version, then change its text.
+- If the answer was lost, repeat the command with the same idempotency key. You get the first result
+  instead of a second version.
+
 ## Decisions
 
 Comments say what people think; **decisions** record what was decided. Open
