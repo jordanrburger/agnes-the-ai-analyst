@@ -213,6 +213,8 @@ def test_lists_name_the_team_and_a_responder_whose_kind_changed_can_take_it_agai
     admin_rows = _get(env, "/api/admin/issues", env["admin_token"]).json()["data"]
     assert [r["responder"] for r in admin_rows if r["id"] == row["id"]] == [data]
     assert [r["responder"] for r in _get(env, ASSIGNED, env["member"]).json()["data"]] == [data]
+    assert _get(env, f"/api/issues/{row['id']}", env["member"]).json()["responder"] == data
+    assert _get(env, f"/api/issues/{row['id']}", env["analyst_token"]).json()["responder"] is None
 
     rubric = _get(env, RUBRIC, env["admin_token"]).json()
     tracker = {"id": "data", "name": "Data team", "description": "Numbers.", "kind": "support_tracker"}

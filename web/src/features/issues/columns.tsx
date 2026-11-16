@@ -44,10 +44,6 @@ export interface IssueColumnsOptions {
   onOpen?: (row: IssueQueueRow) => void
 }
 
-export function holdsTriaged(rows: IssueQueueRow[] | undefined): boolean {
-  return (rows ?? []).some((r) => r.responder != null)
-}
-
 function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
   return event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
 }

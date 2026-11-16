@@ -11,13 +11,13 @@ import {
 } from '../../patterns'
 import { useCommentComposer } from '../../features/issues/useCommentComposer'
 import { DETAIL_REFRESH_MS, issuesApi, LIST_REFRESH_MS } from '../../features/issues/api'
-import { holdsTriaged, issueColumns } from '../../features/issues/columns'
+import { issueColumns } from '../../features/issues/columns'
 import {
   IssueDetailSheetBody,
   issueDetailSubtitle,
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
-import { useIssueResponderPanel } from '../../features/issues/IssueResponderPanel'
+import { useIssueResponderPanel } from '../../features/issues/useIssueResponderPanel'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 import { humanError } from '../../api/errorMessages'
@@ -144,9 +144,9 @@ function MyIssuesRoute() {
   const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
     openReport(null),
   )
-  const responderPanel = useIssueResponderPanel(client, detail.data, refresh, () =>
-    openReport(null),
-  )
+  const responderPanel = useIssueResponderPanel(client, detail.data, refresh, {
+    onReassigned: () => openReport(null),
+  })
 
   const composer = useCommentComposer({
     issueId: openId,
@@ -213,7 +213,7 @@ function MyIssuesRoute() {
         columns: issueColumns(showCategory, {
           basePath: scopeHref(current),
           viewer: onAssigned ? 'admin' : 'reporter',
-          showTeam: holdsTriaged(rows),
+          showTeam: onAssigned,
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,

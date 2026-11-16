@@ -1194,7 +1194,11 @@ describe('Assigned to my teams', () => {
   const queue = (responderQueue: boolean): Record<string, Handler> => ({
     'GET /api/issues/mine': () => json({ data: [], count: 0, responder_queue: responderQueue }),
     'GET /api/issues/assigned': () =>
-      json({ data: [{ ...OPEN_ONE, responder: TRIAGE.responder }], count: 1, responder_queue: true }),
+      json({
+        data: [{ ...OPEN_ONE, responder: TRIAGE.responder }],
+        count: 1,
+        responder_queue: true,
+      }),
   })
 
   it('offers the scope only to a member of a responder group', async () => {

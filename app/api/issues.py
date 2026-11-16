@@ -472,7 +472,7 @@ class IssueStaffQueueRow(IssueQueueRow):
     responder: IssueResponderRef | None = Field(
         default=None,
         description="The responder that holds the report, while issue triage and responder queues are on; null for a "
-        "report not yet triaged.",
+        "report not yet triaged, and for a caller who is neither its responder nor an admin.",
     )
 
 
@@ -2269,6 +2269,7 @@ async def get_issue(
         "answer_hold": _answer_hold_view(repo, row, user, staff=admin or triage is not None),
         "via": via,
         "external_reporter": external_reporter,
+        "responder": triage["responder"] if triage else None,
     }
 
 

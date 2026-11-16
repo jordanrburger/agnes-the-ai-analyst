@@ -74650,7 +74650,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",
@@ -76234,7 +76234,7 @@
                 "type": "null"
               }
             ],
-            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged."
+            "description": "The responder that holds the report, while issue triage and responder queues are on; null for a report not yet triaged, and for a caller who is neither its responder nor an admin."
           },
           "screenshot_expected": {
             "title": "Screenshot Expected",

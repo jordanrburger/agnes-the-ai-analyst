@@ -149,7 +149,7 @@ def reassign_choices(
     return [
         r
         for r in live_targets(rubric)
-        if (r.id != current_id or r.kind != current_kind or (retry_tracker and r.kind == "support_tracker"))
+        if ((r.id, r.kind) != (current_id, current_kind) or (retry_tracker and r.kind == "support_tracker"))
         and (r.kind != "support_tracker" or tracker_ok)
         and sees_report(r, row)
     ]
@@ -353,12 +353,12 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
 
 
 def holding_responders(issue_ids: list[str]) -> dict[str, dict[str, str]]:
-    rubric = active_rubric()
-    if rubric is None or not issue_ids:
+    rubric = active_rubric() if issue_ids else None
+    if rubric is None:
         return {}
     from src.repositories import issue_triage_repo
 
-    held = {i: t["responder_id"] for i, t in issue_triage_repo().get_many(issue_ids).items() if t.get("responder_id")}
+    held = issue_triage_repo().responders_of(issue_ids)
     refs = {rid: responder_ref(resolve_responder(rubric, rid)) for rid in set(held.values())}
     return {i: refs[rid] for i, rid in held.items()}
 
