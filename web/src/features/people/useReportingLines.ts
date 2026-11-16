@@ -29,9 +29,17 @@ export function useReportingLines({
   highlight,
   unit,
 }: ReportingLinesArgs) {
-  const wanted = focus ?? (from ? undefined : viewer)
+  const lensOn = Boolean(highlight || unit)
+  const wanted = focus ?? (from || lensOn ? undefined : viewer)
   const lens = { ...(highlight && { highlight }), ...(unit && { unit }) }
-  const base: LinesQuery = { root: from, depth, focus: wanted, includeAgents, ...lens }
+  const base: LinesQuery = {
+    root: from,
+    depth,
+    focus: wanted,
+    includeAgents,
+    ...lens,
+    ...(lensOn && { reveal: true }),
+  }
   const first = useQuery({
     queryKey: linesKey(base),
     queryFn: () => reportingLines(base),
@@ -102,9 +110,18 @@ export function useReportingLines({
     }),
   )
   const lastPage = pages[pages.length - 1]
+  const focusId = first.data?.focus_id ?? undefined
+  const paths = useMemo(() => {
+    if (!lensOn) return undefined
+    const chains = [...tree.nodes.values()]
+      .filter((node) => node.highlight_match)
+      .map((node) => linesChain(tree, node.id))
+    if (focusId) chains.push(linesChain(tree, focusId))
+    return { chains, ancestors: new Set(chains.flatMap((chain) => chain.slice(0, -1))) }
+  }, [lensOn, tree, focusId])
   const isOpen = useCallback(
-    (id: string) => toggled[id] ?? linesOpenByDefault(tree, id),
-    [toggled, tree],
+    (id: string) => toggled[id] ?? (paths ? paths.ancestors.has(id) : linesOpenByDefault(tree, id)),
+    [toggled, tree, paths],
   )
   const request = (node: Pick<LinesNode, 'id'>) => {
     const index = loadAll.indexOf(node.id)
@@ -123,15 +140,17 @@ export function useReportingLines({
   const revealed =
     reveals.length > 0
       ? reveals[reveals.length - 1]! + (opened[opened.length - 1]?.data?.highlight_revealed ?? 0)
-      : 0
+      : (first.data?.highlight_revealed ?? 0)
   const revealing = opened.some((query) => query.isPending)
   const failedReveal = opened.find((query) => query.isError)
   const retryReveal = () => void failedReveal?.refetch()
   const reveal = (offset: number) =>
     setReveals((prev) => (prev.includes(offset) ? prev : [...prev, offset]))
-  const focusId = first.data?.focus_id ?? undefined
   const you = viewer ? personId(viewer) : undefined
-  const path = useMemo(() => new Set(linesChain(tree, focusId ?? you)), [tree, focusId, you])
+  const path = useMemo(
+    () => new Set(linesChain(tree, focusId ?? (lensOn ? undefined : you))),
+    [tree, focusId, you, lensOn],
+  )
   return {
     first,
     tree,
@@ -153,6 +172,7 @@ export function useReportingLines({
     focusId,
     you,
     path,
+    paths,
     reveal,
     revealed,
     revealing,

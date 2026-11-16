@@ -90,7 +90,6 @@ describe('chart node mapping', () => {
       current: true,
       childCount: 5,
       missing: 0,
-      stubLabel: '+ 4 more here',
     })
   })
 

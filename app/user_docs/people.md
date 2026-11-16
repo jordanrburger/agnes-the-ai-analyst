@@ -50,12 +50,15 @@ peers, so the top and your card fit on screen; click it to show those peers.
 The path down to your card is drawn in colour and your card says **(you)**. If
 you are not in the directory yet, it opens from the top and says so.
 
-With a view on, the cards it picks look as usual and every other card is faded,
-and so is a **+ N more here** card unless a match is among the peers it folds.
-A closed card says how many matches sit under it ("3 reports · 7 agents
+With a view on, the chart opens the way down to each card the view picks and
+fits them on screen: the people on the way stay, their other colleagues fold
+into one **+ N more here** card, and every card the view does not pick is
+faded, a **+ N more here** card too unless a match is among the people it
+folds. A closed card says how many matches sit under it ("3 reports · 7 agents
 below"), and a line under the controls says how many there are in the company,
-in the unit, or from the person the chart starts at down, with **Show where**, which opens the chart along the way to each of
-them, 200 at a time, then **Show the next N**. **Needs fixing** marks people
+in the unit, or from the person the chart starts at down. A view with more than
+200 matches opens the first 200, then **Show the next N**. **Collapse all**
+returns to the view's paths and **Expand all** opens everything. **Needs fixing** marks people
 whose manager is not in the directory, who sit in a reporting loop, whose
 account is deactivated, whom directory sync stopped reporting, or who are alone
 at the top with no manager and nobody under them, and agents whose accountable
@@ -87,7 +90,8 @@ the person is accountable for that you may see (agents never count as reports);
 opening it loads them, and **Show N more direct reports** loads the rest of a
 branch you only see part of. A large top of the company comes fifty cards at a
 time, the biggest branches first, with **Show N more at the top**. **Find a
-person** opens that person's line, and Back returns to where you were.
+person** opens the way down to that person, marks their card and opens their
+panel, and Back returns to where you were.
 
 The chart is one stop for the Tab key and the arrow keys follow the drawing: Up
 goes to the person's manager, Down to the first person who reports to them (it
@@ -97,13 +101,18 @@ manager, Shift+Up closes an open card and Enter opens the person's panel.
 ### The person panel
 
 A click on a person's card in the chart, or on a row in the List, opens their
-panel beside it instead of a new page: whom they report to and who reports to
-them, how many reports and agents they have, their first Responsibilities and
-Capabilities and the agents they answer for. Click a name in the panel to move
+panel beside it instead of a new page: their unit, title and email, whom they
+report to, who reports to them and who shares their manager, their first
+Responsibilities and Capabilities and the agents they answer for. Click a name in the panel to move
 to that person. **Open profile** opens their full page, **Start chart here**
 starts the chart from them (only for someone in the directory), and **Report a
-correction** opens the correction form right there. Esc or × closes the panel; the open person is part of the address,
-so a link or Back brings it back. An agent's card opens the agent's own page.
+correction** opens the correction form right there. Esc or × closes the
+panel; the open person is part of the address, so a link or Back brings it back.
+
+An agent's card or row opens the agent's panel the same way: what it is for,
+who answers for it, the agent it sits under, the unit it leads and the agents
+under it (a click moves the panel to that person or agent), its first
+Responsibilities, **Open agent** and **Ask** it.
 
 **My card** in the header opens your own card. A **private agents** number shows
 only on your own card and to an admin with admin rights active; on anyone else's

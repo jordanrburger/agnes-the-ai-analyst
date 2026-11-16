@@ -36,7 +36,7 @@ const NODES = [
   node('person:dan', 'person:ana', 0),
 ]
 
-const failing = { reveal: false }
+const failing = { reveal: false, total: 1 }
 
 vi.mock('../../api/sessionExpiry', () => ({
   sessionFetch: vi.fn(async (path: string) => {
@@ -47,7 +47,7 @@ vi.mock('../../api/sessionExpiry', () => ({
         }),
         { status: 409, headers: { 'Content-Type': 'application/json' } },
       )
-    if (failing.reveal && path.includes('reveal=true'))
+    if (failing.reveal && path.includes('reveal_offset='))
       return new Response(JSON.stringify({ detail: 'down' }), { status: 500 })
     const body = path.startsWith('/api/directory/reporting-lines')
       ? {
@@ -59,8 +59,8 @@ vi.mock('../../api/sessionExpiry', () => ({
           outside_directory_count: 0,
           directory_empty: false,
           viewer_outside_directory: false,
-          highlight_total: 1,
-          highlight_revealed: 0,
+          highlight_total: failing.total,
+          highlight_revealed: path.includes('reveal=true') ? Math.min(failing.total, 200) : 0,
         }
       : { data: [], next_cursor: null }
     return new Response(JSON.stringify(body), {
@@ -136,13 +136,19 @@ describe('Reporting lines with a view', () => {
     )
     await screen.findByRole('tree', { name: 'Reporting lines' })
     const paths = () => vi.mocked(sessionFetch).mock.calls.map((call) => String(call[0]))
-    expect(paths().some((path) => path.includes('highlight=leads'))).toBe(true)
+    const asked = paths().filter((path) => path.includes('highlight=leads'))
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.every((path) => path.includes('reveal=true') && !path.includes('focus='))).toBe(
+      true,
+    )
     expect(screen.getByText(/1 lead in the company/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show where' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Show focus view' })).toBeNull()
     expect(screen.queryByText(/^From:/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show where' }))
-    await new Promise((done) => setTimeout(done, 50))
-    expect(paths().some((path) => path.includes('reveal=true'))).toBe(true)
+    const folded = screen.getByText(/more here/).closest('[data-more]')
+    expect(folded).toBeTruthy()
+    expect(screen.queryByRole('treeitem', { name: /^ben/ })).toBeNull()
+    expect(screen.getByRole('treeitem', { name: /^ana/ })).toBeTruthy()
   })
 })
 
@@ -207,15 +213,18 @@ describe('Reporting lines when a view cannot run', () => {
     expect(clear).toHaveBeenCalled()
   })
 
-  it('says when Show where failed and tries again', async () => {
+  it('says when the next paths failed to open and tries again', async () => {
     failing.reveal = true
+    failing.total = 201
     mountView('leads')
     await screen.findByRole('tree', { name: 'Reporting lines' })
-    fireEvent.click(screen.getByRole('button', { name: 'Show where' }))
+    expect(screen.getByText(/the first 200 shown/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the next 1' }))
     expect(await screen.findByText(/The paths could not be opened/)).toBeTruthy()
     failing.reveal = false
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await new Promise((done) => setTimeout(done, 50))
     expect(screen.queryByText(/The paths could not be opened/)).toBeNull()
+    failing.total = 1
   })
 })

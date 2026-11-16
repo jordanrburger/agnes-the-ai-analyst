@@ -73,6 +73,7 @@ export function ReportingTree({
   onAgents,
   selected,
   onOpenPerson,
+  onOpenAgent,
   onClearGroup,
   levels,
   from,
@@ -91,6 +92,7 @@ export function ReportingTree({
   onAgents?: (shown: boolean) => void
   selected?: string
   onOpenPerson?: (email: string) => void
+  onOpenAgent?: (id: string) => void
   onClearGroup?: () => void
   levels: number
   from: string | undefined
@@ -127,6 +129,7 @@ export function ReportingTree({
     focusId,
     you,
     path,
+    paths,
     reveal,
     revealed,
     revealing,
@@ -149,21 +152,33 @@ export function ReportingTree({
       ?.focus({ preventScroll: true })
   }, [focus, focusId])
 
-  const openRef = useRef(onOpenPerson)
-  openRef.current = onOpenPerson
+  const openRef = useRef({ person: onOpenPerson, agent: onOpenAgent })
+  openRef.current = { person: onOpenPerson, agent: onOpenAgent }
   const canOpen = onOpenPerson !== undefined
+  const canOpenAgent = onOpenAgent !== undefined
   const opener = useMemo(
-    () => (canOpen ? (email: string) => openRef.current?.(email) : undefined),
+    () => (canOpen ? (email: string) => openRef.current.person?.(email) : undefined),
     [canOpen],
   )
+  const agentOpener = useMemo(
+    () => (canOpenAgent ? (id: string) => openRef.current.agent?.(id) : undefined),
+    [canOpenAgent],
+  )
   const chartTree = useMemo(
-    () => toChartTree(tree, you, isOpen, { group, unit, onOpenPerson: opener }),
-    [tree, you, isOpen, group, unit, opener],
+    () =>
+      toChartTree(tree, you, isOpen, {
+        group,
+        unit,
+        onOpenPerson: opener,
+        onOpenAgent: agentOpener,
+      }),
+    [tree, you, isOpen, group, unit, opener, agentOpener],
   )
-  const stubs = useMemo(
-    () => (!full && path.size > 1 ? stubPlan(chartTree, [...path], new Set(siblings)) : undefined),
-    [full, path, chartTree, siblings],
-  )
+  const stubs = useMemo(() => {
+    if (full) return undefined
+    if (paths) return stubPlan(chartTree, paths.chains, new Set(siblings))
+    return path.size > 1 ? stubPlan(chartTree, [[...path]], new Set(siblings)) : undefined
+  }, [full, paths, path, chartTree, siblings])
   const expansion = expandLimit > 0 ? expandAllState(chartTree, expandLimit) : undefined
   const advance = useRef<() => void>(() => undefined)
   advance.current = () => {
@@ -253,7 +268,7 @@ export function ReportingTree({
     setFull(false)
     setExpandLimit(0)
     setSiblings([])
-    setToggled(collapseAllState(chartTree, path))
+    setToggled(paths ? {} : collapseAllState(chartTree, path))
   }
   const expandAll = () => {
     setFull(true)
@@ -283,18 +298,14 @@ export function ReportingTree({
       : undefined
   const mine =
     viewer && you && !first.data.viewer_outside_directory
-      ? { id: you, label: 'My place', onFar: () => onFind(viewer) }
+      ? { id: you, label: 'My place', onFar: () => onFocus(viewer) }
       : undefined
-  const active = focusId ?? (you && tree.nodes.has(you) ? you : undefined)
+  const active = focusId ?? (!paths && you && tree.nodes.has(you) ? you : undefined)
   const [one, many] = lensNoun(lens)
   const where =
     [unit ? `in ${unit}` : undefined, from ? `from ${startLabel} down` : undefined]
       .filter(Boolean)
       .join(' ') || 'in the company'
-  const showWhere = () => {
-    setFull(true)
-    reveal(revealed)
-  }
   const summary = lensOn(lens) ? (
     revealFailed ? (
       <span>
@@ -305,28 +316,17 @@ export function ReportingTree({
       </span>
     ) : highlightTotal === 0 ? (
       <span>{`No ${many} ${where} that you can see.`}</span>
-    ) : revealed > 0 && revealed < highlightTotal ? (
-      <span>
-        {`Showing ${formatNumber(revealed)} of ${formatNumber(highlightTotal)} · `}
-        {revealing ? (
-          'Opening the paths…'
-        ) : (
-          <Button variant="inline" onClick={showWhere}>
-            {`Show the next ${formatNumber(Math.min(REVEAL_PAGE, highlightTotal - revealed))}`}
-          </Button>
-        )}
-      </span>
     ) : (
       <span>
         {`${pluralize(highlightTotal, one, many)} ${where}`}
-        {revealed === 0 && (
+        {revealed < highlightTotal && (
           <>
-            {' · '}
+            {` · the first ${formatNumber(revealed)} shown · `}
             {revealing ? (
               'Opening the paths…'
             ) : (
-              <Button variant="inline" onClick={showWhere}>
-                Show where
+              <Button variant="inline" onClick={() => reveal(revealed)}>
+                {`Show the next ${formatNumber(Math.min(REVEAL_PAGE, highlightTotal - revealed))}`}
               </Button>
             )}
           </>
@@ -409,8 +409,9 @@ export function ReportingTree({
         exportName="reporting-lines"
         exportAgentsLabel={includeAgents ? 'Agents' : undefined}
         summary={summary}
-        selected={selected ? personId(selected) : undefined}
+        selected={selected}
         lensOn={lensOn(lens)}
+        fit={lensOn(lens)}
       />
       {outside > 0 && !from && (
         <ListRow

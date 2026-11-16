@@ -1,11 +1,12 @@
 ### Changed
 - **People has two tabs, Org chart and List, and the views light up the chart.**
   Everyone, My unit, Leads, Agents and, for admins, Needs fixing sit above both
-  tabs: on the List they filter, on the chart they keep the whole tree and fade
-  what does not match, say how many matches sit under each card and offer Show
-  where, which opens the paths to them. A Unit filter replaces the Units tab,
-  agents show by default, and a click on a person opens a panel beside the chart
-  or the list instead of a new page, with Open profile from there. Export… opens
+  tabs: on the List they filter, on the chart they open the paths to every match
+  (folding the colleagues on the way into "+ N more here"), fade what does not
+  match, say how many matches sit under each card and fit the view. A Unit filter replaces the Units tab,
+  agents show by default, and a click on a person or an agent opens a panel beside
+  the chart or the list instead of a new page (details, team, Responsibilities,
+  then Open profile or Open agent); Find a person opens that panel too. Export… opens
   one dialog (PNG or SVG, whole chart, screen or branch, photos, highlighted
   cards only, transparent background); Compact, the colour toggle, the
   breadcrumb and the focus view are gone. `agnes directory reporting-lines` and

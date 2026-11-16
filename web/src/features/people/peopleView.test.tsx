@@ -7,6 +7,7 @@ import {
   parsePeopleSearch,
   peopleCanonicalHref,
   peopleHref,
+  agentPanelHref,
   personPanelHref,
   readStoredView,
   resolvePeopleView,
@@ -57,6 +58,18 @@ describe('the People view', () => {
     const href = personPanelHref({ unit: 'Sales' }, 'chart', 'ana@x.test')
     expect(href).toBe('/people?view=chart&unit=Sales&person=ana%40x.test')
     expect(personPanelHref({ person: 'ana@x.test' }, 'list', undefined)).toBe('/people?view=list')
+  })
+
+  it('opens one panel at a time, a person or an agent', () => {
+    expect(parsePeopleSearch({ view: 'chart', agent: 'ag1' }).agent).toBe('ag1')
+    const withPerson = { view: 'chart' as const, person: 'a@x.test' }
+    expect(agentPanelHref(withPerson, 'chart', 'ag1')).toBe('/people?view=chart&agent=ag1')
+    expect(personPanelHref({ view: 'chart', agent: 'ag1' }, 'chart', 'a@x.test')).toBe(
+      '/people?view=chart&person=a%40x.test',
+    )
+    expect(agentPanelHref({ view: 'chart', agent: 'ag1' }, 'chart', undefined)).toBe(
+      '/people?view=chart',
+    )
   })
 
   it('remembers the last view and survives storage that throws', () => {

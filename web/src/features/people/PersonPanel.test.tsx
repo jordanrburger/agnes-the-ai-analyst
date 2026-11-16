@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { PersonPanel, usePersonAside } from './PersonPanel'
+import { PersonPanel, usePeopleAside } from './PersonPanel'
 
 const card = (email: string, name: string, title: string | null = null) => ({
   email,
@@ -22,6 +22,26 @@ let fail = false
 vi.mock('../../api/sessionExpiry', () => ({
   sessionFetch: vi.fn(async (path: string) => {
     if (fail) return new Response(JSON.stringify({ detail: 'down' }), { status: 500 })
+    if (path.includes('pat%40'))
+      return new Response(
+        JSON.stringify({
+          ...card('pat@x.test', 'Pat Colleague', 'Analyst'),
+          manager: card('zeno@x.test', 'Zeno', 'VP'),
+          reports: [],
+          job_description: null,
+          job_description_updated_at: null,
+          responsibilities: [],
+          agents: [],
+          private_agent_count: null,
+          helped_count: null,
+          backup: null,
+          escalation: [],
+          also_owns: [],
+          ask_agent: null,
+          is_self: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
     if (path.includes('out%40'))
       return new Response(
         JSON.stringify({
@@ -113,6 +133,7 @@ describe('the person panel', () => {
     const start = mount()
     expect(await screen.findByText('Zeno')).toBeTruthy()
     expect(screen.getByText('6 reports · 3 agents')).toBeTruthy()
+    expect(screen.getByText('alex@x.test')).toBeTruthy()
     expect(screen.getByText('Loads')).toBeTruthy()
     expect(screen.getByText('Roadmap')).toBeTruthy()
     expect(screen.queryByText('Hiring')).toBeNull()
@@ -124,6 +145,14 @@ describe('the person panel', () => {
     expect(await screen.findByText('Pat Colleague')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Report a correction' }))
     expect(await screen.findByRole('dialog', { name: 'Report a correction' })).toBeTruthy()
+  })
+
+  it('shows the details of someone with nobody under them instead of an empty team', async () => {
+    fail = false
+    mount(vi.fn(), 'pat@x.test')
+    expect(await screen.findByText('pat@x.test')).toBeTruthy()
+    expect(screen.getByText('Data')).toBeTruthy()
+    expect(screen.queryByText(/0 reports/)).toBeNull()
   })
 
   it('offers no chart start for someone outside the directory', async () => {
@@ -144,10 +173,11 @@ describe('the person aside', () => {
   it('stays in the page closed, so opening it does not remount the chart beside it', () => {
     const { result } = renderHook(
       () =>
-        usePersonAside({
+        usePeopleAside({
           email: undefined,
           onClose: () => undefined,
           onPick: () => undefined,
+          onPickAgent: () => undefined,
           onStartChart: () => undefined,
         }),
       {

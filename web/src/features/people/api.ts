@@ -3,6 +3,7 @@ import { ApiError, errorCode, fieldErrors, rawDetail, unwrap } from '../../api/e
 import type { components } from '../../api/schema'
 import { sessionFetch } from '../../api/sessionExpiry'
 import type {
+  AgentBrief,
   CorrectionIn,
   CorrectionOut,
   DirectoryPerson,
@@ -61,6 +62,7 @@ export interface PeopleQuery {
 export const peopleKey = (query: PeopleQuery) => [...PEOPLE_KEY, 'search', query] as const
 export const unitsKey = [...PEOPLE_KEY, 'units'] as const
 export const personKey = (email: string) => [...PEOPLE_KEY, 'person', email] as const
+export const agentKey = (id: string) => [...PEOPLE_KEY, 'agent', id] as const
 export const unitKey = (unit: string) => [...PEOPLE_KEY, 'unit', unit] as const
 export const jobDescriptionKey = [...PEOPLE_KEY, 'job-description'] as const
 
@@ -80,6 +82,8 @@ export const peopleApi = {
   units: (): Promise<UnitTree> => call('GET', '/api/directory/units'),
   person: (email: string): Promise<DirectoryPerson> =>
     call('GET', `/api/directory/person?email=${encodeURIComponent(email)}`),
+  agent: (id: string): Promise<AgentBrief> =>
+    call('GET', `/api/v1/agents/${encodeURIComponent(id)}`),
   jobDescription: (): Promise<JobDescriptionOut> =>
     call('GET', '/api/directory/me/job-description'),
   saveJobDescription: (body: JobDescriptionIn): Promise<JobDescriptionOut> =>

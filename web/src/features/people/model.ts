@@ -12,6 +12,22 @@ export interface AgentRef {
   name: string
 }
 
+export interface AgentBrief {
+  id: string
+  name: string
+  role?: string | null
+  description?: string | null
+  status?: string | null
+  accountability?: {
+    owner?: PersonRef | null
+    parent?: AgentRef | null
+    children?: AgentRef[]
+    leads_unit?: { name: string } | null
+    unit_path?: string[] | null
+  } | null
+  responsibilities?: { text: string }[]
+}
+
 export interface Responsibility {
   text: string
   note: string | null

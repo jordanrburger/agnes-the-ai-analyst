@@ -1,7 +1,6 @@
 import { StatusMark } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
-import { stubCount } from '../../patterns/orgChartLayout'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import {
@@ -24,6 +23,7 @@ export interface ChartLens {
   group?: PeopleGroup
   unit?: string
   onOpenPerson?: (email: string) => void
+  onOpenAgent?: (id: string) => void
 }
 
 export const lensOn = (lens: ChartLens | undefined): boolean =>
@@ -177,7 +177,9 @@ function chartNode(
     tooltip: [name, sub, note].filter(Boolean).join(' · '),
     ...(node.kind === 'person' && node.email && lens?.onOpenPerson
       ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }
-      : { href: nodeHref(node) }),
+      : node.kind === 'agent' && lens?.onOpenAgent
+        ? { onOpen: () => lens.onOpenAgent?.(node.id.slice('agent:'.length)) }
+        : { href: nodeHref(node) }),
     current: node.id === you,
     group: unit
       ? {
@@ -191,7 +193,6 @@ function chartNode(
     groupLabel: `Under ${name}`,
     loadingLabel: `Loading who is under ${name}`,
     moreLabel: moreLabel(node, shown, missing),
-    stubLabel: `+ ${formatNumber(stubCount({ childCount: node.children_count }))} more here`,
   }
 }
 

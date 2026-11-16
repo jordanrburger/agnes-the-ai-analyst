@@ -17,6 +17,7 @@ import { DialogShell } from './DialogShell'
 import { IconButton } from './IconButton'
 import { identityFor } from './identityColors'
 import { ListRow } from './ListRow'
+import { formatNumber } from './numberFormat'
 import { OrgChartMark } from './orgChartMark'
 import { pluralize } from './pluralize'
 import { StateView } from './StateView'
@@ -96,7 +97,7 @@ export interface OrgChartProps {
   active?: string
   start?: string
   resetKey: string
-  stubs?: ReadonlyMap<string, string>
+  stubs?: ReadonlyMap<string, readonly string[]>
   onStub?: (id: string) => void
   top?: OrgChartTop
   mine?: OrgChartMine
@@ -105,6 +106,7 @@ export interface OrgChartProps {
   selected?: string
   exportAgentsLabel?: string
   lensOn?: boolean
+  fit?: boolean
 }
 
 export interface OrgChartMine {
@@ -346,12 +348,13 @@ function Branch({
   const kept = props.stubs?.get(id)
   const stubbed = open && kept !== undefined
   const loaded = props.tree.children.get(id) ?? []
-  const shown = stubbed ? (props.tree.nodes.has(kept) ? [kept] : []) : loaded
+  const shown = stubbed ? kept.filter((child) => props.tree.nodes.has(child)) : loaded
   const missing = stubbed ? 0 : node.missing
   const extra = stubbed || missing > 0 ? 1 : 0
-  const keptNode = stubbed ? props.tree.nodes.get(kept) : undefined
-  const foldedMatches =
-    (node.matchesBelow ?? 0) - (keptNode && !keptNode.muted ? 1 : 0) - (keptNode?.matchesBelow ?? 0)
+  const foldedMatches = shown.reduce((left, child) => {
+    const shownNode = props.tree.nodes.get(child)
+    return left - (shownNode && !shownNode.muted ? 1 : 0) - (shownNode?.matchesBelow ?? 0)
+  }, node.matchesBelow ?? 0)
   return (
     <BranchItem
       current={props.path.has(id)}
@@ -395,7 +398,7 @@ function Branch({
               level={level + 1}
               setSize={shown.length + 1}
               posInSet={shown.length + 1}
-              title={node.stubLabel ?? `+ ${stubCount(node)} more here`}
+              title={stubText(node, kept?.length ?? 0)}
               onClick={() => props.onStub?.(id)}
               muted={Boolean(props.lensOn) && foldedMatches <= 0}
             />
@@ -543,6 +546,10 @@ async function photoData(url: string): Promise<string | undefined> {
 
 const PHOTO_POOL = 6
 
+function stubText(node: OrgChartNode, kept: number): string {
+  return `+ ${formatNumber(stubCount(node, kept))} more here`
+}
+
 async function photosFor(urls: readonly string[]): Promise<Map<string, string | undefined>> {
   const queue = [...new Set(urls)]
   const found = new Map<string, string | undefined>()
@@ -651,6 +658,7 @@ export function OrgChart(props: OrgChartProps) {
     if (
       !box ||
       box.clientWidth === 0 ||
+      props.fit ||
       targetX === undefined ||
       targetY === undefined ||
       centred.current === resetKey
@@ -674,6 +682,7 @@ export function OrgChart(props: OrgChartProps) {
     )
     commit(viewFromScroll(plan), !first)
   }, [
+    props.fit,
     resetKey,
     targetX,
     targetY,
@@ -687,6 +696,14 @@ export function OrgChart(props: OrgChartProps) {
     centre,
     commit,
   ])
+
+  useEffect(() => {
+    const box = viewport.current
+    if (!props.fit || !box || box.clientWidth === 0 || centred.current === resetKey) return
+    const first = centred.current === undefined
+    centred.current = resetKey
+    commit(fitView({ width: layout.width, height: layout.height }, bounds()), !first)
+  }, [props.fit, resetKey, layout, bounds, commit])
 
   useLayoutEffect(() => {
     const box = viewport.current
@@ -832,13 +849,16 @@ export function OrgChart(props: OrgChartProps) {
       const more = new Map<string, string>()
       for (const at of drawn.boxes) {
         if (at.kind !== 'more') continue
-        const node = tree.nodes.get(at.id.slice(5))
+        const owner = at.id.slice(5)
+        const node = tree.nodes.get(owner)
         more.set(
           at.id,
           at.id === TOP_MORE_ID
             ? (top?.moreLabel ?? '')
             : at.id.startsWith('stub:')
-              ? (node?.stubLabel ?? '')
+              ? node
+                ? stubText(node, props.stubs?.get(owner)?.length ?? 0)
+                : ''
               : (node?.moreLabel ?? ''),
         )
       }

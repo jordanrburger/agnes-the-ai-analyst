@@ -23,7 +23,6 @@ function card(
     groupLabel: `Under ${title}`,
     loadingLabel: `Loading ${title}`,
     moreLabel: 'Show more',
-    stubLabel: '+ 2 more here',
     href: '#',
     ...extra,
   }
@@ -96,7 +95,7 @@ type Story = StoryObj<typeof meta>
 export const Default: Story = {}
 
 export const PathView: Story = {
-  args: { stubs: new Map([['ava', 'ben']]), onStub: () => undefined },
+  args: { stubs: new Map([['ava', ['ben']]]), onStub: () => undefined },
 }
 
 export const LeafTeamAroundASpine: Story = {

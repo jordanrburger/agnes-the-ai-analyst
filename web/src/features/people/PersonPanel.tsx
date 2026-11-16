@@ -1,25 +1,55 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { AppLink, ListRow, SidePanelSection, StateView, type IndexAside } from '../../patterns'
+import {
+  AppLink,
+  FactList,
+  ListRow,
+  SidePanelSection,
+  StateView,
+  type Fact,
+  type IndexAside,
+} from '../../patterns'
 import { humanError } from '../../api/errorMessages'
 import { pluralize } from '../../patterns/pluralize'
-import { peopleApi, personKey } from './api'
+import { agentKey, peopleApi, personKey } from './api'
+import { AgentPanel } from './AgentPanel'
 import { CorrectionDialog } from './CorrectionDialog'
 import { personHref, personName, personStatusLabel, type DirectoryPerson } from './model'
 import { AgentRows } from './PersonSections'
+import { UnitLinks } from './PersonFacts'
 import { PersonTeam } from './PersonTeam'
 
 const FIRST = 3
 
-export function teamLine(person: DirectoryPerson): string {
+export function teamLine(person: DirectoryPerson): string | undefined {
   const agents = person.agents.length + (person.private_agent_count ?? 0)
+  return (
+    [
+      person.reports.length > 0 ? pluralize(person.reports.length, 'report') : null,
+      agents > 0 ? pluralize(agents, 'agent') : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || undefined
+  )
+}
+
+function details(person: DirectoryPerson): Fact[] {
+  const path = person.unit_path ?? (person.unit ? [person.unit] : [])
+  const status = personStatusLabel(person)
   return [
-    pluralize(person.reports.length, 'report'),
-    agents > 0 ? pluralize(agents, 'agent') : null,
+    ...(status ? [{ label: 'Status', value: status }] : []),
+    ...(person.in_directory ? [] : [{ label: 'Directory', value: 'Not in the directory' }]),
+    ...(path.length > 0 ? [{ label: 'Unit', value: <UnitLinks path={path} /> }] : []),
+    ...(person.title ? [{ label: 'Title', value: person.title }] : []),
+    {
+      label: 'Email',
+      value: <AppLink href={`mailto:${person.email}`}>{person.email}</AppLink>,
+    },
+    ...(person.backup
+      ? [{ label: 'Backup for their agents', value: personName(person.backup) }]
+      : []),
   ]
-    .filter(Boolean)
-    .join(' · ')
 }
 
 function Facts({
@@ -31,7 +61,6 @@ function Facts({
   onPick: (email: string) => void
   onStartChart: (email: string) => void
 }) {
-  const status = personStatusLabel(person)
   const capabilities = person.capabilities ?? []
   const boss = person.manager?.email
   const above = useQuery({
@@ -43,7 +72,10 @@ function Facts({
   const [reporting, setReporting] = useState(false)
   return (
     <>
-      <SidePanelSection title="Team" description={status ?? teamLine(person)}>
+      <SidePanelSection title="Details">
+        <FactList facts={details(person)} label="About this person" />
+      </SidePanelSection>
+      <SidePanelSection title="Team" description={teamLine(person)}>
         <PersonTeam person={person} colleagues={colleagues} onPick={onPick} />
       </SidePanelSection>
       {person.responsibilities.length > 0 && (
@@ -115,34 +147,55 @@ export function PersonPanel({
   return <Facts person={query.data} onPick={onPick} onStartChart={onStartChart} />
 }
 
-export function usePersonAside({
+export function usePeopleAside({
   email,
+  agent,
   onClose,
   onPick,
+  onPickAgent,
   onStartChart,
 }: {
   email: string | undefined
+  agent?: string
   onClose: () => void
   onPick: (email: string) => void
+  onPickAgent: (id: string) => void
   onStartChart: (email: string) => void
 }): IndexAside {
-  const query = useQuery({
+  const person = useQuery({
     queryKey: personKey(email ?? ''),
     queryFn: () => peopleApi.person(email ?? ''),
     enabled: Boolean(email),
   })
-  const person = email ? query.data : undefined
+  const shownAgent = email ? undefined : agent
+  const brief = useQuery({
+    queryKey: agentKey(shownAgent ?? ''),
+    queryFn: () => peopleApi.agent(shownAgent ?? ''),
+    enabled: Boolean(shownAgent),
+  })
+  const who = email ? person.data : undefined
+  const what = shownAgent ? brief.data : undefined
+  const title = who
+    ? personName(who)
+    : what
+      ? what.name
+      : (email ?? (shownAgent ? 'Agent' : 'Person'))
+  const subtitle = who
+    ? [who.title, who.unit].filter(Boolean).join(' · ') || undefined
+    : what
+      ? [what.role || 'Agent', what.status === 'draft' ? 'Draft' : null].filter(Boolean).join(' · ')
+      : undefined
   return {
-    open: Boolean(email),
-    label: 'Person',
+    open: Boolean(email || shownAgent),
+    label: shownAgent ? 'Agent' : 'Person',
     onClose,
-    title: person ? personName(person) : (email ?? 'Person'),
-    subtitle: person
-      ? [person.title, person.unit].filter(Boolean).join(' · ') || undefined
-      : undefined,
+    title,
+    subtitle,
     content: email ? (
       <PersonPanel email={email} onPick={onPick} onStartChart={onStartChart} />
+    ) : shownAgent ? (
+      <AgentPanel id={shownAgent} onPick={onPick} onPickAgent={onPickAgent} />
     ) : null,
-    focusKey: email ?? null,
+    focusKey: email ?? shownAgent ?? null,
   }
 }

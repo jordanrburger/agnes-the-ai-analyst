@@ -20,18 +20,19 @@ import {
   peopleGroupHref,
   viewCount,
 } from './PeopleIndex'
-import { peopleColumns, rowHref } from './PeopleTable'
+import { peopleColumns } from './PeopleTable'
 import { PeopleTabs } from './PeopleTabs'
 import { personHref, type PeopleSearchRow } from './model'
 import {
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_GROUPS,
+  agentPanelHref,
   agentsShown,
   peopleHref,
   personPanelHref,
   type PeopleSearch,
 } from './peopleView'
-import { usePersonAside } from './PersonPanel'
+import { usePeopleAside } from './PersonPanel'
 
 export function usePeopleListPage({
   search,
@@ -87,13 +88,15 @@ export function usePeopleListPage({
       href:
         row.kind === 'person'
           ? personPanelHref(search, 'list', row.email ?? row.key)
-          : rowHref(row, back),
+          : agentPanelHref(search, 'list', row.key),
       resetScroll: false,
     })
-  const aside = usePersonAside({
+  const aside = usePeopleAside({
     email: search.person,
-    onClose: () => go({ ...search, person: undefined }),
-    onPick: (picked) => go({ ...search, person: picked }),
+    agent: search.agent,
+    onClose: () => go({ ...search, person: undefined, agent: undefined }),
+    onPick: (picked) => go({ ...search, person: picked, agent: undefined }),
+    onPickAgent: (picked) => go({ ...search, person: undefined, agent: picked }),
     onStartChart: (picked) => void navigate({ href: peopleHref({ from: picked }, 'chart') }),
   })
   const go = (next: PeopleSearch) =>

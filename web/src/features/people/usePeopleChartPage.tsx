@@ -12,11 +12,13 @@ import { DEFAULT_LEVELS } from './chartLevels'
 import { personHref } from './model'
 import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
 import { PeopleTabs } from './PeopleTabs'
-import { usePersonAside } from './PersonPanel'
+import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
+import { personId } from './useReportingLines'
 import {
   NOT_IN_DIRECTORY_PARAM,
   PEOPLE_GROUPS,
+  agentPanelHref,
   agentsShown,
   peopleHref,
   personPanelHref,
@@ -62,12 +64,25 @@ export function usePeopleChartPage({
       replace: true,
       resetScroll: false,
     })
-  const aside = usePersonAside({
+  const openAgent = (picked: string | undefined) =>
+    void navigate({
+      href: agentPanelHref(search, 'chart', picked),
+      replace: true,
+      resetScroll: false,
+    })
+  const aside = usePeopleAside({
     email: search.person,
+    agent: search.agent,
     onClose: () => openPerson(undefined),
     onPick: openPerson,
+    onPickAgent: openAgent,
     onStartChart: (picked) => go({ from: picked, focus: undefined, person: undefined }, true),
   })
+  const selected = search.person
+    ? personId(search.person)
+    : search.agent
+      ? `agent:${search.agent}`
+      : undefined
   return {
     header: {
       title: 'People',
@@ -105,8 +120,9 @@ export function usePeopleChartPage({
               : { agents: false, group: group === 'agents' ? undefined : group },
           )
         }
-        selected={search.person}
+        selected={selected}
         onOpenPerson={openPerson}
+        onOpenAgent={openAgent}
         onClearGroup={() => go({ group: undefined })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
@@ -116,7 +132,7 @@ export function usePeopleChartPage({
         onLevels={(levels) => go({ levels: levels === DEFAULT_LEVELS ? undefined : levels })}
         onFrom={(from) => go({ from })}
         onFocus={(focus) => go({ focus })}
-        onFind={(focus) => go({ from: undefined, focus }, true)}
+        onFind={(focus) => go({ from: undefined, focus, person: focus, agent: undefined }, true)}
       />
     ),
   }

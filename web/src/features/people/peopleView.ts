@@ -32,6 +32,7 @@ export interface PeopleSearch {
   unit?: string
   group?: PeopleGroup
   person?: string
+  agent?: string
 }
 
 const text = (value: unknown): string | undefined =>
@@ -104,6 +105,7 @@ export function parsePeopleSearch(raw: Record<string, unknown>): PeopleSearch {
     ...(text(raw.unit) && { unit: text(raw.unit) }),
     ...(group && { group }),
     ...(text(raw.person) && { person: text(raw.person) }),
+    ...(text(raw.agent) && { agent: text(raw.agent) }),
   }
 }
 
@@ -130,15 +132,28 @@ export function peopleHref(search: PeopleSearch, view: PeopleViewId): string {
   return PEOPLE_PATH + stringifySearch(next)
 }
 
-export function personPanelHref(
+function panelHref(
   search: PeopleSearch,
   view: PeopleViewId,
-  person: string | undefined,
+  pick: { person: string } | { agent: string } | undefined,
 ): string {
   const rest: PeopleSearch = { ...search }
   delete rest.person
-  return peopleHref(person ? { ...rest, person } : rest, view)
+  delete rest.agent
+  return peopleHref({ ...rest, ...pick }, view)
 }
+
+export const personPanelHref = (
+  search: PeopleSearch,
+  view: PeopleViewId,
+  person: string | undefined,
+): string => panelHref(search, view, person ? { person } : undefined)
+
+export const agentPanelHref = (
+  search: PeopleSearch,
+  view: PeopleViewId,
+  agent: string | undefined,
+): string => panelHref(search, view, agent ? { agent } : undefined)
 
 export function peopleCanonicalHref(
   raw: Record<string, unknown>,
